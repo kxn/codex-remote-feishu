@@ -1,0 +1,352 @@
+package team
+
+import (
+	"strings"
+	"time"
+)
+
+type ProjectStatus string
+
+const (
+	ProjectActive   ProjectStatus = "active"
+	ProjectPaused   ProjectStatus = "paused"
+	ProjectArchived ProjectStatus = "archived"
+)
+
+type MemberStatus string
+
+const (
+	MemberActive  MemberStatus = "active"
+	MemberPaused  MemberStatus = "paused"
+	MemberRemoved MemberStatus = "removed"
+)
+
+type TaskStatus string
+
+const (
+	TaskPending      TaskStatus = "pending"
+	TaskRunning      TaskStatus = "running"
+	TaskWaitingHuman TaskStatus = "waiting_human"
+	TaskReview       TaskStatus = "review"
+	TaskDone         TaskStatus = "done"
+	TaskCanceled     TaskStatus = "canceled"
+	TaskFailed       TaskStatus = "failed"
+)
+
+func IsTerminalTaskStatus(status TaskStatus) bool {
+	switch status {
+	case TaskDone, TaskCanceled, TaskFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidTaskStatus(status TaskStatus) bool {
+	switch status {
+	case TaskPending, TaskRunning, TaskWaitingHuman, TaskReview, TaskDone, TaskCanceled, TaskFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+type InboxStatus string
+
+const (
+	InboxPending  InboxStatus = "pending"
+	InboxClaimed  InboxStatus = "claimed"
+	InboxDone     InboxStatus = "done"
+	InboxCanceled InboxStatus = "canceled"
+)
+
+type RunStatus string
+
+const (
+	RunStarting RunStatus = "starting"
+	RunRunning  RunStatus = "running"
+	RunStopping RunStatus = "stopping"
+	RunDone     RunStatus = "done"
+	RunFailed   RunStatus = "failed"
+	RunCanceled RunStatus = "canceled"
+)
+
+func IsActiveRunStatus(status RunStatus) bool {
+	switch status {
+	case RunStarting, RunRunning, RunStopping:
+		return true
+	default:
+		return false
+	}
+}
+
+func IsTerminalRunStatus(status RunStatus) bool {
+	switch status {
+	case RunDone, RunFailed, RunCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+type ArtifactKind string
+
+const (
+	ArtifactReport ArtifactKind = "report"
+	ArtifactDoc    ArtifactKind = "doc"
+	ArtifactFile   ArtifactKind = "file"
+	ArtifactPatch  ArtifactKind = "patch"
+)
+
+func ValidArtifactKind(kind ArtifactKind) bool {
+	switch kind {
+	case ArtifactReport, ArtifactDoc, ArtifactFile, ArtifactPatch:
+		return true
+	default:
+		return false
+	}
+}
+
+type MemoryScope string
+
+const (
+	MemoryScopeProject MemoryScope = "project"
+	MemoryScopeRole    MemoryScope = "role"
+	MemoryScopeGlobal  MemoryScope = "global"
+)
+
+func ValidMemoryScope(scope MemoryScope) bool {
+	switch scope {
+	case MemoryScopeProject, MemoryScopeRole, MemoryScopeGlobal:
+		return true
+	default:
+		return false
+	}
+}
+
+type MemoryStatus string
+
+const (
+	MemoryActive     MemoryStatus = "active"
+	MemorySuperseded MemoryStatus = "superseded"
+	MemoryRevoked    MemoryStatus = "revoked"
+)
+
+type DecisionStatus string
+
+const (
+	DecisionPending  DecisionStatus = "pending"
+	DecisionDecided  DecisionStatus = "decided"
+	DecisionCanceled DecisionStatus = "canceled"
+	DecisionExpired  DecisionStatus = "expired"
+)
+
+type OutboxStatus string
+
+const (
+	OutboxPending  OutboxStatus = "pending"
+	OutboxSending  OutboxStatus = "sending"
+	OutboxSent     OutboxStatus = "sent"
+	OutboxFailed   OutboxStatus = "failed"
+	OutboxCanceled OutboxStatus = "canceled"
+)
+
+type OutboxMsgKind string
+
+const (
+	OutboxKindText       OutboxMsgKind = "text"
+	OutboxKindCard       OutboxMsgKind = "card"
+	OutboxKindUpdateCard OutboxMsgKind = "update_card"
+	OutboxKindFile       OutboxMsgKind = "file"
+)
+
+type Role struct {
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	IsLeader         bool      `json:"isLeader"`
+	Responsibilities string    `json:"responsibilities"`
+	Backend          string    `json:"backend"`
+	ModelProfile     string    `json:"modelProfile"`
+	GatewayID        string    `json:"gatewayId"`
+	BotAppID         string    `json:"botAppId"`
+	BotOpenID        string    `json:"botOpenId"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+type Project struct {
+	ID                string        `json:"id"`
+	Name              string        `json:"name"`
+	ChatID            string        `json:"chatId"`
+	LeaderRoleID      string        `json:"leaderRoleId"`
+	WorkspaceRoot     string        `json:"workspaceRoot"`
+	RepoOrigin        string        `json:"repoOrigin"`
+	ParticipationMode string        `json:"participationMode"`
+	DocHomeToken      string        `json:"docHomeToken"`
+	WikiSpaceID       string        `json:"wikiSpaceId"`
+	Status            ProjectStatus `json:"status"`
+	CreatedAt         time.Time     `json:"createdAt"`
+	UpdatedAt         time.Time     `json:"updatedAt"`
+}
+
+type ProjectMember struct {
+	ProjectID       string       `json:"projectId"`
+	RoleID          string       `json:"roleId"`
+	WorktreePath    string       `json:"worktreePath"`
+	NativeSessionID string       `json:"nativeSessionId"`
+	Status          MemberStatus `json:"status"`
+	JoinedAt        time.Time    `json:"joinedAt"`
+}
+
+type Task struct {
+	ID              string     `json:"id"`
+	ProjectID       string     `json:"projectId"`
+	ParentTaskID    string     `json:"parentTaskId,omitempty"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description"`
+	OwnerRoleID     string     `json:"ownerRoleId"`
+	ThreadRootMsgID string     `json:"threadRootMsgId,omitempty"`
+	SpecVersion     int        `json:"specVersion"`
+	Status          TaskStatus `json:"status"`
+	ResultSummary   string     `json:"resultSummary,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+}
+
+type InboxMessage struct {
+	ID              string      `json:"id"`
+	DedupKey        string      `json:"dedupKey"`
+	ProjectID       string      `json:"projectId"`
+	TaskID          string      `json:"taskId,omitempty"`
+	TargetRoleID    string      `json:"targetRoleId"`
+	FromActor       string      `json:"fromActor"`
+	SourceMsgID     string      `json:"sourceMsgId,omitempty"`
+	Content         string      `json:"content"`
+	AttachmentsJSON string      `json:"attachmentsJson,omitempty"`
+	Status          InboxStatus `json:"status"`
+	CreatedAt       time.Time   `json:"createdAt"`
+	ClaimedAt       time.Time   `json:"claimedAt,omitempty"`
+}
+
+type AgentRun struct {
+	ID                string    `json:"id"`
+	ProjectID         string    `json:"projectId"`
+	RoleID            string    `json:"roleId"`
+	TaskID            string    `json:"taskId,omitempty"`
+	CarrierInstanceID string    `json:"carrierInstanceId,omitempty"`
+	NativeSessionID   string    `json:"nativeSessionId,omitempty"`
+	NativeTurnID      string    `json:"nativeTurnId,omitempty"`
+	WorktreePath      string    `json:"worktreePath,omitempty"`
+	SpecVersion       int       `json:"specVersion"`
+	Status            RunStatus `json:"status"`
+	ExitReason        string    `json:"exitReason,omitempty"`
+	StartedAt         time.Time `json:"startedAt"`
+	EndedAt           time.Time `json:"endedAt,omitempty"`
+}
+
+type Artifact struct {
+	ID           string       `json:"id"`
+	ProjectID    string       `json:"projectId"`
+	TaskID       string       `json:"taskId,omitempty"`
+	AuthorRoleID string       `json:"authorRoleId"`
+	Kind         ArtifactKind `json:"kind"`
+	Title        string       `json:"title"`
+	Version      int          `json:"version"`
+	ExternalURL  string       `json:"externalUrl,omitempty"`
+	DocToken     string       `json:"docToken,omitempty"`
+	LocalPath    string       `json:"localPath,omitempty"`
+	Summary      string       `json:"summary,omitempty"`
+	CreatedAt    time.Time    `json:"createdAt"`
+}
+
+type Memory struct {
+	ID          string       `json:"id"`
+	Scope       MemoryScope  `json:"scope"`
+	ScopeID     string       `json:"scopeId"`
+	Key         string       `json:"key"`
+	Content     string       `json:"content"`
+	SourceMsgID string       `json:"sourceMsgId,omitempty"`
+	Status      MemoryStatus `json:"status"`
+	Version     int          `json:"version"`
+	UpdatedAt   time.Time    `json:"updatedAt"`
+}
+
+type HumanDecision struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"projectId"`
+	TaskID            string         `json:"taskId,omitempty"`
+	RequestedByRoleID string         `json:"requestedByRoleId"`
+	Question          string         `json:"question"`
+	OptionsJSON       string         `json:"optionsJson"`
+	CardMsgID         string         `json:"cardMsgId,omitempty"`
+	Status            DecisionStatus `json:"status"`
+	Decision          string         `json:"decision,omitempty"`
+	DecidedBy         string         `json:"decidedBy,omitempty"`
+	DecidedAt         time.Time      `json:"decidedAt,omitempty"`
+}
+
+type OutboxItem struct {
+	ID            string        `json:"id"`
+	GatewayID     string        `json:"gatewayId"`
+	ChatID        string        `json:"chatId"`
+	ReplyToMsgID  string        `json:"replyToMsgId,omitempty"`
+	ThreadID      string        `json:"threadId,omitempty"`
+	MsgKind       OutboxMsgKind `json:"msgKind"`
+	PayloadJSON   string        `json:"payloadJson"`
+	ExternalMsgID string        `json:"externalMsgId,omitempty"`
+	Status        OutboxStatus  `json:"status"`
+	Attempts      int           `json:"attempts"`
+	NextRetryAt   time.Time     `json:"nextRetryAt"`
+	LastError     string        `json:"lastError,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type DelegateTaskRequest struct {
+	ProjectID       string `json:"projectId"`
+	ParentTaskID    string `json:"parentTaskId,omitempty"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	OwnerRoleID     string `json:"ownerRoleId"`
+	FromActor       string `json:"fromActor,omitempty"`
+	ThreadRootMsgID string `json:"threadRootMsgId,omitempty"`
+	SourceMsgID     string `json:"sourceMsgId,omitempty"`
+	DedupKey        string `json:"dedupKey,omitempty"`
+}
+
+type UpdateTaskSpecRequest struct {
+	TaskID      string `json:"taskId"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description"`
+	FromActor   string `json:"fromActor,omitempty"`
+	SourceMsgID string `json:"sourceMsgId,omitempty"`
+}
+
+type RecoveryReport struct {
+	FailedRuns          int `json:"failedRuns"`
+	RequeuedTasks       int `json:"requeuedTasks"`
+	RequeuedInbox       int `json:"requeuedInbox"`
+	CanceledInbox       int `json:"canceledInbox"`
+	FailedSendingOutbox int `json:"failedSendingOutbox"`
+}
+
+func formatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func parseTime(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts.UTC()
+	}
+	if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+		return ts.UTC()
+	}
+	return time.Time{}
+}

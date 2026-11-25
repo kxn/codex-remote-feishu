@@ -1,0 +1,345 @@
+package team
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// RunCLI executes the `teamctl` subcommands against the daemon's HTTP Team Tool API.
+func RunCLI(ctx context.Context, args []string, env []string, stdout, stderr io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	baseURL := envLookup(env, "TEAMCTL_URL")
+	token := envLookup(env, "TEAMCTL_TOKEN")
+
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch {
+		case args[0] == "--url" && len(args) >= 2:
+			baseURL = args[1]
+			args = args[2:]
+		case strings.HasPrefix(args[0], "--url="):
+			baseURL = strings.TrimPrefix(args[0], "--url=")
+			args = args[1:]
+		case args[0] == "--token" && len(args) >= 2:
+			token = args[1]
+			args = args[2:]
+		case strings.HasPrefix(args[0], "--token="):
+			token = strings.TrimPrefix(args[0], "--token=")
+			args = args[1:]
+		case args[0] == "-h" || args[0] == "--help":
+			_, _ = io.WriteString(stdout, teamctlUsage())
+			return nil
+		default:
+			return fmt.Errorf("unknown flag %s\n\n%s", args[0], teamctlUsage())
+		}
+	}
+
+	if len(args) < 2 {
+		return fmt.Errorf("missing subcommand\n\n%s", teamctlUsage())
+	}
+	group, action, rest := args[0], args[1], args[2:]
+	if group == "delegate" {
+		rest = args[1:]
+		action = ""
+	}
+
+	switch {
+	case group == "msg" && action == "send":
+		return runMsgSend(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "delegate":
+		return runDelegate(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "task" && action == "update":
+		return runTaskUpdate(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "artifact" && action == "publish":
+		return runArtifactPublish(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "decision" && action == "ask":
+		return runDecisionAsk(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "memory" && action == "put":
+		return runMemoryPut(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "memory" && (action == "get" || action == "list"):
+		return runMemoryGet(ctx, rest, baseURL, token, stdout, stderr)
+	case group == "memory" && action == "revoke":
+		return runMemoryRevoke(ctx, rest, baseURL, token, stdout, stderr)
+	default:
+		return fmt.Errorf("unsupported command: %s %s\n\n%s", group, action, teamctlUsage())
+	}
+}
+
+func bindCommonFlags(fs *flag.FlagSet, baseURL, token *string) {
+	fs.StringVar(baseURL, "url", *baseURL, "Team Tool API base URL")
+	fs.StringVar(token, "token", *token, "Scoped run bearer token")
+}
+
+func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl msg send", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	to := fs.String("to", "", "group | thread | role:<id>")
+	threadID := fs.String("thread", "", "Thread root message ID")
+	text := fs.String("text", "", "Message text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
+		"to":        *to,
+		"thread_id": *threadID,
+		"text":      *text,
+	}, stdout)
+}
+
+func runDelegate(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl delegate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	to := fs.String("to", "", "Target role ID")
+	title := fs.String("title", "", "Task title")
+	desc := fs.String("desc", "", "Task description")
+	parent := fs.String("parent", "", "Parent task ID")
+	threadRoot := fs.String("thread-root", "", "Feishu thread root message ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/delegate", map[string]any{
+		"to_role_id":         *to,
+		"title":              *title,
+		"description":        *desc,
+		"parent_task_id":     *parent,
+		"thread_root_msg_id": *threadRoot,
+	}, stdout)
+}
+
+func runTaskUpdate(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl task update", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	id := fs.String("id", "", "Task ID")
+	status := fs.String("status", "", "New task status")
+	summary := fs.String("summary", "", "Result summary")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/task/update", map[string]any{
+		"task_id":        *id,
+		"status":         *status,
+		"result_summary": *summary,
+	}, stdout)
+}
+
+func runArtifactPublish(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl artifact publish", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	kind := fs.String("kind", "report", "report | doc | file | patch")
+	title := fs.String("title", "", "Artifact title")
+	summary := fs.String("summary", "", "Artifact summary")
+	localPath := fs.String("path", "", "Local artifact path")
+	extURL := fs.String("url-ref", "", "External URL")
+	docToken := fs.String("doc-token", "", "Feishu doc/wiki token")
+	taskID := fs.String("task", "", "Task ID")
+	notify := fs.Bool("notify", false, "Notify project chat")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/artifact/publish", map[string]any{
+		"task_id":      *taskID,
+		"kind":         *kind,
+		"title":        *title,
+		"summary":      *summary,
+		"local_path":   *localPath,
+		"external_url": *extURL,
+		"doc_token":    *docToken,
+		"notify":       *notify,
+	}, stdout)
+}
+
+func runDecisionAsk(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl decision ask", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	taskID := fs.String("task", "", "Task ID")
+	question := fs.String("question", "", "Decision question")
+	var options stringListFlag
+	fs.Var(&options, "option", "Decision option (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/decision/ask", map[string]any{
+		"task_id":  *taskID,
+		"question": *question,
+		"options":  []string(options),
+	}, stdout)
+}
+
+func runMemoryPut(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl memory put", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	scope := fs.String("scope", "project", "project | role | global")
+	scopeID := fs.String("scope-id", "", "Optional scope identifier")
+	key := fs.String("key", "", "Memory key")
+	content := fs.String("content", "", "Memory content")
+	sourceMsgID := fs.String("source-msg", "", "Source Feishu message ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/memory/put", map[string]any{
+		"scope":         *scope,
+		"scope_id":      *scopeID,
+		"key":           *key,
+		"content":       *content,
+		"source_msg_id": *sourceMsgID,
+	}, stdout)
+}
+
+func runMemoryGet(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl memory get", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	scope := fs.String("scope", "", "project | role | global")
+	scopeID := fs.String("scope-id", "", "Optional scope identifier")
+	key := fs.String("key", "", "Optional memory key")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q := url.Values{}
+	if strings.TrimSpace(*scope) != "" {
+		q.Set("scope", strings.TrimSpace(*scope))
+	}
+	if strings.TrimSpace(*scopeID) != "" {
+		q.Set("scope_id", strings.TrimSpace(*scopeID))
+	}
+	if strings.TrimSpace(*key) != "" {
+		q.Set("key", strings.TrimSpace(*key))
+	}
+	path := "/api/team/v1/memory/list"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return callToolJSON(ctx, http.MethodGet, baseURL, token, path, nil, stdout)
+}
+
+func runMemoryRevoke(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl memory revoke", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	id := fs.String("id", "", "Memory ID")
+	scope := fs.String("scope", "project", "project | role | global")
+	scopeID := fs.String("scope-id", "", "Optional scope identifier")
+	key := fs.String("key", "", "Memory key")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/memory/revoke", map[string]any{
+		"id":       *id,
+		"scope":    *scope,
+		"scope_id": *scopeID,
+		"key":      *key,
+	}, stdout)
+}
+
+func callToolJSON(ctx context.Context, method, baseURL, token, path string, body any, stdout io.Writer) error {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	token = strings.TrimSpace(token)
+	if baseURL == "" {
+		return fmt.Errorf("TEAMCTL_URL or --url is required")
+	}
+	if token == "" {
+		return fmt.Errorf("TEAMCTL_TOKEN or --token is required")
+	}
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = func(r *http.Request) (*url.URL, error) {
+		if r != nil && isLoopbackHost(r.URL.Hostname()) {
+			return nil, nil
+		}
+		return http.ProxyFromEnvironment(r)
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{Timeout: 15 * time.Second, Transport: transport}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(string(respBytes))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("team tool API HTTP %d: %s", resp.StatusCode, trimmed)
+	}
+	if trimmed != "" {
+		_, _ = fmt.Fprintln(stdout, trimmed)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+func envLookup(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return strings.TrimPrefix(entry, prefix)
+		}
+	}
+	return ""
+}
+
+func teamctlUsage() string {
+	return `Usage:
+  teamctl msg send --to group|thread|role:<id> [--thread <id>] --text <msg>
+  teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--parent <task_id>] [--thread-root <msg_id>]
+  teamctl task update [--id <task_id>] --status <status> [--summary <text>]
+  teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify]
+  teamctl decision ask [--task <id>] --question <text> [--option <choice>...]
+  teamctl memory put --scope project|role|global [--scope-id <id>] --key <key> --content <text> [--source-msg <id>]
+  teamctl memory get [--scope ...] [--scope-id ...] [--key ...]
+  teamctl memory revoke [--id <mem_id>] [--scope ...] [--scope-id ...] [--key ...]
+`
+}

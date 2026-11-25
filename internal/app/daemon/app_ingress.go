@@ -61,7 +61,11 @@ func (a *App) stopIngressPump() {
 	}
 }
 
-func (a *App) enqueueHello(_ context.Context, meta relayws.ConnectionMeta, hello agentproto.Hello) {
+func (a *App) enqueueHello(ctx context.Context, meta relayws.ConnectionMeta, hello agentproto.Hello) {
+	if h := a.teamCarrierHandler(); h != nil && h.OwnsInstance(hello.Instance.InstanceID) {
+		h.OnCarrierHello(ctx, meta, hello)
+		return
+	}
 	a.rememberRelayConnectionWithPID(hello.Instance.InstanceID, meta.ConnectionID, hello.Instance.PID)
 	item := ingressWorkItem{
 		instanceID:   hello.Instance.InstanceID,
@@ -74,7 +78,11 @@ func (a *App) enqueueHello(_ context.Context, meta relayws.ConnectionMeta, hello
 	}
 }
 
-func (a *App) enqueueEvents(_ context.Context, meta relayws.ConnectionMeta, instanceID string, events []agentproto.Event) {
+func (a *App) enqueueEvents(ctx context.Context, meta relayws.ConnectionMeta, instanceID string, events []agentproto.Event) {
+	if h := a.teamCarrierHandler(); h != nil && h.OwnsInstance(instanceID) {
+		h.OnCarrierEvents(ctx, meta, instanceID, events)
+		return
+	}
 	item := ingressWorkItem{
 		instanceID:   instanceID,
 		connectionID: meta.ConnectionID,
@@ -89,7 +97,11 @@ func (a *App) enqueueEvents(_ context.Context, meta relayws.ConnectionMeta, inst
 	}
 }
 
-func (a *App) enqueueCommandAck(_ context.Context, meta relayws.ConnectionMeta, instanceID string, ack agentproto.CommandAck) {
+func (a *App) enqueueCommandAck(ctx context.Context, meta relayws.ConnectionMeta, instanceID string, ack agentproto.CommandAck) {
+	if h := a.teamCarrierHandler(); h != nil && h.OwnsInstance(instanceID) {
+		h.OnCarrierCommandAck(ctx, meta, instanceID, ack)
+		return
+	}
 	item := ingressWorkItem{
 		instanceID:   instanceID,
 		connectionID: meta.ConnectionID,
@@ -104,7 +116,11 @@ func (a *App) enqueueCommandAck(_ context.Context, meta relayws.ConnectionMeta, 
 	}
 }
 
-func (a *App) enqueueDisconnect(_ context.Context, meta relayws.ConnectionMeta, instanceID string) {
+func (a *App) enqueueDisconnect(ctx context.Context, meta relayws.ConnectionMeta, instanceID string) {
+	if h := a.teamCarrierHandler(); h != nil && h.OwnsInstance(instanceID) {
+		h.OnCarrierDisconnect(ctx, meta, instanceID)
+		return
+	}
 	item := ingressWorkItem{
 		instanceID:   instanceID,
 		connectionID: meta.ConnectionID,

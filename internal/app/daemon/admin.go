@@ -264,6 +264,7 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/autostart/apply", a.requireAdmin(a.handleAutostartApply))
 	mux.HandleFunc("POST /api/admin/autostart/disable", a.requireAdmin(a.handleAutostartDisable))
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		mux.HandleFunc(method+" /api/team/v1/", a.serveTeamToolHTTP)
 		mux.HandleFunc(method+" /api/", handleUnknownAPIPath)
 	}
 	mux.HandleFunc("GET /v1/status", a.requireAdmin(a.handleStatus))

@@ -94,6 +94,12 @@ type App struct {
 	groupHandlerMu sync.RWMutex
 	groupHandler   GroupActionHandler
 
+	teamCarrierMu sync.RWMutex
+	teamCarrier   TeamCarrierHandler
+
+	teamToolMu sync.RWMutex
+	teamTool   http.Handler
+
 	relayServer *http.Server
 	apiServer   *http.Server
 	pprofServer *http.Server

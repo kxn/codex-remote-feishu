@@ -103,6 +103,11 @@ func TestDetect(t *testing.T) {
 			want: Decision{Role: RoleService, Args: []string{"status"}},
 		},
 		{
+			name: "teamctl role",
+			args: []string{"teamctl", "msg", "send", "--to", "group", "--text", "hi"},
+			want: Decision{Role: RoleTeamctl, Args: []string{"msg", "send", "--to", "group", "--text", "hi"}},
+		},
+		{
 			name: "version role",
 			args: []string{"version"},
 			want: Decision{Role: RoleVersion},

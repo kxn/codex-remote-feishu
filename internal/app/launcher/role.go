@@ -18,6 +18,7 @@ const (
 	RoleLocalUpgrade         Role = "local_upgrade"
 	RoleService              Role = "service"
 	RoleUpgradeHelper        Role = "upgrade_helper"
+	RoleTeamctl              Role = "teamctl"
 	RoleWrapper              Role = "wrapper"
 )
 
@@ -50,6 +51,8 @@ func Detect(args []string) (Decision, error) {
 		return Decision{Role: RoleService, Args: args[1:]}, nil
 	case "upgrade-helper":
 		return Decision{Role: RoleUpgradeHelper, Args: args[1:]}, nil
+	case "teamctl":
+		return Decision{Role: RoleTeamctl, Args: args[1:]}, nil
 	case "wrapper":
 		if len(args) < 2 {
 			return Decision{}, usageError("wrapper requires app-server or claude-app-server arguments")

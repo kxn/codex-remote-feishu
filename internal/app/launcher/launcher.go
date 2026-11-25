@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/app/installshim"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
 )
 
@@ -32,6 +33,7 @@ type RunnerSet struct {
 	RunLocalUpgrade         func([]string, io.Reader, io.Writer, io.Writer, string) error
 	RunService              func([]string, io.Reader, io.Writer, io.Writer, string) error
 	RunUpgradeHelper        func([]string, io.Reader, io.Writer, io.Writer, string) error
+	RunTeamctl              func(context.Context, []string, []string, io.Writer, io.Writer) error
 	RunWrapper              func(context.Context, []string, io.Reader, io.Writer, io.Writer, string, string) (int, error)
 }
 
@@ -107,6 +109,12 @@ func Main(opts Options) int {
 			return 1
 		}
 		return 0
+	case RoleTeamctl:
+		if err := opts.Runners.RunTeamctl(ctx, decision.Args, os.Environ(), opts.Stdout, opts.Stderr); err != nil {
+			_, _ = fmt.Fprintf(opts.Stderr, "teamctl error: %v\n", err)
+			return 1
+		}
+		return 0
 	case RoleWrapper:
 		exitCode, err := opts.Runners.RunWrapper(ctx, decision.Args, opts.Stdin, opts.Stdout, opts.Stderr, opts.Version, opts.Branch)
 		if err != nil && err != context.Canceled {
@@ -160,6 +168,9 @@ func withDefaults(opts Options) Options {
 	if opts.Runners.RunUpgradeHelper == nil {
 		opts.Runners.RunUpgradeHelper = install.RunUpgradeHelper
 	}
+	if opts.Runners.RunTeamctl == nil {
+		opts.Runners.RunTeamctl = team.RunCLI
+	}
 	if opts.Runners.RunWrapper == nil {
 		opts.Runners.RunWrapper = wrapper.RunMain
 	}
@@ -175,6 +186,7 @@ func usageText() string {
   codex-remote packaged-install-probe [flags]
   codex-remote local-upgrade [flags]
   codex-remote service <subcommand> [flags]
+  codex-remote teamctl <subcommand> [flags]
   codex-remote app-server [codex app-server args...]
   codex-remote claude-app-server [claude app-server args...]
   codex-remote wrapper app-server [codex app-server args...]
