@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kxn/codex-remote-feishu/internal/adapter/editor"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -19,7 +18,6 @@ const (
 	onboardingStageAutoConfig          = "auto_config"
 	onboardingStageMenu                = "menu"
 	onboardingStageAutostart           = "autostart"
-	onboardingStageVSCode              = "vscode"
 	onboardingStageDone                = "done"
 
 	onboardingStageStatusBlocked       = "blocked"
@@ -35,22 +33,21 @@ const (
 
 	onboardingDecisionAutostartEnabled = "enabled"
 	onboardingDecisionDeferred         = "deferred"
-	onboardingDecisionVSCodeRemoteOnly = "remote_only"
 	onboardingDecisionMenuConfirmed    = "confirmed"
 )
 
 type onboardingWorkflowResponse struct {
-	Apps                []adminFeishuAppSummary           `json:"apps"`
-	SelectedAppID       string                            `json:"selectedAppId,omitempty"`
-	CurrentStage        string                            `json:"currentStage"`
-	MachineState        string                            `json:"machineState"`
-	Completion          onboardingWorkflowCompletionView  `json:"completion"`
-	RuntimeRequirements runtimeRequirementsResponse       `json:"runtimeRequirements"`
-	App                 *onboardingWorkflowAppView        `json:"app,omitempty"`
-	Autostart           onboardingWorkflowMachineStepView `json:"autostart"`
-	VSCode              onboardingWorkflowMachineStepView `json:"vscode"`
-	Guide               onboardingWorkflowGuideView       `json:"guide,omitempty"`
-	Stages              []onboardingWorkflowStageView     `json:"stages,omitempty"`
+	Apps                []adminFeishuAppSummary            `json:"apps"`
+	SelectedAppID       string                             `json:"selectedAppId,omitempty"`
+	CurrentStage        string                             `json:"currentStage"`
+	MachineState        string                             `json:"machineState"`
+	Completion          onboardingWorkflowCompletionView   `json:"completion"`
+	RuntimeRequirements runtimeRequirementsResponse        `json:"runtimeRequirements"`
+	App                 *onboardingWorkflowAppView         `json:"app,omitempty"`
+	Autostart           onboardingWorkflowMachineStepView  `json:"autostart"`
+	VSCode              *onboardingWorkflowMachineStepView `json:"vscode,omitempty"`
+	Guide               onboardingWorkflowGuideView        `json:"guide,omitempty"`
+	Stages              []onboardingWorkflowStageView      `json:"stages,omitempty"`
 }
 
 type onboardingWorkflowCompletionView struct {
@@ -85,7 +82,6 @@ type onboardingWorkflowMachineStepView struct {
 	onboardingWorkflowStageView
 	Decision  *onboardingWorkflowDecisionView `json:"decision,omitempty"`
 	Autostart *autostartResponse              `json:"autostart,omitempty"`
-	VSCode    *vscodeDetectResponse           `json:"vscode,omitempty"`
 	Error     string                          `json:"error,omitempty"`
 }
 
@@ -144,7 +140,6 @@ func (a *App) buildOnboardingWorkflow(preferredAppID string) (onboardingWorkflow
 	}
 
 	autostartStage := a.buildOnboardingAutostartStage(loaded.Config)
-	vscodeStage := a.buildOnboardingVSCodeStage(loaded.Config)
 
 	stages := []onboardingWorkflowStageView{
 		stageView(onboardingStageRuntimeRequirements, "环境检查", runtimeRequirementsSummaryStatus(runtimeReqs.Ready), runtimeReqs.Summary, !runtimeReqs.Ready, false, []string{"retry"}),
@@ -152,17 +147,15 @@ func (a *App) buildOnboardingWorkflow(preferredAppID string) (onboardingWorkflow
 		autoConfig.onboardingWorkflowStageView,
 		menu,
 		autostartStage.onboardingWorkflowStageView,
-		vscodeStage.onboardingWorkflowStageView,
 	}
 
 	canComplete := runtimeReqs.Ready &&
 		connection.Status == onboardingStageStatusComplete &&
 		onboardingStageResolved(autoConfig.Status) &&
 		onboardingStageResolved(menu.Status) &&
-		onboardingStageResolved(autostartStage.Status) &&
-		onboardingStageResolved(vscodeStage.Status)
+		onboardingStageResolved(autostartStage.Status)
 
-	machinePending := !onboardingStageResolved(autostartStage.Status) || !onboardingStageResolved(vscodeStage.Status)
+	machinePending := !onboardingStageResolved(autostartStage.Status)
 	machineState := onboardingMachineStateBlocked
 	switch {
 	case !runtimeReqs.Ready || connection.Status != onboardingStageStatusComplete || !onboardingStageResolved(autoConfig.Status) || !onboardingStageResolved(menu.Status):
@@ -186,8 +179,8 @@ func (a *App) buildOnboardingWorkflow(preferredAppID string) (onboardingWorkflow
 		stages = append(stages, stageView(onboardingStageDone, "完成", onboardingStageStatusComplete, "当前 setup 已经可以完成。", false, false, []string{"complete_setup"}))
 	}
 
-	guide := buildOnboardingGuide(currentStage, connection, autoConfig, menu, autostartStage, vscodeStage, canComplete)
-	completion := buildOnboardingCompletion(canComplete, runtimeReqs.Ready, connection, autoConfig, menu, autostartStage, vscodeStage)
+	guide := buildOnboardingGuide(currentStage, connection, autoConfig, menu, autostartStage, canComplete)
+	completion := buildOnboardingCompletion(canComplete, runtimeReqs.Ready, connection, autoConfig, menu, autostartStage)
 
 	response := onboardingWorkflowResponse{
 		Apps:                apps,
@@ -197,7 +190,6 @@ func (a *App) buildOnboardingWorkflow(preferredAppID string) (onboardingWorkflow
 		Completion:          completion,
 		RuntimeRequirements: runtimeReqs,
 		Autostart:           autostartStage,
-		VSCode:              vscodeStage,
 		Guide:               guide,
 		Stages:              stages,
 	}
@@ -440,45 +432,15 @@ func autostartStageActions(status install.AutostartStatus) []string {
 	return actions
 }
 
-func (a *App) buildOnboardingVSCodeStage(cfg config.AppConfig) onboardingWorkflowMachineStepView {
-	status, err := a.buildVSCodeDetectResponse()
-	if err != nil {
-		stage := stageView(onboardingStageVSCode, "VS Code 集成", onboardingStageStatusPending, "暂时无法确认 VS Code 集成状态，请稍后重试。", false, true, nil)
-		return onboardingWorkflowMachineStepView{
-			onboardingWorkflowStageView: stage,
-			Error:                       err.Error(),
-		}
-	}
-	ready := workflowVSCodeReady(status)
-	view := onboardingWorkflowMachineStepView{
-		VSCode: &status,
-	}
-	if ready {
-		view.onboardingWorkflowStageView = stageView(onboardingStageVSCode, "VS Code 集成", onboardingStageStatusComplete, "VS Code 集成已启用。", false, true, []string{"disable"})
-	} else {
-		view.onboardingWorkflowStageView = stageView(onboardingStageVSCode, "VS Code 集成", onboardingStageStatusComplete, "VS Code 集成未启用。", false, true, []string{"apply"})
-	}
-	return view
-}
-
-func workflowVSCodeReady(status vscodeDetectResponse) bool {
-	return status.LatestShim.Kind == editor.ManagedShimKindTiny &&
-		status.LatestShim.Installed &&
-		status.LatestShim.SidecarValid &&
-		!status.NeedsShimReinstall &&
-		!status.Settings.MatchesBinary
-}
-
 func buildOnboardingGuide(
 	currentStage string,
 	connection onboardingWorkflowStageView,
 	autoConfig onboardingWorkflowAutoConfigView,
 	menu onboardingWorkflowStageView,
 	autostart onboardingWorkflowMachineStepView,
-	vscode onboardingWorkflowMachineStepView,
 	canComplete bool,
 ) onboardingWorkflowGuideView {
-	remaining := make([]string, 0, 5)
+	remaining := make([]string, 0, 4)
 	appendRemaining := func(status string, text string) {
 		if status == onboardingStageStatusPending || status == onboardingStageStatusBlocked {
 			remaining = append(remaining, text)
@@ -488,7 +450,6 @@ func buildOnboardingGuide(
 	appendRemaining(autoConfig.Status, "完成飞书自动配置，确认缺失项与后果。")
 	appendRemaining(menu.Status, "在飞书后台确认机器人菜单配置。")
 	appendRemaining(autostart.Status, "决定是否在这台机器上启用自动启动。")
-	appendRemaining(vscode.Status, "决定如何处理这台机器上的 VS Code 集成。")
 	summary := ""
 	switch {
 	case canComplete && len(remaining) > 0:
@@ -520,7 +481,6 @@ func buildOnboardingCompletion(
 	autoConfig onboardingWorkflowAutoConfigView,
 	menu onboardingWorkflowStageView,
 	autostart onboardingWorkflowMachineStepView,
-	vscode onboardingWorkflowMachineStepView,
 ) onboardingWorkflowCompletionView {
 	if canComplete {
 		return onboardingWorkflowCompletionView{
@@ -529,7 +489,7 @@ func buildOnboardingCompletion(
 			Summary:       "当前 setup 已可完成。",
 		}
 	}
-	blockingReason := blockingReasonForCompletion(runtimeReady, connection, autoConfig, menu, autostart, vscode)
+	blockingReason := blockingReasonForCompletion(runtimeReady, connection, autoConfig, menu, autostart)
 	return onboardingWorkflowCompletionView{
 		SetupRequired:  true,
 		CanComplete:    false,
@@ -544,7 +504,6 @@ func blockingReasonForCompletion(
 	autoConfig onboardingWorkflowAutoConfigView,
 	menu onboardingWorkflowStageView,
 	autostart onboardingWorkflowMachineStepView,
-	vscode onboardingWorkflowMachineStepView,
 ) string {
 	switch {
 	case !runtimeReady:
@@ -560,8 +519,6 @@ func blockingReasonForCompletion(
 		return "还没有确认机器人菜单配置。"
 	case !onboardingStageResolved(autostart.Status):
 		return autostart.Summary
-	case !onboardingStageResolved(vscode.Status):
-		return vscode.Summary
 	default:
 		return ""
 	}

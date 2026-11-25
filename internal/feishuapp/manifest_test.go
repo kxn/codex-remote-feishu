@@ -144,13 +144,13 @@ func TestDefaultManifestRequirementsMetadata(t *testing.T) {
 		if strings.TrimSpace(item.Feature) == "" {
 			t.Fatalf("scope %q missing feature metadata", item.Scope)
 		}
-		if !item.Required {
-			t.Fatalf("scope %q should be required in the default manifest", item.Scope)
+		if !item.Required && strings.TrimSpace(item.DegradeMessage) == "" {
+			t.Fatalf("optional scope %q must explain its impact", item.Scope)
 		}
 	}
 }
 
-func TestDefaultManifestIncludesChatInfoScopeForPrimaryBootstrap(t *testing.T) {
+func TestDefaultManifestIncludesChatInfoScopeForProjectMembership(t *testing.T) {
 	manifest := DefaultManifest()
 	foundScope := false
 	for _, scope := range manifest.Scopes.Scopes.Tenant {
@@ -159,30 +159,30 @@ func TestDefaultManifestIncludesChatInfoScopeForPrimaryBootstrap(t *testing.T) {
 		}
 	}
 	if !foundScope {
-		t.Fatal("default manifest must require im:chat:readonly for primary bootstrap")
+		t.Fatal("default manifest must require im:chat:readonly for project membership")
 	}
 	foundRequirement := false
 	for _, item := range manifest.ScopeRequirements {
-		if strings.TrimSpace(item.Scope) == "im:chat:readonly" && item.ScopeType == "tenant" && item.Feature == "primary_room_auto_bootstrap" && item.Required {
+		if strings.TrimSpace(item.Scope) == "im:chat:readonly" && item.ScopeType == "tenant" && item.Feature == "project_group_membership" && item.Required {
 			foundRequirement = true
 		}
 	}
 	if !foundRequirement {
-		t.Fatal("default manifest must describe required im:chat:readonly primary bootstrap scope")
+		t.Fatal("default manifest must describe required im:chat:readonly project membership scope")
 	}
 }
 
-func TestDefaultManifestIncludesBotAddedEventForPrimaryBootstrap(t *testing.T) {
+func TestDefaultManifestIncludesBotAddedEventForProjectMembership(t *testing.T) {
 	manifest := DefaultManifest()
 	for _, item := range manifest.Events {
 		if strings.TrimSpace(item.Event) == "im.chat.member.bot.added_v1" {
-			if item.Feature != "primary_room_auto_bootstrap" || !item.Required {
-				t.Fatalf("bot added event requirement = %#v, want required primary bootstrap event", item)
+			if item.Feature != "project_group_membership" || !item.Required {
+				t.Fatalf("bot added event requirement = %#v, want required project membership event", item)
 			}
 			return
 		}
 	}
-	t.Fatal("default manifest must subscribe im.chat.member.bot.added_v1 for primary bootstrap")
+	t.Fatal("default manifest must subscribe im.chat.member.bot.added_v1 for project membership")
 }
 
 func TestDefaultManifestUsesCurrentGroupMessageScope(t *testing.T) {
@@ -200,8 +200,8 @@ func TestDefaultManifestUsesCurrentGroupMessageScope(t *testing.T) {
 		t.Fatal("default manifest must export im:message.group_msg")
 	}
 	for _, item := range manifest.ScopeRequirements {
-		if item.Feature == "primary_room_bot" && item.Scope != "im:message.group_msg" {
-			t.Fatalf("primary room bot scope = %q, want im:message.group_msg", item.Scope)
+		if item.Feature == "project_group_messages" && item.Scope != "im:message.group_msg" {
+			t.Fatalf("project group messages scope = %q, want im:message.group_msg", item.Scope)
 		}
 	}
 }

@@ -605,7 +605,7 @@ export interface OnboardingWorkflowResponse {
   runtimeRequirements: RuntimeRequirementsDetectResponse;
   app?: OnboardingWorkflowApp;
   autostart: OnboardingWorkflowMachineStep;
-  vscode: OnboardingWorkflowMachineStep;
+  vscode?: OnboardingWorkflowMachineStep;
   guide?: OnboardingWorkflowGuide;
   stages: OnboardingWorkflowStage[];
 }

@@ -98,10 +98,6 @@ func TestAdminEndpointsAllowLoopbackAndRedactSecret(t *testing.T) {
 		Value:     onboardingDecisionDeferred,
 		DecidedAt: &now,
 	}
-	cfg.Admin.Onboarding.VSCodeDecision = &config.OnboardingDecision{
-		Value:     onboardingDecisionVSCodeRemoteOnly,
-		DecidedAt: &now,
-	}
 	services := config.ServicesConfig{
 		RelayHost:    "127.0.0.1",
 		RelayPort:    "9500",

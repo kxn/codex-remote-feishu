@@ -16,15 +16,12 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/adminauth"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexupgrade"
-	"github.com/kxn/codex-remote-feishu/internal/app/cronrepo"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/goalinterlockstore"
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
-	turnpatchruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/turnpatchruntime"
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
-	"github.com/kxn/codex-remote-feishu/internal/codexstate"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -83,15 +80,6 @@ type pendingMCPOAuthLogin struct {
 	ServerName       string
 }
 
-type vscodeCompatibilityCacheState struct {
-	Checked         bool
-	Issue           *vscodeCompatibilityIssue
-	RefreshInFlight bool
-	NextRetryAt     time.Time
-	RefreshToken    uint64
-	NeedsFollowup   bool
-}
-
 type App struct {
 	service             *orchestrator.Service
 	projector           *feishu.Projector
@@ -102,6 +90,9 @@ type App struct {
 	debugRelayFlow      bool
 	rawLogger           *debuglog.RawLogger
 	conversationTrace   conversationTracer
+
+	groupHandlerMu sync.RWMutex
+	groupHandler   GroupActionHandler
 
 	relayServer *http.Server
 	apiServer   *http.Server
@@ -126,9 +117,7 @@ type App struct {
 	pendingGlobalRuntimeNotices   map[string][]eventcontract.Event
 	recentGlobalRuntimeNotices    map[string]map[string]time.Time
 	headlessRuntime               HeadlessRuntimeConfig
-	vscodeDetect                  func() (vscodeDetectResponse, error)
 	detectPlatformDefaults        func() (install.PlatformDefaults, error)
-	vscodeCompatibility           vscodeCompatibilityCacheState
 	managedHeadlessRuntime        headlessruntime.State
 	pendingThreadHistoryReads     map[string]pendingThreadHistoryRead
 	pendingMCPOAuthLogins         map[string]pendingMCPOAuthLogin
@@ -150,7 +139,6 @@ type App struct {
 	relayConnections              map[string]*relayConnectionState
 	feishuRuntime                 feishuRuntimeState
 	daemonAsyncRuntime            daemonAsyncRuntimeState
-	cronRuntime                   cronRuntimeState
 	botCapabilitySettingsState    botCapabilitySettingsRuntimeState
 	feishuBotIdentityState        feishuBotIdentityRuntimeState
 	feishuFactsState              feishuFactsRuntimeState
@@ -173,7 +161,6 @@ type App struct {
 	surfaceResumeRuntime       surfaceResumeRuntimeState
 	codexUpgradeRuntime        codexupgraderuntime.State
 	upgradeRuntime             upgraderuntime.State
-	turnPatchRuntime           turnpatchruntime.State
 
 	relayListener          net.Listener
 	apiListener            net.Listener
@@ -222,8 +209,6 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		childRestartWaiters:         map[string]*childRestartWaiter{},
 		codexUpgradeRuntime:         codexupgraderuntime.NewState(),
 		upgradeRuntime:              upgraderuntime.NewState(),
-		turnPatchRuntime:            turnpatchruntime.NewState(),
-		cronRuntime:                 newCronRuntimeState(),
 		feishuRuntime:               newFeishuRuntimeState(),
 		pendingThreadHistoryReads:   map[string]pendingThreadHistoryRead{},
 		pendingMCPOAuthLogins:       map[string]pendingMCPOAuthLogin{},
@@ -264,8 +249,6 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 	app.projector.SetMenuHomeVersion(serverIdentity.Version)
 	app.upgradeRuntime.Lookup = app.defaultReleaseLookup
 	app.upgradeRuntime.DevManifest = app.defaultDevManifestLookup
-	app.cronRuntime.bitableFactory = app.defaultCronBitableFactory
-	app.cronRuntime.gatewayIdentityLookup = app.defaultCronGatewayIdentityLookup
 	app.feishuRuntime.registration = newLiveFeishuRegistrationRunner()
 	app.relay = relayws.NewServer(relayws.ServerCallbacks{
 		OnHello:      app.enqueueHello,
@@ -305,12 +288,6 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 	return app
 }
 
-func (a *App) SetTurnPatchStorage(storage *codexstate.TurnPatchStorage) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.turnPatchRuntime.Storage = storage
-}
-
 func gitExecutableAvailable() bool {
 	_, err := exec.LookPath("git")
 	return err == nil
@@ -338,7 +315,6 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	cfg.BaseEnv = append([]string{}, cfg.BaseEnv...)
 	cfg.LaunchArgs = append([]string{}, cfg.LaunchArgs...)
 	a.headlessRuntime = cfg
-	a.cronRuntime.repoManager = cronrepo.NewManager(cfg.Paths.StateDir)
 	a.mu.Lock()
 	a.configureFeishuBotIdentityStateLocked(cfg.Paths.StateDir)
 	a.configureFeishuFactsStateLocked(cfg.Paths.StateDir)

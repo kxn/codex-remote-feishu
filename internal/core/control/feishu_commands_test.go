@@ -79,26 +79,6 @@ func TestParseFeishuTextActionRecognizesUpgradeCommand(t *testing.T) {
 	}
 }
 
-func TestParseFeishuTextActionRecognizesBendToMyWillRollbackCommand(t *testing.T) {
-	tests := []string{
-		"/bendtomywill",
-		"/bendtomywill rollback",
-		"/bendtomywill rollback patch-thread-1-1",
-	}
-	for _, input := range tests {
-		action, ok := ParseFeishuTextActionWithoutCatalog(input)
-		if !ok {
-			t.Fatalf("expected %q to be parsed", input)
-		}
-		if action.Kind != ActionTurnPatchCommand {
-			t.Fatalf("input %q => kind %q, want %q", input, action.Kind, ActionTurnPatchCommand)
-		}
-		if action.Text != input {
-			t.Fatalf("input %q => text %q, want raw command", input, action.Text)
-		}
-	}
-}
-
 func TestParseFeishuTextActionRecognizesAutoWhipCommand(t *testing.T) {
 	tests := []string{
 		"/autowhip",
@@ -366,16 +346,6 @@ func TestParseFeishuTextActionRecognizesVerboseCommand(t *testing.T) {
 	}
 }
 
-func TestParseFeishuTextActionRecognizesVSCodeMigrateCommand(t *testing.T) {
-	action, ok := ParseFeishuTextActionWithoutCatalog("/vscode-migrate")
-	if !ok {
-		t.Fatal("expected /vscode-migrate to be parsed")
-	}
-	if action.Kind != ActionVSCodeMigrateCommand {
-		t.Fatalf("action kind = %q, want %q", action.Kind, ActionVSCodeMigrateCommand)
-	}
-}
-
 func TestParseFeishuTextActionRecognizesSendFileCommand(t *testing.T) {
 	action, ok := ParseFeishuTextActionWithoutCatalog("/sendfile")
 	if !ok {
@@ -497,7 +467,6 @@ func TestFeishuCommandRegistryActionRoundTrip(t *testing.T) {
 		{commandID: FeishuCommandNew, wantKind: ActionNewThread, wantSlash: "/new"},
 		{commandID: FeishuCommandDetach, wantKind: ActionDetach, wantSlash: "/detach"},
 		{commandID: FeishuCommandFollow, wantKind: ActionFollowLocal, wantSlash: "/follow"},
-		{commandID: FeishuCommandPatch, wantKind: ActionTurnPatchCommand, wantSlash: "/bendtomywill"},
 		{commandID: FeishuCommandCoworkers, wantKind: ActionCoworkersCommand, wantSlash: "/coworkers"},
 		{commandID: FeishuCommandWorkspaceNewWorktree, wantKind: ActionWorkspaceNewWorktree, wantSlash: "/workspace new worktree"},
 	}
@@ -704,24 +673,6 @@ func TestFeishuCommandCatalogsIncludeMode(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("catalog %#v does not include /mode", catalog.Title)
-		}
-	}
-}
-
-func TestFeishuCommandCatalogsIncludeCron(t *testing.T) {
-	for _, catalog := range []FeishuPageView{FeishuCommandHelpPageView(), FeishuCommandMenuPageView()} {
-		found := false
-		for _, section := range catalog.Sections {
-			for _, entry := range section.Entries {
-				for _, command := range entry.Commands {
-					if command == "/cron" {
-						found = true
-					}
-				}
-			}
-		}
-		if !found {
-			t.Fatalf("catalog %#v does not include /cron", catalog.Title)
 		}
 	}
 }

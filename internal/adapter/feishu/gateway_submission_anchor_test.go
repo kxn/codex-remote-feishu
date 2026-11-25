@@ -131,10 +131,10 @@ func TestHandleCardActionTriggerWaitsForBareUpgradeContinuationAction(t *testing
 	}
 }
 
-func TestHandleCardActionTriggerWaitsForBareCronContinuationAction(t *testing.T) {
+func TestHandleCardActionTriggerWaitsForBareDebugContinuationAction(t *testing.T) {
 	action := control.Action{
-		Kind: control.ActionCronCommand,
-		Text: "/cron",
+		Kind: control.ActionDebugCommand,
+		Text: "/debug",
 		Inbound: &control.ActionInboundMeta{
 			CardDaemonLifecycleID: "life-1",
 		},
@@ -149,8 +149,8 @@ func TestHandleCardActionTriggerWaitsForBareCronContinuationAction(t *testing.T)
 		return &ActionResult{
 			ReplaceCurrentCard: &Operation{
 				Kind:         OperationSendCard,
-				CardTitle:    "Cron",
-				CardBody:     "Cron 状态",
+				CardTitle:    "Debug",
+				CardBody:     "Debug 状态",
 				CardThemeKey: cardThemeInfo,
 			},
 		}

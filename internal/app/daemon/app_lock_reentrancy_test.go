@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
-	cronrt "github.com/kxn/codex-remote-feishu/internal/app/cronruntime"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
@@ -239,53 +238,6 @@ func TestOnHelloRespectsExplicitClaudeCapabilityAdvertisement(t *testing.T) {
 	caps := state.EffectiveInstanceCapabilities(inst)
 	if caps.ThreadsRefresh || caps.RequestRespond || caps.SessionCatalog || caps.ResumeByThreadID || caps.RequiresCWDForResume || caps.VSCodeMode {
 		t.Fatalf("expected explicit zero capabilities to stay zero, got %#v", caps)
-	}
-}
-
-func TestHandleCronHelloReleasesAppLockDuringPromptSend(t *testing.T) {
-	app := New(":0", ":0", &recordingGateway{}, agentproto.ServerIdentity{})
-	sender := &reentrantAppLockRelaySender{app: app}
-	app.sendAgentCommand = sender.send
-
-	instanceID := cronrt.InstancePrefix + "job-1"
-	app.cronRuntime.runs[instanceID] = &cronrt.RunState{
-		InstanceID:   instanceID,
-		WorkspaceKey: "/tmp/workspace",
-		Prompt:       "say hello",
-	}
-
-	done := make(chan struct{})
-	var handled bool
-	go func() {
-		app.mu.Lock()
-		defer app.mu.Unlock()
-		handled = app.handleCronHelloLocked(context.Background(), agentproto.Hello{
-			Instance: agentproto.InstanceHello{
-				InstanceID: instanceID,
-				PID:        4321,
-			},
-		})
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("handleCronHelloLocked timed out while relay send reentered app lock")
-	}
-
-	_, commands, err := sender.snapshot()
-	if err != nil {
-		t.Fatalf("cron hello should release app lock during hidden prompt send: %v", err)
-	}
-	if !handled {
-		t.Fatalf("expected cron hello to be handled")
-	}
-	if len(commands) != 1 || commands[0].Kind != agentproto.CommandPromptSend {
-		t.Fatalf("unexpected cron relay commands: %#v", commands)
-	}
-	if run := app.cronRuntime.runs[instanceID]; run == nil || run.CommandID == "" {
-		t.Fatalf("expected cron run command id to be recorded, got %#v", run)
 	}
 }
 

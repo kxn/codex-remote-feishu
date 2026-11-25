@@ -20,6 +20,7 @@ type Translator struct {
 	pendingThreadCreate        map[string]pendingThreadCreate
 	pendingThreadResume        map[string]pendingThreadResume
 	pendingReviewStart         map[string]pendingReviewStart
+	pendingReviewThreadCreate  map[string]pendingReviewThreadCreate
 	pendingReviewThreads       map[string]pendingReviewThread
 	pendingThreadNameSet       map[string]pendingThreadNameSet
 	pendingChildRestartRestore map[string]pendingChildRestartRestore
@@ -43,6 +44,8 @@ type Translator struct {
 	pendingRequestTypes       map[string]agentproto.RequestType
 	pendingMCPOAuthLogins     map[string]pendingMCPOAuthLogin
 	pendingMCPOAuthLoginKeys  map[string]string
+	earlyMCPOAuthCompletions  map[string]map[string]any
+	completedMCPOAuthLoginIDs map[string]bool
 	pendingModelList          map[string]pendingModelList
 	pendingGoalRequests       map[string]pendingGoalRequest
 	pendingThreadReads        map[string]pendingThreadRead
@@ -61,13 +64,23 @@ type pendingThreadResume struct {
 }
 
 type pendingReviewStart struct {
-	ThreadID  string
-	Initiator agentproto.Initiator
+	CommandID      string
+	ThreadID       string
+	ReviewThreadID string
+	Independent    bool
+	Initiator      agentproto.Initiator
+}
+
+type pendingReviewThreadCreate struct {
+	Command          agentproto.Command
+	PreviousThreadID string
 }
 
 type pendingReviewThread struct {
+	Closed         bool
 	ParentThreadID string
 	Initiator      agentproto.Initiator
+	Independent    bool
 }
 
 type pendingThreadNameSet struct {
@@ -94,6 +107,7 @@ type pendingMCPOAuthLogin struct {
 	Scopes           []string
 	TimeoutSecs      int
 	AuthorizationURL string
+	LoginID          string
 }
 
 type pendingModelList struct {
@@ -126,6 +140,8 @@ type codexObservedThread struct {
 }
 
 type suppressedResponseContext struct {
+	CommandID        string
+	Initiator        agentproto.Initiator
 	Action           string
 	ThreadID         string
 	SurfaceSessionID string
@@ -151,6 +167,7 @@ func NewTranslator(instanceID string) *Translator {
 		pendingThreadCreate:        map[string]pendingThreadCreate{},
 		pendingThreadResume:        map[string]pendingThreadResume{},
 		pendingReviewStart:         map[string]pendingReviewStart{},
+		pendingReviewThreadCreate:  map[string]pendingReviewThreadCreate{},
 		pendingReviewThreads:       map[string]pendingReviewThread{},
 		pendingThreadNameSet:       map[string]pendingThreadNameSet{},
 		pendingChildRestartRestore: map[string]pendingChildRestartRestore{},
@@ -167,6 +184,8 @@ func NewTranslator(instanceID string) *Translator {
 		pendingRequestTypes:        map[string]agentproto.RequestType{},
 		pendingMCPOAuthLogins:      map[string]pendingMCPOAuthLogin{},
 		pendingMCPOAuthLoginKeys:   map[string]string{},
+		earlyMCPOAuthCompletions:   map[string]map[string]any{},
+		completedMCPOAuthLoginIDs:  map[string]bool{},
 		pendingModelList:           map[string]pendingModelList{},
 		pendingGoalRequests:        map[string]pendingGoalRequest{},
 		pendingThreadReads:         map[string]pendingThreadRead{},

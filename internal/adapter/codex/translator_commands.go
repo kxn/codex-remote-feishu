@@ -217,7 +217,16 @@ func (t *Translator) translateMCPOAuthLogin(command agentproto.Command) ([][]byt
 	flowKey := mcpOAuthLoginFlowKey(serverName, threadID)
 	if requestID, exists := t.pendingMCPOAuthLoginKeys[flowKey]; exists {
 		pending := t.pendingMCPOAuthLogins[requestID]
-		return nil, fmt.Errorf("mcp oauth login already pending for server %q thread %q command %s", serverName, threadID, pending.CommandID)
+		surface := strings.TrimSpace(choose(command.Origin.Surface, command.Origin.ChatID))
+		if pending.AuthorizationURL == "" || pending.CommandID == command.CommandID || surface == "" || pending.Initiator.SurfaceSessionID != surface {
+			return nil, fmt.Errorf("mcp oauth login already pending for server %q thread %q command %s", serverName, threadID, pending.CommandID)
+		}
+		// An explicit new command replaces an already-issued URL. Keep the
+		// old ID rejected so its eventual notification cannot complete retry.
+		if pending.LoginID != "" {
+			t.completedMCPOAuthLoginIDs[pending.LoginID] = true
+		}
+		t.clearPendingMCPOAuthLogin(requestID, pending)
 	}
 	requestID := t.NextRequest("mcp-oauth-login")
 	params := map[string]any{
@@ -372,6 +381,16 @@ func (t *Translator) translatePromptSendResumeOrDirect(command agentproto.Comman
 	if strings.TrimSpace(command.Target.ThreadID) == "" {
 		return t.translatePromptSendThreadStart(command, false)
 	}
+	if review, ok := t.pendingReviewThreads[command.Target.ThreadID]; ok && review.Independent && review.Closed {
+		return nil, fmt.Errorf("独立审阅会话已关闭，请退出审阅后重新开始")
+	}
+	if review, ok := t.pendingReviewThreads[command.Target.ThreadID]; ok && review.Independent && command.Target.Purpose == agentproto.PromptPurposeReview && command.Target.SurfaceBindingPolicy == agentproto.SurfaceBindingPolicyKeepSurfaceSelection && command.Target.SourceThreadID == review.ParentThreadID && review.Initiator.SurfaceSessionID == choose(command.Origin.Surface, command.Origin.ChatID) {
+		payload, _, err := t.directTurnStart(command.Target.ThreadID, command, false)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{payload}, nil
+	}
 	delete(t.pendingLocalTurnByThread, command.Target.ThreadID)
 	if t.currentThreadID == "" || command.Target.ThreadID != t.currentThreadID {
 		requestID := t.NextRequest("thread-resume")
@@ -463,8 +482,12 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) ([][]by
 }
 
 func (t *Translator) buildThreadStartParamsWithPolicy(cwd string, overrides agentproto.PromptOverrides, policy *agentproto.CodexResumePolicy) map[string]any {
+	return t.buildThreadStartParams(cwd, overrides, policy, true)
+}
+
+func (t *Translator) buildThreadStartParams(cwd string, overrides agentproto.PromptOverrides, policy *agentproto.CodexResumePolicy, allowTemplate bool) map[string]any {
 	params := map[string]any{}
-	if agentproto.NormalizeCodexResumePolicy(policy) == nil {
+	if allowTemplate && agentproto.NormalizeCodexResumePolicy(policy) == nil {
 		params = xutil.CloneMap(t.latestThreadStartParams)
 	}
 	if len(params) == 0 {
@@ -511,6 +534,8 @@ func (t *Translator) directTurnStart(threadID string, command agentproto.Command
 		"params": template,
 	}
 	t.pendingSuppressedResponse[xutil.LookupStringFromAny(payload["id"])] = suppressedResponseContext{
+		CommandID:        command.CommandID,
+		Initiator:        commandFailureInitiator(command),
 		Action:           "turn/start",
 		ThreadID:         threadID,
 		SurfaceSessionID: choose(command.Origin.Surface, command.Origin.ChatID),
@@ -547,6 +572,8 @@ func (t *Translator) directCompactStart(command agentproto.Command) ([]byte, str
 		},
 	}
 	t.pendingSuppressedResponse[requestID] = suppressedResponseContext{
+		CommandID:        command.CommandID,
+		Initiator:        commandFailureInitiator(command),
 		Action:           "thread/compact/start",
 		ThreadID:         threadID,
 		SurfaceSessionID: surfaceID,

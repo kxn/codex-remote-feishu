@@ -178,6 +178,7 @@
 
 ### 6.3 `inprogress`
 
+- [clean-private-and-teams-design.md](./inprogress/clean-private-and-teams-design.md) — 单聊直连基线与 Raft 风格 10 表群团队极简架构设计及四阶段实施路线。
 - [claude-backend-integration-plan.md](./inprogress/claude-backend-integration-plan.md)
 - [claude-plan-confirmation-permission-panel-design.md](./inprogress/claude-plan-confirmation-permission-panel-design.md)
 - [claude-live-projection-semantics-design.md](./inprogress/claude-live-projection-semantics-design.md)

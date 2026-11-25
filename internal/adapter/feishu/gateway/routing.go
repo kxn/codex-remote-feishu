@@ -353,25 +353,6 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 			},
 			Inbound: meta,
 		}, true
-	case cardActionKindVSCodeMigrateOwnerFlow:
-		flowID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyPickerID))
-		optionID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyOptionID))
-		if flowID == "" || optionID == "" {
-			return control.Action{}, false
-		}
-		return control.Action{
-			Kind:             control.ActionVSCodeMigrate,
-			GatewayID:        gatewayID,
-			SurfaceSessionID: surfaceSessionID,
-			ChatID:           chatID,
-			ActorUserID:      operatorID,
-			MessageID:        messageID,
-			OwnerFlow: &control.ActionOwnerCardFlow{
-				FlowID:   flowID,
-				OptionID: optionID,
-			},
-			Inbound: meta,
-		}, true
 	case cardActionKindPlanProposal:
 		flowID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyPickerID))
 		optionID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyOptionID))

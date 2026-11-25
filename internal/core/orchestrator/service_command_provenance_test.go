@@ -111,12 +111,12 @@ func TestBoundDaemonCommandEventsPropagateCardOriginForLocalPageAction(t *testin
 	surface := svc.root.Surfaces["surface-1"]
 
 	events, ok := svc.boundDaemonCommandEvents(surface, control.Action{
-		Kind:             control.ActionCronCommand,
+		Kind:             control.ActionAdminCommand,
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		MessageID:        "om-card-4",
-		Text:             "/cron run rec-1",
+		Text:             "/admin web",
 		LocalPageAction:  true,
 		Inbound:          &control.ActionInboundMeta{CardDaemonLifecycleID: "life-4"},
 	})

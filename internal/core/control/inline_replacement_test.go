@@ -439,41 +439,6 @@ func TestAllowsCommandCardResultReplacement(t *testing.T) {
 			},
 			want: true,
 		},
-		{
-			name: "bare cron root page can replace stamped command card",
-			action: Action{
-				Kind:    ActionCronCommand,
-				Text:    "/cron",
-				Inbound: &ActionInboundMeta{CardDaemonLifecycleID: "life-1"},
-			},
-			want: true,
-		},
-		{
-			name: "cron reload stays append-only",
-			action: Action{
-				Kind:    ActionCronCommand,
-				Text:    "/cron reload",
-				Inbound: &ActionInboundMeta{CardDaemonLifecycleID: "life-1"},
-			},
-			want: false,
-		},
-		{
-			name: "bare vscode migrate root page can replace stamped command card",
-			action: Action{
-				Kind:    ActionVSCodeMigrateCommand,
-				Text:    "/vscode-migrate",
-				Inbound: &ActionInboundMeta{CardDaemonLifecycleID: "life-1"},
-			},
-			want: true,
-		},
-		{
-			name: "vscode migrate owner flow result can replace stamped command card",
-			action: Action{
-				Kind:    ActionVSCodeMigrate,
-				Inbound: &ActionInboundMeta{CardDaemonLifecycleID: "life-1"},
-			},
-			want: true,
-		},
 	}
 
 	for _, tt := range tests {

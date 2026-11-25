@@ -144,7 +144,7 @@ func TestHandleInboundMessageEventSuppressesDuplicateCommandEvent(t *testing.T) 
 	}
 	lane := newSurfaceInboundLane(ctx, gateway, handler)
 
-	event := testTextMessageEvent("evt-cmd-dup-1", "om-msg-cmd", "/cron")
+	event := testTextMessageEvent("evt-cmd-dup-1", "om-msg-cmd", "/debug")
 	if err := gateway.handleInboundMessageEvent(ctx, event, handler, lane); err != nil {
 		t.Fatalf("first handleInboundMessageEvent returned error: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestHandleInboundMessageEventSuppressesDuplicateCommandEvent(t *testing.T) 
 
 	select {
 	case kind := <-called:
-		if kind != control.ActionCronCommand {
+		if kind != control.ActionDebugCommand {
 			t.Fatalf("unexpected handler kind: %s", kind)
 		}
 	case <-time.After(time.Second):

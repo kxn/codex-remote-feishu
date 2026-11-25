@@ -103,7 +103,7 @@ func TestHandleGatewayActionContinuesBareUpgradeInPlace(t *testing.T) {
 	}
 }
 
-func TestHandleGatewayActionContinuesBareCronInPlace(t *testing.T) {
+func TestHandleGatewayActionContinuesBareDebugInPlace(t *testing.T) {
 	gateway := &recordingGateway{}
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{
 		PID:       42,
@@ -112,12 +112,12 @@ func TestHandleGatewayActionContinuesBareCronInPlace(t *testing.T) {
 	app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
 
 	result := handleGatewayActionForTest(context.Background(), app, control.Action{
-		Kind:             control.ActionCronCommand,
+		Kind:             control.ActionDebugCommand,
 		GatewayID:        "app-1",
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
-		Text:             "/cron",
+		Text:             "/debug",
 		Inbound: &control.ActionInboundMeta{
 			CardDaemonLifecycleID: app.daemonLifecycleID,
 		},
@@ -126,10 +126,10 @@ func TestHandleGatewayActionContinuesBareCronInPlace(t *testing.T) {
 	if result == nil || result.ReplaceCurrentCard == nil {
 		t.Fatalf("expected inline continuation replacement result, got %#v", result)
 	}
-	if result.ReplaceCurrentCard.CardTitle != "定时任务" {
-		t.Fatalf("expected in-place cron card, got %#v", result.ReplaceCurrentCard)
+	if result.ReplaceCurrentCard.CardTitle != "调试" {
+		t.Fatalf("expected in-place debug card, got %#v", result.ReplaceCurrentCard)
 	}
 	if len(gateway.operations) != 0 {
-		t.Fatalf("expected no appended card for bare cron continuation, got %#v", gateway.operations)
+		t.Fatalf("expected no appended card for bare debug continuation, got %#v", gateway.operations)
 	}
 }

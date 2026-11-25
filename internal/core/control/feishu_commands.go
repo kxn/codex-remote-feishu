@@ -40,11 +40,8 @@ const (
 	FeishuCommandHelp                 = "help"
 	FeishuCommandMenu                 = "menu"
 	FeishuCommandDebug                = "debug"
-	FeishuCommandCron                 = "cron"
 	FeishuCommandMCPOAuth             = "mcp_oauth"
 	FeishuCommandUpgrade              = "upgrade"
-	FeishuCommandPatch                = "patch"
-	FeishuCommandVSCodeMigrate        = "vscode_migrate"
 )
 
 type FeishuCommandOption struct {
@@ -874,29 +871,6 @@ var feishuCommandSpecs = []feishuCommandSpec{
 	},
 	{
 		definition: FeishuCommandDefinition{
-			ID:               FeishuCommandCron,
-			GroupID:          FeishuCommandGroupCommonTools,
-			Title:            "定时任务",
-			CanonicalSlash:   "/cron",
-			CanonicalMenuKey: "cron",
-			ArgumentKind:     FeishuCommandArgumentText,
-			ArgumentFormHint: "reload",
-			ArgumentFormNote: "例如 reload。",
-			ArgumentSubmit:   "执行",
-			Description:      "打开当前服务实例专属的定时任务多维表格，或用 `/cron reload` 重新加载任务配置。",
-			Examples:         []string{"/cron", "/cron reload"},
-			ShowInHelp:       true,
-			ShowInMenu:       true,
-		},
-		textPrefixes: []feishuCommandPrefixMatch{
-			{alias: "/cron", kind: ActionCronCommand},
-		},
-		menuExact: []feishuCommandMatch{
-			{alias: "cron", action: Action{Kind: ActionCronCommand, Text: "/cron"}},
-		},
-	},
-	{
-		definition: FeishuCommandDefinition{
 			ID:               FeishuCommandMCPOAuth,
 			GroupID:          FeishuCommandGroupCommonTools,
 			Title:            "MCP 服务认证",
@@ -906,12 +880,13 @@ var feishuCommandSpecs = []feishuCommandSpec{
 			ArgumentFormHint: "github",
 			ArgumentFormNote: "输入需要认证的 MCP 服务名。",
 			ArgumentSubmit:   "生成授权链接",
-			Description:      "对当前接管实例发起某个 MCP 服务的 OAuth 认证。",
+			Description:      "查询当前会话的 MCP 服务，或发起服务 OAuth 认证。",
 			Examples:         []string{"/mcpoauth github"},
 			ShowInHelp:       true,
 			ShowInMenu:       false,
 		},
 		textPrefixes: []feishuCommandPrefixMatch{
+			{alias: "/mcp", kind: ActionMCPOAuthCommand},
 			{alias: "/mcpoauth", kind: ActionMCPOAuthCommand},
 			{alias: "/mcp-oauth", kind: ActionMCPOAuthCommand},
 		},
@@ -946,28 +921,6 @@ var feishuCommandSpecs = []feishuCommandSpec{
 	},
 	{
 		definition: FeishuCommandDefinition{
-			ID:               FeishuCommandPatch,
-			GroupID:          FeishuCommandGroupCommonTools,
-			Title:            "修补当前会话",
-			CanonicalSlash:   "/bendtomywill",
-			CanonicalMenuKey: "patch",
-			ArgumentKind:     FeishuCommandArgumentNone,
-			Description:      "对当前会话最新一轮助手回复打开受控修补卡；只支持 headless 模式，且当前实例必须空闲。",
-			ShowInHelp:       true,
-			ShowInMenu:       true,
-		},
-		textPrefixes: []feishuCommandPrefixMatch{
-			{alias: "/bendtomywill", kind: ActionTurnPatchCommand},
-		},
-		menuExact: []feishuCommandMatch{
-			{alias: "patch", action: Action{Kind: ActionTurnPatchCommand, Text: "/bendtomywill"}},
-		},
-		extraActionRoutes: []feishuCommandActionRoute{
-			{kind: ActionTurnPatchRollback, title: "回滚最近一次修补", canonicalSlash: "/bendtomywill rollback"},
-		},
-	},
-	{
-		definition: FeishuCommandDefinition{
 			ID:               FeishuCommandDebug,
 			GroupID:          FeishuCommandGroupMaintenance,
 			Title:            "调试",
@@ -986,5 +939,4 @@ var feishuCommandSpecs = []feishuCommandSpec{
 			{alias: "debug", action: Action{Kind: ActionDebugCommand, Text: "/debug"}},
 		},
 	},
-	vscodeMigrateCommandSpec(),
 }

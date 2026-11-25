@@ -187,20 +187,21 @@ func (a *App) HandleGatewayAction(ctx context.Context, action control.Action) *f
 	return a.handleAction(ctx, action)
 }
 
-type ingressEpisodeOptions struct {
-	allowGroupOnDemandResume bool
-}
-
 func (a *App) handleAction(ctx context.Context, action control.Action) *feishu.ActionResult {
+	if isGroupAction(action) {
+		if handler := a.groupActionHandler(); handler != nil {
+			return handler.HandleGroupAction(ctx, action)
+		}
+	}
 	if action.Kind == control.ActionFeishuBotAddedToGroup {
 		return a.handleFeishuBotAddedToGroup(ctx, action)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.handleActionLocked(ctx, action, ingressEpisodeOptions{allowGroupOnDemandResume: true})
+	return a.handleActionLocked(ctx, action)
 }
 
-func (a *App) handleActionLocked(ctx context.Context, action control.Action, options ingressEpisodeOptions) *feishu.ActionResult {
+func (a *App) handleActionLocked(ctx context.Context, action control.Action) *feishu.ActionResult {
 	if a.shuttingDown {
 		log.Printf(
 			"surface action ignored during shutdown: surface=%s chat=%s actor=%s kind=%s message=%s",
@@ -269,19 +270,6 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action, opt
 		a.syncClaudeWorkspaceProfileStateLocked()
 		return nil
 	}
-	if events, handled := a.interceptTurnPatchActionLocked(action); handled {
-		contract := control.ResolveFeishuFrontstageActionContract(action)
-		inlineResult, appendEvents := a.synchronousCurrentCardActionResultLocked(action, contract, events)
-		inlineNavigationReplace := inlineResult != nil && contract.CurrentCardMode == control.FeishuFrontstageCurrentCardInlineView
-		if !inlineNavigationReplace || len(appendEvents) != 0 {
-			a.handleUIEventsLocked(ctx, appendEvents)
-		}
-		a.maybeReplayPendingRequestVisibilityAfterActionLocked(ctx, action)
-		a.syncSurfaceResumeStateLocked(nil)
-		a.syncClaudeWorkspaceProfileStateLocked()
-		a.syncWorkspaceSurfaceContextFilesLocked()
-		return inlineResult
-	}
 	// Editing the existing target picker only mutates its in-memory draft.
 	// Its read model was captured on open; do not run durable-state or workspace
 	// synchronization (or construct an unrelated catalog-backed snapshot) before
@@ -294,17 +282,6 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action, opt
 			a.handleUIEventsLocked(ctx, appendEvents)
 		}
 		return result
-	}
-	if options.allowGroupOnDemandResume {
-		if events, handled := a.maybeStartFeishuGroupOnDemandResumeLocked(action); handled {
-			a.handleUIEventsLocked(ctx, events)
-			a.syncSurfaceResumeStateLocked(nil)
-			a.syncClaudeWorkspaceProfileStateLocked()
-			a.syncBotCapabilitySettingsStateLocked()
-			a.syncFeishuRoomStateLocked()
-			a.syncWorkspaceSurfaceContextFilesLocked()
-			return nil
-		}
 	}
 	previousCoworkersLimit := (*int)(nil)
 	if action.Kind == control.ActionCoworkersCommand {
@@ -351,34 +328,6 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action, opt
 		a.syncFeishuRoomStateLocked()
 	}
 	a.syncWorkspaceSurfaceContextFilesLocked()
-	if action.Kind == control.ActionModeCommand {
-		after := a.service.SurfaceSnapshot(action.SurfaceSessionID)
-		switchedIntoVSCode := after != nil &&
-			state.NormalizeProductMode(state.ProductMode(after.ProductMode)) == state.ProductModeVSCode &&
-			(before == nil || state.NormalizeProductMode(state.ProductMode(before.ProductMode)) != state.ProductModeVSCode)
-		if !switchedIntoVSCode {
-			return inlineResult
-		}
-		now := time.Now().UTC()
-		a.invalidateVSCodeCompatibilityCacheLocked()
-		forceSyncPrompt := action.Inbound != nil && strings.TrimSpace(action.Inbound.CardDaemonLifecycleID) != ""
-		inlineSourceMessageID := ""
-		if forceSyncPrompt {
-			inlineSourceMessageID = action.MessageID
-		}
-		recoveryEvents := a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-			VSCodeSurfaceFilter:         action.SurfaceSessionID,
-			VSCodeForceSyncPrompt:       forceSyncPrompt,
-			VSCodeInlineSourceMessageID: inlineSourceMessageID,
-			RunVSCodeRecovery:           true,
-			RunDetachedVSCodePrompt:     true,
-		})
-		if replace, rest := a.firstProjectableCardReplacementLocked(action, recoveryEvents); replace != nil {
-			inlineResult = replace
-			recoveryEvents = rest
-		}
-		a.handleUIEventsLocked(ctx, recoveryEvents)
-	}
 	return inlineResult
 }
 
@@ -545,9 +494,6 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	if a.shuttingDown {
 		return
 	}
-	if a.handleCronHelloLocked(ctx, hello) {
-		return
-	}
 	now := time.Now().UTC()
 	backend := agentproto.EffectiveHelloBackend(hello)
 	capabilities := agentproto.EffectiveHelloCapabilities(hello)
@@ -608,10 +554,6 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	connectEvents := a.service.ApplyInstanceConnected(inst.InstanceID)
 	connectEvents = a.gateUngatedManagedHeadlessResumeOutcomeEventsLocked(connectEvents, now)
 	a.handleUIEventsLocked(ctx, connectEvents)
-	a.replayGroupOnDemandResumeContinuationsLocked(ctx, inst.InstanceID, now)
-	if state.IsInstanceSource(inst.Source, state.InstanceSourceVSCode) {
-		a.invalidateVSCodeCompatibilityCacheLocked()
-	}
 
 	if capabilities.ThreadsRefresh {
 		command := agentproto.Command{
@@ -668,14 +610,11 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	}
 	a.maybeShutdownExternalAccessIdleLocked(now)
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-		ConsumeVSCodeCompatibilityFollowup: true,
-		RunVSCodeRecovery:                  true,
-		RunDetachedVSCodePrompt:            true,
-		RunHeadlessRecovery:                true,
-		HandleEvents:                       true,
-		SyncAllSurfaceResumeState:          true,
-		SyncClaudeWorkspaceProfileState:    true,
-		SyncWorkspaceSurfaceContextFiles:   true,
+		RunHeadlessRecovery:              true,
+		HandleEvents:                     true,
+		SyncAllSurfaceResumeState:        true,
+		SyncClaudeWorkspaceProfileState:  true,
+		SyncWorkspaceSurfaceContextFiles: true,
 	})
 }
 
@@ -683,9 +622,6 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.shuttingDown {
-		return
-	}
-	if a.handleCronEventsLocked(ctx, instanceID, events) {
 		return
 	}
 	syncSurfaceResumeState := false
@@ -732,10 +668,7 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 		switch event.Kind {
 		case agentproto.EventThreadsSnapshot, agentproto.EventThreadDiscovered, agentproto.EventThreadFocused:
 			uiEvents = append(uiEvents, a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-				ConsumeVSCodeCompatibilityFollowup: true,
-				RunVSCodeRecovery:                  true,
-				RunDetachedVSCodePrompt:            true,
-				RunHeadlessRecovery:                true,
+				RunHeadlessRecovery: true,
 			})...)
 		}
 		uiEvents = a.gateUngatedManagedHeadlessResumeOutcomeEventsLocked(uiEvents, now)
@@ -827,9 +760,6 @@ func (a *App) onCommandAck(ctx context.Context, instanceID string, ack agentprot
 	if a.shuttingDown {
 		return
 	}
-	if a.handleCronCommandAckLocked(ctx, instanceID, ack) {
-		return
-	}
 	log.Printf("relay command ack: instance=%s command=%s accepted=%t error=%s", instanceID, ack.CommandID, ack.Accepted, ack.Error)
 	a.debugf(
 		"command ack state: instance=%s command=%s accepted=%t pending=%s active=%s",
@@ -864,9 +794,6 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 	if a.shuttingDown {
 		return
 	}
-	if a.handleCronDisconnectLocked(ctx, instanceID) {
-		return
-	}
 	now := time.Now().UTC()
 	a.markStartupThreadsRefreshSettledLocked(instanceID)
 	inst := a.service.Instance(instanceID)
@@ -898,12 +825,7 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 		inst.PID,
 	)
 	a.handleUIEventsLocked(ctx, uiEvents)
-	if state.IsInstanceSource(inst.Source, state.InstanceSourceVSCode) {
-		a.invalidateVSCodeCompatibilityCacheLocked()
-	}
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-		RunVSCodeRecovery:                true,
-		RunDetachedVSCodePrompt:          true,
 		RunHeadlessRecovery:              true,
 		HandleEvents:                     true,
 		SyncAllSurfaceResumeState:        true,
@@ -930,15 +852,10 @@ func (a *App) onTick(ctx context.Context, now time.Time) {
 	a.ensureMinIdleManagedHeadlessLocked(now)
 	a.surfaceResumeRuntime.vscodeStartupCheckDue = false
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-		ConsumeVSCodeCompatibilityFollowup: true,
-		RunVSCodeRecovery:                  true,
-		RunDetachedVSCodePrompt:            true,
-		RunHeadlessRecovery:                true,
-		HandleEvents:                       true,
+		RunHeadlessRecovery: true,
+		HandleEvents:        true,
 	})
 	a.maybeStartFeishuFactsRefreshLocked(now)
-	a.maybeScheduleCronJobsLocked(now)
-	a.reapCronExitTargetsLocked(now)
 	a.maybeShutdownExternalAccessIdleLocked(now)
 	a.persistGoalInterlockStateLocked(now)
 	if now.Unix()%2 == 0 {

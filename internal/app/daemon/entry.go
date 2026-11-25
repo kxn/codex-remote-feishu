@@ -19,7 +19,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/desktopsession"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
-	"github.com/kxn/codex-remote-feishu/internal/codexstate"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/conversationtrace"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -129,16 +128,6 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 		log.Printf("persisted thread catalog disabled: %v", err)
 	} else if catalog != nil {
 		app.service.SetPersistedThreadCatalog(catalog)
-		if catalog.codex != nil {
-			if storage, err := codexstate.NewDefaultTurnPatchStorage(codexstate.TurnPatchStorageOptions{
-				SQLiteCatalog: catalog.codex,
-				Logf:          log.Printf,
-			}); err != nil {
-				log.Printf("turn patch storage disabled: %v", err)
-			} else if storage != nil {
-				app.SetTurnPatchStorage(storage)
-			}
-		}
 	}
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath:           loadedConfig.Path,

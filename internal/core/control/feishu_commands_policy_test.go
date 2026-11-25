@@ -99,44 +99,6 @@ func TestHelpCatalogReflectsShippingUpgradePolicy(t *testing.T) {
 	t.Fatal("expected upgrade entry in help catalog")
 }
 
-func TestVSCodeMigrateDisplayRespectsProductMode(t *testing.T) {
-	def, ok := FeishuCommandDefinitionByID(FeishuCommandVSCodeMigrate)
-	if !ok {
-		t.Fatal("expected vscode migrate definition")
-	}
-
-	normalDetached := CatalogContext{ProductMode: "normal"}
-	normalWorking := CatalogContext{ProductMode: "normal", MenuStage: string(FeishuCommandMenuStageNormalWorking)}
-	vscodeDetached := CatalogContext{ProductMode: "vscode"}
-
-	if _, ok := FeishuCommandDefinitionForDisplayContext(def, false, normalDetached); ok {
-		t.Fatalf("expected /vscode-migrate to stay hidden from normal help")
-	}
-	if _, ok := FeishuCommandDefinitionForDisplayContext(def, true, normalWorking); ok {
-		t.Fatalf("expected /vscode-migrate to stay hidden from normal menu")
-	}
-	if projected, ok := FeishuCommandDefinitionForDisplayContext(def, false, vscodeDetached); !ok {
-		t.Fatalf("expected /vscode-migrate to stay visible in vscode help")
-	} else if projected.CanonicalSlash != "/vscode-migrate" {
-		t.Fatalf("unexpected vscode migrate display projection: %#v", projected)
-	}
-
-	normalHelp := BuildFeishuCommandDisplayPageViewForContext("命令帮助", "", false, normalDetached)
-	if catalogContainsCommand(normalHelp, "/vscode-migrate") {
-		t.Fatalf("expected normal help catalog to hide /vscode-migrate: %#v", normalHelp)
-	}
-
-	vscodeHelp := BuildFeishuCommandDisplayPageViewForContext("命令帮助", "", false, vscodeDetached)
-	if !catalogContainsCommand(vscodeHelp, "/vscode-migrate") {
-		t.Fatalf("expected vscode help catalog to include /vscode-migrate: %#v", vscodeHelp)
-	}
-
-	normalMenu := BuildFeishuCommandMenuGroupPageViewForContext(FeishuCommandGroupMaintenance, normalWorking)
-	if catalogContainsCommand(normalMenu, "/vscode-migrate") {
-		t.Fatalf("expected normal maintenance menu to hide /vscode-migrate: %#v", normalMenu)
-	}
-}
-
 func catalogContainsCommand(catalog FeishuPageView, command string) bool {
 	for _, section := range catalog.Sections {
 		for _, entry := range section.Entries {

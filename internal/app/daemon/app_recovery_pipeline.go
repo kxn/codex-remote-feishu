@@ -8,18 +8,12 @@ import (
 )
 
 type surfaceRecoveryPipelineOptions struct {
-	ConsumeVSCodeCompatibilityFollowup bool
-	VSCodeSurfaceFilter                string
-	VSCodeForceSyncPrompt              bool
-	VSCodeInlineSourceMessageID        string
-	RunVSCodeRecovery                  bool
-	RunDetachedVSCodePrompt            bool
-	RunHeadlessRecovery                bool
-	HandleEvents                       bool
-	SyncAllSurfaceResumeState          bool
-	SyncInstanceSurfaceResumeState     string
-	SyncClaudeWorkspaceProfileState    bool
-	SyncWorkspaceSurfaceContextFiles   bool
+	RunHeadlessRecovery              bool
+	HandleEvents                     bool
+	SyncAllSurfaceResumeState        bool
+	SyncInstanceSurfaceResumeState   string
+	SyncClaudeWorkspaceProfileState  bool
+	SyncWorkspaceSurfaceContextFiles bool
 }
 
 func (a *App) runSurfaceRecoveryPipelineLocked(ctx context.Context, now time.Time, opts surfaceRecoveryPipelineOptions) []eventcontract.Event {
@@ -27,28 +21,6 @@ func (a *App) runSurfaceRecoveryPipelineLocked(ctx context.Context, now time.Tim
 		now = time.Now().UTC()
 	}
 	events := []eventcontract.Event{}
-	vscodeBlocked := false
-	if opts.ConsumeVSCodeCompatibilityFollowup {
-		a.consumeVSCodeCompatibilityFollowupLocked()
-	}
-	if opts.RunVSCodeRecovery {
-		promptEvents, blocked := a.promptVSCodeCompatibilityAtLocked(
-			opts.VSCodeSurfaceFilter,
-			now,
-			opts.VSCodeForceSyncPrompt,
-			opts.VSCodeInlineSourceMessageID,
-		)
-		events = append(events, promptEvents...)
-		if blocked {
-			vscodeBlocked = true
-		}
-		if !vscodeBlocked {
-			events = append(events, a.maybeRecoverVSCodeSurfacesLocked(now)...)
-			if opts.RunDetachedVSCodePrompt {
-				events = append(events, a.maybePromptDetachedVSCodeSurfacesLocked()...)
-			}
-		}
-	}
 	if opts.RunHeadlessRecovery {
 		events = append(events, a.maybeRecoverHeadlessSurfacesLocked(now)...)
 	}

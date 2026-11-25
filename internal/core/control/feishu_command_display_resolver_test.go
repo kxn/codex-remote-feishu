@@ -119,9 +119,6 @@ func TestResolveFeishuCommandDisplayFamilySupportsMenuStageProjection(t *testing
 		{name: "new hidden when detached", familyID: FeishuCommandNew, productMode: "normal", menuStage: string(FeishuCommandMenuStageDetached), wantVisible: false},
 		{name: "new visible in normal working", familyID: FeishuCommandNew, productMode: "normal", menuStage: string(FeishuCommandMenuStageNormalWorking), wantVisible: true},
 		{name: "new hidden in vscode working", familyID: FeishuCommandNew, productMode: "vscode", menuStage: string(FeishuCommandMenuStageVSCodeWorking), wantVisible: false},
-		{name: "patch hidden when detached", familyID: FeishuCommandPatch, productMode: "normal", menuStage: string(FeishuCommandMenuStageDetached), wantVisible: false},
-		{name: "patch visible in normal working", familyID: FeishuCommandPatch, productMode: "normal", menuStage: string(FeishuCommandMenuStageNormalWorking), wantVisible: true},
-		{name: "patch hidden in vscode working", familyID: FeishuCommandPatch, productMode: "vscode", menuStage: string(FeishuCommandMenuStageVSCodeWorking), wantVisible: false},
 		{name: "status stays visible for unknown stage", familyID: FeishuCommandStatus, productMode: "normal", menuStage: "unknown-stage", wantVisible: true},
 		{name: "follow stays hidden for unknown stage", familyID: FeishuCommandFollow, productMode: "vscode", menuStage: "unknown-stage", wantVisible: false},
 	}
@@ -157,12 +154,10 @@ func TestResolveFeishuCommandDisplayProfileTracksModeSpecificFamilies(t *testing
 	}
 	if got, want := codex.VisibleFamiliesForGroup(FeishuCommandGroupCommonTools), []string{
 		FeishuCommandReview,
-		FeishuCommandPatch,
 		FeishuCommandAutoWhip,
 		FeishuCommandPrimary,
 		FeishuCommandCoworkers,
 		FeishuCommandHistory,
-		FeishuCommandCron,
 		FeishuCommandSendFile,
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("codex visible common_tools families = %#v, want %#v", got, want)
@@ -177,12 +172,6 @@ func TestResolveFeishuCommandDisplayProfileTracksModeSpecificFamilies(t *testing
 		FeishuCommandFollow,
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("vscode visible switch_target families = %#v, want %#v", got, want)
-	}
-	if !vscode.IncludesFamily(FeishuCommandVSCodeMigrate) {
-		t.Fatal("expected vscode profile to include vscode migrate")
-	}
-	if codex.IncludesFamily(FeishuCommandVSCodeMigrate) {
-		t.Fatal("expected codex profile to hide vscode migrate")
 	}
 	if !codex.IncludesFamily(FeishuCommandCodexProfile) {
 		t.Fatal("expected codex profile to include codex profile")
@@ -366,7 +355,6 @@ func TestResolveFeishuCommandDisplayProfileForContextUsesOpenCodeProfile(t *test
 		{familyID: FeishuCommandAccess, kind: FeishuCommandSupportNative, notePart: ""},
 		{familyID: FeishuCommandPlan, kind: FeishuCommandSupportNative, notePart: ""},
 		{familyID: FeishuCommandModel, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
-		{familyID: FeishuCommandPatch, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
 		{familyID: FeishuCommandAutoWhip, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
 		{familyID: FeishuCommandAutoContinue, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
 		{familyID: FeishuCommandCodexProfile, kind: FeishuCommandSupportReject, notePart: "/mode codex"},

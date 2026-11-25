@@ -29,7 +29,6 @@ const (
 	cardActionKindPageAction                  = frontstagecontract.CardActionKindPageAction
 	cardActionKindPageLocalAction             = frontstagecontract.CardActionKindPageLocalAction
 	cardActionKindUpgradeOwnerFlow            = frontstagecontract.CardActionKindUpgradeOwnerFlow
-	cardActionKindVSCodeMigrateOwnerFlow      = frontstagecontract.CardActionKindVSCodeMigrateOwnerFlow
 	cardActionKindPlanProposal                = frontstagecontract.CardActionKindPlanProposal
 	cardActionKindPageSubmit                  = frontstagecontract.CardActionKindPageSubmit
 	cardActionKindPageLocalSubmit             = frontstagecontract.CardActionKindPageLocalSubmit

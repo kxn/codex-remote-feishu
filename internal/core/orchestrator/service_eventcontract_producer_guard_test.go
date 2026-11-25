@@ -18,7 +18,6 @@ func TestCanonicalUIProducerGuard(t *testing.T) {
 	dirs := []string{
 		filepath.Join(root, "internal", "core", "orchestrator"),
 		filepath.Join(root, "internal", "app", "daemon"),
-		filepath.Join(root, "internal", "app", "cronruntime"),
 	}
 	bannedTokens := []string{
 		"legacyUIEventFromContract",

@@ -168,6 +168,7 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 	return Result{
 		Events: []agentproto.Event{{
 			Kind:      agentproto.EventRequestResolved,
+			CommandID: command.CommandID,
 			ThreadID:  pending.ThreadID,
 			TurnID:    pending.TurnID,
 			RequestID: requestID,

@@ -82,7 +82,6 @@ func TestBuildStartupAccessPlanTreatsVerifiedAppAndRecordedDecisionsAsConfigured
 		VerifiedAt: &now,
 	}}
 	cfg.Admin.Onboarding.AutostartDecision = &config.OnboardingDecision{Value: onboardingDecisionDeferred, DecidedAt: &now}
-	cfg.Admin.Onboarding.VSCodeDecision = &config.OnboardingDecision{Value: onboardingDecisionVSCodeRemoteOnly, DecidedAt: &now}
 	services := config.ServicesConfig{
 		RelayHost:    "127.0.0.1",
 		RelayPort:    "9500",
@@ -145,7 +144,6 @@ func TestBuildStartupAccessPlanTreatsClaudeOnlyRuntimeAsConfigured(t *testing.T)
 		VerifiedAt: &now,
 	}}
 	cfg.Admin.Onboarding.AutostartDecision = &config.OnboardingDecision{Value: onboardingDecisionDeferred, DecidedAt: &now}
-	cfg.Admin.Onboarding.VSCodeDecision = &config.OnboardingDecision{Value: onboardingDecisionVSCodeRemoteOnly, DecidedAt: &now}
 	cfg.Wrapper.CodexRealBinary = ""
 
 	services := config.ServicesConfig{

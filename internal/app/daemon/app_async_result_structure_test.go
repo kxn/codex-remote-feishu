@@ -16,7 +16,6 @@ func TestDaemonAsyncRunnersDoNotDirectlyHandleUIEvents(t *testing.T) {
 		{"app_upgrade_execute.go", "runPendingUpgradeStart"},
 		{"app_upgrade_execute.go", "finishUpgradeStartFailure"},
 		{"app_codex_upgrade.go", "runStandaloneCodexUpgrade"},
-		{"app_cron_commands.go", "finishCronAsyncCommandLocked"},
 		{"app_admin.go", "handleAdminWebCommand"},
 	}
 	for _, tc := range cases {

@@ -78,9 +78,6 @@ func ResolveFeishuFrontstageActionContract(action Action) FeishuFrontstageAction
 	if contract.CurrentCardMode == FeishuFrontstageCurrentCardFirstResultCard && hasBinding && binding.ContinuationDaemonCommand != "" {
 		contract.ContinuationDaemonCommand = binding.ContinuationDaemonCommand
 	}
-	if action.Kind == ActionVSCodeMigrate && contract.CurrentCardMode == FeishuFrontstageCurrentCardFirstResultCard {
-		contract.ContinuationDaemonCommand = DaemonCommandVSCodeMigrate
-	}
 
 	if hasBinding && !binding.FollowupPolicy.Empty() {
 		contract.FollowupPolicy = binding.FollowupPolicy
@@ -154,14 +151,11 @@ func AllowsCommandCardResultReplacement(action Action) bool {
 		ActionShowCommandHelp,
 		ActionStatus,
 		ActionCoworkersCommand,
-		ActionTurnPatchCommand,
-		ActionTurnPatchRollback,
 		ActionStop,
 		ActionNewThread,
 		ActionFollowLocal,
 		ActionWorkspaceDetach,
-		ActionDetach,
-		ActionVSCodeMigrate:
+		ActionDetach:
 		return true
 	default:
 		return firstResultCardReplaceableAction(action)
@@ -240,34 +234,14 @@ func firstResultCardReplaceableAction(action Action) bool {
 		ActionNewThread,
 		ActionFollowLocal,
 		ActionWorkspaceDetach,
-		ActionDetach,
-		ActionVSCodeMigrate:
+		ActionDetach:
 		return true
-	case ActionCronCommand:
-		return !cronCommandRunsImmediately(action.Text)
 	case ActionAdminCommand:
 		return true
 	case ActionUpgradeCommand:
 		return !FeishuUpgradeCommandRunsImmediately(action.Text)
 	case ActionDebugCommand:
 		return !debugCommandRunsImmediately(action.Text)
-	case ActionVSCodeMigrateCommand:
-		return isSingleTokenSlashCommand(action.Text)
-	default:
-		return false
-	}
-}
-
-func cronCommandRunsImmediately(text string) bool {
-	fields := normalizedCommandFields(text)
-	if len(fields) == 0 || fields[0] != "/cron" {
-		return false
-	}
-	switch {
-	case len(fields) == 2 && (fields[1] == "reload" || fields[1] == "repair"):
-		return true
-	case len(fields) == 3 && fields[1] == "run" && strings.TrimSpace(fields[2]) != "":
-		return true
 	default:
 		return false
 	}

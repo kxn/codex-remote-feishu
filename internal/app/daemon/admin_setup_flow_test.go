@@ -99,13 +99,22 @@ func TestSetupSessionCanUseFeishuAndVSCodeSetupAPIsAfterCredentialsSaved(t *test
 		t.Fatalf("session scope = %q, want setup", bootstrap.Session.Scope)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/setup/vscode/detect", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/setup/runtime-requirements/detect", nil)
 	req.RemoteAddr = "198.51.100.20:23456"
 	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()
 	app.apiServer.Handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("vscode detect status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("runtime requirements detect status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/setup/vscode/detect", nil)
+	req.RemoteAddr = "198.51.100.20:23456"
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	app.apiServer.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("retired vscode detect status = %d, want 404 body=%s", rec.Code, rec.Body.String())
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/setup", nil)
@@ -261,8 +270,13 @@ func TestSetupOnboardingWorkflowTracksMachineDecisionsWithoutManualStepPersisten
 	if payload.Autostart.Status != onboardingStageStatusComplete && payload.Autostart.Status != onboardingStageStatusNotApplicable {
 		t.Fatalf("autostart status = %q, want complete or not_applicable", payload.Autostart.Status)
 	}
-	if payload.VSCode.Status != onboardingStageStatusComplete {
-		t.Fatalf("vscode status = %q, want complete", payload.VSCode.Status)
+	if payload.VSCode != nil {
+		t.Fatalf("retired VS Code integration is still shown: %#v", payload.VSCode)
+	}
+	for _, stage := range payload.Stages {
+		if stage.ID == "vscode" {
+			t.Fatalf("retired VS Code integration is still an onboarding stage: %#v", stage)
+		}
 	}
 	if payload.App == nil {
 		t.Fatalf("expected selected app view, got %#v", payload)

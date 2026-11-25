@@ -111,6 +111,7 @@ func NewLiveGateway(config LiveGatewayConfig) *LiveGateway {
 		messages:  map[string]string{},
 		botOpenID: strings.TrimSpace(config.BotOpenID),
 	}
+	gateway.broker.sharedReceive = liveReceiveBudget
 	gateway.downloadImageFn = gateway.downloadImage
 	gateway.downloadFileFn = gateway.downloadFile
 	gateway.uploadImagePathFn = gateway.uploadImagePath

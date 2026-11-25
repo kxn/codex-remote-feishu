@@ -203,8 +203,6 @@ func (a *App) putSurfaceResumeEntryLocked(entry surfaceresume.Entry, now time.Ti
 	entry.UpdatedAt = now
 	if err := a.surfaceResumeRuntime.store.Put(entry); err != nil {
 		log.Printf("persist surface resume state failed: surface=%s err=%v", entry.SurfaceSessionID, err)
-	} else {
-		a.clearGroupOnDemandTerminalFailureLocked(entry.SurfaceSessionID)
 	}
 	a.markVSCodeDetachedPromptScanDueLocked()
 	return true
@@ -932,9 +930,6 @@ func (a *App) gateUngatedManagedHeadlessResumeOutcomeEventsLocked(events []event
 			a.clearSurfaceResumeBackoffLocked(event.SurfaceSessionID)
 		default:
 			if !isHeadlessRestoreFailureNoticeCode(event.Notice.Code) {
-				break
-			}
-			if _, ok := a.consumeGroupOnDemandResumeContinuationLocked(event.SurfaceSessionID); ok {
 				break
 			}
 			if a.surfaceResumeRuntime.recovery[strings.TrimSpace(event.SurfaceSessionID)] == nil {

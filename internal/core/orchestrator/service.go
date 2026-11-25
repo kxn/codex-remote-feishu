@@ -495,26 +495,6 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = notice(surface, "kick_cancelled", "已取消强踢。")
 	case control.ActionFollowLocal:
 		events = s.followLocal(surface)
-	case control.ActionVSCodeMigrate:
-		ownerFlow := action.OwnerFlow
-		if ownerFlow == nil {
-			return notice(surface, "owner_flow_invalid", "当前 VS Code 迁移动作缺少有效的 owner-flow 上下文。")
-		}
-		events = []eventcontract.Event{{
-			Kind:             eventcontract.KindDaemonCommand,
-			GatewayID:        surface.GatewayID,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			SourceMessageID:  action.MessageID,
-			DaemonCommand: &control.DaemonCommand{
-				Kind:             control.DaemonCommandVSCodeMigrate,
-				GatewayID:        surface.GatewayID,
-				SurfaceSessionID: surface.SurfaceSessionID,
-				SourceMessageID:  action.MessageID,
-				FromCardAction:   action.IsCardAction(),
-				PickerID:         ownerFlow.FlowID,
-				OptionID:         ownerFlow.OptionID,
-			},
-		}}
 	case control.ActionTextMessage:
 		events = s.handleText(surface, action)
 	case control.ActionImageMessage:

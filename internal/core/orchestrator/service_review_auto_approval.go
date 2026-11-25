@@ -70,7 +70,7 @@ func (s *Service) codexReviewRequestMayAutoApprove(surface *state.SurfaceConsole
 	case control.RequestSemanticApprovalCommand, control.RequestSemanticApprovalFileChange, control.RequestSemanticApprovalNetwork:
 		return requestHasOption(request, "accept")
 	case control.RequestSemanticPermissionsRequestApproval:
-		return request.Prompt != nil && request.Prompt.Permissions != nil && len(promptPermissionsList(request.Prompt, nil)) != 0
+		return request.Prompt != nil && request.Prompt.Permissions != nil && !request.Prompt.Permissions.ProfileInvalid && request.Prompt.Permissions.Profile != nil && len(request.Prompt.Permissions.Profile) > 0 && validCodexPermissionProfile(request.Prompt.Permissions.Profile)
 	case control.RequestSemanticApproval:
 		switch strings.TrimSpace(request.LocalMeta["requestMethod"]) {
 		case "execCommandApproval", "applyPatchApproval":

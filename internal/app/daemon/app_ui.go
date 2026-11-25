@@ -130,7 +130,6 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 		if isGlobalRuntimeNotice && a.shouldSuppressGlobalRuntimeNoticeLocked(event, time.Now()) {
 			continue
 		}
-		event = a.routeVSCodeMigrationFlowNoticeLocked(event)
 		attention := turnAttention[index]
 		if isGlobalRuntimeNotice && attention.Empty() {
 			attention = a.globalRuntimeAttentionAnnotationForEventLocked(event, time.Now(), false)
@@ -439,11 +438,6 @@ func (a *App) recordUIEventDelivery(event eventcontract.Event, operations []feis
 				payload.View.TrackingKey,
 				operation.MessageID,
 			)
-			a.recordTurnPatchFlowMessageLocked(
-				payload.View.TrackingKey,
-				operation.MessageID,
-			)
-			a.recordVSCodeMigrationFlowMessageLocked(payload.View.TrackingKey, operation.MessageID)
 			break
 		}
 	}

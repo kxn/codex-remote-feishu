@@ -63,7 +63,6 @@ const (
 	CardActionKindPageAction                  = "page_action"
 	CardActionKindPageLocalAction             = "page_local_action"
 	CardActionKindUpgradeOwnerFlow            = "upgrade_owner_flow"
-	CardActionKindVSCodeMigrateOwnerFlow      = "vscode_migrate_owner_flow"
 	CardActionKindPlanProposal                = "plan_proposal"
 	CardActionKindPageSubmit                  = "page_submit"
 	CardActionKindPageLocalSubmit             = "page_local_submit"
@@ -227,14 +226,6 @@ func ActionPayloadWithCatalog(value map[string]any, familyID, variantID, backend
 func ActionPayloadUpgradeOwnerFlow(flowID, optionID string) map[string]any {
 	return map[string]any{
 		CardActionPayloadKeyKind:     CardActionKindUpgradeOwnerFlow,
-		CardActionPayloadKeyPickerID: strings.TrimSpace(flowID),
-		CardActionPayloadKeyOptionID: strings.TrimSpace(optionID),
-	}
-}
-
-func ActionPayloadVSCodeMigrateOwnerFlow(flowID, optionID string) map[string]any {
-	return map[string]any{
-		CardActionPayloadKeyKind:     CardActionKindVSCodeMigrateOwnerFlow,
 		CardActionPayloadKeyPickerID: strings.TrimSpace(flowID),
 		CardActionPayloadKeyOptionID: strings.TrimSpace(optionID),
 	}

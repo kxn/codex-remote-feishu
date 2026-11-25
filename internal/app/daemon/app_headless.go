@@ -42,18 +42,12 @@ func (a *App) handleDaemonCommandLocked(command control.DaemonCommand) []eventco
 		return a.handleAdminDaemonCommand(command)
 	case control.DaemonCommandDebug:
 		return a.handleDebugDaemonCommand(command)
-	case control.DaemonCommandCron:
-		return a.handleCronDaemonCommandLocked(command)
 	case control.DaemonCommandMCPOAuthLogin:
 		return a.handleMCPOAuthLoginDaemonCommandLocked(command)
 	case control.DaemonCommandUpgrade:
 		return a.handleUpgradeDaemonCommand(command)
 	case control.DaemonCommandUpgradeOwnerFlow:
 		return a.handleUpgradeOwnerFlowCommandLocked(command)
-	case control.DaemonCommandVSCodeMigrateCommand:
-		return a.handleVSCodeMigrateCommandPage(command)
-	case control.DaemonCommandVSCodeMigrate:
-		return a.handleVSCodeMigrateCommand(command)
 	case control.DaemonCommandThreadHistoryRead:
 		return a.handleThreadHistoryDaemonCommandLocked(command)
 	case control.DaemonCommandSendIMFile:
@@ -385,13 +379,6 @@ func validateHeadlessWorkDir(workDir string) error {
 
 func (a *App) handleManagedHeadlessLaunchFailure(command control.DaemonCommand, err error, now time.Time) []eventcontract.Event {
 	events := a.service.HandleHeadlessLaunchFailed(command.SurfaceSessionID, command.InstanceID, err)
-	if _, ok := a.consumeGroupOnDemandResumeContinuationLocked(command.SurfaceSessionID); ok {
-		displayCode, emit := a.recordGroupOnDemandTerminalFailureLocked(
-			command.SurfaceSessionID,
-			orchestrator.HeadlessRestoreLaunchFailureCode(err),
-		)
-		return rewriteHeadlessRestoreFailureEvents(events, displayCode, emit)
-	}
 	if !command.AutoRestore {
 		return events
 	}

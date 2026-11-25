@@ -151,7 +151,9 @@ func TestAdminRuntimeRequirementsAcceptManagedShimBundleFallback(t *testing.T) {
 func TestAdminRuntimeRequirementsFailWhenCodexPointsBackToCurrentBinary(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
+	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
+	t.Setenv(config.OpenCodeBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
 		return "", fmt.Errorf("claude executable not found")

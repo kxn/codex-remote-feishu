@@ -43,19 +43,28 @@
   },
   "message_types": [
     "text",
-    "image"
+    "image",
+    "file",
+    "post"
   ],
   "scopes_import": {
     "scopes": {
       "tenant": [
         "application:application:self_manage",
         "drive:drive",
+        "docx:document",
+        "wiki:wiki",
         "bitable:app",
         "im:message:readonly",
         "im:message.group_at_msg:readonly",
         "im:message.group_at_msg.include_bot:readonly",
         "im:message.group_msg",
         "im:chat:readonly",
+        "im:chat:read",
+        "im:chat.members:bot_access",
+        "im:chat.members:write_only",
+        "im:chat.tabs:read",
+        "im:chat.tabs:write_only",
         "im:message.p2p_msg:readonly",
         "im:message.reactions:read",
         "im:message.reactions:write_only",
@@ -68,7 +77,7 @@
   "event_subscriptions": [
     {
       "event": "im.message.receive_v1",
-      "purpose": "接收飞书中的文本和图片消息。"
+      "purpose": "接收私聊和项目群的消息，包括回复与附件。"
     },
     {
       "event": "im.message.recalled_v1",
@@ -79,12 +88,16 @@
       "purpose": "用户给 queued 文本加 ThumbsUp 时，可把它升级成对当前执行回复的跟进。"
     },
     {
-      "event": "im.message.reaction.deleted_v1",
-      "purpose": "用户撤销消息 reaction 时，同步撤销对应的反馈动作。"
+      "event": "im.chat.member.bot.added_v1",
+      "purpose": "记录机器人加入项目群。"
     },
     {
-      "event": "im.chat.member.bot.added_v1",
-      "purpose": "机器人被加入群时，如果它是群内唯一机器人，自动引导成为本群主机器人。"
+      "event": "im.chat.member.bot.deleted_v1",
+      "purpose": "处理机器人从项目群移除。"
+    },
+    {
+      "event": "im.chat.disbanded_v1",
+      "purpose": "处理项目群解散。"
     },
     {
       "event": "application.bot.menu_v6",
@@ -115,7 +128,7 @@
         "开启 P2P 消息接收事件",
         "开启消息撤回事件",
         "开启消息 reaction 创建事件",
-        "开启机器人进群事件",
+        "开启机器人进群、退群和群解散事件",
         "开启机器人菜单点击事件"
       ]
     },

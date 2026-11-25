@@ -31,22 +31,21 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				delete(t.pendingRemoteTurnByThread, pending.ThreadID)
 				t.Debugf("observe server suppressed response error: request=%s action=%s thread=%s error=%s", requestID, pending.Action, pending.ThreadID, errMsg)
 				if pending.Action == "turn/start" {
-					return Result{Events: []agentproto.Event{{
-						Kind:                 agentproto.EventTurnCompleted,
-						ThreadID:             pending.ThreadID,
-						Status:               "failed",
-						ErrorMessage:         errMsg,
-						TurnCompletionOrigin: agentproto.TurnCompletionOriginTurnStartRejected,
-					}}}, nil
+					return Result{Events: []agentproto.Event{nativePromptRejectedEvent(
+						pending.CommandID, requestID, pending.ThreadID,
+						agentproto.TurnCompletionOriginTurnStartRejected, errMsg, pending.Initiator,
+					)}}, nil
 				}
 				if pending.Action == "thread/compact/start" {
-					return Result{Events: []agentproto.Event{agentproto.NewSystemErrorEvent(agentproto.ErrorInfo{
+					return Result{Events: []agentproto.Event{correlatedCommandErrorEvent(agentproto.ErrorInfo{
 						Code:             "compact_start_failed",
 						Layer:            "server",
 						Stage:            "command_response",
 						Operation:        "thread.compact.start",
 						Message:          "Codex 拒绝了这次上下文压缩请求。",
 						Details:          errMsg,
+						CommandID:        pending.CommandID,
+						RequestID:        requestID,
 						SurfaceSessionID: pending.SurfaceSessionID,
 						ThreadID:         pending.ThreadID,
 					})}}, nil
@@ -107,6 +106,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				)},
 			}, nil
 		}
+		if pending, exists := t.pendingReviewThreadCreate[requestID]; exists {
+			delete(t.pendingReviewThreadCreate, requestID)
+			return t.reviewThreadCreated(requestID, pending, message)
+		}
 		if pending, exists := t.pendingReviewStart[requestID]; exists {
 			delete(t.pendingReviewStart, requestID)
 			if errMsg := jsonrpcutil.ExtractErrorMessage(message); errMsg != "" {
@@ -114,6 +117,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				return Result{
 					Suppress: true,
 					Events: []agentproto.Event{agentproto.NewSystemErrorEvent(agentproto.ErrorInfo{
+						CommandID:        pending.CommandID,
 						Code:             "review_start_failed",
 						Layer:            "server",
 						Stage:            "command_response",
@@ -128,6 +132,18 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			}
 			turnID := lookupString(message, "result", "turn", "id")
 			explicitReviewThreadID := strings.TrimSpace(lookupString(message, "result", "reviewThreadId"))
+			if pending.ReviewThreadID != "" && explicitReviewThreadID != pending.ReviewThreadID {
+				return Result{Suppress: true, Events: []agentproto.Event{agentproto.NewSystemErrorEvent(agentproto.ErrorInfo{
+					CommandID:        pending.CommandID,
+					RequestID:        requestID,
+					ThreadID:         pending.ThreadID,
+					SurfaceSessionID: pending.Initiator.SurfaceSessionID,
+					Code:             "review_start_unconfirmed",
+					Operation:        "review.start",
+					Stage:            "review/start",
+					Message:          "无法确认独立审阅会话，未自动重试。",
+				})}}, nil
+			}
 			reviewThreadID := explicitReviewThreadID
 			if reviewThreadID == "" {
 				reviewThreadID = pending.ThreadID
@@ -138,7 +154,9 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			if strings.TrimSpace(reviewThreadID) != "" {
 				t.pendingReviewThreads[reviewThreadID] = pendingReviewThread{
 					ParentThreadID: pending.ThreadID,
+					Closed:         t.pendingReviewThreads[reviewThreadID].Closed,
 					Initiator:      pending.Initiator,
+					Independent:    pending.Independent,
 				}
 			}
 			t.Debugf("observe server review/start result: request=%s parentThread=%s reviewThread=%s turn=%s initiator=%s", requestID, pending.ThreadID, reviewThreadID, turnID, pending.Initiator.Kind)
@@ -156,12 +174,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				delete(t.pendingInternalThreadSet, requestID)
 				action := choose(strings.TrimSpace(pending.Action), "thread/start")
 				t.Debugf("observe server %s error: request=%s error=%s", action, requestID, errMsg)
-				return Result{Events: []agentproto.Event{{
-					Kind:                 agentproto.EventTurnCompleted,
-					Status:               "failed",
-					ErrorMessage:         errMsg,
-					TurnCompletionOrigin: agentproto.TurnCompletionOriginThreadStartRejected,
-				}}}, nil
+				return Result{Events: []agentproto.Event{nativePromptRejectedEvent(
+					pending.Command.CommandID, requestID, "",
+					agentproto.TurnCompletionOriginThreadStartRejected, errMsg, commandFailureInitiator(pending.Command),
+				)}}, nil
 			}
 			threadID := lookupString(message, "result", "thread", "id")
 			if threadID == "" {
@@ -204,7 +220,9 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			if errMsg := jsonrpcutil.ExtractErrorMessage(message); errMsg != "" {
 				t.Debugf("observe server thread/resume error: request=%s thread=%s kind=%s error=%s", requestID, pending.ThreadID, pending.Command.Kind, errMsg)
 				if pending.Command.Kind == agentproto.CommandThreadCompactStart {
-					return Result{Events: []agentproto.Event{agentproto.NewSystemErrorEvent(agentproto.ErrorInfo{
+					return Result{Events: []agentproto.Event{correlatedCommandErrorEvent(agentproto.ErrorInfo{
+						CommandID:        pending.Command.CommandID,
+						RequestID:        requestID,
 						Code:             "compact_start_failed",
 						Layer:            "server",
 						Stage:            "thread_resume_response",
@@ -215,13 +233,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 						ThreadID:         pending.ThreadID,
 					})}}, nil
 				}
-				return Result{Events: []agentproto.Event{{
-					Kind:                 agentproto.EventTurnCompleted,
-					ThreadID:             pending.ThreadID,
-					Status:               "failed",
-					ErrorMessage:         errMsg,
-					TurnCompletionOrigin: agentproto.TurnCompletionOriginThreadResumeRejected,
-				}}}, nil
+				return Result{Events: []agentproto.Event{nativePromptRejectedEvent(
+					pending.Command.CommandID, requestID, pending.ThreadID,
+					agentproto.TurnCompletionOriginThreadResumeRejected, errMsg, commandFailureInitiator(pending.Command),
+				)}}, nil
 			}
 			t.currentThreadID = pending.ThreadID
 			if pending.Command.Target.CWD != "" {
@@ -391,7 +406,15 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 		}
 		if pending, exists := t.pendingThreadHistoryReads[requestID]; exists {
 			delete(t.pendingThreadHistoryReads, requestID)
-			history := parseThreadHistoryRecord(message["result"])
+			if errorMessage := jsonrpcutil.ExtractErrorMessage(message); errorMessage != "" {
+				return Result{Suppress: true, Events: []agentproto.Event{{Kind: agentproto.EventThreadHistoryRead, RequestID: requestID, CommandID: pending.CommandID, ThreadID: pending.ThreadID, Status: "failed", ErrorMessage: errorMessage}}}, nil
+			}
+			result, ok := message["result"].(map[string]any)
+			_, turnsOK := lookupMap(result, "thread")["turns"].([]any)
+			if !ok || lookupString(result, "thread", "id") == "" || lookupString(result, "thread", "id") != pending.ThreadID || !turnsOK {
+				return Result{Suppress: true, Events: []agentproto.Event{{Kind: agentproto.EventThreadHistoryRead, RequestID: requestID, CommandID: pending.CommandID, ThreadID: pending.ThreadID, Status: "failed", ErrorMessage: "历史查询返回的会话身份无效，请重试。"}}}, nil
+			}
+			history := parseThreadHistoryRecord(result)
 			threadID := choose(history.Thread.ThreadID, pending.ThreadID)
 			if threadID == "" {
 				threadID = pending.ThreadID
@@ -401,6 +424,8 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				Suppress: true,
 				Events: []agentproto.Event{{
 					Kind:          agentproto.EventThreadHistoryRead,
+					Status:        "completed",
+					RequestID:     requestID,
 					CommandID:     pending.CommandID,
 					ThreadID:      threadID,
 					ThreadHistory: &history,
@@ -790,7 +815,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			Delta:        lookupString(message, "params", "delta"),
 			TrafficClass: t.trafficClassForTurn(threadID, turnID),
 			Initiator:    t.initiatorForTurn(threadID, turnID),
-			Metadata:     map[string]any{"summaryIndex": summaryIndex},
+			Metadata:     map[string]any{"summaryIndex": summaryIndex, "publicReasoningSummary": true},
 		}}}, nil
 	case "item/reasoning/textDelta":
 		threadID := lookupString(message, "params", "threadId")
@@ -883,104 +908,4 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 	default:
 		return Result{}, nil
 	}
-}
-
-func threadRefreshNeedsRead(record agentproto.ThreadSnapshotRecord) bool {
-	if strings.TrimSpace(record.CWD) == "" {
-		return true
-	}
-	if strings.TrimSpace(record.Name) == "" && strings.TrimSpace(record.Preview) == "" {
-		return true
-	}
-	if record.RuntimeStatus == nil && strings.TrimSpace(record.State) == "" {
-		return true
-	}
-	return false
-}
-
-func parseCodexProblemEvent(message map[string]any) *agentproto.ErrorInfo {
-	errPayload := lookupMap(message, "params", "error")
-	if len(errPayload) == 0 {
-		return nil
-	}
-	messageText := strings.TrimSpace(xutil.LookupStringFromAny(errPayload["message"]))
-	detailsText := strings.TrimSpace(xutil.LookupStringFromAny(errPayload["additionalDetails"]))
-	retryable := lookupBool(message, "params", "willRetry")
-	if retryable && detailsText != "" && strings.HasPrefix(strings.ToLower(messageText), "reconnecting") {
-		messageText = detailsText
-	}
-	problem := agentproto.ErrorInfo{
-		Code:      xutil.FirstNonEmpty(codexErrorCode(errPayload["codexErrorInfo"]), "codex_runtime_error"),
-		Layer:     "codex",
-		Stage:     "runtime_error",
-		Message:   xutil.FirstNonEmpty(messageText, detailsText),
-		Details:   xutil.FirstNonEmpty(detailsText, messageText),
-		ThreadID:  lookupString(message, "params", "threadId"),
-		TurnID:    lookupString(message, "params", "turnId"),
-		Retryable: retryable,
-	}
-	normalized := problem.Normalize()
-	return &normalized
-}
-
-func codexErrorCode(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return strings.TrimSpace(typed)
-	case map[string]any:
-		if len(typed) != 1 {
-			return ""
-		}
-		for key := range typed {
-			return strings.TrimSpace(key)
-		}
-	}
-	return ""
-}
-
-func extractTurnPlanSnapshot(message map[string]any) *agentproto.TurnPlanSnapshot {
-	params := lookupMap(message, "params")
-	if len(params) == 0 {
-		return nil
-	}
-	snapshot := &agentproto.TurnPlanSnapshot{
-		Explanation: strings.TrimSpace(xutil.LookupStringFromAny(params["explanation"])),
-	}
-	rawPlan, _ := params["plan"].([]any)
-	for _, raw := range rawPlan {
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		step := strings.TrimSpace(xutil.LookupStringFromAny(entry["step"]))
-		status := agentproto.NormalizeTurnPlanStepStatus(xutil.LookupStringFromAny(entry["status"]))
-		if step == "" && status == "" {
-			continue
-		}
-		snapshot.Steps = append(snapshot.Steps, agentproto.TurnPlanStep{
-			Step:   step,
-			Status: status,
-		})
-	}
-	if snapshot.Explanation == "" && len(snapshot.Steps) == 0 {
-		return nil
-	}
-	return snapshot
-}
-
-func lookupBool(message map[string]any, path ...string) bool {
-	current := any(message)
-	for _, segment := range path {
-		m, ok := current.(map[string]any)
-		if !ok {
-			return false
-		}
-		next, exists := m[segment]
-		if !exists {
-			return false
-		}
-		current = next
-	}
-	value, ok := current.(bool)
-	return ok && value
 }
