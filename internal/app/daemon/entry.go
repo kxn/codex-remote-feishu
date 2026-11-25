@@ -120,6 +120,12 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	})
 	app.SetFinalBlockPreviewer(finalBlockPreviewer)
 	app.SetDebugRelayFlow(cfg.DebugRelayFlow)
+	if _, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:    paths.StateDir,
+		TeamctlPath: identity.BinaryPath,
+	}); err != nil {
+		return fmt.Errorf("enable team runtime: %w", err)
+	}
 	app.SetExternalAccess(ExternalAccessRuntimeConfig{
 		Settings:      externalAccessSettingsViewFromConfig(loadedConfig.Config.ExternalAccess),
 		CurrentBinary: identity.BinaryPath,

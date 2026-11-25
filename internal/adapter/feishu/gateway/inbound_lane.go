@@ -630,12 +630,19 @@ func cloneInboundMeta(meta *control.ActionInboundMeta) *control.ActionInboundMet
 		return nil
 	}
 	cloned := *meta
+	if len(meta.MentionedOpenIDs) != 0 {
+		cloned.MentionedOpenIDs = append([]string(nil), meta.MentionedOpenIDs...)
+	}
 	return &cloned
 }
 
 func cloneAction(action control.Action) control.Action {
 	cloned := action
 	cloned.Inbound = cloneInboundMeta(action.Inbound)
+	if action.TeamDecision != nil {
+		td := *action.TeamDecision
+		cloned.TeamDecision = &td
+	}
 	if len(action.Inputs) != 0 {
 		cloned.Inputs = append([]agentproto.Input(nil), action.Inputs...)
 	}

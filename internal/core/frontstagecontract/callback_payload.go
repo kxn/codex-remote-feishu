@@ -36,6 +36,7 @@ const (
 	CardActionPayloadKeyTargetValue           = "target_value"
 	CardActionPayloadKeyDaemonLifecycleID     = "daemon_lifecycle_id"
 	CardActionPayloadKeySurfaceSessionID      = "surface_session_id"
+	CardActionPayloadKeyDecisionID            = "decision_id"
 	CardPathPickerDirectorySelectFieldName    = "path_picker_directory"
 	CardPathPickerFileSelectFieldName         = "path_picker_file"
 	CardTargetPickerWorkspaceFieldName        = "target_picker_workspace"
@@ -82,6 +83,7 @@ const (
 	CardActionKindTargetPickerConfirm         = "target_picker_confirm"
 	CardActionKindHistoryPage                 = "history_page"
 	CardActionKindHistoryDetail               = "history_detail"
+	CardActionKindTeamDecision                = "team_decision"
 )
 
 func ActionPayloadKind(value map[string]any) string {

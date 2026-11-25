@@ -20,9 +20,26 @@ func InboundMetaFromMessageEvent(event *larkim.P2MessageReceiveV1) *control.Acti
 		return nil
 	}
 	meta := newInboundMeta(headerFromMessageEvent(event), requestIDFromEventReq(event.EventReq))
-	if event.Event != nil && event.Event.Message != nil {
-		meta.MessageCreateTime = parseEpochString(xutil.StringValue(event.Event.Message.CreateTime))
-		meta.OpenMessageID = strings.TrimSpace(xutil.StringValue(event.Event.Message.MessageId))
+	if event.Event != nil {
+		if event.Event.Sender != nil {
+			meta.SenderType = senderTypeFromMessageSender(event.Event.Sender)
+		}
+		if event.Event.Message != nil {
+			msg := event.Event.Message
+			meta.MessageCreateTime = parseEpochString(xutil.StringValue(msg.CreateTime))
+			meta.OpenMessageID = strings.TrimSpace(xutil.StringValue(msg.MessageId))
+			meta.ThreadID = strings.TrimSpace(xutil.StringValue(msg.ThreadId))
+			meta.RootMessageID = strings.TrimSpace(xutil.StringValue(msg.RootId))
+			meta.ParentMessageID = strings.TrimSpace(xutil.StringValue(msg.ParentId))
+			for _, mention := range msg.Mentions {
+				if mention == nil || mention.Id == nil {
+					continue
+				}
+				if openID := strings.TrimSpace(xutil.StringValue(mention.Id.OpenId)); openID != "" {
+					meta.MentionedOpenIDs = append(meta.MentionedOpenIDs, openID)
+				}
+			}
+		}
 	}
 	return meta
 }

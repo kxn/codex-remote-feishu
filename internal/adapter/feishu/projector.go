@@ -34,6 +34,7 @@ type Operation struct {
 	ChatID               string
 	MessageID            string
 	ReplyToMessageID     string
+	ReplyInThread        bool
 	EmojiType            string
 	Text                 string
 	AttentionText        string

@@ -180,6 +180,14 @@ func (g *LiveGateway) createMessage(ctx context.Context, receiveIDType, receiveI
 }
 
 func (g *LiveGateway) replyMessage(ctx context.Context, messageID, msgType, content string) (*larkim.ReplyMessageResp, error) {
+	return g.replyMessageWithThread(ctx, messageID, msgType, content, false)
+}
+
+func (g *LiveGateway) replyMessageInThread(ctx context.Context, messageID, msgType, content string) (*larkim.ReplyMessageResp, error) {
+	return g.replyMessageWithThread(ctx, messageID, msgType, content, true)
+}
+
+func (g *LiveGateway) replyMessageWithThread(ctx context.Context, messageID, msgType, content string, replyInThread bool) (*larkim.ReplyMessageResp, error) {
 	return DoSDK(ctx, g.broker, CallSpec{
 		GatewayID: g.config.GatewayID,
 		API:       "im.v1.message.reply",
@@ -191,12 +199,15 @@ func (g *LiveGateway) replyMessage(ctx context.Context, messageID, msgType, cont
 		Retry:      RetryRateLimitOnly,
 		Permission: PermissionCooldownOnly,
 	}, func(callCtx context.Context, client *lark.Client) (*larkim.ReplyMessageResp, error) {
+		bodyBuilder := larkim.NewReplyMessageReqBodyBuilder().
+			MsgType(msgType).
+			Content(content)
+		if replyInThread {
+			bodyBuilder = bodyBuilder.ReplyInThread(true)
+		}
 		resp, err := client.Im.V1.Message.Reply(callCtx, larkim.NewReplyMessageReqBuilder().
 			MessageId(messageID).
-			Body(larkim.NewReplyMessageReqBodyBuilder().
-				MsgType(msgType).
-				Content(content).
-				Build()).
+			Body(bodyBuilder.Build()).
 			Build())
 		if err != nil {
 			return resp, err

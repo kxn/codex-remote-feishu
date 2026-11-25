@@ -234,6 +234,50 @@ func (c *MultiGatewayController) ClearGrantedPermissionBlocks(gatewayID string, 
 	clearer.ClearGrantedPermissionBlocks(scopes)
 }
 
+func (c *MultiGatewayController) ProjectDocumentAPI(gatewayID string) (*ProjectDocumentAPI, error) {
+	resolution := c.resolveGatewayTarget(eventcontract.TargetRef{
+		GatewayID:       gatewayID,
+		SelectionPolicy: eventcontract.GatewaySelectionAllowSoleGatewayFallback,
+		FailurePolicy:   eventcontract.GatewayFailureError,
+	}, gatewayTargetRequireRuntime)
+	if !resolution.ok() {
+		return nil, resolution.errorf("project document api failed")
+	}
+	provider, ok := resolution.Worker.runtime.(interface {
+		ProjectDocumentAPI() *ProjectDocumentAPI
+	})
+	if !ok {
+		return nil, fmt.Errorf("gateway %s runtime does not expose ProjectDocumentAPI", resolution.GatewayID)
+	}
+	api := provider.ProjectDocumentAPI()
+	if api == nil {
+		return nil, fmt.Errorf("gateway %s ProjectDocumentAPI unavailable", resolution.GatewayID)
+	}
+	return api, nil
+}
+
+func (c *MultiGatewayController) ProjectChatAPI(gatewayID string) (*ProjectChatAPI, error) {
+	resolution := c.resolveGatewayTarget(eventcontract.TargetRef{
+		GatewayID:       gatewayID,
+		SelectionPolicy: eventcontract.GatewaySelectionAllowSoleGatewayFallback,
+		FailurePolicy:   eventcontract.GatewayFailureError,
+	}, gatewayTargetRequireRuntime)
+	if !resolution.ok() {
+		return nil, resolution.errorf("project chat api failed")
+	}
+	provider, ok := resolution.Worker.runtime.(interface {
+		ProjectChatAPI() *ProjectChatAPI
+	})
+	if !ok {
+		return nil, fmt.Errorf("gateway %s runtime does not expose ProjectChatAPI", resolution.GatewayID)
+	}
+	api := provider.ProjectChatAPI()
+	if api == nil {
+		return nil, fmt.Errorf("gateway %s ProjectChatAPI unavailable", resolution.GatewayID)
+	}
+	return api, nil
+}
+
 func (c *MultiGatewayController) ensureWorkerRunningLocked(gatewayID string) error {
 	worker := c.workers[gatewayID]
 	if worker == nil || !worker.config.Enabled || !workerHasCredentials(worker.config) {

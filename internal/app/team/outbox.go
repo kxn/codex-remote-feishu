@@ -24,6 +24,7 @@ type OutboxConfig struct {
 	BatchSize    int
 	SendTimeout  time.Duration
 	Now          func() time.Time
+	OnSent       func(ctx context.Context, item OutboxItem, externalMsgID string)
 }
 
 type OutboxWorker struct {
@@ -114,6 +115,9 @@ func (w *OutboxWorker) DrainOnce(ctx context.Context) (int, error) {
 		if sendErr == nil {
 			if err := w.store.MarkOutboxSent(ctx, item.ID, externalID, doneAt); err != nil {
 				return processed, err
+			}
+			if w.cfg.OnSent != nil {
+				w.cfg.OnSent(ctx, item, externalID)
 			}
 			processed++
 			continue

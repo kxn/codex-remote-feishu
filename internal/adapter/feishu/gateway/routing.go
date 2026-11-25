@@ -556,6 +556,36 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 			TurnID:           turnID,
 			Inbound:          meta,
 		}, true
+	case frontstagecontract.CardActionKindTeamDecision:
+		decisionID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyDecisionID))
+		if decisionID == "" {
+			return control.Action{}, false
+		}
+		optionID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyOptionID))
+		if optionID == "" {
+			optionID = selectflow.SelectedOptionValue(event.Event.Action)
+		}
+		comment := strings.TrimSpace(formStringValue(event.Event.Action.FormValue, "comment"))
+		if comment == "" {
+			comment = strings.TrimSpace(event.Event.Action.InputValue)
+		}
+		if optionID == "" && comment == "" {
+			return control.Action{}, false
+		}
+		return control.Action{
+			Kind:             control.ActionTeamDecision,
+			GatewayID:        gatewayID,
+			SurfaceSessionID: surfaceSessionID,
+			ChatID:           chatID,
+			ActorUserID:      operatorID,
+			MessageID:        messageID,
+			TeamDecision: &control.ActionTeamDecisionResponse{
+				DecisionID: decisionID,
+				OptionID:   optionID,
+				Comment:    comment,
+			},
+			Inbound: meta,
+		}, true
 	default:
 		return control.Action{}, false
 	}

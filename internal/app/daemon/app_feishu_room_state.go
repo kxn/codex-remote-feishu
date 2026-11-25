@@ -90,6 +90,14 @@ func (a *App) feishuPrimaryGatewayForChat(chatID string) string {
 	if a == nil {
 		return ""
 	}
+	a.teamRuntimeMu.Lock()
+	teamFn := a.teamPrimaryGatewayFn
+	a.teamRuntimeMu.Unlock()
+	if teamFn != nil {
+		if gw := strings.TrimSpace(teamFn(chatID)); gw != "" {
+			return gw
+		}
+	}
 	key := state.FeishuRoomKey(chatID)
 	if key == "" {
 		return ""

@@ -1,0 +1,546 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
+)
+
+const defaultTeamCarrierLaunchTimeout = 20 * time.Second
+
+type teamCarrierSlot struct {
+	runID        string
+	projectID    string
+	roleID       string
+	instanceID   string
+	backend      agentproto.Backend
+	worktreePath string
+	sessionID    string
+	turnID       string
+	pid          int
+	connID       uint64
+	helloCh      chan struct{}
+	helloOnce    sync.Once
+	finished     bool
+	stopping     bool
+}
+
+// TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
+// relay wrappers while keeping all team-* instances isolated from orchestrator.Service.
+type TeamCarrierRuntime struct {
+	app           *App
+	coord         *team.Coordinator
+	launchTimeout time.Duration
+
+	mu       sync.Mutex
+	relayURL string
+	slots    map[string]*teamCarrierSlot
+}
+
+func NewTeamCarrierRuntime(app *App, coord *team.Coordinator) *TeamCarrierRuntime {
+	return &TeamCarrierRuntime{
+		app:           app,
+		coord:         coord,
+		launchTimeout: defaultTeamCarrierLaunchTimeout,
+		slots:         map[string]*teamCarrierSlot{},
+	}
+}
+
+func (r *TeamCarrierRuntime) SetCoordinator(coord *team.Coordinator) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.coord = coord
+	r.mu.Unlock()
+}
+
+func (r *TeamCarrierRuntime) SetRelayURL(url string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.relayURL = strings.TrimSpace(url)
+	r.mu.Unlock()
+}
+
+func (r *TeamCarrierRuntime) effectiveRelayURL() string {
+	r.mu.Lock()
+	url := r.relayURL
+	r.mu.Unlock()
+	if url != "" {
+		return url
+	}
+	if r.app != nil {
+		r.app.listenMu.Lock()
+		ln := r.app.relayListener
+		r.app.listenMu.Unlock()
+		if ln != nil {
+			if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+				return fmt.Sprintf("ws://127.0.0.1:%d/ws/agent", tcpAddr.Port)
+			}
+			return "ws://" + ln.Addr().String() + "/ws/agent"
+		}
+	}
+	return ""
+}
+
+func (r *TeamCarrierRuntime) OwnsInstance(instanceID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(instanceID), "team-")
+}
+
+func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchRequest) (int, error) {
+	if r == nil || r.app == nil {
+		return 0, fmt.Errorf("team carrier runtime is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	instanceID := strings.TrimSpace(req.InstanceID)
+	if instanceID == "" {
+		return 0, fmt.Errorf("team carrier launch requires instance id")
+	}
+	backend, ok := agentproto.ParseBackend(req.Backend)
+	if !ok {
+		backend = agentproto.BackendCodex
+	}
+
+	slot := &teamCarrierSlot{
+		runID:        req.RunID,
+		projectID:    req.ProjectID,
+		roleID:       req.RoleID,
+		instanceID:   instanceID,
+		backend:      backend,
+		worktreePath: req.WorktreePath,
+		sessionID:    strings.TrimSpace(req.SessionID),
+		helloCh:      make(chan struct{}),
+	}
+	r.mu.Lock()
+	r.slots[instanceID] = slot
+	r.mu.Unlock()
+
+	cleanupSlot := func() {
+		r.mu.Lock()
+		if r.slots[instanceID] == slot {
+			delete(r.slots, instanceID)
+		}
+		r.mu.Unlock()
+	}
+
+	cfg := r.app.headlessRuntime
+	env := append([]string{}, cfg.BaseEnv...)
+	env = config.UpsertEnvValue(env, config.CodexRemoteInstanceIDEnv, instanceID)
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_SOURCE", "headless")
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_MANAGED", "1")
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_LIFETIME", "daemon-owned")
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_BACKEND", string(backend))
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_DISPLAY_NAME", "team-"+strings.TrimSpace(req.RoleID))
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_PROJECT_ID", req.ProjectID)
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_ROLE_ID", req.RoleID)
+	env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_RUN_ID", req.RunID)
+	if relayURL := r.effectiveRelayURL(); relayURL != "" {
+		env = config.UpsertEnvValue(env, config.RelayServerURLEnv, relayURL)
+	}
+	if strings.TrimSpace(req.ToolBaseURL) != "" {
+		env = config.UpsertEnvValue(env, "TEAMCTL_URL", strings.TrimSpace(req.ToolBaseURL))
+	}
+	if strings.TrimSpace(req.ToolToken) != "" {
+		env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN", strings.TrimSpace(req.ToolToken))
+	}
+	if strings.TrimSpace(req.TeamctlPath) != "" {
+		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAMCTL_PATH", strings.TrimSpace(req.TeamctlPath))
+	}
+	if strings.TrimSpace(req.SessionID) != "" {
+		env = config.UpsertEnvValue(env, config.ResumeThreadIDEnv, strings.TrimSpace(req.SessionID))
+	}
+
+	launchArgs := append([]string{}, cfg.LaunchArgs...)
+	switch backend {
+	case agentproto.BackendCodex:
+		profileID := state.NormalizeCodexProfileID(req.ModelProfile)
+		env = config.UpsertEnvValue(env, config.CodexRuntimeProfileIDEnv, profileID)
+		projectedEnv, projectedArgs, projErr := r.app.applyCodexHeadlessProfileConfig(env, launchArgs, backend, profileID)
+		if projErr != nil {
+			if strings.TrimSpace(req.ModelProfile) != "" {
+				cleanupSlot()
+				return 0, fmt.Errorf("prepare codex team profile %q: %w", profileID, projErr)
+			}
+			log.Printf("team carrier launch using fallback codex env (profile=%s): %v", profileID, projErr)
+		} else {
+			env = projectedEnv
+			launchArgs = projectedArgs
+		}
+	case agentproto.BackendClaude:
+		profileID := state.NormalizeClaudeProfileID(req.ModelProfile)
+		env = config.UpsertEnvValue(env, config.ClaudeRuntimeProfileIDEnv, profileID)
+		projectedEnv, settings, projErr := r.app.applyClaudeHeadlessProfileEnv(env, backend, profileID)
+		if projErr != nil {
+			if strings.TrimSpace(req.ModelProfile) != "" {
+				cleanupSlot()
+				return 0, fmt.Errorf("prepare claude team profile %q: %w", profileID, projErr)
+			}
+			log.Printf("team carrier launch using fallback claude env (profile=%s): %v", profileID, projErr)
+		} else {
+			env = projectedEnv
+			if !settings.Empty() {
+				if raw, mErr := config.MarshalClaudeRuntimeSettings(settings); mErr == nil {
+					env = config.UpsertEnvValue(env, config.ClaudeRuntimeSettingsJSONEnv, raw)
+				}
+			}
+		}
+	case agentproto.BackendOpenCode:
+		env = config.UpsertEnvValue(env, config.OpenCodeRuntimeProfileIDEnv, state.NormalizeOpenCodeProfileID(req.ModelProfile))
+	}
+
+	workDir := strings.TrimSpace(req.WorktreePath)
+	if workDir == "" {
+		workDir = strings.TrimSpace(cfg.Paths.StateDir)
+	}
+	if err := validateHeadlessWorkDir(workDir); err != nil {
+		cleanupSlot()
+		return 0, err
+	}
+
+	pid, err := r.app.startHeadless(relayruntime.HeadlessLaunchOptions{
+		BinaryPath: cfg.BinaryPath,
+		ConfigPath: cfg.ConfigPath,
+		Env:        env,
+		Paths:      cfg.Paths,
+		WorkDir:    workDir,
+		InstanceID: instanceID,
+		LaunchMode: headlessLaunchModeForBackend(backend),
+		Args:       launchArgs,
+	})
+	if err != nil {
+		cleanupSlot()
+		return 0, err
+	}
+
+	r.mu.Lock()
+	slot.pid = pid
+	r.mu.Unlock()
+
+	timeout := r.launchTimeout
+	if timeout <= 0 {
+		timeout = defaultTeamCarrierLaunchTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-slot.helloCh:
+		return pid, nil
+	case <-ctx.Done():
+		_ = r.Stop(context.Background(), instanceID, pid, time.Second)
+		return 0, ctx.Err()
+	case <-timer.C:
+		_ = r.Stop(context.Background(), instanceID, pid, time.Second)
+		return 0, fmt.Errorf("team carrier %s hello timed out after %s", instanceID, timeout)
+	}
+}
+
+func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, sessionID, cwd, prompt string) (string, error) {
+	if r == nil || r.app == nil {
+		return "", fmt.Errorf("team carrier runtime is not initialized")
+	}
+	_ = ctx
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	var roleID, projectID string
+	if slot != nil {
+		roleID = slot.roleID
+		projectID = slot.projectID
+		if strings.TrimSpace(sessionID) == "" {
+			sessionID = slot.sessionID
+		}
+	}
+	r.mu.Unlock()
+
+	plan := agentproto.DefaultPromptDispatchPlanForExecutionThread(sessionID)
+	plan.CWD = strings.TrimSpace(cwd)
+	cmdID := team.NewID("tcmd")
+	cmd := agentproto.Command{
+		CommandID: cmdID,
+		IssuedAt:  time.Now().UTC(),
+		Kind:      agentproto.CommandPromptSend,
+		Origin: agentproto.Origin{
+			Surface: "team:" + strings.TrimSpace(projectID),
+			UserID:  roleID,
+			ChatID:  projectID,
+		},
+		Target: plan.LegacyTarget(),
+		Prompt: agentproto.Prompt{
+			Inputs: []agentproto.Input{{
+				Type: agentproto.InputText,
+				Text: prompt,
+			}},
+		},
+	}
+	if err := r.app.SendCarrierCommand(instanceID, cmd); err != nil {
+		return "", err
+	}
+	return cmdID, nil
+}
+
+func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionID, turnID string) error {
+	if r == nil || r.app == nil {
+		return nil
+	}
+	_ = ctx
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	var roleID, projectID string
+	if slot != nil {
+		roleID = slot.roleID
+		projectID = slot.projectID
+		if strings.TrimSpace(sessionID) == "" {
+			sessionID = slot.sessionID
+		}
+		if strings.TrimSpace(turnID) == "" {
+			turnID = slot.turnID
+		}
+	}
+	r.mu.Unlock()
+
+	return r.app.SendCarrierCommand(instanceID, agentproto.Command{
+		CommandID: team.NewID("tintr"),
+		IssuedAt:  time.Now().UTC(),
+		Kind:      agentproto.CommandTurnInterrupt,
+		Origin: agentproto.Origin{
+			Surface: "team:" + strings.TrimSpace(projectID),
+			UserID:  roleID,
+			ChatID:  projectID,
+		},
+		Target: agentproto.Target{
+			ThreadID:               strings.TrimSpace(sessionID),
+			TurnID:                 strings.TrimSpace(turnID),
+			UseActiveTurnIfOmitted: true,
+		},
+	})
+}
+
+func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid int, grace time.Duration) error {
+	if r == nil || r.app == nil {
+		return nil
+	}
+	_ = ctx
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	var connID uint64
+	if slot != nil {
+		slot.stopping = true
+		slot.finished = true
+		connID = slot.connID
+		if pid <= 0 {
+			pid = slot.pid
+		}
+		slot.helloOnce.Do(func() { close(slot.helloCh) })
+		delete(r.slots, instanceID)
+	}
+	r.mu.Unlock()
+
+	if connID != 0 {
+		_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
+			CommandID: team.NewID("texit"),
+			IssuedAt:  time.Now().UTC(),
+			Kind:      agentproto.CommandProcessExit,
+		})
+		_ = r.app.CloseCarrierConnection(instanceID, connID)
+	}
+	if pid > 0 && r.app.stopProcess != nil {
+		if grace <= 0 {
+			grace = time.Second
+		}
+		return r.app.stopProcess(pid, grace)
+	}
+	return nil
+}
+
+func (r *TeamCarrierRuntime) OnCarrierHello(_ context.Context, meta relayws.ConnectionMeta, hello agentproto.Hello) {
+	instanceID := strings.TrimSpace(hello.Instance.InstanceID)
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	if slot != nil {
+		slot.connID = meta.ConnectionID
+		slot.helloOnce.Do(func() { close(slot.helloCh) })
+	}
+	r.mu.Unlock()
+}
+
+func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.ConnectionMeta, instanceID string, events []agentproto.Event) {
+	if len(events) == 0 {
+		return
+	}
+	coord := r.getCoordinator()
+	for _, ev := range events {
+		switch ev.Kind {
+		case agentproto.EventThreadsSnapshot:
+			if len(ev.Threads) > 0 {
+				r.mu.Lock()
+				if slot := r.slots[instanceID]; slot != nil && r.sameConnLocked(slot, meta.ConnectionID) && slot.sessionID == "" {
+					for _, th := range ev.Threads {
+						if tid := strings.TrimSpace(th.ThreadID); tid != "" {
+							slot.sessionID = tid
+							break
+						}
+					}
+				}
+				r.mu.Unlock()
+			}
+
+		case agentproto.EventThreadDiscovered, agentproto.EventThreadFocused:
+			if tid := strings.TrimSpace(ev.ThreadID); tid != "" {
+				r.mu.Lock()
+				if slot := r.slots[instanceID]; slot != nil && r.sameConnLocked(slot, meta.ConnectionID) {
+					slot.sessionID = tid
+				}
+				r.mu.Unlock()
+			}
+
+		case agentproto.EventTurnStarted:
+			r.mu.Lock()
+			slot := r.slots[instanceID]
+			if slot == nil || !r.sameConnLocked(slot, meta.ConnectionID) {
+				r.mu.Unlock()
+				continue
+			}
+			if tid := strings.TrimSpace(ev.ThreadID); tid != "" {
+				slot.sessionID = tid
+			}
+			if turnID := strings.TrimSpace(ev.TurnID); turnID != "" {
+				slot.turnID = turnID
+			}
+			runID, sessionID, turnID := slot.runID, slot.sessionID, slot.turnID
+			r.mu.Unlock()
+			if coord != nil && coord.Store() != nil && runID != "" {
+				_ = coord.Store().MarkRunRunning(ctx, runID, sessionID, turnID)
+			}
+
+		case agentproto.EventTurnCompleted:
+			status := mapCarrierTurnStatus(ev.Status, ev.ErrorMessage)
+			reason := strings.TrimSpace(ev.ErrorMessage)
+			if reason == "" {
+				reason = strings.TrimSpace(ev.Status)
+			}
+			if reason == "" {
+				reason = "completed"
+			}
+			r.finishSlotFromEvent(ctx, meta.ConnectionID, instanceID, strings.TrimSpace(ev.ThreadID), status, reason)
+
+		case agentproto.EventSystemError:
+			reason := strings.TrimSpace(ev.ErrorMessage)
+			if reason == "" && ev.Problem != nil {
+				reason = strings.TrimSpace(ev.Problem.Message)
+			}
+			if reason == "" {
+				continue
+			}
+			r.finishSlotFromEvent(ctx, meta.ConnectionID, instanceID, strings.TrimSpace(ev.ThreadID), team.RunFailed, reason)
+		}
+	}
+}
+
+func (r *TeamCarrierRuntime) OnCarrierCommandAck(ctx context.Context, meta relayws.ConnectionMeta, instanceID string, ack agentproto.CommandAck) {
+	if ack.Accepted {
+		return
+	}
+	reason := strings.TrimSpace(ack.Error)
+	if reason == "" {
+		reason = "command rejected"
+	}
+	r.finishSlotFromEvent(ctx, meta.ConnectionID, instanceID, "", team.RunFailed, "command_rejected: "+reason)
+}
+
+func (r *TeamCarrierRuntime) OnCarrierDisconnect(ctx context.Context, meta relayws.ConnectionMeta, instanceID string) {
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	if slot == nil || slot.finished || slot.stopping || !r.sameConnLocked(slot, meta.ConnectionID) {
+		r.mu.Unlock()
+		return
+	}
+	slot.finished = true
+	delete(r.slots, instanceID)
+	r.mu.Unlock()
+
+	if coord := r.getCoordinator(); coord != nil {
+		_ = coord.HandleCarrierDisconnect(ctx, instanceID)
+	}
+}
+
+func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uint64, instanceID, threadID string, status team.RunStatus, reason string) {
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	if slot == nil || slot.finished || !r.sameConnLocked(slot, connID) {
+		r.mu.Unlock()
+		return
+	}
+	slot.finished = true
+	if threadID == "" {
+		threadID = slot.sessionID
+	}
+	runID := slot.runID
+	pid := slot.pid
+	savedConnID := slot.connID
+	delete(r.slots, instanceID)
+	r.mu.Unlock()
+
+	if coord := r.getCoordinator(); coord != nil && runID != "" {
+		_ = coord.HandleCarrierTurnCompleted(ctx, runID, threadID, status, reason)
+	}
+	go r.cleanupFinishedCarrier(instanceID, savedConnID, pid)
+}
+
+func (r *TeamCarrierRuntime) cleanupFinishedCarrier(instanceID string, connID uint64, pid int) {
+	if r == nil || r.app == nil {
+		return
+	}
+	if connID != 0 {
+		_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
+			CommandID: team.NewID("texit"),
+			IssuedAt:  time.Now().UTC(),
+			Kind:      agentproto.CommandProcessExit,
+		})
+		_ = r.app.CloseCarrierConnection(instanceID, connID)
+	}
+	if pid > 0 && r.app.stopProcess != nil {
+		_ = r.app.stopProcess(pid, time.Second)
+	}
+}
+
+func (r *TeamCarrierRuntime) sameConnLocked(slot *teamCarrierSlot, connID uint64) bool {
+	if slot == nil {
+		return false
+	}
+	return connID == 0 || slot.connID == 0 || slot.connID == connID
+}
+
+func (r *TeamCarrierRuntime) getCoordinator() *team.Coordinator {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.coord
+}
+
+func mapCarrierTurnStatus(rawStatus, errorMessage string) team.RunStatus {
+	if strings.TrimSpace(errorMessage) != "" {
+		return team.RunFailed
+	}
+	switch strings.ToLower(strings.TrimSpace(rawStatus)) {
+	case "failed", "error":
+		return team.RunFailed
+	case "interrupted", "canceled", "cancelled":
+		return team.RunCanceled
+	default:
+		return team.RunDone
+	}
+}

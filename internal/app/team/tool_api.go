@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -274,6 +275,39 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 	if taskID == "" {
 		taskID = caller.Auth.TaskID
 	}
+	docToken := strings.TrimSpace(req.DocToken)
+	externalURL := strings.TrimSpace(req.ExternalURL)
+	if req.Kind == ArtifactDoc && externalURL == "" && strings.TrimSpace(caller.Role.GatewayID) != "" {
+		if deliverer := coord.docDeliverer(); deliverer != nil {
+			content := strings.TrimSpace(req.Summary)
+			if localPath := strings.TrimSpace(req.LocalPath); localPath != "" {
+				if data, readErr := os.ReadFile(localPath); readErr == nil && len(strings.TrimSpace(string(data))) > 0 {
+					content = string(data)
+				}
+			}
+			if content == "" {
+				content = req.Title
+			}
+			res, deliverErr := deliverer.PublishDoc(r.Context(), DocPublishRequest{
+				GatewayID:        caller.Role.GatewayID,
+				WikiSpaceID:      caller.Project.WikiSpaceID,
+				DocHomeToken:     caller.Project.DocHomeToken,
+				ExistingDocToken: docToken,
+				Title:            req.Title,
+				Content:          content,
+			})
+			if deliverErr != nil {
+				writeJSONError(w, http.StatusBadGateway, "doc_delivery_failed", deliverErr.Error())
+				return
+			}
+			if strings.TrimSpace(res.DocToken) != "" {
+				docToken = strings.TrimSpace(res.DocToken)
+			}
+			if strings.TrimSpace(res.ExternalURL) != "" {
+				externalURL = strings.TrimSpace(res.ExternalURL)
+			}
+		}
+	}
 	art, err := coord.store.PublishArtifact(r.Context(), Artifact{
 		ProjectID:    caller.Project.ID,
 		TaskID:       taskID,
@@ -282,8 +316,8 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		Title:        req.Title,
 		Summary:      req.Summary,
 		LocalPath:    req.LocalPath,
-		ExternalURL:  req.ExternalURL,
-		DocToken:     req.DocToken,
+		ExternalURL:  externalURL,
+		DocToken:     docToken,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -297,6 +331,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 			"version":    art.Version,
 			"summary":    art.Summary,
 			"url":        art.ExternalURL,
+			"docToken":   art.DocToken,
 		})
 		item, err := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
 			GatewayID:   caller.Role.GatewayID,

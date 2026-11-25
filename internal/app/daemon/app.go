@@ -100,6 +100,10 @@ type App struct {
 	teamToolMu sync.RWMutex
 	teamTool   http.Handler
 
+	teamRuntimeMu        sync.Mutex
+	teamRuntime          *TeamRuntime
+	teamPrimaryGatewayFn func(string) string
+
 	relayServer *http.Server
 	apiServer   *http.Server
 	pprofServer *http.Server
@@ -447,6 +451,10 @@ func (a *App) Run(ctx context.Context) error {
 			errCh <- err
 		}
 	}()
+	if err := a.startTeamRuntimeIfConfigured(ctx); err != nil {
+		_ = a.Shutdown(context.Background())
+		return err
+	}
 	if toolServer != nil && toolListener != nil {
 		go func() {
 			if err := toolServer.Serve(toolListener); err != nil && err != http.ErrServerClosed {

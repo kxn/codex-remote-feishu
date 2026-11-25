@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +42,7 @@ type CoordinatorConfig struct {
 	RunTimeout   time.Duration
 	PollInterval time.Duration
 	Now          func() time.Time
+	DocDeliverer DocDeliverer
 }
 
 type activeRunHandle struct {
@@ -116,6 +118,42 @@ func (c *Coordinator) Store() *Store                 { return c.store }
 func (c *Coordinator) Outbox() *OutboxWorker         { return c.outbox }
 func (c *Coordinator) Workspaces() *WorkspaceManager { return c.workspaces }
 func (c *Coordinator) Tokens() *TokenRegistry        { return c.tokens }
+
+func (c *Coordinator) SetToolBaseURL(url string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.cfg.ToolBaseURL = strings.TrimSpace(url)
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) toolBaseURL() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.ToolBaseURL
+}
+
+func (c *Coordinator) SetDocDeliverer(d DocDeliverer) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.cfg.DocDeliverer = d
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) docDeliverer() DocDeliverer {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.DocDeliverer
+}
 
 func (c *Coordinator) Wake() {
 	if c == nil {
@@ -283,7 +321,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		ModelProfile: role.ModelProfile,
 		WorktreePath: worktreePath,
 		SessionID:    member.NativeSessionID,
-		ToolBaseURL:  c.cfg.ToolBaseURL,
+		ToolBaseURL:  c.toolBaseURL(),
 		ToolToken:    token,
 		TeamctlPath:  c.cfg.TeamctlPath,
 		Prompt:       prompt,
@@ -442,6 +480,63 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 		}
 	}
 	return nil
+}
+
+func (c *Coordinator) ResolveDecision(ctx context.Context, decisionID, decisionText, decidedBy string) (HumanDecision, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dec, err := c.store.ResolveDecision(ctx, decisionID, decisionText, decidedBy)
+	if err != nil {
+		return HumanDecision{}, err
+	}
+	c.Wake()
+	return dec, nil
+}
+
+func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID string) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tasks, err := c.store.ListTasks(ctx, projectID)
+	if err != nil {
+		return 0, err
+	}
+	canceled := 0
+	for _, task := range tasks {
+		if IsTerminalTaskStatus(task.Status) {
+			continue
+		}
+		if _, err := c.store.UpdateTaskStatus(ctx, task.ID, TaskCanceled, "stopped_by_user"); err == nil {
+			canceled++
+		}
+	}
+	runs, err := c.store.ListActiveRuns(ctx, projectID)
+	if err == nil {
+		for _, run := range runs {
+			c.stopRun(ctx, run, RunCanceled, "stopped_by_user", false)
+		}
+	}
+	return canceled, nil
+}
+
+func (c *Coordinator) StopAllActiveRuns(ctx context.Context, reason string) {
+	if c == nil || c.store == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "daemon_shutdown"
+	}
+	runs, err := c.store.ListActiveRuns(ctx, "")
+	if err != nil {
+		return
+	}
+	for _, run := range runs {
+		c.stopRun(ctx, run, RunCanceled, reason, false)
+	}
 }
 
 func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus RunStatus, reason string, requeueInbox bool) {

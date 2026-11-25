@@ -157,7 +157,7 @@ func ExtractRateLimit(err error) (RateLimitEvidence, bool) {
 	if !errors.As(err, &apiErr) || apiErr == nil {
 		return RateLimitEvidence{}, false
 	}
-	if apiErr.StatusCode != http.StatusTooManyRequests && apiErr.Code != 99991400 && apiErr.RetryAfter <= 0 && apiErr.RateLimitResetAfter <= 0 {
+	if apiErr.StatusCode != http.StatusTooManyRequests && apiErr.Code != 99991400 && apiErr.Code != 230429 && apiErr.RetryAfter <= 0 && apiErr.RateLimitResetAfter <= 0 {
 		return RateLimitEvidence{}, false
 	}
 	return RateLimitEvidence{

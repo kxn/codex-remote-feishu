@@ -44,19 +44,20 @@ type LiveGateway struct {
 	client *lark.Client
 	broker *FeishuCallBroker
 
-	downloadImageFn    func(context.Context, string, string) (string, string, error)
-	downloadFileFn     func(context.Context, string, string, string) (string, error)
-	uploadImagePathFn  func(context.Context, string) (string, error)
-	uploadImageBytesFn func(context.Context, []byte) (string, error)
-	uploadFilePathFn   func(context.Context, string) (string, string, error)
-	uploadVideoPathFn  func(context.Context, string) (string, string, error)
-	fetchMessageFn     func(context.Context, string) (*gatewayMessage, error)
-	createMessageFn    func(context.Context, string, string, string, string) (*larkim.CreateMessageResp, error)
-	replyMessageFn     func(context.Context, string, string, string) (*larkim.ReplyMessageResp, error)
-	patchMessageFn     func(context.Context, string, string) (*larkim.PatchMessageResp, error)
-	deleteMessageFn    func(context.Context, string) (*larkim.DeleteMessageResp, error)
-	createReactionFn   func(context.Context, string, string) (*larkim.CreateMessageReactionResp, error)
-	deleteReactionFn   func(context.Context, string, string) (*larkim.DeleteMessageReactionResp, error)
+	downloadImageFn        func(context.Context, string, string) (string, string, error)
+	downloadFileFn         func(context.Context, string, string, string) (string, error)
+	uploadImagePathFn      func(context.Context, string) (string, error)
+	uploadImageBytesFn     func(context.Context, []byte) (string, error)
+	uploadFilePathFn       func(context.Context, string) (string, string, error)
+	uploadVideoPathFn      func(context.Context, string) (string, string, error)
+	fetchMessageFn         func(context.Context, string) (*gatewayMessage, error)
+	createMessageFn        func(context.Context, string, string, string, string) (*larkim.CreateMessageResp, error)
+	replyMessageFn         func(context.Context, string, string, string) (*larkim.ReplyMessageResp, error)
+	replyMessageInThreadFn func(context.Context, string, string, string) (*larkim.ReplyMessageResp, error)
+	patchMessageFn         func(context.Context, string, string) (*larkim.PatchMessageResp, error)
+	deleteMessageFn        func(context.Context, string) (*larkim.DeleteMessageResp, error)
+	createReactionFn       func(context.Context, string, string) (*larkim.CreateMessageReactionResp, error)
+	deleteReactionFn       func(context.Context, string, string) (*larkim.DeleteMessageReactionResp, error)
 
 	mu        sync.Mutex
 	stateHook func(GatewayState, error)
@@ -121,6 +122,7 @@ func NewLiveGateway(config LiveGatewayConfig) *LiveGateway {
 	gateway.fetchMessageFn = gateway.fetchMessage
 	gateway.createMessageFn = gateway.createMessage
 	gateway.replyMessageFn = gateway.replyMessage
+	gateway.replyMessageInThreadFn = gateway.replyMessageInThread
 	gateway.patchMessageFn = gateway.patchMessage
 	gateway.deleteMessageFn = gateway.deleteMessage
 	gateway.createReactionFn = gateway.createReaction

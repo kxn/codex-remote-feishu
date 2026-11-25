@@ -182,6 +182,27 @@ func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error 
 			return fmt.Errorf("send text failed: missing receive target")
 		}
 		if strings.TrimSpace(operation.ReplyToMessageID) != "" {
+			if operation.ReplyInThread {
+				fn := g.replyMessageInThreadFn
+				if fn == nil {
+					fn = g.replyMessageFn
+				}
+				resp, err := fn(ctx, operation.ReplyToMessageID, msgType, content)
+				if err != nil {
+					return err
+				}
+				if resp == nil {
+					return fmt.Errorf("feishu reply in thread returned empty response")
+				}
+				if !resp.Success() {
+					return newAPIError("im.v1.message.reply", resp.ApiResp, resp.CodeError)
+				}
+				if resp.Data != nil {
+					operation.MessageID = xutil.StringValue(resp.Data.MessageId)
+					g.recordSurfaceMessage(operation.MessageID, operation.SurfaceSessionID)
+				}
+				return nil
+			}
 			resp, err := g.replyMessageFn(ctx, operation.ReplyToMessageID, msgType, content)
 			if err == nil && resp != nil && resp.Success() {
 				if resp.Data != nil {
@@ -224,6 +245,27 @@ func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error 
 			return fmt.Errorf("send card failed: missing receive target")
 		}
 		if strings.TrimSpace(operation.ReplyToMessageID) != "" {
+			if operation.ReplyInThread {
+				fn := g.replyMessageInThreadFn
+				if fn == nil {
+					fn = g.replyMessageFn
+				}
+				resp, err := fn(ctx, operation.ReplyToMessageID, "interactive", string(card))
+				if err != nil {
+					return err
+				}
+				if resp == nil {
+					return fmt.Errorf("feishu reply in thread returned empty response")
+				}
+				if !resp.Success() {
+					return newAPIError("im.v1.message.reply", resp.ApiResp, resp.CodeError)
+				}
+				if resp.Data != nil {
+					operation.MessageID = xutil.StringValue(resp.Data.MessageId)
+					g.recordSurfaceMessage(operation.MessageID, operation.SurfaceSessionID)
+				}
+				return nil
+			}
 			resp, err := g.replyMessageFn(ctx, operation.ReplyToMessageID, "interactive", string(card))
 			if err == nil && resp != nil && resp.Success() {
 				if resp.Data != nil {

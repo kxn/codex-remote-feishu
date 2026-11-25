@@ -1,0 +1,226 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
+)
+
+type TeamRuntimeOptions struct {
+	StateDir     string
+	DBPath       string
+	ToolBaseURL  string
+	TeamctlPath  string
+	PollInterval time.Duration
+	StopTimeout  time.Duration
+	RunTimeout   time.Duration
+}
+
+type TeamRuntime struct {
+	Store       *team.Store
+	Workspaces  *team.WorkspaceManager
+	Tokens      *team.TokenRegistry
+	Outbox      *team.OutboxWorker
+	Coordinator *team.Coordinator
+	Ingress     *team.GroupIngress
+	Carrier     *TeamCarrierRuntime
+
+	mu        sync.Mutex
+	cancel    context.CancelFunc
+	done      chan struct{}
+	closed    bool
+	closeOnce sync.Once
+}
+
+func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
+	if a == nil {
+		return nil, fmt.Errorf("app is nil")
+	}
+	stateDir := strings.TrimSpace(opts.StateDir)
+	if stateDir == "" {
+		stateDir = strings.TrimSpace(a.headlessRuntime.Paths.StateDir)
+	}
+	if stateDir == "" {
+		stateDir = "."
+	}
+	dbPath := strings.TrimSpace(opts.DBPath)
+	if dbPath == "" {
+		dbPath = filepath.Join(stateDir, "team.db")
+	}
+
+	store, err := team.OpenStore(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open team store: %w", err)
+	}
+	workspaces := team.NewWorkspaceManager(stateDir)
+	tokens := team.NewTokenRegistry()
+	outboxSender := team.NewFeishuOutboxSender(a.gateway)
+	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
+		OnSent: team.NewDecisionCardSentHook(store),
+	})
+
+	var docDeliverer team.DocDeliverer
+	if docProvider, ok := a.gateway.(interface {
+		ProjectDocumentAPI(gatewayID string) (*feishu.ProjectDocumentAPI, error)
+	}); ok {
+		docDeliverer = team.NewFeishuDocDeliverer(docProvider.ProjectDocumentAPI)
+	}
+
+	carrier := NewTeamCarrierRuntime(a, nil)
+	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
+		ToolBaseURL:  opts.ToolBaseURL,
+		TeamctlPath:  opts.TeamctlPath,
+		StopTimeout:  opts.StopTimeout,
+		RunTimeout:   opts.RunTimeout,
+		PollInterval: opts.PollInterval,
+		DocDeliverer: docDeliverer,
+	})
+	carrier.SetCoordinator(coord)
+	ingress := team.NewGroupIngress(coord)
+
+	tr := &TeamRuntime{
+		Store:       store,
+		Workspaces:  workspaces,
+		Tokens:      tokens,
+		Outbox:      outboxWorker,
+		Coordinator: coord,
+		Ingress:     ingress,
+		Carrier:     carrier,
+	}
+
+	a.SetGroupActionHandler(ingress)
+	a.SetTeamCarrierHandler(carrier)
+	a.SetTeamToolHandler(team.NewToolHandler(coord))
+	a.teamRuntimeMu.Lock()
+	a.teamRuntime = tr
+	a.teamPrimaryGatewayFn = ingress.PrimaryGatewayForChat
+	a.teamRuntimeMu.Unlock()
+	return tr, nil
+}
+
+func (a *App) startTeamRuntimeIfConfigured(parent context.Context) error {
+	a.teamRuntimeMu.Lock()
+	tr := a.teamRuntime
+	a.teamRuntimeMu.Unlock()
+	if tr == nil {
+		return nil
+	}
+
+	if apiURL := a.localAPIBaseURL(); apiURL != "" {
+		tr.Coordinator.SetToolBaseURL(apiURL)
+	}
+	if relayURL := a.localRelayAgentURL(); relayURL != "" {
+		tr.Carrier.SetRelayURL(relayURL)
+	}
+
+	tr.mu.Lock()
+	if tr.closed || tr.cancel != nil {
+		tr.mu.Unlock()
+		return nil
+	}
+	runCtx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	tr.cancel = cancel
+	tr.done = done
+	tr.mu.Unlock()
+
+	if _, err := tr.Coordinator.Start(runCtx); err != nil {
+		close(done)
+		return err
+	}
+	go func() {
+		defer close(done)
+		<-runCtx.Done()
+	}()
+	return nil
+}
+
+func (a *App) stopTeamCoordinator(ctx context.Context) {
+	a.teamRuntimeMu.Lock()
+	tr := a.teamRuntime
+	a.teamRuntimeMu.Unlock()
+	if tr == nil {
+		return
+	}
+
+	stopCtx, cancelStop := context.WithTimeout(ctx, 2*time.Second)
+	tr.Coordinator.StopAllActiveRuns(stopCtx, "daemon_shutdown")
+	cancelStop()
+
+	tr.mu.Lock()
+	cancel := tr.cancel
+	done := tr.done
+	tr.cancel = nil
+	tr.done = nil
+	tr.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			log.Printf("daemon shutdown: team coordinator stop timed out")
+		}
+	}
+}
+
+func (a *App) closeTeamRuntime() {
+	a.teamRuntimeMu.Lock()
+	tr := a.teamRuntime
+	a.teamRuntimeMu.Unlock()
+	if tr == nil {
+		return
+	}
+	tr.closeOnce.Do(func() {
+		tr.mu.Lock()
+		tr.closed = true
+		cancel := tr.cancel
+		tr.cancel = nil
+		tr.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if tr.Store != nil {
+			if err := tr.Store.Close(); err != nil {
+				log.Printf("team store close failed: %v", err)
+			}
+		}
+	})
+}
+
+func (a *App) localAPIBaseURL() string {
+	a.listenMu.Lock()
+	ln := a.apiListener
+	a.listenMu.Unlock()
+	if ln == nil {
+		return ""
+	}
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+		return fmt.Sprintf("http://127.0.0.1:%d", tcpAddr.Port)
+	}
+	return "http://" + ln.Addr().String()
+}
+
+func (a *App) localRelayAgentURL() string {
+	a.listenMu.Lock()
+	ln := a.relayListener
+	a.listenMu.Unlock()
+	if ln == nil {
+		return ""
+	}
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+		return fmt.Sprintf("ws://127.0.0.1:%d%s", tcpAddr.Port, relayurl.AgentPath)
+	}
+	return "ws://" + ln.Addr().String() + relayurl.AgentPath
+}

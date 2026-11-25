@@ -95,6 +95,7 @@ const (
 	ActionTargetPickerConfirm         ActionKind = "surface.target_picker.confirm"
 	ActionHistoryPage                 ActionKind = "surface.history.page"
 	ActionHistoryDetail               ActionKind = "surface.history.detail"
+	ActionTeamDecision                ActionKind = "surface.team.decision"
 )
 
 type InboundLifecycleVerdict string
@@ -117,6 +118,17 @@ type ActionInboundMeta struct {
 	CardDaemonLifecycleID string
 	LifecycleVerdict      InboundLifecycleVerdict
 	LifecycleReason       string
+	SenderType            string
+	ThreadID              string
+	RootMessageID         string
+	ParentMessageID       string
+	MentionedOpenIDs      []string
+}
+
+type ActionTeamDecisionResponse struct {
+	DecisionID string
+	OptionID   string
+	Comment    string
 }
 
 type ActionFileAttachment struct {
@@ -141,6 +153,7 @@ type Action struct {
 	Request             *ActionRequestResponse
 	RequestControl      *ActionRequestControl
 	OwnerFlow           *ActionOwnerCardFlow
+	TeamDecision        *ActionTeamDecisionResponse
 	LocalPageAction     bool
 	CatalogFamilyID     string
 	CatalogVariantID    string
