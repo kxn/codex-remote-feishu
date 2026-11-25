@@ -1,0 +1,263 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { TeamSection } from "./TeamSection";
+import {
+  makeApp,
+  makeClaudeProfile,
+  makeCodexProfile,
+  makeOpenCodeProfile,
+} from "../../test/fixtures";
+import { installMockFetch } from "../../test/http";
+import type { TeamProjectSummary, TeamRoleSummary } from "../../lib/types";
+
+function makeTeamTestProps() {
+  return {
+    apps: [
+      makeApp({ id: "bot-1", name: "负责人机器人", appId: "cli_lead" }),
+      makeApp({ id: "bot-2", name: "测试机器人", appId: "cli_qa" }),
+    ],
+    codexProfiles: [
+      makeCodexProfile(),
+      makeCodexProfile({ id: "codex-fast", name: "Codex Fast", kind: "custom", editable: true, deletable: true }),
+    ],
+    claudeProfiles: [
+      makeClaudeProfile(),
+      makeClaudeProfile({ id: "claude-dev", name: "Claude Pro", builtIn: false, persisted: true, readOnly: false }),
+    ],
+    openCodeProfiles: [
+      makeOpenCodeProfile(),
+      makeOpenCodeProfile({ id: "oc-kimi", name: "Kimi K2", builtIn: false, persisted: true, readOnly: false }),
+    ],
+  };
+}
+
+describe("TeamSection", () => {
+  it("loads team overview, renders role list, and updates an existing role", async () => {
+    const user = userEvent.setup();
+    const initialRoles: TeamRoleSummary[] = [
+      {
+        id: "role-lead",
+        name: "TechLead",
+        isLeader: true,
+        responsibilities: "需求拆解与分工",
+        backend: "codex",
+        modelProfile: "",
+        gatewayId: "bot-1",
+      },
+      {
+        id: "role-dev",
+        name: "后端开发",
+        isLeader: false,
+        responsibilities: "API 开发",
+        backend: "claude",
+        modelProfile: "",
+        gatewayId: "bot-2",
+      },
+    ];
+
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: initialRoles, projects: [] },
+      },
+      "/api/admin/team/roles/role-dev": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            role: {
+              id: "role-dev",
+              name: body.name,
+              isLeader: body.isLeader,
+              responsibilities: body.responsibilities,
+              backend: body.backend,
+              modelProfile: body.modelProfile,
+              gatewayId: body.gatewayId,
+            },
+          },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    expect(await screen.findByRole("heading", { name: "AI 团队" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /TechLead/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /后端开发/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /后端开发/ }));
+    const responsibilitiesInput = screen.getByLabelText("职责说明");
+    await user.clear(responsibilitiesInput);
+    await user.type(responsibilitiesInput, "负责后端 API 与数据库迁移");
+    await user.selectOptions(screen.getByLabelText("模型配置"), "claude-dev");
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+
+    expect(await screen.findByText("AI 同事角色已保存。")).toBeInTheDocument();
+    const updateCall = calls.find(
+      (call) => call.method === "PUT" && call.path === "/api/admin/team/roles/role-dev",
+    );
+    expect(updateCall).toBeDefined();
+    expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
+      name: "后端开发",
+      isLeader: false,
+      responsibilities: "负责后端 API 与数据库迁移",
+      backend: "claude",
+      modelProfile: "claude-dev",
+      gatewayId: "bot-2",
+    });
+  });
+
+  it("validates empty name, creates a new AI role bound to a Feishu bot, and deletes a role", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: [], projects: [] },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            role: {
+              id: "role-qa",
+              name: body.name,
+              isLeader: body.isLeader,
+              responsibilities: body.responsibilities,
+              backend: body.backend,
+              modelProfile: body.modelProfile,
+              gatewayId: body.gatewayId,
+            },
+          },
+        };
+      },
+      "/api/admin/team/roles/role-qa": {
+        body: { ok: true },
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    expect(await screen.findByRole("button", { name: /新增 AI 同事/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /新增 AI 同事/ }));
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+    expect(await screen.findByText("请填写同事角色名称。")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/角色名称/), "QA 测试");
+    await user.selectOptions(screen.getByLabelText("绑定飞书机器人"), "bot-2");
+    await user.selectOptions(screen.getByLabelText("对话后端"), "opencode");
+    await user.selectOptions(screen.getByLabelText("模型配置"), "oc-kimi");
+    await user.type(screen.getByLabelText("职责说明"), "负责端到端回归测试");
+    await user.click(screen.getByLabelText(/设为团队负责人/));
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/team/roles",
+    );
+    expect(createCall).toBeDefined();
+    expect(JSON.parse(String(createCall?.init?.body))).toEqual({
+      name: "QA 测试",
+      isLeader: true,
+      responsibilities: "负责端到端回归测试",
+      backend: "opencode",
+      modelProfile: "oc-kimi",
+      gatewayId: "bot-2",
+    });
+
+    await user.click(screen.getByRole("button", { name: "删除角色" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "删除团队角色" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+    expect(await screen.findByText("团队角色已删除。")).toBeInTheDocument();
+    expect(
+      calls.some((call) => call.method === "DELETE" && call.path === "/api/admin/team/roles/role-qa"),
+    ).toBe(true);
+  });
+
+  it("manages group projects and surfaces delete conflict errors", async () => {
+    const user = userEvent.setup();
+    const roleLead: TeamRoleSummary = {
+      id: "role-lead",
+      name: "TechLead",
+      isLeader: true,
+      responsibilities: "统筹",
+      backend: "codex",
+      modelProfile: "",
+      gatewayId: "bot-1",
+    };
+    const projectItem: TeamProjectSummary = {
+      id: "proj-1",
+      name: "架构重构群",
+      chatId: "oc_team_1",
+      leaderRoleId: "role-lead",
+      workspaceRoot: "/tmp/repo-a",
+      status: "active",
+      activeRuns: 1,
+      openTasks: 2,
+      pendingDecisions: 1,
+      membersCount: 3,
+    };
+
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: [roleLead], projects: [projectItem] },
+      },
+      "/api/admin/team/roles/role-lead": {
+        status: 409,
+        body: {
+          error: {
+            code: "role_has_active_runs",
+            message: "该角色当前有任务正在执行，请先暂停或停止后再删除。",
+          },
+        },
+      },
+      "/api/admin/team/projects/proj-1/pause": {
+        body: { project: { ...projectItem, status: "paused" } },
+      },
+      "/api/admin/team/projects/proj-1/resume": {
+        body: { project: { ...projectItem, status: "active" } },
+      },
+      "/api/admin/team/projects/proj-1/workspace": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: { project: { ...projectItem, workspaceRoot: body.workspaceRoot } },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    expect(await screen.findByRole("button", { name: /TechLead/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "删除角色" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    expect(
+      await screen.findByText(/该角色当前有任务正在执行，请先暂停或停止后再删除/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "群协作项目 (1)" }));
+    expect(await screen.findByRole("heading", { name: "架构重构群" })).toBeInTheDocument();
+    expect(screen.getByText("进行中")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "暂停协作" }));
+    expect(await screen.findByText("项目已暂停。")).toBeInTheDocument();
+    expect(screen.getByText("已暂停")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "恢复协作" }));
+    expect(await screen.findByText("项目已恢复运行。")).toBeInTheDocument();
+    expect(screen.getByText("进行中")).toBeInTheDocument();
+
+    const workspaceInput = screen.getByLabelText("工作目录");
+    await user.clear(workspaceInput);
+    await user.type(workspaceInput, "/tmp/repo-b");
+    await user.click(screen.getByRole("button", { name: "保存目录" }));
+
+    expect(await screen.findByText("项目工作目录已更新。")).toBeInTheDocument();
+    const workspaceCall = calls.find(
+      (call) => call.method === "PUT" && call.path === "/api/admin/team/projects/proj-1/workspace",
+    );
+    expect(workspaceCall).toBeDefined();
+    expect(JSON.parse(String(workspaceCall?.init?.body))).toEqual({
+      workspaceRoot: "/tmp/repo-b",
+    });
+  });
+});

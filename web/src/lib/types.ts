@@ -694,3 +694,44 @@ export interface VisionAssistResponse {
   hasAPIKey: boolean;
   settings: VisionAssistSettings;
 }
+
+export interface TeamRoleSummary {
+  id: string;
+  name: string;
+  isLeader: boolean;
+  responsibilities: string;
+  backend: "codex" | "claude" | "opencode" | string;
+  modelProfile: string;
+  gatewayId: string;
+  botAppId?: string;
+  botOpenId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TeamProjectSummary {
+  id: string;
+  name: string;
+  chatId: string;
+  leaderRoleId: string;
+  workspaceRoot: string;
+  status: "active" | "paused" | "archived" | string;
+  activeRuns: number;
+  openTasks: number;
+  pendingDecisions: number;
+  membersCount: number;
+  updatedAt?: string;
+}
+
+export interface TeamOverviewResponse {
+  roles: TeamRoleSummary[];
+  projects: TeamProjectSummary[];
+}
+
+export interface TeamRoleResponse {
+  role: TeamRoleSummary;
+}
+
+export interface TeamProjectResponse {
+  project: TeamProjectSummary;
+}

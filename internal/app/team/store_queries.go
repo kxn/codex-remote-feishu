@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -423,4 +424,39 @@ func (s *Store) FindPendingDecisionByCardMsgID(ctx context.Context, projectID, c
 		return nil
 	})
 	return out, err
+}
+
+func (s *Store) DeleteRole(ctx context.Context, roleID string) error {
+	roleID = strings.TrimSpace(roleID)
+	if roleID == "" {
+		return ErrInvalidArgument
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		var exists int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM roles WHERE id = ?`, roleID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var activeRuns int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM agent_runs
+			WHERE role_id = ? AND status IN ('starting', 'running', 'stopping')
+		`, roleID).Scan(&activeRuns); err != nil {
+			return err
+		}
+		if activeRuns > 0 {
+			return fmt.Errorf("%w: role has active runs", ErrInvalidArgument)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM project_members WHERE role_id = ?`, roleID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET leader_role_id = '' WHERE leader_role_id = ?`, roleID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM roles WHERE id = ?`, roleID)
+		return err
+	})
 }

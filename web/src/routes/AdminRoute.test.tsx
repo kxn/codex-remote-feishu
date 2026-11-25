@@ -104,7 +104,7 @@ function makeAdminAutoConfigPlan(
 
 async function openAdminArea(
   user: ReturnType<typeof userEvent.setup>,
-  name: "总览" | "机器人" | "对话后端" | "系统",
+  name: "总览" | "机器人" | "AI 团队" | "对话后端" | "系统",
 ) {
   await user.click(screen.getAllByRole("button", { name })[0]);
 }
@@ -1279,5 +1279,39 @@ describe("AdminRoute", () => {
       reasoningEffort: "high",
       visionSupported: false,
     });
+  });
+
+  it("opens the AI team area and renders team roles and projects", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    const { calls } = installMockFetch(
+      makeSingleRobotAdminRoutes(makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" }), {
+        "/api/admin/team/overview": {
+          body: {
+            roles: [
+              {
+                id: "role-lead",
+                name: "TechLead",
+                isLeader: true,
+                responsibilities: "统筹研发",
+                backend: "codex",
+                modelProfile: "",
+                gatewayId: "bot-1",
+              },
+            ],
+            projects: [],
+          },
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "AI 团队");
+
+    expect(await screen.findByRole("heading", { name: "AI 团队" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "AI 同事 (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "群协作项目 (0)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /TechLead/ })).toBeInTheDocument();
+    expect(calls.some((call) => call.path === "/api/admin/team/overview")).toBe(true);
   });
 });

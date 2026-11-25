@@ -1,0 +1,612 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  formatError,
+  requestJSON,
+  requestVoid,
+  sendJSON,
+} from "../../lib/api";
+import type {
+  ClaudeProfileSummary,
+  CodexProfileSummary,
+  FeishuAppSummary,
+  OpenCodeProfileSummary,
+  TeamOverviewResponse,
+  TeamProjectResponse,
+  TeamProjectSummary,
+  TeamRoleResponse,
+  TeamRoleSummary,
+} from "../../lib/types";
+import {
+  ConfigDeleteConfirmModal,
+  ConfigFormDetailCard,
+  ConfigSectionShell,
+  type DetailNotice,
+  useConfigEditorSection,
+} from "./ConfigEditorShared";
+
+type TeamSectionProps = {
+  apps: FeishuAppSummary[];
+  codexProfiles: CodexProfileSummary[];
+  claudeProfiles: ClaudeProfileSummary[];
+  openCodeProfiles: OpenCodeProfileSummary[];
+};
+
+type TeamSubTab = "roles" | "projects";
+
+type RoleDraft = {
+  name: string;
+  isLeader: boolean;
+  responsibilities: string;
+  backend: string;
+  modelProfile: string;
+  gatewayId: string;
+};
+
+const newRoleItemID = "new-team-role";
+
+const backendOptions = [
+  { value: "codex", label: "Codex" },
+  { value: "claude", label: "Claude Code" },
+  { value: "opencode", label: "OpenCode" },
+] as const;
+
+export function TeamSection(props: TeamSectionProps) {
+  const { apps, codexProfiles, claudeProfiles, openCodeProfiles } = props;
+  const [subTab, setSubTab] = useState<TeamSubTab>("roles");
+  const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
+  const [projects, setProjects] = useState<TeamProjectSummary[]>([]);
+  const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [projectNotice, setProjectNotice] = useState<DetailNotice | null>(null);
+  const [projectBusy, setProjectBusy] = useState("");
+
+  const createEmptyDraft = useCallback((): RoleDraft => ({
+    name: "",
+    isLeader: false,
+    responsibilities: "",
+    backend: "codex",
+    modelProfile: "",
+    gatewayId: apps[0]?.id ?? "",
+  }), [apps]);
+
+  const createDraftFromRole = useCallback((role: TeamRoleSummary): RoleDraft => ({
+    name: role.name ?? "",
+    isLeader: Boolean(role.isLeader),
+    responsibilities: role.responsibilities ?? "",
+    backend: role.backend || "codex",
+    modelProfile: role.modelProfile ?? "",
+    gatewayId: role.gatewayId ?? "",
+  }), []);
+
+  const editor = useConfigEditorSection<TeamRoleSummary, RoleDraft>({
+    items: roles,
+    newItemID: newRoleItemID,
+    createEmptyDraft,
+    createDraftFromItem: createDraftFromRole,
+  });
+
+  const {
+    activeItem: activeRole,
+    activeItemID,
+    actionBusy,
+    applyNextItems,
+    cancelCreate,
+    deleteTargetID,
+    detailNotice,
+    draft,
+    editorMode,
+    handleItemSelect,
+    selectPersistedItem,
+    setActionBusy,
+    setDeleteTargetID,
+    setDetailNotice,
+    setDraft,
+    startCreateBlank,
+  } = editor;
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await requestJSON<TeamOverviewResponse>("/api/admin/team/overview");
+      const nextRoles = data.roles ?? [];
+      const nextProjects = data.projects ?? [];
+      setRoles(nextRoles);
+      setProjects(nextProjects);
+      setWorkspaceDrafts((prev) => {
+        const next: Record<string, string> = { ...prev };
+        for (const p of nextProjects) {
+          next[p.id] = p.workspaceRoot ?? "";
+        }
+        return next;
+      });
+    } catch (error) {
+      setLoadError(formatError(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  async function handleSaveRole(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft.name.trim()) {
+      setDetailNotice({ tone: "warn", message: "请填写同事角色名称。" });
+      return;
+    }
+
+    setActionBusy("save-team-role");
+    setDetailNotice(null);
+    const payload = {
+      name: draft.name.trim(),
+      isLeader: draft.isLeader,
+      responsibilities: draft.responsibilities.trim(),
+      backend: draft.backend,
+      modelProfile: draft.modelProfile.trim(),
+      gatewayId: draft.gatewayId.trim(),
+    };
+    try {
+      if (editorMode === "create") {
+        const res = await sendJSON<TeamRoleResponse>(
+          "/api/admin/team/roles",
+          "POST",
+          payload,
+        );
+        setRoles((current) => [...current, res.role]);
+        selectPersistedItem(res.role);
+        setDetailNotice({ tone: "good", message: "AI 同事角色已创建。" });
+        return;
+      }
+      if (!activeRole) {
+        setDetailNotice({ tone: "danger", message: "未选中可编辑的团队角色。" });
+        return;
+      }
+      const res = await sendJSON<TeamRoleResponse>(
+        `/api/admin/team/roles/${encodeURIComponent(activeRole.id)}`,
+        "PUT",
+        payload,
+      );
+      setRoles((current) =>
+        current.map((item) => (item.id === res.role.id ? res.role : item)),
+      );
+      selectPersistedItem(res.role);
+      setDetailNotice({ tone: "good", message: "AI 同事角色已保存。" });
+    } catch (error) {
+      setDetailNotice({ tone: "danger", message: formatError(error) });
+    } finally {
+      setActionBusy("");
+    }
+  }
+
+  async function handleConfirmDeleteRole() {
+    if (!deleteTargetID) {
+      return;
+    }
+    const targetID = deleteTargetID;
+    setActionBusy("delete-team-role");
+    setDetailNotice(null);
+    try {
+      await requestVoid(`/api/admin/team/roles/${encodeURIComponent(targetID)}`, {
+        method: "DELETE",
+      });
+      const next = roles.filter((item) => item.id !== targetID);
+      setRoles(next);
+      applyNextItems(next);
+      setDeleteTargetID(null);
+      setDetailNotice({ tone: "good", message: "团队角色已删除。" });
+    } catch (error) {
+      setDeleteTargetID(null);
+      setDetailNotice({ tone: "danger", message: formatError(error) });
+    } finally {
+      setActionBusy("");
+    }
+  }
+
+  async function handleToggleProjectStatus(project: TeamProjectSummary) {
+    const action = project.status === "paused" ? "resume" : "pause";
+    setProjectBusy(`${action}:${project.id}`);
+    setProjectNotice(null);
+    try {
+      const res = await sendJSON<TeamProjectResponse>(
+        `/api/admin/team/projects/${encodeURIComponent(project.id)}/${action}`,
+        "POST",
+      );
+      setProjects((current) =>
+        current.map((item) => (item.id === res.project.id ? res.project : item)),
+      );
+      setProjectNotice({
+        tone: "good",
+        message: action === "pause" ? "项目已暂停。" : "项目已恢复运行。",
+      });
+    } catch (error) {
+      setProjectNotice({ tone: "danger", message: formatError(error) });
+    } finally {
+      setProjectBusy("");
+    }
+  }
+
+  async function handleSaveProjectWorkspace(project: TeamProjectSummary) {
+    setProjectBusy(`workspace:${project.id}`);
+    setProjectNotice(null);
+    try {
+      const res = await sendJSON<TeamProjectResponse>(
+        `/api/admin/team/projects/${encodeURIComponent(project.id)}/workspace`,
+        "PUT",
+        { workspaceRoot: (workspaceDrafts[project.id] ?? "").trim() },
+      );
+      setProjects((current) =>
+        current.map((item) => (item.id === res.project.id ? res.project : item)),
+      );
+      setWorkspaceDrafts((prev) => ({
+        ...prev,
+        [project.id]: res.project.workspaceRoot ?? "",
+      }));
+      setProjectNotice({ tone: "good", message: "项目工作目录已更新。" });
+    } catch (error) {
+      setProjectNotice({ tone: "danger", message: formatError(error) });
+    } finally {
+      setProjectBusy("");
+    }
+  }
+
+  function findBotDisplayName(gatewayID: string): string {
+    if (!gatewayID) {
+      return "未绑定机器人";
+    }
+    const app = apps.find((item) => item.id === gatewayID);
+    return app?.name?.trim() || app?.appId || "已配置机器人";
+  }
+
+  function findRoleName(roleID: string): string {
+    if (!roleID) {
+      return "未指定";
+    }
+    const role = roles.find((item) => item.id === roleID);
+    return role?.name || "负责人";
+  }
+
+  const availableModelProfiles = profilesForBackend(
+    draft.backend,
+    codexProfiles,
+    claudeProfiles,
+    openCodeProfiles,
+  );
+
+  const detailTitle =
+    editorMode === "create"
+      ? draft.name.trim()
+        ? `新增同事：${draft.name.trim()}`
+        : "新增 AI 同事"
+      : activeRole?.name || "AI 同事设置";
+
+  return (
+    <>
+      <h1 className="area-title">AI 团队</h1>
+      <div className="tab-bar">
+        <button
+          className={subTab === "roles" ? "on" : ""}
+          type="button"
+          onClick={() => setSubTab("roles")}
+        >
+          AI 同事 ({roles.length})
+        </button>
+        <button
+          className={subTab === "projects" ? "on" : ""}
+          type="button"
+          onClick={() => setSubTab("projects")}
+        >
+          群协作项目 ({projects.length})
+        </button>
+      </div>
+
+      {loading && roles.length === 0 && projects.length === 0 ? (
+        <section className="card">
+          <div className="loading-line">
+            <span className="spinner" />
+            正在读取团队配置…
+          </div>
+        </section>
+      ) : subTab === "roles" ? (
+        <>
+          <ConfigSectionShell
+            activeItemID={activeItemID}
+            detailCard={
+              <ConfigFormDetailCard
+                description="设置角色名称、职责、绑定的飞书机器人与对话模型"
+                notice={detailNotice}
+                secondaryAction={
+                  editorMode === "create" ? (
+                    <button
+                      className="ghost-button"
+                      disabled={actionBusy === "save-team-role"}
+                      type="button"
+                      onClick={() => cancelCreate()}
+                    >
+                      取消
+                    </button>
+                  ) : activeRole ? (
+                    <button
+                      className="danger-button"
+                      disabled={Boolean(deleteTargetID) || actionBusy === "delete-team-role"}
+                      type="button"
+                      onClick={() => setDeleteTargetID(activeRole.id)}
+                    >
+                      删除角色
+                    </button>
+                  ) : null
+                }
+                submitDisabled={actionBusy === "save-team-role"}
+                submitLabel={editorMode === "create" ? "创建角色" : "保存修改"}
+                title={detailTitle}
+                onSave={handleSaveRole}
+              >
+                <div className="form-grid stack-top">
+                  <label className="field">
+                    <span>
+                      角色名称 <em className="field-required">*</em>
+                    </span>
+                    <input
+                      placeholder="例如：TechLead / 后端开发 / 测试工程师"
+                      required
+                      value={draft.name}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, name: event.target.value }))
+                      }
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>绑定飞书机器人</span>
+                    <select
+                      value={draft.gatewayId}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, gatewayId: event.target.value }))
+                      }
+                    >
+                      <option value="">暂不绑定机器人</option>
+                      {apps.map((app) => (
+                        <option key={app.id} value={app.id}>
+                          {app.name?.trim() || app.appId || "飞书机器人"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>对话后端</span>
+                    <select
+                      value={draft.backend}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          backend: event.target.value,
+                          modelProfile: "",
+                        }))
+                      }
+                    >
+                      {backendOptions.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>模型配置</span>
+                    <select
+                      value={draft.modelProfile}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, modelProfile: event.target.value }))
+                      }
+                    >
+                      <option value="">默认配置</option>
+                      {availableModelProfiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field form-grid-span-2">
+                    <span>职责说明</span>
+                    <textarea
+                      placeholder="描述这个角色在团队中负责什么工作，例如：需求拆解、代码审核、自动化测试等"
+                      rows={3}
+                      value={draft.responsibilities}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          responsibilities: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+
+                  <label className="checkbox-field form-grid-span-2">
+                    <input
+                      checked={draft.isLeader}
+                      type="checkbox"
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, isLeader: event.target.checked }))
+                      }
+                    />
+                    <span>设为团队负责人（默认接收群内未 @ 具体同事的消息）</span>
+                  </label>
+                </div>
+              </ConfigFormDetailCard>
+            }
+            emptyLoadErrorTitle="无法读取 AI 团队配置"
+            getItemSummary={(role) =>
+              `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}`
+            }
+            getItemTag={(role) => (role.isLeader ? "负责人" : "成员")}
+            getItemTitle={(role) => role.name}
+            items={roles}
+            loadError={loadError}
+            newItemID={newRoleItemID}
+            newItemSummary="添加新的团队成员并绑定飞书机器人"
+            newItemTitle="新增 AI 同事"
+            sectionDescription="配置参与飞书群协作的 AI 同事角色"
+            sectionTitle="AI 同事"
+            onItemSelect={handleItemSelect}
+            onReload={loadOverview}
+            onStartCreate={startCreateBlank}
+          />
+
+          <ConfigDeleteConfirmModal
+            confirmDisabled={actionBusy === "delete-team-role"}
+            dialogTitle="删除团队角色"
+            getItemTitle={(role) => role?.name ?? "未命名角色"}
+            items={roles}
+            targetID={deleteTargetID}
+            onCancel={() => setDeleteTargetID(null)}
+            onConfirm={() => void handleConfirmDeleteRole()}
+          />
+        </>
+      ) : (
+        <section className="card" aria-label="群协作项目">
+          <div className="card-head">
+            <div>
+              <h3>群协作项目</h3>
+              <p className="card-sub">查看已在飞书群中建立的团队协作项目，并调整目录或运行状态。</p>
+            </div>
+            <div className="card-actions">
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => void loadOverview()}
+              >
+                刷新列表
+              </button>
+            </div>
+          </div>
+
+          {projectNotice ? (
+            <div className={`notice-banner ${projectNotice.tone}`}>{projectNotice.message}</div>
+          ) : null}
+          {loadError ? <div className="notice-banner warn">{loadError}</div> : null}
+
+          {projects.length === 0 ? (
+            <div className="empty-state">
+              还没有群协作项目。把配置好的 AI 团队机器人拉进飞书群后会自动创建。
+            </div>
+          ) : (
+            <div className="detail-stack">
+              {projects.map((project) => {
+                const isPaused = project.status === "paused";
+                return (
+                  <article key={project.id} className="card">
+                    <div className="card-head">
+                      <div>
+                        <h3>{project.name}</h3>
+                        <p className="card-sub">
+                          负责人：{findRoleName(project.leaderRoleId)} · 成员 {project.membersCount} · 运行中{" "}
+                          {project.activeRuns} · 未完成任务 {project.openTasks} · 待确认决策{" "}
+                          {project.pendingDecisions}
+                        </p>
+                      </div>
+                      <div className="card-actions">
+                        <span className={`badge ${projectStatusTone(project.status)}`}>
+                          {projectStatusLabel(project.status)}
+                        </span>
+                        <button
+                          className={isPaused ? "primary-button" : "secondary-button"}
+                          disabled={projectBusy !== ""}
+                          type="button"
+                          onClick={() => void handleToggleProjectStatus(project)}
+                        >
+                          {isPaused ? "恢复协作" : "暂停协作"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="form-grid stack-top">
+                      <label className="field form-grid-span-2">
+                        <span>工作目录</span>
+                        <div className="inline-status-row">
+                          <input
+                            placeholder="留空则使用默认团队隔离目录"
+                            value={workspaceDrafts[project.id] ?? ""}
+                            onChange={(event) =>
+                              setWorkspaceDrafts((prev) => ({
+                                ...prev,
+                                [project.id]: event.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            className="secondary-button"
+                            disabled={projectBusy !== ""}
+                            type="button"
+                            onClick={() => void handleSaveProjectWorkspace(project)}
+                          >
+                            保存目录
+                          </button>
+                        </div>
+                      </label>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+function profilesForBackend(
+  backend: string,
+  codexProfiles: CodexProfileSummary[],
+  claudeProfiles: ClaudeProfileSummary[],
+  openCodeProfiles: OpenCodeProfileSummary[],
+): Array<{ id: string; name: string }> {
+  switch (backend) {
+    case "claude":
+      return claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+    case "opencode":
+      return openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+    default:
+      return codexProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+  }
+}
+
+function backendLabel(backend: string): string {
+  switch (backend) {
+    case "claude":
+      return "Claude Code";
+    case "opencode":
+      return "OpenCode";
+    default:
+      return "Codex";
+  }
+}
+
+function projectStatusLabel(status: string): string {
+  switch (status) {
+    case "paused":
+      return "已暂停";
+    case "archived":
+      return "已归档";
+    default:
+      return "进行中";
+  }
+}
+
+function projectStatusTone(status: string): "good" | "warn" | "neutral" {
+  switch (status) {
+    case "paused":
+      return "warn";
+    case "archived":
+      return "neutral";
+    default:
+      return "good";
+  }
+}

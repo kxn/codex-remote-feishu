@@ -1,8 +1,8 @@
 # 单聊与 Raft 风格群团队：极简重构设计与实施路线
 
 > Type: `inprogress`
-> Updated: `2026-11-25`
-> Summary: 以干净单聊基线为基础，确立单聊直连、群团队单库十表、一致性分级与强制终态收敛的架构边界，并给出四阶段实施路线。
+> Updated: `2026-11-26`
+> Summary: 以干净单聊基线为基础，确立单聊直连、群团队单库十表、一致性分级与强制终态收敛的架构边界，并记录四阶段（M1–M4）实施进展。
 
 ## 1. 为什么从干净基线重新开始
 
@@ -89,9 +89,9 @@ HandleGatewayAction
 
 ## 6. 四阶段实施路线
 
-| 里程碑 | 目标范围 | 关键交付与验收标准 |
-| --- | --- | --- |
-| **M1（基线确立与纯能力移植）** | 建分支、落盘本文档、裁剪废弃功能、建立 `p2p/group` 一级分流、移植 `codex/feishu-interaction-repair` 纯能力修复 | Cron / VS Code 接管 / `/bendtomywill` / 旧群按需接续彻底移除；Codex 0.171（权限对象、独立 review、非阻塞问题、OAuth `loginId`、`thread/read` 报错传播）、`codexmanaged` 固定版本解析、飞书清单与配置修复移植完成；`go test ./...`、race、Windows 构建与 `pre-commit.sh` 全绿 |
-| **M2（团队核心引擎）** | 实现 `internal/app/team`：10 表 `team.db`、Coordinator/Dispatcher/Outbox、Git worktree 与成员工作区、`teamctl` 工具接口、共享 `wrapper/relayws` 注册隔离 | 完整的纯 Go 单元测试与集成测试，证明单库事务、崩溃重启恢复、有限退避收敛、工作变更打断旧 run 不误发旧结果、且对单聊零影响 |
-| **M3（飞书多 Bot 群协作闭环）** | 接入 `GroupActionHandler`：群入站去重与回显隔离、自然语言建群/选仓、负责人分工与专家并行、话题与主群分层、云文档/Wiki 薄封装交付、暂停/急停/恢复 | 受控多 Bot 飞书网关完整跑通 US 级关键用户旅程（建项目 → 需求拆解 → 并行协作 → 改需求 → 决策卡 → 交付 → 暂停恢复），`230429` 限流注入下不卡死 |
-| **M4（Web 管理端与切流上线）** | Web 端补齐 AI 同事/角色与团队配置界面、单聊旧体验完整回归、安全停旧服务与升级切流 | Web 单测与构建通过、单聊全流程验证通过、线上单一服务平滑切换并观察稳定 |
+| 里程碑 | 状态 | 目标范围 | 关键交付与验收标准 |
+| --- | --- | --- | --- |
+| **M1（基线确立与纯能力移植）** | 已完成 | 建分支、落盘本文档、裁剪废弃功能、建立 `p2p/group` 一级分流、移植 `codex/feishu-interaction-repair` 纯能力修复 | Cron / VS Code 接管 / `/bendtomywill` / 旧群按需接续彻底移除；Codex 0.171 能力、`codexmanaged` 固定版本解析、飞书清单与配置修复移植完成 |
+| **M2（团队核心引擎）** | 已完成 | 实现 `internal/app/team`：10 表 `team.db`、Coordinator/Dispatcher/Outbox、Git worktree 与成员工作区、`teamctl` 工具接口、共享 `wrapper/relayws` 注册隔离 | 单库十表事务、崩溃重启恢复、有限退避收敛、工作变更打断旧 run 不误发旧结果、且对单聊零影响 |
+| **M3（飞书多 Bot 群协作闭环）** | 已完成 | 接入 `GroupActionHandler`：群入站去重与回显隔离、自然语言建群/选仓、负责人分工与专家并行、话题与主群分层、云文档/Wiki 薄封装交付、暂停/急停/恢复 | 多 Bot 飞书群协作全流程与 `230429` 限流退避收敛闭环验证通过 |
+| **M4（Web 管理端与切流上线）** | 进行中（代码与测试已就绪，待构建切流） | 补齐角色删除与单机器人防重校验、新增 `/api/admin/team/*` 接口与管理端“AI 团队”页签、完成单聊与团队全量回归并安全替换线上单一服务 | Go / Race / Windows 编译 / Vitest / 前端产线构建与 `pre-commit.sh` 全部通过；随后停旧服务、保留配置原子换包并验证运行健康 |

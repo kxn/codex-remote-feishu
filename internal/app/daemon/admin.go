@@ -263,6 +263,13 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/autostart/detect", a.requireAdmin(a.handleAutostartDetect))
 	mux.HandleFunc("POST /api/admin/autostart/apply", a.requireAdmin(a.handleAutostartApply))
 	mux.HandleFunc("POST /api/admin/autostart/disable", a.requireAdmin(a.handleAutostartDisable))
+	mux.HandleFunc("GET /api/admin/team/overview", a.requireAdmin(a.handleAdminTeamOverview))
+	mux.HandleFunc("POST /api/admin/team/roles", a.requireAdmin(a.handleAdminTeamRoleCreate))
+	mux.HandleFunc("PUT /api/admin/team/roles/{id}", a.requireAdmin(a.handleAdminTeamRoleUpdate))
+	mux.HandleFunc("DELETE /api/admin/team/roles/{id}", a.requireAdmin(a.handleAdminTeamRoleDelete))
+	mux.HandleFunc("POST /api/admin/team/projects/{id}/pause", a.requireAdmin(a.handleAdminTeamProjectPause))
+	mux.HandleFunc("POST /api/admin/team/projects/{id}/resume", a.requireAdmin(a.handleAdminTeamProjectResume))
+	mux.HandleFunc("PUT /api/admin/team/projects/{id}/workspace", a.requireAdmin(a.handleAdminTeamProjectWorkspaceUpdate))
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		mux.HandleFunc(method+" /api/team/v1/", a.serveTeamToolHTTP)
 		mux.HandleFunc(method+" /api/", handleUnknownAPIPath)

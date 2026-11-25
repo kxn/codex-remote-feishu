@@ -54,6 +54,7 @@ import { runAdminStorageCleanup } from "./shared/adminStorage";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
+import { TeamSection } from "./admin/TeamSection";
 import { BrandLockup, Toast } from "../components/ui";
 
 type NoticeTone = "good" | "warn" | "danger";
@@ -74,7 +75,7 @@ type NewRobotForm = {
   appSecret: string;
 };
 
-type AdminAreaID = "overview" | "bots" | "backends" | "system";
+type AdminAreaID = "overview" | "bots" | "team" | "backends" | "system";
 type BackendTabID = "claude" | "codex" | "opencode" | "vision";
 type OverviewTodoItem = {
   id: string;
@@ -89,6 +90,7 @@ const newRobotID = "new";
 const adminAreas: Array<{ id: AdminAreaID; name: string }> = [
   { id: "overview", name: "总览" },
   { id: "bots", name: "机器人" },
+  { id: "team", name: "AI 团队" },
   { id: "backends", name: "对话后端" },
   { id: "system", name: "系统" },
 ];
@@ -1104,6 +1106,15 @@ export function AdminRoute() {
     switch (activeArea) {
       case "bots":
         return renderBotsArea();
+      case "team":
+        return (
+          <TeamSection
+            apps={apps}
+            claudeProfiles={claudeProfiles}
+            codexProfiles={codexProfiles}
+            openCodeProfiles={openCodeProfiles}
+          />
+        );
       case "backends":
         return renderBackendsArea();
       case "system":

@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -280,5 +281,49 @@ func TestRecoverOnStartup(t *testing.T) {
 	reclaimed, err := store.ClaimNextInbox(ctx, now.Add(2*time.Minute))
 	if err != nil || reclaimed == nil || reclaimed.ID != claimed.ID {
 		t.Fatalf("expected claimed inbox %s to be reclaimed after recovery, got %+v err=%v", claimed.ID, reclaimed, err)
+	}
+}
+
+func TestDeleteRoleLifecycleAndActiveRunGuard(t *testing.T) {
+	store := openTestStore(t)
+	proj, leader, eng := seedTestProject(t, store)
+	ctx := context.Background()
+
+	// Missing role returns ErrNotFound.
+	if err := store.DeleteRole(ctx, "no-such-role"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteRole(missing) = %v, want ErrNotFound", err)
+	}
+
+	// Active run blocks DeleteRole.
+	run, err := store.CreateRun(ctx, AgentRun{
+		ProjectID: proj.ID, RoleID: eng.ID, Status: RunRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteRole(ctx, eng.ID); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("DeleteRole(active) = %v, want ErrInvalidArgument", err)
+	}
+	if err := store.FinishRun(ctx, run.ID, RunDone, "", "done"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Idle role deletion removes role + membership and clears project leader if applicable.
+	if err := store.DeleteRole(ctx, eng.ID); err != nil {
+		t.Fatalf("DeleteRole(idle eng): %v", err)
+	}
+	if _, err := store.GetRole(ctx, eng.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected eng deleted, got err=%v", err)
+	}
+	if _, err := store.GetProjectMember(ctx, proj.ID, eng.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected eng membership deleted, got err=%v", err)
+	}
+
+	if err := store.DeleteRole(ctx, leader.ID); err != nil {
+		t.Fatalf("DeleteRole(leader): %v", err)
+	}
+	gotProj, err := store.GetProject(ctx, proj.ID)
+	if err != nil || gotProj.LeaderRoleID != "" {
+		t.Fatalf("expected project leader cleared after leader delete, got %+v err=%v", gotProj, err)
 	}
 }
