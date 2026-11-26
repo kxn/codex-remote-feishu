@@ -25,6 +25,9 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 		if result, handled := t.observeMCPOAuthLoginResponse(requestID, message); handled {
 			return result, nil
 		}
+		if result, handled := t.observePredictionSampleResponse(requestID, message); handled {
+			return result, nil
+		}
 		if pending, ok := t.pendingSuppressedResponse[requestID]; ok {
 			delete(t.pendingSuppressedResponse, requestID)
 			if errMsg := jsonrpcutil.ExtractErrorMessage(message); errMsg != "" {
@@ -576,6 +579,8 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 		return t.observeTurnStarted(message), nil
 	case "turn/completed":
 		return t.observeTurnCompleted(message), nil
+	case "thread/prediction/updated":
+		return t.observeThreadPredictionUpdated(message), nil
 	case "serverRequest/started", "request/started":
 		request := extractRequestPayload(message)
 		requestID := extractRequestID(message, request)

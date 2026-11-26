@@ -9,6 +9,7 @@ const (
 	cardTargetPickerSessionFieldName          = frontstagecontract.CardTargetPickerSessionFieldName
 	cardSelectionThreadFieldName              = frontstagecontract.CardSelectionThreadFieldName
 	cardThreadHistoryTurnFieldName            = frontstagecontract.CardThreadHistoryTurnFieldName
+	cardPromptSuggestionInputFieldName        = frontstagecontract.CardPromptSuggestionInputFieldName
 	cardActionPayloadDefaultCommandFieldName  = frontstagecontract.CardActionPayloadDefaultCommandFieldName
 	cardActionKindAttachInstance              = frontstagecontract.CardActionKindAttachInstance
 	cardActionKindAttachWorkspace             = frontstagecontract.CardActionKindAttachWorkspace
@@ -45,6 +46,7 @@ const (
 	cardActionKindTargetPickerConfirm         = frontstagecontract.CardActionKindTargetPickerConfirm
 	cardActionKindHistoryPage                 = frontstagecontract.CardActionKindHistoryPage
 	cardActionKindHistoryDetail               = frontstagecontract.CardActionKindHistoryDetail
+	cardActionKindPromptSuggestionSubmit      = frontstagecontract.CardActionKindPromptSuggestionSubmit
 )
 
 var (

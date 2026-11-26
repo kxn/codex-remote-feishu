@@ -73,6 +73,7 @@ func DefaultCapabilitiesForBackend(backend Backend) Capabilities {
 			ThreadShellCommand: true,
 			RequestRespond:     true,
 			ResumeByThreadID:   true,
+			PromptPrediction:   true,
 			VSCodeMode:         true,
 		}
 	}
@@ -103,6 +104,9 @@ func EffectiveCapabilitiesForBackend(backend Backend, caps Capabilities) Capabil
 	}
 	if caps.RequiresCWDForResume {
 		base.RequiresCWDForResume = true
+	}
+	if caps.PromptPrediction {
+		base.PromptPrediction = true
 	}
 	if caps.VSCodeMode {
 		base.VSCodeMode = true

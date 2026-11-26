@@ -120,6 +120,13 @@ type ExecCommandProgressPayload struct {
 func (ExecCommandProgressPayload) Kind() Kind { return KindExecCommandProgress }
 func (ExecCommandProgressPayload) isPayload() {}
 
+type PromptSuggestionUpdatedPayload struct {
+	Suggestion control.PromptSuggestionView
+}
+
+func (PromptSuggestionUpdatedPayload) Kind() Kind { return KindPromptSuggestionUpdated }
+func (PromptSuggestionUpdatedPayload) isPayload() {}
+
 type AgentCommandPayload struct {
 	Command agentproto.Command
 }

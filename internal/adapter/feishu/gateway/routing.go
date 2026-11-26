@@ -586,6 +586,46 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 			},
 			Inbound: meta,
 		}, true
+	case cardActionKindPromptSuggestionSubmit:
+		instanceID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyInstanceID))
+		threadID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyThreadID))
+		turnID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyTurnID))
+		if threadID == "" || turnID == "" {
+			return control.Action{}, false
+		}
+		fieldName := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyFieldName))
+		if fieldName == "" {
+			fieldName = cardPromptSuggestionInputFieldName
+		}
+		var (
+			inputPresent bool
+			text         string
+		)
+		if event.Event.Action != nil && event.Event.Action.FormValue != nil {
+			if _, hasField := event.Event.Action.FormValue[fieldName]; hasField {
+				inputPresent = true
+				text = strings.TrimSpace(formStringValue(event.Event.Action.FormValue, fieldName))
+			}
+		}
+		if !inputPresent && event.Event.Action != nil && strings.TrimSpace(event.Event.Action.InputValue) != "" {
+			inputPresent = true
+			text = strings.TrimSpace(event.Event.Action.InputValue)
+		}
+		return control.Action{
+			Kind:                         control.ActionSubmitPromptSuggestion,
+			GatewayID:                    gatewayID,
+			SurfaceSessionID:             surfaceSessionID,
+			ChatID:                       chatID,
+			ActorUserID:                  operatorID,
+			MessageID:                    messageID,
+			InstanceID:                   instanceID,
+			ThreadID:                     threadID,
+			TurnID:                       turnID,
+			FieldName:                    fieldName,
+			Text:                         text,
+			PromptSuggestionInputPresent: inputPresent,
+			Inbound:                      meta,
+		}, true
 	default:
 		return control.Action{}, false
 	}

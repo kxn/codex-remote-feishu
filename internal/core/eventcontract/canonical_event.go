@@ -29,6 +29,8 @@ func canonicalRootKind(event Event) Kind {
 		return KindBlockCommitted
 	case event.ExecCommandProgress != nil:
 		return KindExecCommandProgress
+	case event.PromptSuggestion != nil:
+		return KindPromptSuggestionUpdated
 	case event.ImageOutput != nil:
 		return KindImageOutput
 	case event.TimelineText != nil:
@@ -160,6 +162,11 @@ func (event Event) CanonicalPayload() Payload {
 			return ExecCommandProgressPayload{Progress: *event.ExecCommandProgress}
 		}
 		return ExecCommandProgressPayload{}
+	case KindPromptSuggestionUpdated:
+		if event.PromptSuggestion != nil {
+			return PromptSuggestionUpdatedPayload{Suggestion: *event.PromptSuggestion}
+		}
+		return PromptSuggestionUpdatedPayload{}
 	case KindAgentCommand:
 		if event.Command != nil {
 			return AgentCommandPayload{Command: *event.Command}
@@ -207,7 +214,7 @@ func (event Event) CanonicalMessageDelivery() MessageDelivery {
 			FirstSendLane: MessageLaneReplyThread,
 			Mutation:      MessageMutationAppendOnly,
 		}
-	case KindPage, KindPathPicker, KindTargetPicker, KindThreadHistory, KindExecCommandProgress:
+	case KindPage, KindPathPicker, KindTargetPicker, KindThreadHistory, KindExecCommandProgress, KindPromptSuggestionUpdated:
 		return MessageDelivery{
 			FirstSendLane: MessageLaneTopLevel,
 			Mutation:      MessageMutationPatchSameMessage,
@@ -270,7 +277,8 @@ func canonicalVisibilityClass(kind Kind, payload Payload) VisibilityClass {
 		KindPathPicker,
 		KindTargetPicker,
 		KindThreadHistory,
-		KindPendingInput:
+		KindPendingInput,
+		KindPromptSuggestionUpdated:
 		return VisibilityClassUINavigation
 	default:
 		return VisibilityClassDefault
@@ -290,7 +298,8 @@ func canonicalHandoffClass(kind Kind, payload Payload) HandoffClass {
 		KindPathPicker,
 		KindTargetPicker,
 		KindThreadHistory,
-		KindPendingInput:
+		KindPendingInput,
+		KindPromptSuggestionUpdated:
 		return HandoffClassNavigation
 	case KindExecCommandProgress, KindPlanUpdate:
 		return HandoffClassProcessDetail
@@ -413,5 +422,13 @@ func cloneFinalTurnSummary(summary *control.FinalTurnSummary) *control.FinalTurn
 		return nil
 	}
 	cloned := *summary
+	return &cloned
+}
+
+func clonePromptSuggestion(suggestion *control.PromptSuggestionView) *control.PromptSuggestionView {
+	if suggestion == nil {
+		return nil
+	}
+	cloned := *suggestion
 	return &cloned
 }

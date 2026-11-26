@@ -512,6 +512,8 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = []eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildSnapshot(surface)}}
 	case control.ActionDetach:
 		events = s.detach(surface)
+	case control.ActionSubmitPromptSuggestion:
+		events = s.handleSubmitPromptSuggestion(surface, action)
 	default:
 		return nil
 	}
@@ -742,6 +744,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 	case agentproto.EventTurnStarted:
 		event.Initiator = s.normalizeTurnInitiator(instanceID, event)
 		preface = append(preface, s.maybeSealPlanProposalForTurnStart(instanceID, event.ThreadID, event.TurnID)...)
+		preface = append(preface, s.clearPromptSuggestionForTurnStart(instanceID, event.ThreadID)...)
 		trackActiveTurn := s.shouldTrackInstanceActiveTurn(instanceID, event)
 		if trackActiveTurn {
 			inst.ActiveTurnID = event.TurnID
@@ -833,6 +836,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			if surface != nil {
 				events = append(events, s.finishSurfaceAfterWork(surface)...)
 			}
+			completedNormally := len(compactEvents) == 0 && turnCompletedSuccessfully(event)
+			targetSurface := s.promptSuggestionTurnTargetSurface(instanceID, event.ThreadID, event.TurnID, surface)
+			events = append(events, s.maybeRequestPromptSuggestionAfterTurn(targetSurface, instanceID, event.ThreadID, event.TurnID, completedNormally)...)
 			return s.filterEventsForSurfaceVisibility(events)
 		}
 		outcome := s.deriveRemoteTurnOutcome(instanceID, event, finalText, summary)
@@ -853,7 +859,12 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			events = append(events, s.pumpAndResumeGoalInterlock(instanceID, event.ThreadID)...)
 		}
 		events = append(events, compactEvents...)
+		completedNormally := len(compactEvents) == 0 && turnCompletedSuccessfully(event) && outcome != nil && outcome.Cause == terminalCauseCompleted
+		targetSurface := s.promptSuggestionTurnTargetSurface(instanceID, event.ThreadID, event.TurnID, remoteSurface)
+		events = append(events, s.maybeRequestPromptSuggestionAfterTurn(targetSurface, instanceID, event.ThreadID, event.TurnID, completedNormally)...)
 		return s.filterEventsForSurfaceVisibility(events)
+	case agentproto.EventPromptSuggestion:
+		return s.filterEventsForSurfaceVisibility(append(preface, s.applyPromptSuggestionEvent(instanceID, event)...))
 	case agentproto.EventItemStarted:
 		if s.maybeApplyReviewLifecycleItem(instanceID, event) {
 			return s.filterEventsForSurfaceVisibility(preface)

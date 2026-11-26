@@ -260,7 +260,8 @@ func (s *Service) handleText(surface *state.SurfaceConsoleRecord, action control
 	}
 	if !detour.Triggered {
 		if autoSteer := s.maybeAutoSteerReply(surface, sanitizedAction); autoSteer != nil {
-			return append(s.maybeSealPlanProposalForInput(surface), autoSteer...)
+			pre := append(s.maybeSealPlanProposalForInput(surface), s.clearPromptSuggestion(surface, true)...)
+			return append(pre, autoSteer...)
 		}
 	}
 	if blocked := s.blockFeishuRoomActiveDispatch(surface); blocked != nil {
@@ -317,6 +318,7 @@ func (s *Service) handleText(surface *state.SurfaceConsoleRecord, action control
 		return notice(surface, "thread_not_ready", "当前还没有可发送的目标会话。请先 /use 重新选择会话；headless 模式可直接发送文本开启新会话（也可 /new 先进入待命），如需跟随 VS Code 请先 /mode vscode 再 /follow。")
 	}
 	events := s.maybeSealPlanProposalForInput(surface)
+	events = append(events, s.clearPromptSuggestion(surface, true)...)
 	if detour.Triggered {
 		return append(events, s.enqueueQueueItemWithTarget(
 			surface,
@@ -391,6 +393,7 @@ func (s *Service) stageImage(surface *state.SurfaceConsoleRecord, action control
 	}
 	surface.StagedImages[image.ImageID] = image
 	events = append(events, s.maybeSealPlanProposalForInput(surface)...)
+	events = append(events, s.clearPromptSuggestion(surface, true)...)
 	events = append(events, eventcontract.Event{
 		Kind:             eventcontract.KindPendingInput,
 		SurfaceSessionID: surface.SurfaceSessionID,
@@ -454,6 +457,7 @@ func (s *Service) stageFile(surface *state.SurfaceConsoleRecord, action control.
 	}
 	surface.StagedFiles[file.FileID] = file
 	events = append(events, s.maybeSealPlanProposalForInput(surface)...)
+	events = append(events, s.clearPromptSuggestion(surface, true)...)
 	events = append(events, eventcontract.Event{
 		Kind:             eventcontract.KindPendingInput,
 		SurfaceSessionID: surface.SurfaceSessionID,
@@ -870,6 +874,7 @@ func (s *Service) stopSurface(surface *state.SurfaceConsoleRecord) []eventcontra
 	}
 
 	events = append(events, s.discardDrafts(surface)...)
+	events = append(events, s.clearPromptSuggestion(surface, true)...)
 	clearSurfaceRequests(surface)
 	if discarded > 0 {
 		notice.Text += fmt.Sprintf(" 已清空 %d 条排队或暂存输入。", discarded)

@@ -943,6 +943,13 @@ func (t *Translator) observeResultMessage(message map[string]any) Result {
 	})
 	completedTurn := t.activeTurn
 	turnID := completedTurn.TurnID
+	if status == "completed" && !completedTurn.InterruptRequested && strings.TrimSpace(completedTurn.ThreadID) != "" {
+		t.lastFinishedThreadID = strings.TrimSpace(completedTurn.ThreadID)
+		t.lastFinishedTurnID = strings.TrimSpace(turnID)
+	} else {
+		t.lastFinishedThreadID = ""
+		t.lastFinishedTurnID = ""
+	}
 	t.completedTurn = completedTurn
 	t.activeTurn = nil
 	t.currentMessage = nil

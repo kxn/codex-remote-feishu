@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -18,6 +20,7 @@ func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.
 	childCtx, childCancel := context.WithCancel(ctx)
 	childArgs, childEnv := a.buildClaudeChildLaunch(resume)
 	claudeBinary := a.resolveClaudeBinary()
+	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(claudeBinary)
 	cmd := execlaunch.CommandContext(childCtx, claudeBinary, childArgs...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
@@ -33,7 +36,7 @@ func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.
 	a.debugf("claude child started: binary=%s pid=%d cwd=%s", claudeBinary, cmd.Process.Pid, a.config.WorkspaceRoot)
 
 	bootstrappedStdout, err := a.runChildBootstrap(ctx, wrapperBootstrapTimeout, childCancel, func() (io.Reader, error) {
-		return a.bootstrapClaude(childStdin, childStdout, rawLogger, reportProblem)
+		return a.bootstrapClaude(childStdin, childStdout, rawLogger, reportProblem, enablePromptSuggestions)
 	})
 	if err != nil {
 		childCancel()
@@ -68,6 +71,38 @@ func (a *App) resolveClaudeBinary() string {
 	return "claude"
 }
 
+var (
+	claudeSupportsPromptSuggestionsFn  = probeClaudeSupportsPromptSuggestions
+	claudePromptSuggestionSupportCache sync.Map
+)
+
+func probeClaudeSupportsPromptSuggestions(binary string) bool {
+	binary = strings.TrimSpace(binary)
+	if binary == "" {
+		return false
+	}
+	if cached, ok := claudePromptSuggestionSupportCache.Load(binary); ok {
+		supported, _ := cached.(bool)
+		return supported
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := execlaunch.CommandContext(ctx, binary, "--help").Output()
+	supported := err == nil && strings.Contains(string(out), "--prompt-suggestions")
+	claudePromptSuggestionSupportCache.Store(binary, supported)
+	return supported
+}
+
+func (a *App) claudePromptSuggestionsEligible(resume *claudeLaunchResumeTarget) bool {
+	if a != nil && strings.HasPrefix(strings.TrimSpace(a.config.InstanceID), "team-") {
+		return false
+	}
+	if resume != nil && (resume.ForkEphemeral || strings.TrimSpace(resume.ReviewerAgent) != "") {
+		return false
+	}
+	return true
+}
+
 func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string, []string) {
 	args := []string{
 		"--print",
@@ -78,6 +113,9 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 		"--verbose",
 		"--allow-dangerously-skip-permissions",
 		"--permission-prompt-tool", "stdio",
+	}
+	if a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(a.resolveClaudeBinary()) {
+		args = append(args, "--prompt-suggestions")
 	}
 	if resume != nil && strings.TrimSpace(resume.ThreadID) != "" {
 		args = append(args, "--resume", strings.TrimSpace(resume.ThreadID))

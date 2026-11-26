@@ -145,6 +145,7 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 		reviewPolicy = CodexResumePolicyForThread(surface.CodexConnectionContract, surface.CodexThreadPolicy, codexResumeThreadByID(inst, start.ParentThreadID))
 	}
 	s.clearReviewCommitPickerRuntime(surface)
+	clearSuggestionEvents := s.clearPromptSuggestion(surface, true)
 	surface.ReviewSession = &state.ReviewSessionRecord{
 		Phase:            state.ReviewSessionPhasePending,
 		Backend:          backend,
@@ -169,7 +170,7 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 		},
 	}
 	if backend == agentproto.BackendClaude || backend == agentproto.BackendOpenCode {
-		events := []eventcontract.Event{noticeEvent}
+		events := append(clearSuggestionEvents, noticeEvent)
 		return append(events, s.enqueueQueueItemWithTarget(
 			surface,
 			strings.TrimSpace(start.SourceMessageID),
@@ -187,9 +188,9 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 			true,
 		)...)
 	}
-	return []eventcontract.Event{
+	return append(clearSuggestionEvents,
 		noticeEvent,
-		{
+		eventcontract.Event{
 			Kind:             eventcontract.KindAgentCommand,
 			SurfaceSessionID: surface.SurfaceSessionID,
 			Command: &agentproto.Command{
@@ -212,7 +213,7 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 				},
 			},
 		},
-	}
+	)
 }
 
 func reviewExecutorForBackend(backend agentproto.Backend) state.ReviewExecutorKind {

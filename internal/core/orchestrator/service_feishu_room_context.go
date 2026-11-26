@@ -207,7 +207,8 @@ func feishuRoomActionRequiresWorkspace(action control.Action) bool {
 		control.ActionReviewFollowUp,
 		control.ActionReviewApply,
 		control.ActionRespondRequest,
-		control.ActionControlRequest:
+		control.ActionControlRequest,
+		control.ActionSubmitPromptSuggestion:
 		return true
 	case control.ActionPlanProposalDecision:
 		switch strings.TrimSpace(action.OptionID) {

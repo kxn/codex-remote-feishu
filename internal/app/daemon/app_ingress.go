@@ -378,6 +378,9 @@ func (a *App) synchronousCurrentCardActionResultLocked(action control.Action, co
 		if replace != nil {
 			return replace, appendEvents
 		}
+		if action.Kind == control.ActionSubmitPromptSuggestion {
+			return nil, events
+		}
 		if inlineFallbackReplacementBlockedByActivePicker(events) {
 			return nil, events
 		}
@@ -408,6 +411,12 @@ func (a *App) inlineViewCurrentCardActionResultLocked(action control.Action, eve
 	event := events[0]
 	if !event.InlineReplaceCurrentCard || event.Command != nil || event.DaemonCommand != nil {
 		return nil, events
+	}
+	if event.Kind == eventcontract.KindPromptSuggestionUpdated && event.PromptSuggestion != nil {
+		if replace := a.buildPromptSuggestionInlineReplacementLocked(event); replace != nil {
+			return replace, events[1:]
+		}
+		return nil, events[1:]
 	}
 	event.DaemonLifecycleID = a.daemonLifecycleID
 	ops := a.projector.ProjectEvent(a.service.SurfaceChatID(event.SurfaceSessionID), event.Normalized())

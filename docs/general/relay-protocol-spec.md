@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-08-16`
-> Summary: 在既有 canonical 协议基础上补充 `thread.shell_command`、Codex capability 声明、payload-file UserShell 注入和 queued `APPLAUSE` ack/恢复边界（#901）。
+> Updated: `2026-11-26`
+> Summary: 在既有 canonical 协议基础上补充 `capabilities.promptPrediction`、`thread.prediction.request` / `thread.prediction.cancel`、`thread.prompt_suggestion` 以及既有 `thread.shell_command` 等边界。
 
 ## 1. 文档定位
 
@@ -132,7 +132,8 @@ wrapper 建立连接后首先发送：
     },
     "capabilitiesDeclared": true,
     "capabilities": {
-      "threadsRefresh": true
+      "threadsRefresh": true,
+      "promptPrediction": true
     }
   }
 }
@@ -145,6 +146,7 @@ wrapper 建立连接后首先发送：
 - `probe=true` 的连接只用于版本/可达性检查，`relayd` 不得把它注册成可见实例，也不得触发普通实例初始化动作
 - `capabilitiesDeclared=true` 表示该实例显式声明了完整 capability matrix，`relayd` / daemon 必须按上报值原样消费，不能再按 backend 默认值补齐
 - 旧实例若未上报 `capabilitiesDeclared`，仍按 legacy fallback 处理：在缺失 capability 位上按 backend 默认值补齐
+- `capabilities.promptPrediction`：Codex 默认声明 `true`，表示 wrapper 可受理 `thread.prediction.request`（`thread/sample`）与 `thread.prediction.cancel`（`thread/sample/cancel`）；若上游 app-server 返回 `unknown variant thread/sample`，translator 静默吞掉错误并锁存不支持，不再重复发送。Claude 若当前 CLI 二进制支持 `--prompt-suggestions` 且非 `team-*` / fork / reviewer 会话，启动时携带 `--prompt-suggestions` 并在 `initialize` 请求里开启 `promptSuggestions=true`
 
 ### 3.4 `welcome`
 
@@ -226,7 +228,7 @@ wrapper 收到 `command` 后总是回传 accept/reject：
 
 ## 4. Canonical Command
 
-当前只实现九个公共 command：
+当前公共 command（真实定义在 [types.go](../../internal/core/agentproto/types.go)）：
 
 - `prompt.send`
 - `thread.compact.start`
@@ -236,9 +238,9 @@ wrapper 收到 `command` 后总是回传 accept/reject：
 - `request.respond`
 - `threads.refresh`
 - `thread.history.read`
+- `thread.prediction.request`
+- `thread.prediction.cancel`
 - `process.exit`
-
-这些 command 的真实定义在 [types.go](../../internal/core/agentproto/types.go)。
 
 ### 4.1 `prompt.send`
 
@@ -429,9 +431,17 @@ wrapper 只向 native `thread/shellCommand` 发送固定读取命令：POSIX 使
 - wrapper 不应等待新的 surface / queue 调度
 - wrapper 应在断开 relay 前完成 child 收敛，避免 daemon 误以为 stable entry 已释放
 
+### 4.9 `thread.prediction.request` 与 `thread.prediction.cancel`
+
+用于 Codex 单聊在正常空闲 turn 结束后请求或取消“下一步建议提示词”预测：
+
+- 两者在 orchestrator `NonTurnAgentCommand` 中按非 turn 命令处理，不绑定 active/pending remote turn，失败不产生错误 notice。
+- `thread.prediction.request`：translator 译为 native `thread/sample`（带 `threadId`、`expectedTurnId`、`prompt`、`disableMcp: true`），响应被抑制不回写 client；解析到有效单行文本后转成 `thread.prompt_suggestion`。
+- `thread.prediction.cancel`：translator 译为 native `thread/sample/cancel`；另外在新的 `prompt.send` / `turn.steer` 发出前或 `turn.started` 到来时也会自动取消或清理遗留 in-flight prediction。
+
 ## 5. Canonical Event
 
-当前事件类型：
+当前事件类型（含下文核心列举与派生生命周期事件）：
 
 - `threads.snapshot`
 - `thread.history.read`
@@ -439,6 +449,7 @@ wrapper 只向 native `thread/shellCommand` 发送固定读取命令：POSIX 使
 - `thread.focused`
 - `thread.runtime_status.updated`
 - `thread.token_usage.updated`
+- `thread.prompt_suggestion`
 - `turn.diff.updated`
 - `turn.model_rerouted`
 - `protocol.notice`
@@ -849,6 +860,13 @@ queue interlock 状态机（`pause_pending -> quiescing -> draining -> resume_pe
 - `turn.started`
 - `item.*`
 - `turn.completed`
+
+### 5.8 `thread.prompt_suggestion`
+
+表示某轮正常完成后生成的下一步 prompt 建议（`PromptSuggestionEvent{SourceTurnID, Text}`）：
+
+- 来源：Claude CLI `prompt_suggestion` 消息、Codex `thread/sample` 响应，或 Codex 被动 `thread/prediction/updated`（`result.type == "completed"`）通知。
+- translator 侧对原始建议文本统一运行 `NormalizePromptSuggestionText`；空文本、`"NONE"`、引号/前缀装饰、多行或明显非指令语气文本会被过滤不上传。
 
 ## 6. 当前实现中的内部控制与渲染模型
 

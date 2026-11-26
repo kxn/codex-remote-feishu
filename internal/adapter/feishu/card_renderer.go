@@ -244,6 +244,11 @@ func InvalidateOperationCard(operation *Operation) {
 	operation.card = nil
 }
 
+func OperationCardFitsMessageTransport(operation Operation) bool {
+	payload := renderOperationCard(operation, operation.effectiveCardEnvelope())
+	return feishuInteractiveMessageTransportFits(payload)
+}
+
 func withAttentionCardDocument(doc *cardDocument, attentionText, mentionUserID string) *cardDocument {
 	if doc == nil {
 		return nil

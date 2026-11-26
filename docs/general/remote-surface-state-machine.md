@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-11-23`
-> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件。
+> Updated: `2026-11-26`
+> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -672,6 +672,19 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    1. surface 当前选中的 thread 仍以 source/main thread 为准
    2. 但真正的 retry 目标仍会继续打到 execution thread
    3. 因此 detour 的 autoContinue 不会因为 `SelectedThreadID != executionThreadID` 被误清理
+
+### 3.8 Next Prompt Suggestion overlay（内存态）
+
+`SurfaceConsoleRecord.PromptSuggestion`（`PromptSuggestionRecord`）只在运行期内存中存在（不持久化到 resume/store），用于给 Claude Code 与 Codex 的单聊正常完结回复卡追加可编辑的下一步提示词表单：
+
+1. 准入资格（`surfaceEligibleForPromptSuggestion`）：
+   1. 仅支持单聊且 `online` 的 `codex` / `claude` 实例，显式排除 `team-*`、OpenCode、活跃/待派发队列 turn、review session、active plan proposal、request capture、blocking pending request 与 `Abandoning` 状态；
+   2. 仅在正常完成（`EventTurnCompleted` 正常终态且非 compact/interrupted/failed）时激活。Codex（`Capabilities.PromptPrediction=true`）发非 turn 命令 `thread.prediction.request`，Claude 等待原生被动 `thread.prompt_suggestion`。
+2. 乱序同步与锚点绑定：
+   1. `RecordPromptSuggestionAnchor`（来自 daemon 投递 final reply 拆分卡的最后一张卡 `MessageID`）与 `applyPromptSuggestionEvent` 相互容忍任意到达顺序；只有同时具备有效 `MessageID` 与非空规范化文本时才投影 `KindPromptSuggestionUpdated`。
+3. 提交与失效清理：
+   1. `ActionSubmitPromptSuggestion` 校验当前 active 记录未提交且 `(instance, thread, turn, messageID)` 匹配，标记 `Submitted=true` 并清掉记录后发出 `KindPromptSuggestionUpdated{Clear: true, InlineReplaceCurrentCard: true}` + `ActionTextMessage`；若用户显式清空输入框（`PromptSuggestionInputPresent=true && Text==""`），返回 `prompt_suggestion_empty` notice 且保留原建议不被清除。
+   2. 任何新的用户消息（`handleText` / `stageImage` / `stageFile`）、`/stop`、`/compact`、`/review`、route 变更（`/new`、`/use`、`/useall`、`/detach`、`/mode`、`/workspace`、`/follow` via `cleanupContextBoundSurfaceOverlays`）、新 turn 开始（`EventTurnStarted`）或实例断开都会清除 `PromptSuggestion`；若有在途 Codex prediction 且非 turn-start 自清路径，则同步下发 `thread.prediction.cancel`。
 
 ## 4. 当前已实现的不变量
 
@@ -1894,6 +1907,7 @@ retained-offline overlay 额外规则：
 | `request_respond` | `ActionRespondRequest` | 承载 approval、`approval_command`、`approval_file_change`、`approval_network`、`approval_can_use_tool`、`request_user_input`、`permissions_request_approval`、`mcp_server_elicitation` 的按钮回传。approval family 的按钮集合仍沿用归一化后的 `availableDecisions`，包括 `cancel`；但 title/body/hint 与 MCP form/url/approval、permissions grant 等卡面语义，当前都由 orchestrator 先归一化成 `SemanticKind` 并写入 pending request/view。`approval_can_use_tool` 当前也走这条 transport；默认动作是 accept / decline / captureFeedback，若 request metadata 里保留了非空 `permissionSuggestions`，还会额外允许 acceptForSession。`acceptForSession` 会直接回写 same-request allow；Claude translator 会把观测到的 `permissionSuggestions` 原样翻成 native `updatedPermissions[]`，若 suggestions 缺失则 fail-closed。`captureFeedback` 不会再拆成 follow-up prompt：它会进入 request-capture，并在下一条文本到达时回写 `{decision=decline, message=<feedback>}`，不会设置 `interrupt=true`。`plan_confirmation` 当前同样走这条 transport，但 quick-decision 已扩成 accept / acceptForSession / decline / revise：`acceptForSession` 当前不会立刻派发 request response，而是把当前卡 inline 切到 request-local structured permission panel；`decline` 继续触发 interrupt，`revise` 则进入 request-capture，并在下一条文本到达时回写 `{decision=revise, message=<guidance>}`，不会再额外入普通消息队列。`request_user_input` 的纵向 direct-response 按钮会把当前题答案写入 pending request 草稿，并在未完成时刷新到下一题；`permissions_request_approval` 会按按钮回写 `{permissions, scope}`；`mcp_server_elicitation` 会按按钮回写 `{action, content, _meta}`，其中 form 模式的 direct-response 按钮同样先写入局部草稿，只有最后一题答完后才会真正 accept；approval 型的“本会话允许”仍提交 `action=accept`，并把 response top-level `_meta.persist` 改写成 `session`，不会提交 `always`。`tool_callback` 当前不产生任何用户可点击的 `request_respond` 动作；收到 request 后服务端会直接自动派发一条结构化 unsupported 响应 |
 | `request_control` | `ActionControlRequest` | 承载 request 的非回答型动作。当前 live 路径使用 `skip_optional`、`cancel_turn`、`cancel_request`：`skip_optional` 会标记当前 optional 题已跳过，并在必要时直接触发最终 dispatch；`cancel_turn` 会把 `request_user_input` 当前卡 seal 后发送 `turn.interrupt`；`cancel_request` 只用于 form 模式 `mcp_server_elicitation` 的请求级取消 |
 | `submit_request_form` | `ActionRespondRequest` | 顶层/`item` 两种 `request_user_input`、form 模式 `mcp_server_elicitation`，以及 `plan_confirmation` 的 request-local structured permission panel 的表单提交入口；按 `question.id -> answers[]` 或 `field_name -> answers[]` 回传，不再额外携带 live `request_option_id`。`multi_select_static` 当前会保留完整数组值，不再在 request form helper 里压成首项。orchestrator 会根据当前是否还有未完成题，决定是“保存草稿并自动跳到下一题”还是“seal 当前卡并最终提交”；对 `plan_confirmation`，panel 配置完整后会先把卡片 seal 成授权摘要，再派发最终 accept + `permissionSelection` |
+| `prompt_suggestion_submit` | `ActionSubmitPromptSuggestion` | final reply card 底部 Next Prompt Suggestion 可编辑表单提交；gateway 回填 `instance_id`/`thread_id`/`turn_id`/`field_name` 与 `PromptSuggestionInputPresent`，有效提交通过 `ReplaceCurrentCard` 同步剥离表单并派发提示词，显式清空仅回 notice 而保留原卡 |
 | `kick_thread_confirm` | `ActionConfirmKickThread` | 强踢前再次校验实时状态 |
 | `kick_thread_cancel` | `ActionCancelKickThread` | 仅回 notice |
 | `/vscode-migrate` | `ActionVSCodeMigrateCommand` | 打开 VS Code 迁移 page root；仅在 `vscode` 的 slash help 中展示，headless 主链下不进入 help/menu，直接输入则返回“仅 VS Code 模式可用”页 |

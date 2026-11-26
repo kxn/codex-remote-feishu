@@ -363,6 +363,19 @@ type SurfaceConsoleRecord struct {
 	AutoContinue            AutoContinueRuntimeRecord
 	ReviewSession           *ReviewSessionRecord
 	PendingTextInput        *PendingTextInputRecord
+	PromptSuggestion        *PromptSuggestionRecord
+}
+
+type PromptSuggestionRecord struct {
+	InstanceID        string
+	ThreadID          string
+	SourceTurnID      string
+	MessageID         string
+	SuggestionText    string
+	PendingCodexTurn  string
+	Submitted         bool
+	DaemonLifecycleID string
+	CreatedAt         time.Time
 }
 
 type FeishuRoomContextRecord struct {

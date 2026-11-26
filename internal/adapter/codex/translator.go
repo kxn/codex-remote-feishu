@@ -51,6 +51,9 @@ type Translator struct {
 	pendingThreadReads        map[string]pendingThreadRead
 	lastOwnedGoalMutations    map[string]ownedGoalMutation
 	reasoningSummaryIndexes   map[string]map[int]bool
+	pendingPrediction         map[string]pendingPredictionRequest
+	activePredictionByThread  map[string]string
+	sampleUnsupported         bool
 }
 
 type pendingThreadCreate struct {
@@ -191,5 +194,7 @@ func NewTranslator(instanceID string) *Translator {
 		pendingThreadReads:         map[string]pendingThreadRead{},
 		lastOwnedGoalMutations:     map[string]ownedGoalMutation{},
 		reasoningSummaryIndexes:    map[string]map[int]bool{},
+		pendingPrediction:          map[string]pendingPredictionRequest{},
+		activePredictionByThread:   map[string]string{},
 	}
 }

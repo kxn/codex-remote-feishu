@@ -96,6 +96,7 @@ const (
 	ActionTargetPickerConfirm         ActionKind = "surface.target_picker.confirm"
 	ActionHistoryPage                 ActionKind = "surface.history.page"
 	ActionHistoryDetail               ActionKind = "surface.history.detail"
+	ActionSubmitPromptSuggestion      ActionKind = "surface.form.submit_prompt_suggestion"
 	ActionTeamDecision                ActionKind = "surface.team.decision"
 )
 
@@ -132,6 +133,16 @@ type ActionTeamDecisionResponse struct {
 	Comment    string
 }
 
+type PromptSuggestionView struct {
+	InstanceID    string
+	ThreadID      string
+	SourceTurnID  string
+	MessageID     string
+	Text          string
+	Clear         bool
+	SubmittedText string
+}
+
 type ActionFileAttachment struct {
 	SourceMessageID string
 	LocalPath       string
@@ -139,48 +150,49 @@ type ActionFileAttachment struct {
 }
 
 type Action struct {
-	Kind                ActionKind
-	GatewayID           string
-	SurfaceSessionID    string
-	ChatID              string
-	ActorUserID         string
-	MessageID           string
-	Text                string
-	Inputs              []agentproto.Input
-	SteerInputs         []agentproto.Input
-	Files               []ActionFileAttachment
-	RequestAnswers      map[string][]string
-	OptionID            string
-	Request             *ActionRequestResponse
-	RequestControl      *ActionRequestControl
-	OwnerFlow           *ActionOwnerCardFlow
-	TeamDecision        *ActionTeamDecisionResponse
-	LocalPageAction     bool
-	CatalogFamilyID     string
-	CatalogVariantID    string
-	CatalogBackend      agentproto.Backend
-	CommandID           string
-	GoalOperationID     string
-	ParentCommandText   string
-	InstanceID          string
-	WorkspaceKey        string
-	ThreadID            string
-	TurnID              string
-	ViewMode            string
-	Page                int
-	ReturnPage          int
-	Cursor              int
-	PickerID            string
-	FieldName           string
-	PickerEntry         string
-	TargetPickerValue   string
-	AllowCrossWorkspace bool
-	LocalPath           string
-	FileName            string
-	MIMEType            string
-	ReactionType        string
-	TargetMessageID     string
-	Inbound             *ActionInboundMeta
+	Kind                         ActionKind
+	GatewayID                    string
+	SurfaceSessionID             string
+	ChatID                       string
+	ActorUserID                  string
+	MessageID                    string
+	Text                         string
+	Inputs                       []agentproto.Input
+	SteerInputs                  []agentproto.Input
+	Files                        []ActionFileAttachment
+	RequestAnswers               map[string][]string
+	OptionID                     string
+	Request                      *ActionRequestResponse
+	RequestControl               *ActionRequestControl
+	OwnerFlow                    *ActionOwnerCardFlow
+	TeamDecision                 *ActionTeamDecisionResponse
+	LocalPageAction              bool
+	CatalogFamilyID              string
+	CatalogVariantID             string
+	CatalogBackend               agentproto.Backend
+	CommandID                    string
+	GoalOperationID              string
+	ParentCommandText            string
+	InstanceID                   string
+	WorkspaceKey                 string
+	ThreadID                     string
+	TurnID                       string
+	ViewMode                     string
+	Page                         int
+	ReturnPage                   int
+	Cursor                       int
+	PickerID                     string
+	FieldName                    string
+	PickerEntry                  string
+	TargetPickerValue            string
+	PromptSuggestionInputPresent bool
+	AllowCrossWorkspace          bool
+	LocalPath                    string
+	FileName                     string
+	MIMEType                     string
+	ReactionType                 string
+	TargetMessageID              string
+	Inbound                      *ActionInboundMeta
 }
 
 type SelectionPromptKind string

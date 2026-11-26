@@ -94,6 +94,7 @@ func (s *Service) cleanupContextBoundSurfaceOverlays(surface *state.SurfaceConso
 	events = append(events, s.sealThreadHistoryForContextChange(surface, cause)...)
 	events = append(events, s.sealReviewCommitPickerForContextChange(surface, cause)...)
 	events = append(events, s.sealWorkspacePageForContextChange(surface, cause)...)
+	events = append(events, s.clearPromptSuggestion(surface, true)...)
 	if options.ForceClearReviewState {
 		s.releaseFeishuRoomReviewReservations(surface)
 		s.clearPendingReviewStart(surface)

@@ -150,6 +150,7 @@ func (t *Translator) observeTurnStarted(message map[string]any) Result {
 		t.turnInitiators[turnID] = initiator
 		t.activeTurnByThread[threadID] = turnID
 	}
+	t.clearActivePredictionForThread(threadID)
 	t.Debugf(
 		"observe server turn/started: thread=%s turn=%s initiator=%s traffic=%s pendingRemoteSurface=%s pendingLocal=%t",
 		threadID,

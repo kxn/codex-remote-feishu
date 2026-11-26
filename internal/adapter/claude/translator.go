@@ -41,6 +41,9 @@ type Translator struct {
 	completedTurn *turnState
 	pendingTurns  []*turnState
 
+	lastFinishedThreadID string
+	lastFinishedTurnID   string
+
 	currentMessage *messageState
 
 	toolStates            map[string]*toolState
@@ -183,6 +186,8 @@ func (t *Translator) ObserveServer(line []byte) (Result, error) {
 		result = t.observeControlResponse(message)
 	case "result":
 		result = t.observeResultMessage(message)
+	case "prompt_suggestion":
+		result = t.observePromptSuggestionMessage(message)
 	default:
 		return Result{}, nil
 	}
@@ -193,6 +198,8 @@ func (t *Translator) PrepareForChildLaunch(resumeThreadID string) {
 	t.activeTurn = nil
 	t.completedTurn = nil
 	t.pendingTurns = nil
+	t.lastFinishedThreadID = ""
+	t.lastFinishedTurnID = ""
 	t.currentMessage = nil
 	t.toolStates = map[string]*toolState{}
 	t.pendingRequests = map[string]*pendingRequest{}

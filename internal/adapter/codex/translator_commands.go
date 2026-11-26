@@ -13,7 +13,15 @@ import (
 func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, error) {
 	switch command.Kind {
 	case agentproto.CommandPromptSend:
-		return t.translatePromptSend(command)
+		frames, err := t.translatePromptSend(command)
+		if err != nil {
+			return nil, err
+		}
+		targetThread := strings.TrimSpace(choose(command.Target.ThreadID, t.currentThreadID))
+		if cancels := t.cancelActivePredictionFrames(targetThread); len(cancels) != 0 {
+			frames = append(cancels, frames...)
+		}
+		return frames, nil
 	case agentproto.CommandReviewStart:
 		return t.translateReviewStart(command)
 	case agentproto.CommandThreadCompactStart:
@@ -95,7 +103,8 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 		if err != nil {
 			return nil, err
 		}
-		return [][]byte{append(bytes, '\n')}, nil
+		cancelFrames := t.cancelActivePredictionFrames(strings.TrimSpace(command.Target.ThreadID))
+		return append(cancelFrames, append(bytes, '\n')), nil
 	case agentproto.CommandThreadShellCommand:
 		threadID := strings.TrimSpace(command.Target.ThreadID)
 		turnID := strings.TrimSpace(command.Target.TurnID)
@@ -199,6 +208,10 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 		return t.translateThreadGoalCommand(command)
 	case agentproto.CommandThreadRead:
 		return t.translateThreadReadCommand(command)
+	case agentproto.CommandThreadPredictionRequest:
+		return t.translatePredictionRequest(command)
+	case agentproto.CommandThreadPredictionCancel:
+		return t.translatePredictionCancel(command)
 	default:
 		return nil, nil
 	}

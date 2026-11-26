@@ -182,6 +182,8 @@ func rejectedInboundActionLabel(action control.Action) (label, command string) {
 		return "升级卡片动作", ""
 	case control.ActionRespondRequest:
 		return "响应授权请求", ""
+	case control.ActionSubmitPromptSuggestion:
+		return "提交建议提示词", ""
 	case control.ActionReviewStart:
 		return "审阅待提交内容", ""
 	case control.ActionReviewFollowUp:

@@ -132,6 +132,7 @@ type App struct {
 	managedHeadlessRuntime        headlessruntime.State
 	pendingThreadHistoryReads     map[string]pendingThreadHistoryRead
 	pendingMCPOAuthLogins         map[string]pendingMCPOAuthLogin
+	finalSuggestionCards          map[string]*finalSuggestionCardSnapshot
 	childRestartWaiters           map[string]*childRestartWaiter
 	gitWorkspaceImports           map[string]*cancellablePickerRuntime
 	gitWorkspaceWorktrees         map[string]*cancellablePickerRuntime
@@ -224,6 +225,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		feishuRuntime:               newFeishuRuntimeState(),
 		pendingThreadHistoryReads:   map[string]pendingThreadHistoryRead{},
 		pendingMCPOAuthLogins:       map[string]pendingMCPOAuthLogin{},
+		finalSuggestionCards:        map[string]*finalSuggestionCardSnapshot{},
 		gitWorkspaceImports:         map[string]*cancellablePickerRuntime{},
 		gitWorkspaceWorktrees:       map[string]*cancellablePickerRuntime{},
 		startHeadless:               relayruntime.StartDetachedWrapper,

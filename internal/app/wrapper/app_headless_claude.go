@@ -14,8 +14,8 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 )
 
-func (a *App) bootstrapClaude(childStdin io.Writer, childStdout io.Reader, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (io.Reader, error) {
-	frame, err := a.claudeBootstrapInitializeFrame()
+func (a *App) bootstrapClaude(childStdin io.Writer, childStdout io.Reader, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo), enablePromptSuggestions bool) (io.Reader, error) {
+	frame, err := a.claudeBootstrapInitializeFrameWithOptions(enablePromptSuggestions)
 	if err != nil {
 		return nil, err
 	}
@@ -50,12 +50,19 @@ func (a *App) bootstrapClaude(childStdin io.Writer, childStdout io.Reader, rawLo
 }
 
 func (a *App) claudeBootstrapInitializeFrame() ([]byte, error) {
+	return a.claudeBootstrapInitializeFrameWithOptions(a.claudePromptSuggestionsEligible(nil))
+}
+
+func (a *App) claudeBootstrapInitializeFrameWithOptions(enablePromptSuggestions bool) ([]byte, error) {
 	request := map[string]any{
 		"subtype": "initialize",
 		"hooks":   map[string]any{},
 	}
 	if instruction := strings.TrimSpace(os.Getenv(config.ClaudeAppendSystemPromptEnv)); instruction != "" {
 		request["appendSystemPrompt"] = instruction
+	}
+	if enablePromptSuggestions {
+		request["promptSuggestions"] = true
 	}
 	bytes, err := json.Marshal(map[string]any{
 		"type":       "control_request",

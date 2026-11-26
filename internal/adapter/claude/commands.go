@@ -58,6 +58,8 @@ func (t *Translator) translatePromptSend(command agentproto.Command) ([][]byte, 
 	if t.sessionID != "" {
 		threadID = t.canonicalThreadID(threadID)
 	}
+	t.lastFinishedThreadID = ""
+	t.lastFinishedTurnID = ""
 	turn := &turnState{
 		CommandID: command.CommandID,
 		Initiator: commandInitiator(command),

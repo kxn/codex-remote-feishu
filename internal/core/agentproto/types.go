@@ -1,6 +1,10 @@
 package agentproto
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode/utf8"
+)
 
 type InitiatorKind string
 
@@ -68,6 +72,7 @@ const (
 	EventRequestResolved                 EventKind = "request.resolved"
 	EventProtocolNotice                  EventKind = "protocol.notice"
 	EventModelCatalogUpdated             EventKind = "models.catalog.updated"
+	EventPromptSuggestion                EventKind = "thread.prompt_suggestion"
 	EventSystemError                     EventKind = "system.error"
 )
 
@@ -144,6 +149,7 @@ type Event struct {
 	GoalMissing          bool                          `json:"goalMissing,omitempty"`
 	ThreadSettings       *ThreadSettingsUpdate         `json:"threadSettings,omitempty"`
 	CapabilityState      *CapabilityStateUpdate        `json:"capabilityState,omitempty"`
+	PromptSuggestion     *PromptSuggestionEvent        `json:"promptSuggestion,omitempty"`
 	Exploration          *ExplorationActions           `json:"exploration,omitempty"`
 	Metadata             map[string]any                `json:"metadata,omitempty"`
 	Threads              []ThreadSnapshotRecord        `json:"threads,omitempty"`
@@ -200,23 +206,25 @@ type ThreadHistoryItemRecord struct {
 type CommandKind string
 
 const (
-	CommandPromptSend          CommandKind = "prompt.send"
-	CommandReviewStart         CommandKind = "review.start"
-	CommandThreadCompactStart  CommandKind = "thread.compact.start"
-	CommandTurnSteer           CommandKind = "turn.steer"
-	CommandThreadShellCommand  CommandKind = "thread.shell_command"
-	CommandTurnInterrupt       CommandKind = "turn.interrupt"
-	CommandRequestRespond      CommandKind = "request.respond"
-	CommandMCPOAuthLogin       CommandKind = "mcp.oauth_login.start"
-	CommandThreadsRefresh      CommandKind = "threads.refresh"
-	CommandThreadHistoryRead   CommandKind = "thread.history.read"
-	CommandModelList           CommandKind = "model.list"
-	CommandProcessChildRestart CommandKind = "process.child.restart"
-	CommandProcessExit         CommandKind = "process.exit"
-	CommandThreadGoalSet       CommandKind = "thread.goal.set"
-	CommandThreadGoalGet       CommandKind = "thread.goal.get"
-	CommandThreadGoalClear     CommandKind = "thread.goal.clear"
-	CommandThreadRead          CommandKind = "thread.read"
+	CommandPromptSend              CommandKind = "prompt.send"
+	CommandReviewStart             CommandKind = "review.start"
+	CommandThreadCompactStart      CommandKind = "thread.compact.start"
+	CommandTurnSteer               CommandKind = "turn.steer"
+	CommandThreadShellCommand      CommandKind = "thread.shell_command"
+	CommandTurnInterrupt           CommandKind = "turn.interrupt"
+	CommandRequestRespond          CommandKind = "request.respond"
+	CommandMCPOAuthLogin           CommandKind = "mcp.oauth_login.start"
+	CommandThreadsRefresh          CommandKind = "threads.refresh"
+	CommandThreadHistoryRead       CommandKind = "thread.history.read"
+	CommandModelList               CommandKind = "model.list"
+	CommandProcessChildRestart     CommandKind = "process.child.restart"
+	CommandProcessExit             CommandKind = "process.exit"
+	CommandThreadGoalSet           CommandKind = "thread.goal.set"
+	CommandThreadGoalGet           CommandKind = "thread.goal.get"
+	CommandThreadGoalClear         CommandKind = "thread.goal.clear"
+	CommandThreadRead              CommandKind = "thread.read"
+	CommandThreadPredictionRequest CommandKind = "thread.prediction.request"
+	CommandThreadPredictionCancel  CommandKind = "thread.prediction.cancel"
 )
 
 type InputKind string
@@ -466,4 +474,40 @@ type AutoApprovalReview struct {
 	ActionType   string         `json:"actionType,omitempty"`
 	Review       map[string]any `json:"review,omitempty"`
 	Action       map[string]any `json:"action,omitempty"`
+}
+
+type PromptSuggestionEvent struct {
+	SourceTurnID string `json:"sourceTurnId,omitempty"`
+	Text         string `json:"text,omitempty"`
+}
+
+// NormalizePromptSuggestionText canonicalizes a predicted next user prompt
+// from Claude or Codex, returning empty string for silence tokens, multi-line
+// replies, or overly long strings so the UI never displays a noisy or empty box.
+func NormalizePromptSuggestionText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return ""
+	}
+	for _, pair := range [][2]string{
+		{`"`, `"`},
+		{`'`, `'`},
+		{"\u201c", "\u201d"},
+		{"`", "`"},
+	} {
+		if len(s) >= len(pair[0])+len(pair[1]) && strings.HasPrefix(s, pair[0]) && strings.HasSuffix(s, pair[1]) {
+			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, pair[0]), pair[1]))
+		}
+	}
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return ""
+	}
+	if utf8.RuneCountInString(s) > 200 {
+		return ""
+	}
+	switch strings.ToLower(s) {
+	case "none", "null", "n/a", "无", "暂无", "暂无建议":
+		return ""
+	}
+	return s
 }

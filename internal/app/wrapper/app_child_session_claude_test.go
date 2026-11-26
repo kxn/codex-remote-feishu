@@ -1,6 +1,7 @@
 package wrapper
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -134,4 +135,69 @@ func executableNameForWrapperTest(base string) string {
 		return base + ".exe"
 	}
 	return base
+}
+
+func TestClaudePromptSuggestionsGatingForLaunchAndInitialize(t *testing.T) {
+	origSupportFn := claudeSupportsPromptSuggestionsFn
+	defer func() { claudeSupportsPromptSuggestionsFn = origSupportFn }()
+
+	workspaceRoot := t.TempDir()
+
+	claudeSupportsPromptSuggestionsFn = func(string) bool { return true }
+	normalApp := &App{config: Config{InstanceID: "inst-claude-1", WorkspaceRoot: workspaceRoot}}
+	args, _ := normalApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{ThreadID: "t-1", CWD: workspaceRoot})
+	assertContainsArg(t, args, "--prompt-suggestions")
+
+	frameBytes, err := normalApp.claudeBootstrapInitializeFrameWithOptions(normalApp.claudePromptSuggestionsEligible(nil) && claudeSupportsPromptSuggestionsFn("claude"))
+	if err != nil {
+		t.Fatalf("claudeBootstrapInitializeFrameWithOptions: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(frameBytes, &payload); err != nil {
+		t.Fatalf("unmarshal initialize frame: %v", err)
+	}
+	req, _ := payload["request"].(map[string]any)
+	if req["promptSuggestions"] != true {
+		t.Fatalf("expected promptSuggestions=true for normal Claude instance, got %#v", req["promptSuggestions"])
+	}
+
+	teamApp := &App{config: Config{InstanceID: "team-worker-1", WorkspaceRoot: workspaceRoot}}
+	teamArgs, _ := teamApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{ThreadID: "t-1", CWD: workspaceRoot})
+	assertNotContainsArg(t, teamArgs, "--prompt-suggestions")
+
+	teamFrame, err := teamApp.claudeBootstrapInitializeFrame()
+	if err != nil {
+		t.Fatalf("team claudeBootstrapInitializeFrame: %v", err)
+	}
+	var teamPayload map[string]any
+	_ = json.Unmarshal(teamFrame, &teamPayload)
+	teamReq, _ := teamPayload["request"].(map[string]any)
+	if _, exists := teamReq["promptSuggestions"]; exists {
+		t.Fatalf("team instance must not set promptSuggestions in initialize frame: %#v", teamReq)
+	}
+
+	forkArgs, _ := normalApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{
+		ThreadID:      "t-1",
+		CWD:           workspaceRoot,
+		ForkEphemeral: true,
+		ReviewerAgent: "reviewer",
+	})
+	assertNotContainsArg(t, forkArgs, "--prompt-suggestions")
+	if normalApp.claudePromptSuggestionsEligible(&claudeLaunchResumeTarget{ForkEphemeral: true}) {
+		t.Fatal("ForkEphemeral resume must not be eligible for prompt suggestions")
+	}
+
+	claudeSupportsPromptSuggestionsFn = func(string) bool { return false }
+	unsupportedArgs, _ := normalApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{ThreadID: "t-1", CWD: workspaceRoot})
+	assertNotContainsArg(t, unsupportedArgs, "--prompt-suggestions")
+	unsupportedFrame, err := normalApp.claudeBootstrapInitializeFrameWithOptions(false)
+	if err != nil {
+		t.Fatalf("unsupported claudeBootstrapInitializeFrameWithOptions: %v", err)
+	}
+	var unsupportedPayload map[string]any
+	_ = json.Unmarshal(unsupportedFrame, &unsupportedPayload)
+	unsupportedReq, _ := unsupportedPayload["request"].(map[string]any)
+	if _, exists := unsupportedReq["promptSuggestions"]; exists {
+		t.Fatalf("unsupported binary must not set promptSuggestions: %#v", unsupportedReq)
+	}
 }

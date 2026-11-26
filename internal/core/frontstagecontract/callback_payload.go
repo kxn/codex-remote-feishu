@@ -43,6 +43,7 @@ const (
 	CardTargetPickerSessionFieldName          = "target_picker_session"
 	CardSelectionThreadFieldName              = "selection_thread"
 	CardThreadHistoryTurnFieldName            = "thread_history_turn"
+	CardPromptSuggestionInputFieldName        = "prompt_suggestion_text"
 	CardActionPayloadDefaultCommandFieldName  = "command_args"
 	CardActionKindAttachInstance              = "attach_instance"
 	CardActionKindAttachWorkspace             = "attach_workspace"
@@ -83,6 +84,7 @@ const (
 	CardActionKindTargetPickerConfirm         = "target_picker_confirm"
 	CardActionKindHistoryPage                 = "history_page"
 	CardActionKindHistoryDetail               = "history_detail"
+	CardActionKindPromptSuggestionSubmit      = "prompt_suggestion_submit"
 	CardActionKindTeamDecision                = "team_decision"
 )
 

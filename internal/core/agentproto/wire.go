@@ -29,6 +29,7 @@ type Capabilities struct {
 	ModelCatalog         bool `json:"modelCatalog,omitempty"`
 	ResumeByThreadID     bool `json:"resumeByThreadID,omitempty"`
 	RequiresCWDForResume bool `json:"requiresCWDForResume,omitempty"`
+	PromptPrediction     bool `json:"promptPrediction,omitempty"`
 	VSCodeMode           bool `json:"vscodeMode,omitempty"`
 }
 

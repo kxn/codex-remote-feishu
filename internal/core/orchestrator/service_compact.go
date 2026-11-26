@@ -68,7 +68,8 @@ func (s *Service) handleCompactCommand(surface *state.SurfaceConsoleRecord, acti
 		Status:           compactTurnStatusDispatching,
 	}
 	s.turns.compactTurns[inst.InstanceID] = binding
-	events := s.emitCompactOwnerDispatching(surface, binding)
+	events := s.clearPromptSuggestion(surface, true)
+	events = append(events, s.emitCompactOwnerDispatching(surface, binding)...)
 	events = append(events, eventcontract.Event{
 		Kind:             eventcontract.KindAgentCommand,
 		SurfaceSessionID: surface.SurfaceSessionID,

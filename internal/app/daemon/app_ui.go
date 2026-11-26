@@ -81,6 +81,9 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			)
 			if instanceID == "" {
 				log.Printf("ui command skipped: surface=%s kind=%s err=no attached instance", event.SurfaceSessionID, event.Command.Kind)
+				if isPromptPredictionCommand(event.Command.Kind) {
+					continue
+				}
 				rollback := a.service.HandleCommandDispatchFailure(event.SurfaceSessionID, event.Command.CommandID, agentproto.ErrorInfo{
 					Code:             "no_attached_instance",
 					Layer:            "daemon",
@@ -103,6 +106,9 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			a.mu.Lock()
 			if err != nil {
 				log.Printf("relay send command failed: instance=%s kind=%s err=%v", instanceID, event.Command.Kind, err)
+				if isPromptPredictionCommand(event.Command.Kind) {
+					continue
+				}
 				rollback := a.service.HandleCommandDispatchFailure(event.SurfaceSessionID, event.Command.CommandID, agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
 					Code:             "relay_send_command_failed",
 					Layer:            "daemon",
@@ -125,6 +131,10 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 					summarizeRemoteStatuses(a.service.ActiveRemoteTurns()),
 				)
 			}
+			continue
+		}
+		if event.Kind == eventcontract.KindPromptSuggestionUpdated {
+			a.handlePromptSuggestionUpdatedLocked(ctx, event)
 			continue
 		}
 		surfaceID := strings.TrimSpace(event.SurfaceSessionID)
@@ -290,6 +300,7 @@ func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcont
 		return err
 	}
 	a.recordUIEventDelivery(event, operations)
+	a.maybeApplyFinalSuggestionAnchor(ctx, event, operations, appLocked)
 	if didPreview {
 		a.maybeScheduleSecondChanceFinalPatchLocked(gatewayID, chatID, event, operations, previewReq, previewErr)
 	}

@@ -156,6 +156,14 @@ func (a *App) runSecondChanceFinalPatch(job secondChanceFinalPatchJob) {
 	op.MessageID = anchor.MessageID
 	op.ReplyToMessageID = ""
 
+	a.mu.Lock()
+	if a.shuttingDown {
+		a.mu.Unlock()
+		return
+	}
+	op = a.syncSecondChanceFinalSuggestionCardLocked(job, anchor.MessageID, op)
+	a.mu.Unlock()
+
 	applyCtx, applyCancel := a.newTimeoutContext(context.Background(), gatewayTimeout)
 	err = gateway.Apply(applyCtx, []feishu.Operation{op})
 	applyCancel()

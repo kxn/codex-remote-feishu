@@ -408,6 +408,7 @@ func projectFinalReplyCards(gatewayID, surfaceSessionID, chatID, sourceMessageID
 			CardBody:         chunk.renderedBody,
 			CardThemeKey:     cardThemeFinal,
 			CardElements:     chunk.elements,
+			CardUpdateMulti:  true,
 			cardEnvelope:     cardEnvelopeV2,
 			card:             finalReplyCardDocument(chunk.title, chunk.subtitle, chunk.renderedBody, cardThemeFinal, chunk.elements),
 		}

@@ -68,6 +68,7 @@ type Event struct {
 	TurnDiffSnapshot         *control.TurnDiffSnapshot
 	TurnDiffPreview          *control.TurnDiffPreview
 	FinalTurnSummary         *control.FinalTurnSummary
+	PromptSuggestion         *control.PromptSuggestionView
 	Command                  *agentproto.Command
 	DaemonCommand            *control.DaemonCommand
 	Meta                     EventMeta
@@ -224,6 +225,10 @@ func (event Event) Normalized() Event {
 		if event.ExecCommandProgress == nil {
 			progress := payload.Progress
 			event.ExecCommandProgress = &progress
+		}
+	case PromptSuggestionUpdatedPayload:
+		if event.PromptSuggestion == nil {
+			event.PromptSuggestion = clonePromptSuggestion(&payload.Suggestion)
 		}
 	case AgentCommandPayload:
 		if event.Command == nil {
