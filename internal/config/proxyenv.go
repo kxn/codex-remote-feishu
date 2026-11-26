@@ -48,3 +48,40 @@ func FilterEnvWithoutProxy(env []string) []string {
 	}
 	return filtered
 }
+
+// EnsureLoopbackNoProxy preserves existing NO_PROXY / no_proxy entries while
+// appending 127.0.0.1 and localhost so local loopback connections bypass proxies.
+func EnsureLoopbackNoProxy(env []string) []string {
+	seen := make(map[string]struct{})
+	var merged []string
+	addList := func(raw string) {
+		for _, part := range strings.Split(raw, ",") {
+			item := strings.TrimSpace(part)
+			if item == "" {
+				continue
+			}
+			key := strings.ToLower(item)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, item)
+		}
+	}
+	for _, kv := range env {
+		key, val, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(key, "NO_PROXY") {
+			addList(val)
+		}
+	}
+	addList("127.0.0.1")
+	addList("localhost")
+	value := strings.Join(merged, ",")
+	updated := append([]string(nil), env...)
+	updated = UpsertEnvValue(updated, "NO_PROXY", value)
+	updated = UpsertEnvValue(updated, "no_proxy", value)
+	return updated
+}

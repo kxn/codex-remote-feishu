@@ -128,14 +128,14 @@ func (s *Service) modelReasoningCommandOptions(surface *state.SurfaceConsoleReco
 		if openCode {
 			return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
 		}
-		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, model)
+		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
 	}
 	entry, found := modelCatalogEntryForModel(inst, model)
 	if !found {
 		if openCode {
 			return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
 		}
-		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, model)
+		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
 	}
 	efforts := modelReasoningSupportedEfforts(entry)
 	if len(efforts) == 0 {
@@ -156,7 +156,7 @@ func (s *Service) modelReasoningCommandOptions(surface *state.SurfaceConsoleReco
 		if openCode {
 			return options, "info", "当前 OpenCode session 默认推理强度为 " + defaultEffort + "；不设置覆盖时将保持自动。"
 		}
-		return options, "info", "当前模型默认推理强度由 Codex 决定；不设置覆盖时将保持自动。"
+		return options, "info", "当前模型默认推理强度由 " + agentproto.BackendDisplayName(backend) + " 决定；不设置覆盖时将保持自动。"
 	}
 	return options, "", ""
 }
@@ -237,7 +237,7 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 				Detail:  "推理强度建议使用 " + control.ReasoningEffortHintForBackend(backend) + "。",
 			}
 		}
-		validation := s.checkModelReasoningSupport(inst, model, normalized)
+		validation := s.checkModelReasoningSupport(inst, backend, model, normalized)
 		if validation.Support == modelReasoningUnknown {
 			validation.Support = modelReasoningUnsupported
 			if strings.TrimSpace(validation.Detail) == "" {
@@ -256,7 +256,7 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 				Detail:  "推理强度建议使用 " + control.ReasoningEffortHintForBackend(backend) + "。",
 			}
 		}
-		validation := s.checkModelReasoningSupport(inst, model, normalized)
+		validation := s.checkModelReasoningSupport(inst, backend, model, normalized)
 		if validation.Support == modelReasoningUnsupported {
 			return validation
 		}
@@ -265,7 +265,7 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 		}
 		return validation
 	}
-	validation := s.checkModelReasoningSupport(inst, model, effort)
+	validation := s.checkModelReasoningSupport(inst, backend, model, effort)
 	if validation.Support != modelReasoningUnknown {
 		return validation
 	}
@@ -273,7 +273,7 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 	return validation
 }
 
-func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, model, effort string) modelReasoningValidation {
+func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, backend agentproto.Backend, model, effort string) modelReasoningValidation {
 	model = strings.TrimSpace(model)
 	effort = normalizeModelReasoningEffort(effort)
 	validation := modelReasoningValidation{
@@ -286,12 +286,12 @@ func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, model, 
 		return validation
 	}
 	if modelReasoningCatalogUnavailable(inst) {
-		validation.Detail = modelReasoningLookupStatusText(inst, model)
+		validation.Detail = modelReasoningLookupStatusText(inst, backend, model)
 		return validation
 	}
 	entry, found := modelCatalogEntryForModel(inst, model)
 	if !found {
-		validation.Detail = modelReasoningLookupStatusText(inst, model)
+		validation.Detail = modelReasoningLookupStatusText(inst, backend, model)
 		return validation
 	}
 	validation.DefaultEffort = normalizeModelReasoningEffort(entry.DefaultReasoningEffort)
@@ -369,15 +369,19 @@ func modelMissingFromCompleteCatalog(inst *state.InstanceRecord, model string) b
 	return !found
 }
 
-func modelReasoningLookupStatusText(inst *state.InstanceRecord, model string) string {
+func modelReasoningLookupStatusText(inst *state.InstanceRecord, backend agentproto.Backend, model string) string {
+	if agentproto.NormalizeBackend(backend) == "" && inst != nil {
+		backend = state.EffectiveInstanceBackend(inst)
+	}
+	displayName := agentproto.BackendDisplayName(backend)
 	if inst == nil {
-		return "当前还没有接管 Codex 实例；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
+		return "当前还没有接管 " + displayName + " 实例；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
 	}
 	if inst.ModelCatalog == nil {
 		return "正在后台刷新可用模型列表；刷新完成前卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
 	}
 	if inst.ModelCatalog.Unsupported {
-		return "当前 Codex 实例暂不支持动态模型列表；无法本地校验模型支持的推理强度。"
+		return "当前 " + displayName + " 实例暂不支持动态模型列表；无法本地校验模型支持的推理强度。"
 	}
 	if strings.TrimSpace(inst.ModelCatalog.ErrorMessage) != "" {
 		return "模型列表刷新失败；无法本地校验模型支持的推理强度。"
@@ -410,17 +414,18 @@ func (s *Service) maybeModelCatalogStatusText(surface *state.SurfaceConsoleRecor
 			}
 		}
 	}
+	displayName := agentproto.BackendDisplayName(backend)
 	if truncated {
 		return "info", "模型列表较长，当前只显示前 50 个；没有出现在下拉里的模型仍可手动输入完整名称。"
 	}
 	if inst == nil {
-		return "info", "当前还没有接管 Codex 实例，暂时只能手动输入模型名。"
+		return "info", "当前还没有接管 " + displayName + " 实例，暂时只能手动输入模型名。"
 	}
 	if inst.ModelCatalog == nil {
 		return "info", "正在后台刷新可用模型列表；刷新完成前可手动输入模型名。"
 	}
 	if inst.ModelCatalog.Unsupported {
-		return "info", "当前 Codex 实例暂不支持动态模型列表；请手动输入模型名。"
+		return "info", "当前 " + displayName + " 实例暂不支持动态模型列表；请手动输入模型名。"
 	}
 	if strings.TrimSpace(inst.ModelCatalog.ErrorMessage) != "" && len(inst.ModelCatalog.Entries) == 0 {
 		return "info", "模型列表刷新失败；请手动输入模型名。"

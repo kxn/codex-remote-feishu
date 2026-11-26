@@ -251,3 +251,45 @@ VALUES ('agy-sess-1', 'Agy Task', 'Preview text', 4, '2026-11-27 06:00:00+00:00'
 		t.Fatalf("opencode must not read antigravity threads, got %#v err=%v", other, err)
 	}
 }
+
+func TestNewDaemonPersistedThreadCatalogUsesConfiguredAntigravityStateDBPath(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv(antigravitystate.AntigravityStateDBEnv, "")
+
+	dbPath := filepath.Join(t.TempDir(), "custom_summaries.db")
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open test sqlite: %v", err)
+	}
+	workspace := filepath.ToSlash(filepath.Join(t.TempDir(), "agy-custom-repo"))
+	if _, err := db.Exec(`
+CREATE TABLE conversation_summaries (
+	conversation_id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT "",
+	preview TEXT NOT NULL DEFAULT "",
+	step_count INTEGER NOT NULL DEFAULT 0,
+	last_modified_time DATETIME NOT NULL,
+	workspace_uris TEXT NOT NULL,
+	parent_conversation_id TEXT NOT NULL DEFAULT "",
+	nesting_depth INTEGER NOT NULL DEFAULT 0,
+	killed NUMERIC NOT NULL DEFAULT false,
+	app_data_dir TEXT NOT NULL DEFAULT ""
+);
+INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, killed, app_data_dir)
+VALUES ('agy-custom-1', 'Custom DB Task', 'Custom preview', 2, '2026-11-27 07:00:00+00:00', ?, '', 0, 0, 'antigravity-cli');
+`, `["file://`+workspace+`"]`); err != nil {
+		_ = db.Close()
+		t.Fatalf("create antigravity schema: %v", err)
+	}
+	_ = db.Close()
+
+	catalog, err := newDaemonPersistedThreadCatalog(dbPath, func(string, ...any) {})
+	if err != nil {
+		t.Fatalf("newDaemonPersistedThreadCatalog: %v", err)
+	}
+	threads, err := catalog.RecentThreadsForBackend(agentproto.BackendAntigravity, 10)
+	if err != nil || len(threads) != 1 || threads[0].ThreadID != "agy-custom-1" {
+		t.Fatalf("expected custom stateDbPath row, got %#v err=%v", threads, err)
+	}
+}

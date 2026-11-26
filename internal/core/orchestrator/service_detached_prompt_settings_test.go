@@ -47,6 +47,23 @@ func TestDetachedFeishuPrivatePromptSettingViewsFollowBackendRuntimeRequirements
 			commandID: control.FeishuCommandAccess,
 		},
 		{
+			name:               "antigravity model is bot owned and avoids codex copy",
+			contract:           state.HeadlessAntigravitySurfaceBackendContract(),
+			commandID:          control.FeishuCommandModel,
+			wantStatusContains: "Antigravity 实例",
+		},
+		{
+			name:               "antigravity reasoning is bot owned",
+			contract:           state.HeadlessAntigravitySurfaceBackendContract(),
+			commandID:          control.FeishuCommandReasoning,
+			wantStatusContains: "卡片只提供自动",
+		},
+		{
+			name:      "antigravity access is bot owned",
+			contract:  state.HeadlessAntigravitySurfaceBackendContract(),
+			commandID: control.FeishuCommandAccess,
+		},
+		{
 			name:      "opencode access is bot owned",
 			contract:  state.HeadlessOpenCodeSurfaceBackendContract("op_team"),
 			commandID: control.FeishuCommandAccess,

@@ -45,6 +45,11 @@ func (s *Service) finishPromptDispatchRestartPendingRoute(surface *state.Surface
 	if surface == nil || pending == nil || pending.Purpose != state.HeadlessLaunchPurposePromptDispatchRestart {
 		return
 	}
+	if surface.ReviewSession != nil && surface.ReviewSession.Phase == state.ReviewSessionPhasePending {
+		s.clearPendingReviewStart(surface)
+		s.releaseFeishuRoomReviewReservations(surface)
+		surface.ReviewSession = nil
+	}
 	workspaceKey := pendingHeadlessWorkspaceClaimKey(pending)
 	if workspaceKey == "" {
 		workspaceKey = normalizeWorkspaceClaimKey(surface.ClaimedWorkspaceKey)

@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	AntigravityConfiguredBinaryEnv   = "CODEX_REMOTE_ANTIGRAVITY_BINARY"
 	AntigravityBinaryEnv             = "AGY_BIN"
 	AntigravityAltBinaryEnv          = "ANTIGRAVITY_BIN"
 	AntigravityStateDBEnv            = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"
@@ -18,15 +19,17 @@ const (
 )
 
 type AntigravitySettings struct {
-	BinaryPath string `json:"binaryPath,omitempty"`
+	BinaryPath  string `json:"binaryPath,omitempty"`
+	StateDBPath string `json:"stateDbPath,omitempty"`
 }
 
 // ResolveAntigravityBinary resolves the `agy` executable for daemon-owned
-// launches. It checks AGY_BIN, ANTIGRAVITY_BIN, antigravity.binaryPath,
-// login-shell PATH, current process PATH, and common per-user install bins.
+// launches. It checks CODEX_REMOTE_ANTIGRAVITY_BINARY, AGY_BIN,
+// ANTIGRAVITY_BIN, antigravity.binaryPath, login-shell PATH, current process
+// PATH, and common per-user install bins.
 func ResolveAntigravityBinary(env []string, configuredBinary string) (string, error) {
 	env = ensureHomeEnv(append([]string{}, env...))
-	for _, envName := range []string{AntigravityBinaryEnv, AntigravityAltBinaryEnv} {
+	for _, envName := range []string{AntigravityConfiguredBinaryEnv, AntigravityBinaryEnv, AntigravityAltBinaryEnv} {
 		if configured, ok := lookupEnvValue(env, envName); ok && strings.TrimSpace(configured) != "" {
 			resolved, err := resolveNamedBinaryCandidate(env, configured)
 			if err != nil {

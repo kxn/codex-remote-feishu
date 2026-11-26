@@ -746,10 +746,10 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			}
 		})
 	}
+	backend := s.surfaceBackend(surface)
 	effort := ""
 	modelReasoningWarning := ""
 	if len(parts) == 3 {
-		backend := s.surfaceBackend(surface)
 		validation := s.validateReasoningEffortForPromptModel(inst, backend, parts[1], parts[2])
 		if validation.Support == modelReasoningUnsupported {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
@@ -771,13 +771,13 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			return
 		}
 		if _, found := modelCatalogEntryForModel(inst, parts[1]); !found {
-			modelReasoningWarning = modelReasoningLookupStatusText(inst, parts[1])
+			modelReasoningWarning = modelReasoningLookupStatusText(inst, backend, parts[1])
 		}
 		currentEffort := strings.TrimSpace(override.ReasoningEffort)
 		if currentEffort == "" {
 			return
 		}
-		validation := s.checkModelReasoningSupport(inst, parts[1], currentEffort)
+		validation := s.checkModelReasoningSupport(inst, backend, parts[1], currentEffort)
 		switch validation.Support {
 		case modelReasoningUnsupported:
 			override.ReasoningEffort = ""

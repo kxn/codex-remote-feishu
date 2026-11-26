@@ -167,7 +167,7 @@ const (
 func newAntigravityFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 	profile := newFeishuCommandDisplayProfile("antigravity", false,
 		commandSupportVisible(FeishuCommandStop),
-		commandSupportVisible(FeishuCommandCompact),
+		commandSupportVisibleAs(FeishuCommandCompact, FeishuCommandSupportPassthrough, "Antigravity `/compact` 通过 ACP prompt 透传执行上下文压缩。"),
 		commandSupportVisible(FeishuCommandSteerAll),
 		commandSupportVisibleAs(FeishuCommandNew, FeishuCommandSupportApproximation, antigravityApproxNote),
 		commandSupportVisible(FeishuCommandStatus),

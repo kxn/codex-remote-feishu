@@ -21,7 +21,7 @@ type daemonPersistedThreadCatalog struct {
 
 var _ threadcatalogcontract.BackendAwarePersistedThreadCatalog = (*daemonPersistedThreadCatalog)(nil)
 
-func newDaemonPersistedThreadCatalog(logf func(string, ...any)) (*daemonPersistedThreadCatalog, error) {
+func newDaemonPersistedThreadCatalog(antigravityStateDBPath string, logf func(string, ...any)) (*daemonPersistedThreadCatalog, error) {
 	codexCatalog, err := codexstate.NewDefaultSQLiteThreadCatalog(codexstate.SQLiteThreadCatalogOptions{Logf: logf})
 	if err != nil {
 		return nil, err
@@ -30,7 +30,7 @@ func newDaemonPersistedThreadCatalog(logf func(string, ...any)) (*daemonPersiste
 	if err != nil {
 		return nil, err
 	}
-	antigravityCatalog, err := antigravitystate.NewDefaultSQLiteThreadCatalog("", antigravitystate.SQLiteThreadCatalogOptions{Logf: logf})
+	antigravityCatalog, err := antigravitystate.NewDefaultSQLiteThreadCatalog(antigravityStateDBPath, antigravitystate.SQLiteThreadCatalogOptions{Logf: logf})
 	if err != nil {
 		return nil, err
 	}

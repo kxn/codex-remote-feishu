@@ -14,9 +14,9 @@ func NormalizeAccessMode(value string) string {
 	case "full", "full access", "fullaccess", "full_access", "full-access", "never",
 		"danger-full-access", "danger_full_access", "dangerfullaccess":
 		return AccessModeFullAccess
-	case "accept edits", "acceptedits", "accept_edits", "accept-edits":
+	case "accept edits", "acceptedits", "accept_edits", "accept-edits", "auto-edit", "auto_edit":
 		return AccessModeAcceptEdits
-	case "auto", "auto-edit", "auto_edit":
+	case "auto":
 		return AccessModeAuto
 	case "confirm", "approval", "approve", "ask", "on-request", "on_request",
 		"workspace-write", "workspace_write", "workspacewrite":

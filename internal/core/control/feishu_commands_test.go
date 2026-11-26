@@ -300,6 +300,8 @@ func TestParseFeishuMenuActionBuildsCanonicalTextFromDynamicRoutes(t *testing.T)
 		{eventKey: "reasoning_max", wantKind: ActionReasoningCommand, wantText: "/reasoning max", wantFamily: FeishuCommandReasoning},
 		{eventKey: "model_gpt-5.5", wantKind: ActionModelCommand, wantText: "/model gpt-5.5", wantFamily: FeishuCommandModel},
 		{eventKey: "access_confirm", wantKind: ActionAccessCommand, wantText: "/access confirm", wantFamily: FeishuCommandAccess},
+		{eventKey: "access_auto_edit", wantKind: ActionAccessCommand, wantText: "/access auto_edit", wantFamily: FeishuCommandAccess},
+		{eventKey: "access_auto-edit", wantKind: ActionAccessCommand, wantText: "/access auto-edit", wantFamily: FeishuCommandAccess},
 		{eventKey: "plan-on", wantKind: ActionPlanCommand, wantText: "/plan on", wantFamily: FeishuCommandPlan},
 		{eventKey: "upgrade_dev", wantKind: ActionUpgradeCommand, wantText: "/upgrade dev", wantFamily: FeishuCommandUpgrade},
 		{eventKey: "upgrade_track_beta", wantKind: ActionUpgradeCommand, wantText: "/upgrade track beta", wantFamily: FeishuCommandUpgrade},

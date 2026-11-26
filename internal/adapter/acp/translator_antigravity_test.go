@@ -237,34 +237,41 @@ func TestAntigravityHandshakeModelCatalogSystemPromptAndConfigOptions(t *testing
 }
 
 func TestAntigravityInvalidInitialModelFailsFast(t *testing.T) {
-	tr := initAntigravityTranslator(t, TranslatorOptions{
-		InitialModel: "does-not-exist-model",
-	})
-	startRes, err := tr.TranslateCommand(agentproto.Command{
-		CommandID: "cmd-bad-model",
-		Kind:      agentproto.CommandPromptSend,
-		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
-	readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      newReq["id"],
-		"result":  antigravityRealSessionNewPayload(),
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundErr := false
-	for _, ev := range readyRes.Events {
-		if ev.Kind == agentproto.EventSystemError && ev.Problem != nil && ev.Problem.Code == "antigravity_prompt_config_invalid" {
-			foundErr = true
-		}
-	}
-	if !foundErr || len(readyRes.OutboundToChild) != 0 {
-		t.Fatalf("expected fail-fast antigravity_prompt_config_invalid with no outbound prompt, got events=%#v outbound=%d", readyRes.Events, len(readyRes.OutboundToChild))
+	for _, badModel := range []string{"does-not-exist-model", "claude-opus-5-5-xhigh"} {
+		t.Run(badModel, func(t *testing.T) {
+			tr := initAntigravityTranslator(t, TranslatorOptions{
+				InitialModel: badModel,
+			})
+			startRes, err := tr.TranslateCommand(agentproto.Command{
+				CommandID: "cmd-bad-model",
+				Kind:      agentproto.CommandPromptSend,
+				Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+			readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      newReq["id"],
+				"result":  antigravityRealSessionNewPayload(),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var problem *agentproto.ErrorInfo
+			for _, ev := range readyRes.Events {
+				if ev.Kind == agentproto.EventSystemError && ev.Problem != nil {
+					problem = ev.Problem
+					break
+				}
+			}
+			if problem == nil || problem.Code != "antigravity_model_unavailable" || problem.Retryable ||
+				!strings.Contains(problem.Message, badModel) || !strings.Contains(problem.Message, "gemini-4-neon") ||
+				len(readyRes.OutboundToChild) != 0 {
+				t.Fatalf("expected fail-fast antigravity_model_unavailable with no outbound prompt, got problem=%#v outbound=%d", problem, len(readyRes.OutboundToChild))
+			}
+		})
 	}
 }
 
@@ -458,9 +465,137 @@ func TestAntigravitySteerRefCountUsageRawInputCWDFilterCompactCloseAndErrors(t *
 		t.Fatalf("expected session/close, got %#v", closeReq)
 	}
 
-	// -32000 Auth required error maps cleanly.
+	// -32000 Auth required error maps cleanly and is explicitly non-retryable.
 	authProblem := normalizeACPRPCError(DialectAntigravity, map[string]any{"code": -32000, "message": "Authentication required"}, agentproto.ErrorInfo{Operation: "session/new"})
-	if authProblem.Code != "antigravity_auth_required" || !strings.Contains(authProblem.Message, "agy acp --login") {
+	if authProblem.Code != "antigravity_auth_required" || authProblem.Retryable || !strings.Contains(authProblem.Message, "agy acp --login") {
 		t.Fatalf("unexpected auth problem: %#v", authProblem)
+	}
+}
+
+func TestAntigravityMinimalEffortAndLiveConfigOptionUpdate(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{
+		InitialModel: "gemini-3-flash-minimal",
+	})
+
+	startRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-flash",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "quick check"}}},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand: %v", err)
+	}
+	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+
+	payload := antigravityRealSessionNewPayload()
+	models := payload["models"].(map[string]any)
+	models["availableModels"] = append(models["availableModels"].([]any),
+		map[string]any{"modelId": "gemini-3-flash-minimal", "name": "Gemini 3 Flash (Minimal)"},
+		map[string]any{"modelId": "gemini-3-flash-low", "name": "Gemini 3 Flash (Low)"},
+	)
+	configOpts := payload["configOptions"].([]any)
+	configOpts[0].(map[string]any)["options"] = append(configOpts[0].(map[string]any)["options"].([]any),
+		map[string]any{"value": "gemini-3-flash", "name": "Gemini 3 Flash"},
+	)
+	configOpts[1].(map[string]any)["options"] = append(configOpts[1].(map[string]any)["options"].([]any),
+		map[string]any{"value": "minimal", "name": "Minimal"},
+	)
+
+	readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  payload,
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(session/new): %v", err)
+	}
+
+	var catalog *agentproto.ModelCatalogSnapshot
+	for _, ev := range readyRes.Events {
+		if ev.ModelCatalog != nil {
+			catalog = ev.ModelCatalog
+		}
+	}
+	if catalog == nil {
+		t.Fatal("expected initial ModelCatalogUpdated")
+	}
+	var flashEfforts []string
+	for _, entry := range catalog.Entries {
+		if entry.Model == "gemini-3-flash" {
+			for _, eff := range entry.SupportedReasoningEfforts {
+				flashEfforts = append(flashEfforts, eff.ReasoningEffort)
+			}
+		}
+	}
+	if len(flashEfforts) != 2 || flashEfforts[0] != "minimal" || flashEfforts[1] != "low" {
+		t.Fatalf("gemini-3-flash efforts = %v, want [minimal low]", flashEfforts)
+	}
+
+	// Set config chain: model=gemini-3-flash -> thought_level=minimal -> session/prompt.
+	step1 := decodeJSONFrame(t, readyRes.OutboundToChild[0])
+	if asMap(t, step1["params"])["configId"] != "model" || asMap(t, step1["params"])["value"] != "gemini-3-flash" {
+		t.Fatalf("unexpected step1: %#v", step1)
+	}
+	r2, err := tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": step1["id"], "result": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step2 := decodeJSONFrame(t, r2.OutboundToChild[0])
+	if asMap(t, step2["params"])["configId"] != "thought_level" || asMap(t, step2["params"])["value"] != "minimal" {
+		t.Fatalf("unexpected step2 (expected minimal thought_level): %#v", step2)
+	}
+	r3, err := tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": step2["id"], "result": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	promptFrame := decodeJSONFrame(t, r3.OutboundToChild[0])
+	if promptFrame["method"] != "session/prompt" {
+		t.Fatalf("expected session/prompt after minimal config chain, got %#v", promptFrame)
+	}
+
+	// Simulate live config_option_update updating thought_level options for current model (gemini-4-neon).
+	updRes, err := tr.ObserveServer(mustLine(t, sessionUpdate("agy-ses-1", map[string]any{
+		"sessionUpdate": "config_option_update",
+		"configOption": map[string]any{
+			"id":           "thought_level",
+			"name":         "Thinking Level",
+			"category":     "thought_level",
+			"type":         "select",
+			"currentValue": "minimal",
+			"options": []any{
+				map[string]any{"value": "minimal", "name": "Minimal"},
+				map[string]any{"value": "medium", "name": "Medium"},
+			},
+		},
+	})))
+	if err != nil {
+		t.Fatalf("ObserveServer(config_option_update): %v", err)
+	}
+	var updatedCatalog *agentproto.ModelCatalogSnapshot
+	var updatedSettings *agentproto.ThreadSettingsUpdate
+	for _, ev := range updRes.Events {
+		if ev.ModelCatalog != nil {
+			updatedCatalog = ev.ModelCatalog
+		}
+		if ev.ThreadSettings != nil {
+			updatedSettings = ev.ThreadSettings
+		}
+	}
+	if updatedSettings == nil || updatedSettings.ReasoningEffort != "minimal" {
+		t.Fatalf("expected ThreadSettingsUpdated with minimal, got %#v", updatedSettings)
+	}
+	if updatedCatalog == nil {
+		t.Fatal("expected EventModelCatalogUpdated on live config_option_update")
+	}
+	var currentEfforts []string
+	for _, entry := range updatedCatalog.Entries {
+		if entry.Model == "gemini-4-neon" {
+			for _, eff := range entry.SupportedReasoningEfforts {
+				currentEfforts = append(currentEfforts, eff.ReasoningEffort)
+			}
+		}
+	}
+	if len(currentEfforts) != 2 || currentEfforts[0] != "minimal" || currentEfforts[1] != "medium" {
+		t.Fatalf("live updated gemini-4-neon efforts = %v, want [minimal medium]", currentEfforts)
 	}
 }

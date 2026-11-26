@@ -761,5 +761,6 @@ func normalizeACPRPCError(dialect Dialect, errorPayload any, defaults agentproto
 		CommandID:        defaults.CommandID,
 		ThreadID:         defaults.ThreadID,
 		TurnID:           defaults.TurnID,
+		Retryable:        false,
 	}.Normalize()
 }

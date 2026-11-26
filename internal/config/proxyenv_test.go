@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,30 @@ func TestFilterEnvWithoutProxy(t *testing.T) {
 		if entry == "http_proxy=http://127.0.0.1:9999" || entry == "HTTPS_PROXY=http://127.0.0.1:9998" {
 			t.Fatalf("proxy entry leaked: %s", entry)
 		}
+	}
+}
+
+func TestEnsureLoopbackNoProxyPreservesExistingEntries(t *testing.T) {
+	input := []string{
+		"HTTPS_PROXY=http://127.0.0.1:7890",
+		"NO_PROXY=internal.corp,LOCALHOST",
+	}
+	got := EnsureLoopbackNoProxy(input)
+	var upper, lower, proxy string
+	for _, entry := range got {
+		switch {
+		case strings.HasPrefix(entry, "NO_PROXY="):
+			upper = entry
+		case strings.HasPrefix(entry, "no_proxy="):
+			lower = entry
+		case strings.HasPrefix(entry, "HTTPS_PROXY="):
+			proxy = entry
+		}
+	}
+	if proxy != "HTTPS_PROXY=http://127.0.0.1:7890" {
+		t.Fatalf("proxy lost: %q", proxy)
+	}
+	if upper != "NO_PROXY=internal.corp,LOCALHOST,127.0.0.1" || lower != "no_proxy=internal.corp,LOCALHOST,127.0.0.1" {
+		t.Fatalf("unexpected merged NO_PROXY: upper=%q lower=%q", upper, lower)
 	}
 }

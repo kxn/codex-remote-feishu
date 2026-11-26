@@ -130,7 +130,7 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 		Settings:      externalAccessSettingsViewFromConfig(loadedConfig.Config.ExternalAccess),
 		CurrentBinary: identity.BinaryPath,
 	})
-	if catalog, err := newDaemonPersistedThreadCatalog(log.Printf); err != nil {
+	if catalog, err := newDaemonPersistedThreadCatalog(loadedConfig.Config.Antigravity.StateDBPath, log.Printf); err != nil {
 		log.Printf("persisted thread catalog disabled: %v", err)
 	} else if catalog != nil {
 		app.service.SetPersistedThreadCatalog(catalog)

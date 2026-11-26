@@ -71,6 +71,7 @@ func IsFatalBootError(errText string) bool {
 		"antigravity (agy) executable not found",
 		"antigravity_binary_not_found",
 		"antigravity_model_unavailable",
+		"antigravity_invalid_model",
 		"antigravity_auth_required",
 	} {
 		if strings.Contains(lower, needle) {

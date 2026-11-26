@@ -408,7 +408,7 @@ func TestResolveFeishuCommandDisplayProfileForContextUsesAntigravityProfile(t *t
 		familyID string
 		kind     FeishuCommandSupportKind
 	}{
-		{familyID: FeishuCommandCompact, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandCompact, kind: FeishuCommandSupportPassthrough},
 		{familyID: FeishuCommandSteerAll, kind: FeishuCommandSupportNative},
 		{familyID: FeishuCommandModel, kind: FeishuCommandSupportNative},
 		{familyID: FeishuCommandReasoning, kind: FeishuCommandSupportNative},

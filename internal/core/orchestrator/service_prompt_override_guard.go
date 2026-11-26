@@ -40,7 +40,7 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			if strings.TrimSpace(validationModel) == "" {
 				validationModel = s.threadObservedModel(inst, agentproto.NormalizePromptDispatchPlan(dispatchPlan).EffectiveExecutionThreadID())
 			}
-			validation := s.checkModelReasoningSupport(inst, validationModel, override.ReasoningEffort)
+			validation := s.checkModelReasoningSupport(inst, backend, validationModel, override.ReasoningEffort)
 			if validation.Support != modelReasoningSupported {
 				guard := promptOverrideGuardResult{
 					Backend:          agentproto.BackendOpenCode,
@@ -117,7 +117,7 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 		if effectiveModel == "" {
 			effectiveModel = s.threadObservedModel(inst, agentproto.NormalizePromptDispatchPlan(dispatchPlan).EffectiveExecutionThreadID())
 		}
-		validation := s.checkModelReasoningSupport(inst, effectiveModel, effort)
+		validation := s.checkModelReasoningSupport(inst, backend, effectiveModel, effort)
 		if validation.Support == modelReasoningUnsupported {
 			guard.DroppedReasoning = true
 			guard.ReasoningModel = strings.TrimSpace(validation.Model)

@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func (t *Translator) observeResponseFrame(frame map[string]any, result Result) (
 	requestID := idKey(frame["id"])
 	pending, ok := t.pendingRPC[requestID]
 	if !ok {
-		t.Debugf("opencode unknown response id=%s payload=%s", requestID, xutil.CompactJSON(frame))
+		t.Debugf("%s unknown response id=%s payload=%s", t.dialectPrefix(), requestID, xutil.CompactJSON(frame))
 		return result, nil
 	}
 	delete(t.pendingRPC, requestID)
@@ -104,14 +105,15 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 	if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, session); ok {
 		events = append(events, settingsEvent)
 	}
-	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
-		if catalogEvent, ok := modelCatalogEventForConfigOptions(session, ""); ok {
+	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
+		if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, session, ""); ok {
 			events = append(events, catalogEvent)
 		}
 	}
 	promptResult, err := t.startPromptForSession(sessionID, command)
 	if err != nil {
-		problem := agentproto.ErrorInfo{
+		defaults := agentproto.ErrorInfo{
+			Severity:         agentproto.ErrorSeverityError,
 			Code:             t.dialectErrorCode("prompt_config_invalid"),
 			Layer:            "wrapper",
 			Stage:            "prepare_prompt",
@@ -121,7 +123,15 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
 			ThreadID:         sessionID,
-		}.Normalize()
+			Retryable:        false,
+		}
+		var typed agentproto.ErrorInfo
+		var problem agentproto.ErrorInfo
+		if errors.As(err, &typed) && strings.TrimSpace(typed.Code) != "" {
+			problem = typed.WithDefaults(defaults)
+		} else {
+			problem = defaults.Normalize()
+		}
 		result.Events = append(result.Events, events...)
 		result.Events = append(result.Events, agentproto.Event{
 			Kind:      agentproto.EventSystemError,
@@ -219,10 +229,19 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 		return result, fmt.Errorf("%s response missing sessionId", pending.Kind)
 	}
 	if pending.ConfigIndex >= 0 && pending.ConfigIndex < len(pending.ConfigSequence) {
-		t.sessions[sessionID] = applyConfigOptionSetToSession(t.sessions[sessionID], pending.ConfigSequence[pending.ConfigIndex])
+		t.sessions[sessionID] = applyConfigOptionSetToSession(t.dialect, t.sessions[sessionID], pending.ConfigSequence[pending.ConfigIndex])
 	}
 	if len(xutil.MapsFromAny(payload["configOptions"])) > 0 {
-		t.sessions[sessionID] = t.parseSessionStateFromPayload(t.sessions[sessionID], payload)
+		updated := t.parseSessionStateFromPayload(t.sessions[sessionID], payload)
+		t.sessions[sessionID] = updated
+		if t.isAntigravity() {
+			if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, updated); ok {
+				result.Events = append(result.Events, settingsEvent)
+			}
+			if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, updated, ""); ok {
+				result.Events = append(result.Events, catalogEvent)
+			}
+		}
 	}
 	nextIndex := pending.ConfigIndex + 1
 	if nextIndex < len(pending.ConfigSequence) {
@@ -705,7 +724,7 @@ func (t *Translator) observeWriteTextFile(frame map[string]any, result Result) (
 	event := agentproto.Event{
 		Kind:     agentproto.EventItemFileChangePatchUpdated,
 		ThreadID: sessionID,
-		ItemID:   "opencode-write-" + sanitizeID(relPath),
+		ItemID:   t.dialectPrefix() + "-write-" + sanitizeID(relPath),
 		ItemKind: "file_change",
 		FileChanges: []agentproto.FileChangeRecord{{
 			Path: relPath,
@@ -800,7 +819,7 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 	session.ID = sessionID
 	session.CWD = t.canonicalCWD(session.CWD, t.workspaceRoot)
 	session.ConfigOptions = upsertConfigOption(session.ConfigOptions, option)
-	state := parseConfigOptions(session.ConfigOptions)
+	state := parseConfigOptionsForDialect(t.dialect, session.ConfigOptions)
 	session.ModelConfigID = state.ModelConfigID
 	session.EffortConfigID = state.EffortConfigID
 	session.ModeConfigID = state.ModeConfigID
@@ -810,13 +829,12 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 	session.CurrentMode = state.CurrentMode
 	session.ModeOptions = state.ModeOptions
 	session.CurrentEffort = state.CurrentEffort
-	if len(session.AvailableCombinedModels) > 0 {
-		session.ModelSupportedEfforts = aggregateModelSupportedEfforts(session.ModelOptions, session.AvailableCombinedModels)
-	}
+	optionKind := configOptionKind(option)
+	refreshModelSupportedEfforts(t.dialect, &session, optionKind == "thought_level")
 	t.sessions[sessionID] = session
 	t.Debugf("%s config_option_update session=%s option=%s", t.dialectPrefix(), sessionID, xutil.CompactJSON(option))
 	var events []agentproto.Event
-	switch configOptionKind(option) {
+	switch optionKind {
 	case "model":
 		if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, session); ok {
 			events = append(events, settingsEvent)
@@ -830,8 +848,8 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 			events = append(events, settingsEvent)
 		}
 	}
-	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
-		if catalogEvent, ok := modelCatalogEventForConfigOptions(session, ""); ok {
+	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
+		if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, session, ""); ok {
 			events = append(events, catalogEvent)
 		}
 	}

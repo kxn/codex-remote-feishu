@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,8 @@ func TestAntigravityAccessDynamicWithoutRestartAndFullTriggersRestart(t *testing
 		wantMode string
 	}{
 		{text: "/access accept-edits", wantMode: agentproto.AccessModeAcceptEdits},
+		{text: "/access auto_edit", wantMode: agentproto.AccessModeAcceptEdits},
+		{text: "/access auto-edit", wantMode: agentproto.AccessModeAcceptEdits},
 		{text: "/access auto", wantMode: agentproto.AccessModeAuto},
 	} {
 		events := svc.ApplySurfaceAction(control.Action{
@@ -254,5 +257,180 @@ func TestAntigravityReplyAutoSteerAndAvailabilityDrift(t *testing.T) {
 	})
 	if len(modeEvents) == 0 || modeEvents[0].PageView == nil {
 		t.Fatalf("expected sealed drift PageView when agy binary unavailable, got %#v", modeEvents)
+	}
+}
+
+func TestAntigravityDetachedModelAndReasoningCommandsWorkWithoutCodexLeaks(t *testing.T) {
+	now := time.Date(2026, 11, 27, 7, 10, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeSurfaceResumeContract(
+		"feishu:app-1:user:ou_user",
+		"app-1",
+		"ou_user",
+		"ou_user",
+		state.HeadlessAntigravitySurfaceBackendContract(),
+		state.SurfaceVerbosityNormal,
+		state.PlanModeSettingOff,
+	)
+	surface := svc.root.Surfaces["feishu:app-1:user:ou_user"]
+
+	bareModel := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		GatewayID:        "app-1",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/model",
+	})
+	if len(bareModel) != 1 || bareModel[0].PageView == nil {
+		t.Fatalf("expected detached /model page view, got %#v", bareModel)
+	}
+	modelSummary := commandCatalogSummaryText(bareModel[0].PageView)
+	if strings.Contains(modelSummary, "Codex") || !strings.Contains(modelSummary, "Antigravity") {
+		t.Fatalf("unexpected detached /model summary text: %q", modelSummary)
+	}
+
+	setModel := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		GatewayID:        "app-1",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/model gemini-4-neon",
+	})
+	if eventsContainNotice(setModel, "not_attached", "") || len(setModel) == 0 || setModel[0].Notice == nil {
+		t.Fatalf("expected detached /model gemini-4-neon to succeed, got %#v", setModel)
+	}
+	if strings.Contains(setModel[0].Notice.Text, "Codex") || !strings.Contains(setModel[0].Notice.Text, "Antigravity") {
+		t.Fatalf("detached /model notice leaked Codex or missed Antigravity: %q", setModel[0].Notice.Text)
+	}
+
+	bareReasoning := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		GatewayID:        "app-1",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/reasoning",
+	})
+	if len(bareReasoning) != 1 || bareReasoning[0].PageView == nil {
+		t.Fatalf("expected detached /reasoning page view, got %#v", bareReasoning)
+	}
+	reasoningSummary := commandCatalogSummaryText(bareReasoning[0].PageView)
+	if strings.Contains(reasoningSummary, "Codex") || !strings.Contains(reasoningSummary, "Antigravity") {
+		t.Fatalf("unexpected detached /reasoning summary text: %q", reasoningSummary)
+	}
+
+	setReasoning := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		GatewayID:        "app-1",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/reasoning minimal",
+	})
+	if eventsContainNotice(setReasoning, "not_attached", "") {
+		t.Fatalf("expected detached /reasoning minimal to succeed, got %#v", setReasoning)
+	}
+	if surface.PromptOverride.Model != "gemini-4-neon" || surface.PromptOverride.ReasoningEffort != "minimal" {
+		t.Fatalf("unexpected detached prompt override: %#v", surface.PromptOverride)
+	}
+}
+
+func TestAntigravityReviewUnderFullAccessRestartsWithoutSkipPermissionsAndPreservesOverride(t *testing.T) {
+	now := time.Date(2026, 11, 27, 7, 15, 0, 0, time.UTC)
+	repoRoot := initReviewSessionRepo(t)
+	svc := newServiceForTest(&now)
+	surface, _ := attachAntigravityTestInstance(t, svc, repoRoot, agentproto.AccessModeFullAccess)
+	writeReviewSessionRepoFile(t, repoRoot, "README.md", "modified in full access\n")
+
+	startEvents := svc.startReview(surface, reviewStartState{
+		Ready:           true,
+		ParentThreadID:  "thread-1",
+		ThreadCWD:       repoRoot,
+		SourceMessageID: "msg-review-full-1",
+		TargetLabel:     "未提交变更",
+		Target:          agentproto.ReviewTarget{Kind: agentproto.ReviewTargetKindUncommittedChanges},
+	})
+	var sawKill bool
+	var startCmd *control.DaemonCommand
+	for _, ev := range startEvents {
+		if ev.DaemonCommand == nil {
+			continue
+		}
+		if ev.DaemonCommand.Kind == control.DaemonCommandKillHeadless {
+			sawKill = true
+		}
+		if ev.DaemonCommand.Kind == control.DaemonCommandStartHeadless {
+			startCmd = ev.DaemonCommand
+		}
+	}
+	if !sawKill || startCmd == nil || startCmd.AntigravityRuntimeAccessMode != agentproto.AccessModeConfirm {
+		t.Fatalf("expected /review under full_access to restart with confirm mode, got events=%#v", startEvents)
+	}
+	if surface.PromptOverride.AccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("user saved AccessMode mutated unexpectedly: %q", surface.PromptOverride.AccessMode)
+	}
+	if surface.PendingHeadless == nil || surface.PendingHeadless.Purpose != state.HeadlessLaunchPurposePromptDispatchRestart {
+		t.Fatalf("expected pending prompt-dispatch restart, got %#v", surface.PendingHeadless)
+	}
+
+	restartedID := startCmd.InstanceID
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:                   restartedID,
+		DisplayName:                  "agy-safe-review",
+		WorkspaceRoot:                repoRoot,
+		WorkspaceKey:                 repoRoot,
+		ShortName:                    "agy",
+		Backend:                      agentproto.BackendAntigravity,
+		AntigravityRuntimeAccessMode: agentproto.AccessModeConfirm,
+		Source:                       "headless",
+		Managed:                      true,
+		Online:                       false,
+		Capabilities:                 agentproto.DefaultCapabilitiesForBackend(agentproto.BackendAntigravity),
+		CapabilitiesDeclared:         true,
+		Threads: map[string]*state.ThreadRecord{
+			"thread-1": {ThreadID: "thread-1", Name: "主会话", CWD: repoRoot},
+		},
+	})
+	connectEvents := svc.ApplyInstanceConnected(restartedID)
+	var promptCmd *agentproto.Command
+	for _, ev := range connectEvents {
+		if ev.Command != nil && ev.Command.Kind == agentproto.CommandPromptSend {
+			promptCmd = ev.Command
+			break
+		}
+	}
+	if promptCmd == nil ||
+		promptCmd.Target.Purpose != agentproto.PromptPurposeReview ||
+		promptCmd.Target.ExecutionMode != agentproto.PromptExecutionModeStartEphemeral ||
+		promptCmd.Overrides.AccessMode != agentproto.AccessModeConfirm ||
+		promptCmd.Overrides.PlanMode != string(state.PlanModeSettingOn) {
+		t.Fatalf("unexpected review command after safe restart: %#v (all=%#v)", promptCmd, connectEvents)
+	}
+}
+
+func TestAntigravityReviewRestartFailureClearsPendingReviewSession(t *testing.T) {
+	now := time.Date(2026, 11, 27, 7, 16, 0, 0, time.UTC)
+	repoRoot := initReviewSessionRepo(t)
+	svc := newServiceForTest(&now)
+	surface, _ := attachAntigravityTestInstance(t, svc, repoRoot, agentproto.AccessModeFullAccess)
+	writeReviewSessionRepoFile(t, repoRoot, "README.md", "modified before failure\n")
+
+	svc.startReview(surface, reviewStartState{
+		Ready:           true,
+		ParentThreadID:  "thread-1",
+		ThreadCWD:       repoRoot,
+		SourceMessageID: "msg-review-full-fail",
+		TargetLabel:     "未提交变更",
+		Target:          agentproto.ReviewTarget{Kind: agentproto.ReviewTargetKindUncommittedChanges},
+	})
+	if surface.PendingHeadless == nil || surface.ReviewSession == nil {
+		t.Fatalf("expected pending headless launch and pending review session, got %#v / %#v", surface.PendingHeadless, surface.ReviewSession)
+	}
+	restartID := surface.PendingHeadless.InstanceID
+	svc.HandleHeadlessLaunchFailed(surface.SurfaceSessionID, restartID, errors.New("start failed"))
+	if surface.ReviewSession != nil {
+		t.Fatalf("expected failed restart to clear pending ReviewSession, got %#v", surface.ReviewSession)
 	}
 }

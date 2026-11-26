@@ -439,6 +439,7 @@ func (cfg AppConfig) normalized() AppConfig {
 	cfg.OpenCode.BinaryPath = strings.TrimSpace(cfg.OpenCode.BinaryPath)
 	cfg.OpenCode.Profiles = NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles)
 	cfg.Antigravity.BinaryPath = strings.TrimSpace(cfg.Antigravity.BinaryPath)
+	cfg.Antigravity.StateDBPath = strings.TrimSpace(cfg.Antigravity.StateDBPath)
 
 	if cfg.Debug.Pprof != nil {
 		normalized := cfg.Debug.Pprof.normalized()

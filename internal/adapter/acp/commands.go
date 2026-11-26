@@ -238,7 +238,7 @@ func (t *Translator) translateThreadHistoryRead(command agentproto.Command) (Res
 
 func (t *Translator) translateModelList(command agentproto.Command) (Result, error) {
 	session := t.sessions[t.currentSessionID]
-	event, _ := modelCatalogEventForConfigOptions(session, command.CommandID)
+	event, _ := modelCatalogEventForConfigOptions(t.dialect, session, command.CommandID)
 	if event.ModelCatalog == nil {
 		event = agentproto.Event{
 			Kind:      agentproto.EventModelCatalogUpdated,
@@ -256,11 +256,11 @@ func (t *Translator) translateModelList(command agentproto.Command) (Result, err
 	return Result{Events: []agentproto.Event{event}}, nil
 }
 
-func modelCatalogEventForConfigOptions(session sessionState, commandID string) (agentproto.Event, bool) {
+func modelCatalogEventForConfigOptions(dialect Dialect, session sessionState, commandID string) (agentproto.Event, bool) {
 	snapshot := agentproto.ModelCatalogSnapshot{
 		RefreshedAt: time.Now().UTC(),
 	}
-	fallbackEfforts := openCodeReasoningEffortCatalogOptions(session.EffortOptions)
+	fallbackEfforts := acpReasoningEffortCatalogOptions(dialect, session.EffortOptions)
 	hasPerModelEffortMap := len(session.ModelSupportedEfforts) > 0
 	for _, option := range session.ModelOptions {
 		if strings.TrimSpace(option.Value) == "" {
@@ -269,7 +269,7 @@ func modelCatalogEventForConfigOptions(session sessionState, commandID string) (
 		var reasoningEfforts []agentproto.ReasoningEffortOption
 		if hasPerModelEffortMap {
 			if perModel := session.ModelSupportedEfforts[option.Value]; len(perModel) > 0 {
-				reasoningEfforts = openCodeReasoningEffortCatalogOptions(perModel)
+				reasoningEfforts = acpReasoningEffortCatalogOptions(dialect, perModel)
 			}
 		} else {
 			reasoningEfforts = fallbackEfforts
@@ -319,12 +319,16 @@ func defaultEffortForOptions(options []agentproto.ReasoningEffortOption) string 
 }
 
 func openCodeReasoningEffortCatalogOptions(options []reasoningEffortOption) []agentproto.ReasoningEffortOption {
+	return acpReasoningEffortCatalogOptions(DialectOpenCode, options)
+}
+
+func acpReasoningEffortCatalogOptions(dialect Dialect, options []reasoningEffortOption) []agentproto.ReasoningEffortOption {
 	if len(options) == 0 {
 		return nil
 	}
 	out := make([]agentproto.ReasoningEffortOption, 0, len(options))
 	for _, option := range options {
-		effort := normalizeOpenCodeReasoningEffort(option.Value)
+		effort := normalizeACPReasoningEffort(dialect, option.Value)
 		if effort == "" {
 			continue
 		}

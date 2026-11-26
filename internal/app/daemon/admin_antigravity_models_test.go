@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -97,5 +99,95 @@ func TestAdminAntigravityModelsEndpointCachesAndFallsBackGracefully(t *testing.T
 	}
 	if len(parsed.Models[0].Efforts) != 2 || parsed.Models[0].Efforts[1] != "high" {
 		t.Fatalf("unexpected model efforts = %#v", parsed.Models[0].Efforts)
+	}
+	if len(parsed.Models[1].Efforts) != 0 {
+		t.Fatalf("expected non-active model without variants to have empty efforts, got %#v", parsed.Models[1].Efforts)
+	}
+
+	probeEnv := antigravityModelsProbeEnv([]string{
+		"PATH=/usr/bin",
+		"HTTPS_PROXY=http://proxy.internal:7890",
+		"NO_PROXY=corp.local",
+	})
+	var gotProxy, gotNoProxy string
+	for _, kv := range probeEnv {
+		if strings.HasPrefix(kv, "HTTPS_PROXY=") {
+			gotProxy = kv
+		}
+		if strings.HasPrefix(kv, "NO_PROXY=") {
+			gotNoProxy = kv
+		}
+	}
+	if gotProxy != "HTTPS_PROXY=http://proxy.internal:7890" {
+		t.Fatalf("expected probe env to preserve HTTPS_PROXY, got %q", gotProxy)
+	}
+	if gotNoProxy != "NO_PROXY=corp.local,127.0.0.1,localhost" {
+		t.Fatalf("expected merged NO_PROXY, got %q", gotNoProxy)
+	}
+
+	realStyle := parseAntigravityModelsResult(agyPath, map[string]any{
+		"models": map[string]any{
+			"currentModelId": "gemini-4-neon-high",
+			"availableModels": []any{
+				map[string]any{"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+				map[string]any{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+				map[string]any{"modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+			},
+		},
+		"configOptions": []any{
+			map[string]any{
+				"id":           "model",
+				"category":     "model",
+				"currentValue": "gemini-4-neon",
+				"options": []any{
+					map[string]any{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+					map[string]any{"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+				},
+			},
+			map[string]any{
+				"id":       "thought_level",
+				"category": "thought_level",
+				"options": []any{
+					map[string]any{"value": "low"},
+					map[string]any{"value": "high"},
+				},
+			},
+		},
+	})
+	if len(realStyle.Models) != 3 {
+		t.Fatalf("realStyle len = %d, want 3", len(realStyle.Models))
+	}
+	if !reflect.DeepEqual(realStyle.Models[0].Efforts, []string{"low"}) ||
+		!reflect.DeepEqual(realStyle.Models[1].Efforts, []string{"high"}) ||
+		len(realStyle.Models[2].Efforts) != 0 {
+		t.Fatalf("unexpected realStyle efforts: %#v", realStyle.Models)
+	}
+
+	fallback := parseAntigravityModelsResult(agyPath, map[string]any{
+		"configOptions": []any{
+			map[string]any{
+				"id":           "model",
+				"category":     "model",
+				"currentValue": "gemini-3-flash",
+				"options": []any{
+					map[string]any{"value": "gemini-3-flash", "name": "Gemini 3 Flash"},
+					map[string]any{"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+				},
+			},
+			map[string]any{
+				"id":       "thought_level",
+				"category": "thought_level",
+				"options": []any{
+					map[string]any{"value": "minimal"},
+					map[string]any{"value": "low"},
+				},
+			},
+		},
+	})
+	if fallback.DefaultModel != "gemini-3-flash" || len(fallback.Models) != 2 {
+		t.Fatalf("fallback models = %#v", fallback)
+	}
+	if !reflect.DeepEqual(fallback.Models[0].Efforts, []string{"minimal", "low"}) || len(fallback.Models[1].Efforts) != 0 {
+		t.Fatalf("unexpected fallback efforts: %#v", fallback.Models)
 	}
 }

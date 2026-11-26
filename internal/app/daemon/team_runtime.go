@@ -17,6 +17,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const defaultTeamCarrierLaunchTimeout = 20 * time.Second
@@ -535,21 +536,15 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 			r.observeTokenUsage(meta.ConnectionID, instanceID, coord, ev)
 
 		case agentproto.EventTurnCompleted:
-			status := mapCarrierTurnStatus(ev.Status, ev.ErrorMessage)
-			reason := strings.TrimSpace(ev.ErrorMessage)
-			if reason == "" {
-				reason = strings.TrimSpace(ev.Status)
-			}
+			status := mapCarrierTurnStatus(ev.Status, xutil.FirstNonEmpty(ev.ErrorMessage, problemErrorText(ev.Problem)))
+			reason := formatCarrierErrorReason(ev.ErrorMessage, ev.Problem, ev.Status)
 			if reason == "" {
 				reason = "completed"
 			}
 			r.finishSlotFromEvent(ctx, meta.ConnectionID, instanceID, strings.TrimSpace(ev.ThreadID), status, reason)
 
 		case agentproto.EventSystemError:
-			reason := strings.TrimSpace(ev.ErrorMessage)
-			if reason == "" && ev.Problem != nil {
-				reason = strings.TrimSpace(ev.Problem.Message)
-			}
+			reason := formatCarrierErrorReason(ev.ErrorMessage, ev.Problem, "")
 			if reason == "" {
 				continue
 			}
@@ -673,6 +668,34 @@ func (r *TeamCarrierRuntime) getCoordinator() *team.Coordinator {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.coord
+}
+
+func problemErrorText(problem *agentproto.ErrorInfo) string {
+	if problem == nil {
+		return ""
+	}
+	return xutil.FirstNonEmpty(strings.TrimSpace(problem.Message), strings.TrimSpace(problem.Code))
+}
+
+func formatCarrierErrorReason(errMsg string, problem *agentproto.ErrorInfo, fallback string) string {
+	var problemMsg, code string
+	if problem != nil {
+		problemMsg = strings.TrimSpace(problem.Message)
+		code = strings.TrimSpace(problem.Code)
+	}
+	msg := xutil.FirstNonEmpty(strings.TrimSpace(errMsg), problemMsg)
+	if code != "" {
+		switch {
+		case msg == "":
+			return code
+		case !strings.Contains(strings.ToLower(msg), strings.ToLower(code)):
+			return code + ": " + msg
+		}
+	}
+	if msg != "" {
+		return msg
+	}
+	return strings.TrimSpace(fallback)
 }
 
 func mapCarrierTurnStatus(rawStatus, errorMessage string) team.RunStatus {

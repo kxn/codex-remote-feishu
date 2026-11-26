@@ -102,6 +102,13 @@ func (s *Service) enqueueQueueItemWithTarget(surface *state.SurfaceConsoleRecord
 	if dispatchPlan.Purpose == agentproto.PromptPurposeReview && s.surfaceBackend(surface) == agentproto.BackendClaude {
 		frozenPlanMode = state.PlanModeSettingOn
 	}
+	if dispatchPlan.Purpose == agentproto.PromptPurposeReview && s.surfaceBackend(surface) == agentproto.BackendAntigravity {
+		frozenPlanMode = state.PlanModeSettingOn
+		if state.AntigravityLaunchUsesSkipPermissions(frozenOverride.AccessMode) ||
+			(frozenOverride.AccessMode == "" && inst != nil && state.AntigravityLaunchUsesSkipPermissions(inst.AntigravityRuntimeAccessMode)) {
+			frozenOverride.AccessMode = agentproto.AccessModeConfirm
+		}
+	}
 	codexAdmissionRef := s.freezeCodexAdmissionRefForPrompt(surface)
 	codexConnectionContract := s.freezeCodexConnectionContractForPrompt(surface)
 	codexThreadPolicy := s.freezeCodexThreadPolicyForPrompt(surface)

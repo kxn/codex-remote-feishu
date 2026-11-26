@@ -43,7 +43,11 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	if loaded, err := a.loadAdminConfig(); err == nil {
 		configuredBinary = strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
 	}
-	binaryPath, resolveErr := resolveAntigravityBinaryForRuntimeRequirements(os.Environ(), configuredBinary)
+	baseEnv := a.headlessRuntime.BaseEnv
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	binaryPath, resolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, configuredBinary)
 	if resolveErr != nil || strings.TrimSpace(binaryPath) == "" {
 		errText := "antigravity (agy) executable not found"
 		if resolveErr != nil {
@@ -68,11 +72,15 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	}
 	a.admin.antigravityModelsMu.Unlock()
 
-	probeFn := a.admin.probeAntigravityModels
-	if probeFn == nil {
-		probeFn = probeAntigravityModelsACP
+	var (
+		resp antigravityModelsResponse
+		err  error
+	)
+	if a.admin.probeAntigravityModels != nil {
+		resp, err = a.admin.probeAntigravityModels(r.Context(), binaryPath)
+	} else {
+		resp, err = probeAntigravityModelsACPWithEnv(r.Context(), binaryPath, antigravityModelsProbeEnv(baseEnv))
 	}
-	resp, err := probeFn(r.Context(), binaryPath)
 	if err != nil {
 		writeJSON(w, http.StatusOK, antigravityModelsResponse{
 			Available:  false,
@@ -101,12 +109,22 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func antigravityModelsProbeEnv(baseEnv []string) []string {
+	env := append([]string(nil), baseEnv...)
+	if len(env) == 0 {
+		env = append([]string(nil), os.Environ()...)
+	}
+	return config.EnsureLoopbackNoProxy(env)
+}
+
 func probeAntigravityModelsACP(parentCtx context.Context, binaryPath string) (antigravityModelsResponse, error) {
+	return probeAntigravityModelsACPWithEnv(parentCtx, binaryPath, antigravityModelsProbeEnv(nil))
+}
+
+func probeAntigravityModelsACPWithEnv(parentCtx context.Context, binaryPath string, env []string) (antigravityModelsResponse, error) {
 	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 	defer cancel()
 
-	env := config.FilterEnvWithoutProxy(os.Environ())
-	env = append(env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
 	cmd := execlaunch.CommandContext(ctx, binaryPath, "acp", "--process-per-session", "--disable-telemetry")
 	cmd.Dir = os.TempDir()
 	cmd.Env = env
@@ -241,7 +259,9 @@ func parseAntigravityModelsResult(binaryPath string, result map[string]any) anti
 		return resp
 	}
 
-	var efforts []string
+	var activeEfforts []string
+	var configBaseModels []antigravityModelOption
+	var currentConfigBaseModel string
 	if rawOpts, ok := result["configOptions"].([]any); ok {
 		for _, raw := range rawOpts {
 			optMap, _ := raw.(map[string]any)
@@ -259,14 +279,40 @@ func parseAntigravityModelsResult(binaryPath string, result map[string]any) anti
 							continue
 						}
 						if val, _ := vm["value"].(string); strings.TrimSpace(val) != "" {
-							efforts = append(efforts, strings.TrimSpace(val))
+							activeEfforts = append(activeEfforts, strings.TrimSpace(val))
 						}
 					}
 				}
 			case strings.EqualFold(category, "model") || strings.EqualFold(id, "model"):
-				if resp.DefaultModel == "" {
-					if cur, _ := optMap["currentValue"].(string); strings.TrimSpace(cur) != "" {
-						resp.DefaultModel = strings.TrimSpace(cur)
+				if cur, _ := optMap["currentValue"].(string); strings.TrimSpace(cur) != "" {
+					currentConfigBaseModel = strings.TrimSpace(cur)
+					if resp.DefaultModel == "" {
+						resp.DefaultModel = currentConfigBaseModel
+					}
+				}
+				if values, ok := optMap["options"].([]any); ok {
+					seenBase := map[string]struct{}{}
+					for _, rawVal := range values {
+						vm, _ := rawVal.(map[string]any)
+						if vm == nil {
+							continue
+						}
+						val, _ := vm["value"].(string)
+						val = strings.TrimSpace(val)
+						if val == "" {
+							continue
+						}
+						if _, dup := seenBase[val]; dup {
+							continue
+						}
+						seenBase[val] = struct{}{}
+						name, _ := vm["name"].(string)
+						desc, _ := vm["description"].(string)
+						configBaseModels = append(configBaseModels, antigravityModelOption{
+							ID:          val,
+							Name:        strings.TrimSpace(name),
+							Description: strings.TrimSpace(desc),
+						})
 					}
 				}
 			}
@@ -274,6 +320,7 @@ func parseAntigravityModelsResult(binaryPath string, result map[string]any) anti
 	}
 
 	seen := map[string]struct{}{}
+	var availableModels []antigravityModelOption
 	if modelsObj, _ := result["models"].(map[string]any); modelsObj != nil {
 		if cur, _ := modelsObj["currentModelId"].(string); strings.TrimSpace(cur) != "" {
 			resp.DefaultModel = strings.TrimSpace(cur)
@@ -298,14 +345,91 @@ func parseAntigravityModelsResult(binaryPath string, result map[string]any) anti
 				seen[modelID] = struct{}{}
 				name, _ := item["name"].(string)
 				desc, _ := item["description"].(string)
-				resp.Models = append(resp.Models, antigravityModelOption{
+				availableModels = append(availableModels, antigravityModelOption{
 					ID:          modelID,
 					Name:        strings.TrimSpace(name),
 					Description: strings.TrimSpace(desc),
-					Efforts:     append([]string(nil), efforts...),
 				})
 			}
 		}
 	}
+
+	if len(availableModels) == 0 {
+		for _, base := range configBaseModels {
+			if len(activeEfforts) > 0 && strings.EqualFold(base.ID, currentConfigBaseModel) {
+				base.Efforts = append([]string(nil), activeEfforts...)
+			}
+			resp.Models = append(resp.Models, base)
+		}
+		return resp
+	}
+
+	aggregatedByBase := map[string][]string{}
+	for _, item := range availableModels {
+		if base, suffix, ok := splitAntigravityProbeCombinedModelID(item.ID, configBaseModels); ok {
+			aggregatedByBase[base] = appendUniqueProbeString(aggregatedByBase[base], suffix)
+		}
+	}
+	activeBase := currentConfigBaseModel
+	if activeBase == "" {
+		if base, _, ok := splitAntigravityProbeCombinedModelID(resp.DefaultModel, configBaseModels); ok {
+			activeBase = base
+		} else {
+			activeBase = resp.DefaultModel
+		}
+	}
+	for _, item := range availableModels {
+		if _, suffix, ok := splitAntigravityProbeCombinedModelID(item.ID, configBaseModels); ok {
+			item.Efforts = []string{suffix}
+		} else if grouped := aggregatedByBase[canonicalProbeModelID(item.ID, configBaseModels)]; len(grouped) > 0 {
+			if len(activeEfforts) > 0 && strings.EqualFold(item.ID, activeBase) {
+				item.Efforts = append([]string(nil), activeEfforts...)
+			} else {
+				item.Efforts = append([]string(nil), grouped...)
+			}
+		} else if len(activeEfforts) > 0 && strings.EqualFold(item.ID, activeBase) {
+			item.Efforts = append([]string(nil), activeEfforts...)
+		}
+		resp.Models = append(resp.Models, item)
+	}
 	return resp
+}
+
+func splitAntigravityProbeCombinedModelID(modelID string, baseModels []antigravityModelOption) (string, string, bool) {
+	modelID = strings.TrimSpace(modelID)
+	lastDash := strings.LastIndexByte(modelID, '-')
+	if lastDash <= 0 || lastDash+1 >= len(modelID) {
+		return "", "", false
+	}
+	suffix := strings.ToLower(strings.TrimSpace(modelID[lastDash+1:]))
+	switch suffix {
+	case "minimal", "low", "medium", "high", "xhigh", "max":
+	default:
+		return "", "", false
+	}
+	prefix := modelID[:lastDash]
+	for _, bm := range baseModels {
+		if strings.EqualFold(bm.ID, prefix) {
+			return bm.ID, suffix, true
+		}
+	}
+	return "", "", false
+}
+
+func canonicalProbeModelID(modelID string, baseModels []antigravityModelOption) string {
+	for _, bm := range baseModels {
+		if strings.EqualFold(bm.ID, modelID) {
+			return bm.ID
+		}
+	}
+	return modelID
+}
+
+func appendUniqueProbeString(items []string, val string) []string {
+	for _, existing := range items {
+		if strings.EqualFold(existing, val) {
+			return items
+		}
+	}
+	return append(items, val)
 }

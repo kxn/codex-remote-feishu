@@ -160,7 +160,7 @@ func (t *Translator) applySessionMetaParams(params map[string]any, purpose agent
 }
 
 func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload map[string]any) sessionState {
-	state := parseConfigOptions(xutil.MapsFromAny(payload["configOptions"]))
+	state := parseConfigOptionsForDialect(t.dialect, xutil.MapsFromAny(payload["configOptions"]))
 	if len(state.ModelOptions) != 0 || state.ModelConfigID != "" {
 		existing.ModelConfigID = state.ModelConfigID
 		existing.ModelOptions = state.ModelOptions
@@ -187,15 +187,16 @@ func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload
 		if len(existing.ModelOptions) == 0 && len(existing.AvailableCombinedModels) != 0 {
 			existing.ModelOptions = append([]modelOption(nil), existing.AvailableCombinedModels...)
 		}
-		existing.ModelSupportedEfforts = aggregateModelSupportedEfforts(existing.ModelOptions, existing.AvailableCombinedModels)
+		existing.ModelSupportedEfforts = aggregateModelSupportedEfforts(t.dialect, existing.ModelOptions, existing.AvailableCombinedModels)
 		if existing.CurrentModel == "" && existing.CurrentCombinedModel != "" {
-			base, effort := splitCombinedModelID(existing.CurrentCombinedModel, existing.ModelOptions)
+			base, effort := splitCombinedModelID(t.dialect, existing.CurrentCombinedModel, existing.ModelOptions)
 			existing.CurrentModel = xutil.FirstNonEmpty(base, existing.CurrentCombinedModel)
 			if existing.CurrentEffort == "" && effort != "" {
 				existing.CurrentEffort = effort
 			}
 		}
 	}
+	refreshModelSupportedEfforts(t.dialect, &existing, len(state.EffortOptions) != 0)
 	if modesBlock, _ := payload["modes"].(map[string]any); modesBlock != nil {
 		if currentMode := strings.TrimSpace(xutil.LookupStringFromAny(modesBlock["currentModeId"])); currentMode != "" && existing.CurrentMode == "" {
 			existing.CurrentMode = currentMode
@@ -231,13 +232,13 @@ func parseCombinedModels(value any) []modelOption {
 	return out
 }
 
-func aggregateModelSupportedEfforts(baseModels []modelOption, combinedModels []modelOption) map[string][]reasoningEffortOption {
+func aggregateModelSupportedEfforts(dialect Dialect, baseModels []modelOption, combinedModels []modelOption) map[string][]reasoningEffortOption {
 	if len(baseModels) == 0 || len(combinedModels) == 0 {
 		return nil
 	}
 	result := make(map[string][]reasoningEffortOption, len(baseModels))
 	for _, combined := range combinedModels {
-		base, effort := splitCombinedModelID(combined.Value, baseModels)
+		base, effort := splitCombinedModelID(dialect, combined.Value, baseModels)
 		if base == "" || effort == "" {
 			continue
 		}
@@ -259,14 +260,47 @@ func aggregateModelSupportedEfforts(baseModels []modelOption, combinedModels []m
 	return result
 }
 
-func splitCombinedModelID(combinedID string, baseModels []modelOption) (base string, effort string) {
+func refreshModelSupportedEfforts(dialect Dialect, session *sessionState, mergeLiveCurrentEfforts bool) {
+	if session == nil {
+		return
+	}
+	if len(session.ModelSupportedEfforts) == 0 && len(session.AvailableCombinedModels) > 0 {
+		session.ModelSupportedEfforts = aggregateModelSupportedEfforts(dialect, session.ModelOptions, session.AvailableCombinedModels)
+	}
+	if !mergeLiveCurrentEfforts || normalizeDialect(dialect) != DialectAntigravity {
+		return
+	}
+	currentModel := strings.TrimSpace(session.CurrentModel)
+	if currentModel == "" || len(session.EffortOptions) == 0 || session.ModelSupportedEfforts == nil {
+		return
+	}
+	canonical := canonicalModelOptionValue(currentModel, session.ModelOptions)
+	if canonical == "" {
+		canonical = currentModel
+	}
+	cloned := make([]reasoningEffortOption, len(session.EffortOptions))
+	copy(cloned, session.EffortOptions)
+	session.ModelSupportedEfforts[canonical] = cloned
+}
+
+func canonicalModelOptionValue(model string, options []modelOption) string {
+	model = strings.TrimSpace(model)
+	for _, opt := range options {
+		if strings.EqualFold(opt.Value, model) {
+			return opt.Value
+		}
+	}
+	return ""
+}
+
+func splitCombinedModelID(dialect Dialect, combinedID string, baseModels []modelOption) (base string, effort string) {
 	combinedID = strings.TrimSpace(combinedID)
 	if combinedID == "" {
 		return "", ""
 	}
 	lastDash := strings.LastIndexByte(combinedID, '-')
 	if lastDash > 0 && lastDash+1 < len(combinedID) {
-		suffix := normalizeOpenCodeReasoningEffort(combinedID[lastDash+1:])
+		suffix := normalizeACPReasoningEffort(dialect, combinedID[lastDash+1:])
 		if suffix != "" {
 			prefix := combinedID[:lastDash]
 			for _, bm := range baseModels {
@@ -286,6 +320,8 @@ func splitCombinedModelID(combinedID string, baseModels []modelOption) (base str
 
 func effortDisplayName(effort string) string {
 	switch effort {
+	case "minimal":
+		return "Minimal"
 	case "low":
 		return "Low"
 	case "medium":
@@ -321,7 +357,7 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 		explicitEffort = strings.TrimSpace(t.initialEffort)
 	}
 
-	resolvedModel, resolvedEffort, err := resolveAntigravityModelAndEffort(session, explicitModel, explicitEffort, fromInitial)
+	resolvedModel, resolvedEffort, err := resolveAntigravityModelAndEffort(t.dialect, session, explicitModel, explicitEffort, fromInitial)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +365,7 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 		sequence = append(sequence, configOptionSet{ID: modelCfgID, Value: resolvedModel})
 	}
 	if resolvedEffort != "" {
-		normalizedEffort := normalizeOpenCodeReasoningEffort(resolvedEffort)
+		normalizedEffort := normalizeACPReasoningEffort(t.dialect, resolvedEffort)
 		if normalizedEffort == "" {
 			return nil, fmt.Errorf("unsupported Antigravity reasoning effort %q", resolvedEffort)
 		}
@@ -351,7 +387,7 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 	return sequence, nil
 }
 
-func resolveAntigravityModelAndEffort(session sessionState, requestedModel, requestedEffort string, strictExist bool) (string, string, error) {
+func resolveAntigravityModelAndEffort(dialect Dialect, session sessionState, requestedModel, requestedEffort string, strictExist bool) (string, string, error) {
 	requestedModel = strings.TrimSpace(requestedModel)
 	requestedEffort = strings.TrimSpace(requestedEffort)
 	if requestedModel == "" || strings.EqualFold(requestedModel, "default") {
@@ -362,7 +398,7 @@ func resolveAntigravityModelAndEffort(session sessionState, requestedModel, requ
 			return opt.Value, requestedEffort, nil
 		}
 	}
-	if base, suffixEffort := splitCombinedModelID(requestedModel, session.ModelOptions); base != "" {
+	if base, suffixEffort := splitCombinedModelID(dialect, requestedModel, session.ModelOptions); base != "" && combinedModelSupported(session, base, requestedModel, suffixEffort) {
 		if requestedEffort == "" {
 			requestedEffort = suffixEffort
 		}
@@ -373,14 +409,41 @@ func resolveAntigravityModelAndEffort(session sessionState, requestedModel, requ
 			return opt.Value, requestedEffort, nil
 		}
 	}
-	if strictExist || len(session.ModelOptions) > 0 {
+	if strictExist || len(session.ModelOptions) > 0 || len(session.AvailableCombinedModels) > 0 {
 		available := make([]string, 0, len(session.ModelOptions))
 		for _, opt := range session.ModelOptions {
 			available = append(available, opt.Value)
 		}
-		return "", "", fmt.Errorf("Antigravity model %q is not available for the signed-in account (available: %s)", requestedModel, strings.Join(available, ", "))
+		if len(available) == 0 {
+			for _, opt := range session.AvailableCombinedModels {
+				available = append(available, opt.Value)
+			}
+		}
+		return "", "", agentproto.ErrorInfo{
+			Severity:  agentproto.ErrorSeverityError,
+			Code:      "antigravity_model_unavailable",
+			Message:   fmt.Sprintf("Antigravity model %q is not available for the signed-in account (available: %s)", requestedModel, strings.Join(available, ", ")),
+			Retryable: false,
+		}.Normalize()
 	}
 	return requestedModel, requestedEffort, nil
+}
+
+func combinedModelSupported(session sessionState, base, requestedModel, suffixEffort string) bool {
+	if len(session.AvailableCombinedModels) == 0 {
+		return true
+	}
+	for _, opt := range session.AvailableCombinedModels {
+		if strings.EqualFold(opt.Value, requestedModel) {
+			return true
+		}
+	}
+	for _, opt := range session.ModelSupportedEfforts[base] {
+		if strings.EqualFold(opt.Value, suffixEffort) {
+			return true
+		}
+	}
+	return false
 }
 
 func antigravityACPModeForCommand(session sessionState, command agentproto.Command, defaultMode string) (string, bool, error) {
@@ -597,12 +660,12 @@ func (t *Translator) projectUsageUpdateEvent(sessionID string, update map[string
 	}}
 }
 
-func applyConfigOptionSetToSession(session sessionState, set configOptionSet) sessionState {
+func applyConfigOptionSetToSession(dialect Dialect, session sessionState, set configOptionSet) sessionState {
 	switch {
 	case strings.EqualFold(set.ID, session.ModelConfigID) || strings.EqualFold(set.ID, "model"):
 		session.CurrentModel = set.Value
 	case strings.EqualFold(set.ID, session.EffortConfigID) || strings.EqualFold(set.ID, "thought_level") || strings.EqualFold(set.ID, "thinking_level") || strings.EqualFold(set.ID, "effort"):
-		session.CurrentEffort = normalizeOpenCodeReasoningEffort(set.Value)
+		session.CurrentEffort = normalizeACPReasoningEffort(dialect, set.Value)
 	case strings.EqualFold(set.ID, session.ModeConfigID) || strings.EqualFold(set.ID, "mode"):
 		session.CurrentMode = set.Value
 	}

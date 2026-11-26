@@ -167,7 +167,7 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 	if !isSupportedTeamRoleBackend(backend) {
 		writeAPIError(w, http.StatusBadRequest, apiError{
 			Code:    "invalid_role_backend",
-			Message: "请选择受支持的对话后端（codex / claude / opencode）。",
+			Message: "请选择受支持的对话后端（codex / claude / opencode / antigravity）。",
 		})
 		return
 	}

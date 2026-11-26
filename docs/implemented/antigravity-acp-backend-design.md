@@ -135,23 +135,25 @@
     }
     ```
   - 二进制解析函数 `ResolveAntigravityBinary(env []string, configuredBinary string) (string, error)`，优先级：
-    1. `CODEX_REMOTE_ANTIGRAVITY_BINARY` / `AGY_BIN`
+    1. `CODEX_REMOTE_ANTIGRAVITY_BINARY` → `AGY_BIN` → `ANTIGRAVITY_BIN`
     2. `antigravity.binaryPath`
     3. login-shell `PATH` → 进程 `PATH` 中的 `agy`
     4. 常见用户安装位置兜底：`~/.local/bin/agy`、`~/.antigravity/bin/agy`
   - 环境变量常量：
-    - `AntigravityBinaryEnv = "CODEX_REMOTE_ANTIGRAVITY_BINARY"`
+    - `AntigravityConfiguredBinaryEnv = "CODEX_REMOTE_ANTIGRAVITY_BINARY"`
+    - `AntigravityBinaryEnv = "AGY_BIN"`
+    - `AntigravityAltBinaryEnv = "ANTIGRAVITY_BIN"`
     - `AntigravityStateDBEnv = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"`
     - `AntigravityAppendSystemPromptEnv = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"`
     - `AntigravityModelEnv = "CODEX_REMOTE_ANTIGRAVITY_MODEL"`
     - `AntigravityEffortEnv = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"`
-    - `AntigravityRuntimeAccessModeEnv = "CODEX_REMOTE_ANTIGRAVITY_ACCESS_MODE"`
+    - `AntigravityRuntimeAccessModeEnv = "CODEX_REMOTE_ANTIGRAVITY_RUNTIME_ACCESS_MODE"`
 
 ### 3.4 状态契约与 Built-in Default / Config Drift
 
 - [surface_backend.go](../../internal/core/state/surface_backend.go)：
   - `SurfaceBackendContract` / `InstanceBackendContract` / `HeadlessLaunchContract` 增加 `AntigravityRuntimeAccessMode string`；**不增加 Profile ID 字段**（始终以隐式 `default` 运行）。
-  - `HeadlessLaunchContractMatches` 在 `BackendAntigravity` 分支比对 `effectiveAntigravityLaunchFlagMode(RuntimeAccessMode)`：仅在 `full_access`（需 `--dangerously-skip-permissions`）与非全放行模式之间切换时触发重启；`confirm` / `auto_edit` / `auto` 之间的切换通过 ACP `session/set_config_option` 零重启完成。
+  - `antigravityLaunchContractMatches`（[service_antigravity_headless_preflight.go](../../internal/core/orchestrator/service_antigravity_headless_preflight.go)）按 `AntigravityLaunchUsesSkipPermissions` 比对：仅在 `full_access`（需 `--dangerously-skip-permissions`）与非全放行模式之间切换时触发重启；`confirm` / `accept_edits` / `auto` / `plan` 之间的切换通过 ACP `session/set_config_option` 零重启完成。
 - [bot_capability_settings.go](../../internal/core/state/bot_capability_settings.go) 与 [surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)：
   - `BotCapabilitySettings` 增加 `AntigravityPromptOverride`（记录 `Model`、`ReasoningEffort`、`AccessMode`、`PlanMode`、`PlanModeOverrideSet`）。
   - `NormalizePromptOverrideForBackend` 在 `BackendAntigravity` 下保留合法 `Model`、`ReasoningEffort`、`AccessMode`、`PlanMode`。
@@ -318,20 +320,21 @@ const (
 | 飞书指令 | 生效状态 | 子进程与 ACP 动作 | 是否重启子进程 |
 | --- | --- | --- | --- |
 | `/access confirm` | 默认询问 | ACP `set_config_option(mode="default")` | **否**（仅从 `full` 退出时重启移除 flag） |
-| `/access auto_edit` | 自动改文件 | ACP `set_config_option(mode="accept-edits")` | **否**（同上） |
-| `/access auto` | 自动执行（沙盒内） | ACP `set_config_option(mode="auto")` | **否**（同上） |
+| `/access accept-edits`（别名 `auto_edit` / `auto-edit`） | 自动改文件（`AccessModeAcceptEdits`） | ACP `set_config_option(mode="accept-edits")` | **否**（同上） |
+| `/access auto` | 自动执行（沙盒内，`AccessModeAuto`） | ACP `set_config_option(mode="auto")` | **否**（同上） |
 | `/plan on` | 只读规划 | ACP `set_config_option(mode="plan")` | **否**（同上） |
 | `/access full` | 全放行（AI 全自主） | 启动参数加 `--dangerously-skip-permissions` | **是**（安全升级需重建进程） |
 
-> 说明：在 [service_config_drift.go](../../internal/core/orchestrator/service_config_drift.go) 与 [service_opencode_access.go](../../internal/core/orchestrator/service_opencode_access.go) 的共享访问模式处理层中，为 `BackendAntigravity` 复用一致的无重启/按需重启切换与状态反馈文案。
+> 说明：在 [service_antigravity_access.go](../../internal/core/orchestrator/service_antigravity_access.go)、[service_antigravity_headless_preflight.go](../../internal/core/orchestrator/service_antigravity_headless_preflight.go) 与 [service_surface_command_settings.go](../../internal/core/orchestrator/service_surface_command_settings.go) 中，为 `BackendAntigravity` 提供无重启/按需重启访问模式切换与 detached 状态反馈文案。
 
 ### 6.3 单聊只读 `/review` 完整闭环
 
-由于 `agy acp` 没有 `session/fork`，本方案利用 `PromptExecutionModeStartEphemeral` + **三重原生只读防线**实现无害、可控的独立代码审阅（同时支持未提交改动与指定 Commit SHA）：
+由于 `agy acp` 没有 `session/fork`，本方案利用 `PromptExecutionModeStartEphemeral` + **三重原生只读防线** + **`full_access` 降权启动保护** 实现无害、可控的独立代码审阅（同时支持未提交改动与指定 Commit SHA）：
 
 1. **状态与执行器定义**：
    - [internal/core/state/types.go](../../internal/core/state/types.go) 新增 `ReviewExecutorAntigravityACPNew ReviewExecutorKind = "antigravity_acp_new"`。
    - [service_review_uncommitted.go](../../internal/core/orchestrator/service_review_uncommitted.go) 在 `startReview` 中：对 `BackendAntigravity`，调用 `buildReviewTargetContext` 准备 diff/commit 上下文，按 `PromptExecutionModeStartEphemeral` + `PromptPurposeReview` 派发（不依赖 `ParentThreadID` fork）。
+   - [service_queue.go](../../internal/core/orchestrator/service_queue.go)：对 `PromptPurposeReview` 强制冻结 `FrozenPlanMode = on`；若当前会话或运行中实例处于 `full_access`（`--dangerously-skip-permissions`），在审阅队列表项上临时将 `FrozenOverride.AccessMode` 降权为 `AccessModeConfirm` 触发无 skip-permissions 的安全重启执行审阅，而不改写用户持久化的 `PromptOverride.AccessMode`；若该重启失败/中断，由 [service_recovery_core.go](../../internal/core/orchestrator/service_recovery_core.go) 自动清理 `Pending` 状态的 `ReviewSession`。
 2. **三重原生 ACP 只读隔离**：
    - **第一重（系统约束）**：仅在本次审阅 `session/new` 的 `_meta.antigravity.systemPrompt.append` 追加只读审阅约束（禁止修改文件、禁止运行带副作用命令、按严重级别输出文件行号结论与测试缺口）。
    - **第二重（原生模式切换）**：`session/new` 返回后，ACP 适配器自动调用 `session/set_config_option(mode="plan")`，由 Antigravity 服务端原生切入规划只读模式。
@@ -372,7 +375,7 @@ const (
 - [admin_team.go](../../internal/app/daemon/admin_team.go)：`isSupportedTeamRoleBackend` 加入 `"antigravity"`（拒绝提示文案更新为 `codex / claude / opencode / antigravity`）。
 - [TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx) & [types.ts](../../web/src/lib/types.ts)：
   - `backendOptions` 新增 `{ value: "antigravity", label: "Antigravity (agy)" }`。
-  - 新增只读管理接口 `GET /api/admin/antigravity/models`：daemon 侧通过 `internal/execlaunch.CommandContext` 执行 `agy models`（结果内存缓存 60 秒；命令不可用时返回静默空列表与提示信息，不报错阻塞 UI）。
+  - 新增只读管理接口 `GET /api/admin/antigravity/models`（[admin_antigravity_models.go](../../internal/app/daemon/admin_antigravity_models.go)）：daemon 侧复用 `a.headlessRuntime.BaseEnv`（保留代理环境并合并回环 `NO_PROXY`），通过 `internal/execlaunch.CommandContext` 启动短生命周期 `agy acp --process-per-session --disable-telemetry` 完成 `initialize -> session/new -> session/close` 探测模型与各自支持的 `thought_level`（无思考模型 `efforts` 置空，缺失 `models.availableModels` 时回退 `configOptions[model]`，结果内存缓存 60 秒；命令不可用时返回静默空列表与提示信息，不报错阻塞 UI）。
   - 选择 `antigravity` 后端时，角色编辑表单中的模型栏显示：默认选项 `跟随本机 agy 默认`（空/`default`） + `GET /api/admin/antigravity/models` 拉取的账号模型列表（并支持手动输入合法模型 ID）。
 
 ### 7.2 角色级模型指定与 Fail-Fast 语义
@@ -384,7 +387,7 @@ const (
     2. Wrapper 启动 `agy acp` 完成 `session/new` / `session/resume` 后，根据返回的 `models.availableModels` 与 `configOptions` 做精确匹配：
        - 若匹配到完整组合模型 ID（如 `gemini-4-neon-xhigh`），解析出基础 `model`（`gemini-4-neon`）与 `thought_level`（`xhigh`），在首条 prompt 前依次下发 `session/set_config_option`；
        - 若匹配到基础模型 ID（如 `gemini-4-neon`、`gemini-pro-orchestrator-neon`），仅下发 `session/set_config_option(model)`；
-       - **严格 Fail-Fast**：若配置的模型 ID 在当前账号 `availableModels` / `configOptions[model]` 中均不存在，立即停止启动并上抛清晰错误（列出可用模型范围），**绝不静默降级为其他模型运行该团队角色**。
+       - **严格 Fail-Fast**：若配置的模型 ID（或组合 suffix 变体）在当前账号 `availableModels` / `configOptions[model]` 中不存在，立即停止启动并上抛带 `antigravity_model_unavailable` 结构化错误码（`Retryable: false`，列出可用模型范围），经 [team_runtime.go](../../internal/app/daemon/team_runtime.go) `formatCarrierErrorReason` 保留错误码传给 [crash_breaker.go](../../internal/app/team/crash_breaker.go)，在首次失败即触发熔断（涵盖 `antigravity_model_unavailable`、`antigravity_invalid_model`、`antigravity_auth_required`、`antigravity_binary_not_found`），**绝不静默降级或盲目重试**。
 
 ### 7.3 常驻守则（`StandingPrompt`）原生注入与热刷新
 
@@ -466,7 +469,7 @@ const (
 3. **`internal/core/control` & `internal/core/orchestrator` & `internal/app/wrapper`**：
    - `/mode antigravity` & `/mode agy` 解析；命令矩阵（含拒绝 `/codexprofile`/`/claudeprofile`/`/opencodeprofile`/`/follow`/`[什么？]`）；
    - `/model` + `/reasoning` 切换与模型不支持某推理强度时的 Config Drift 修复卡；
-   - `/access`（`confirm`/`auto_edit`/`auto`/`plan` 零重启 vs `full` 重启）；
+   - `/access`（`confirm`/`accept-edits`/`auto_edit`/`auto`/`plan` 零重启 vs `full` 重启）；
    - `ReviewExecutorAntigravityACPNew` 创建只读临时审阅会话、追问与退出 `session/close`；
    - 指定无效模型 Fail-Fast、`agy` 缺失与 `-32000` 引导提示。
 4. **`internal/app/daemon`（Team Parity） & Web 前端**：

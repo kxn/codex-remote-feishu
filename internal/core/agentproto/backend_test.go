@@ -79,3 +79,23 @@ func TestEffectiveHelloBackendPreservesUnknownBackend(t *testing.T) {
 		t.Fatalf("unknown hello backend inherited codex defaults: %#v", caps)
 	}
 }
+
+func TestNormalizeAccessModeDistinguishesAutoEditFromAuto(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{input: "accept-edits", want: AccessModeAcceptEdits},
+		{input: "accept_edits", want: AccessModeAcceptEdits},
+		{input: "auto_edit", want: AccessModeAcceptEdits},
+		{input: "auto-edit", want: AccessModeAcceptEdits},
+		{input: "auto", want: AccessModeAuto},
+		{input: "full", want: AccessModeFullAccess},
+		{input: "confirm", want: AccessModeConfirm},
+	}
+	for _, tc := range cases {
+		if got := NormalizeAccessMode(tc.input); got != tc.want {
+			t.Fatalf("NormalizeAccessMode(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

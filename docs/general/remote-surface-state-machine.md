@@ -856,10 +856,10 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 `antigravity` 使用宿主机已登录 `agy` 账号的隐式内置 `default` 模式，不设多 profile CRUD 或 `/agyprofile` 命令：
 
-1. command display profile 开放 `/stop`、`/compact`、`/steerall`、`/new`（approximation）、`/status`、`/model`、`/reasoning`、`/access`（含 `full` / `auto` / `accept-edits` / `confirm` / `clear`）、`/plan`、`/verbose`、`/review`（approximation）、`workspace` 命令族、`/history`、`/sendfile`、`/mode` 等。
+1. command display profile 开放 `/stop`、`/compact`（`passthrough`）、`/steerall`、`/new`（approximation）、`/status`、`/model`、`/reasoning`、`/access`（含 `full` / `auto` / `accept-edits` / `auto_edit` / `confirm` / `clear`）、`/plan`、`/verbose`、`/review`（approximation）、`workspace` 命令族、`/history`、`/sendfile`、`/mode` 等。
 2. 离线目录仅通过 `antigravitystate` 以 strict SQLite `mode=ro` 读取宿主机 `conversation_summaries.db` 索引，不触发冷启动 `agy` 进程；运行时通过 `agy acp --process-per-session --disable-telemetry` 启动，`--dangerously-skip-permissions` 仅在 `full_access` 或 AI Team carrier 时附加。
-3. `/access` 在 `confirm` / `accept_edits` / `auto` / `plan` 间切换时通过 ACP `session/set_config_option(mode)` 零重启动态生效；仅在切换 `full_access`（涉及 `--dangerously-skip-permissions` 启动参数）时触发 `prompt_dispatch_restart` / workspace rebuild。Codex/Claude `/access` 与 `NormalizePromptOverrideForBackend` 会继续拒绝并剥离 `AccessModeAuto`。
-4. `[什么？]`（`fork_ephemeral`）因 `agy acp` 不支持 `session/fork` 会明确拒绝并建议改用 `[耸肩摊手]`（`start_ephemeral`）；`/review` 使用 `ReviewExecutorAntigravityACPNew` 并在结束时发送 `session/close`。
+3. `/access` 在 `confirm` / `accept_edits`（含 `auto_edit` / `auto-edit` 别名）/ `auto` / `plan` 间切换时通过 ACP `session/set_config_option(mode)` 零重启动态生效；仅在切换 `full_access`（涉及 `--dangerously-skip-permissions` 启动参数）时触发 `prompt_dispatch_restart` / workspace rebuild。Codex/Claude `/access` 与 `NormalizePromptOverrideForBackend` 会继续拒绝并剥离 `AccessModeAuto`。
+4. `[什么？]`（`fork_ephemeral`）因 `agy acp` 不支持 `session/fork` 会明确拒绝并建议改用 `[耸肩摊手]`（`start_ephemeral`）；`/review` 使用 `ReviewExecutorAntigravityACPNew` 并在结束时发送 `session/close`。当会话处于 `full_access` 时，`/review` 队列项仅在本次审阅内冻结 `AccessModeConfirm` 并触发安全的非 skip-permissions 重启，不改写用户持久化的 `PromptOverride.AccessMode`。
 5. 配置漂移检测依赖 daemon 启动/迁移探测并同步 `Root.AntigravityAvailability`；当 `Checked && !BinaryResolved` 时，`checkSurfaceProfileDrift` 返回指向 `/mode` 与 Web 管理页面的不可用修复卡片。
 
 ### 4.1.3 `vscode` `/list` 先选 instance，并显式投影“当前实例”
@@ -1851,7 +1851,7 @@ transport degraded retained attachment
 | `/status` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
 | `/detach` | 允许但通常只提示已 detached；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；dispatching/running 时走 abandoning；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias |
 | bare `/mode` / bare `/autowhip` / bare `/autocontinue` | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
-| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 与 Antigravity 三者均开放（Antigravity `/access` 额外开放 `auto` 与 `accept-edits`），Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
+| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 与 Antigravity 三者均开放（Antigravity `/access` 额外开放 `auto` 与 `accept-edits`/`auto_edit`），Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
 | bare `/debug` `/upgrade` | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 |
 | 带参数 `/model` `/reasoning` `/access` | Feishu 私聊 headless：Codex 与 Antigravity 三者均允许（Codex/Claude 拒绝 `auto`），Claude 允许 reasoning/access，OpenCode 允许 access；OpenCode reasoning 因缺 ACP `effort` 证据拒绝，Claude/OpenCode model 由 command support 拒绝。VS Code 与非 Feishu surface 保持拒绝 | 允许 | 允许 | 允许 | 允许 | 允许 |
 

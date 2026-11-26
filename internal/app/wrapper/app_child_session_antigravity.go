@@ -31,7 +31,7 @@ func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
 	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode)
 	env := config.FilterEnvWithoutProxy(append([]string{}, os.Environ()...))
 	env = append(env, a.config.ChildProxyEnv...)
-	env = ensureLoopbackNoProxy(env)
+	env = config.EnsureLoopbackNoProxy(env)
 	return args, env
 }
 
@@ -61,40 +61,6 @@ func antigravityChildArgs(wrapperArgs []string, accessMode string) []string {
 		}
 	}
 	return args
-}
-
-func ensureLoopbackNoProxy(env []string) []string {
-	seen := make(map[string]struct{})
-	var merged []string
-	addList := func(raw string) {
-		for _, part := range strings.Split(raw, ",") {
-			item := strings.TrimSpace(part)
-			if item == "" {
-				continue
-			}
-			key := strings.ToLower(item)
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			merged = append(merged, item)
-		}
-	}
-	for _, kv := range env {
-		key, val, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(key, "NO_PROXY") {
-			addList(val)
-		}
-	}
-	addList("127.0.0.1")
-	addList("localhost")
-	value := strings.Join(merged, ",")
-	env = upsertEnvValue(env, "NO_PROXY", value)
-	env = upsertEnvValue(env, "no_proxy", value)
-	return env
 }
 
 func (a *App) resolveAntigravityBinary(env []string) (string, error) {

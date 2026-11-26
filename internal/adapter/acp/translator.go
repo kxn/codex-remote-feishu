@@ -610,6 +610,10 @@ func promptUsage(value any) (agentproto.TokenUsageBreakdown, bool) {
 }
 
 func parseConfigOptions(options []map[string]any) configOptionState {
+	return parseConfigOptionsForDialect(DialectOpenCode, options)
+}
+
+func parseConfigOptionsForDialect(dialect Dialect, options []map[string]any) configOptionState {
 	var state configOptionState
 	for _, option := range options {
 		rawID := strings.TrimSpace(xutil.LookupStringFromAny(option["id"]))
@@ -624,8 +628,8 @@ func parseConfigOptions(options []map[string]any) configOptionState {
 			state.ModeOptions = parseConfigOptionValues(option["options"])
 		case "thought_level":
 			state.EffortConfigID = xutil.FirstNonEmpty(rawID, "effort")
-			state.CurrentEffort = normalizeOpenCodeReasoningEffort(xutil.LookupStringFromAny(option["currentValue"]))
-			state.EffortOptions = parseReasoningEffortOptions(option["options"])
+			state.CurrentEffort = normalizeACPReasoningEffort(dialect, xutil.LookupStringFromAny(option["currentValue"]))
+			state.EffortOptions = parseReasoningEffortOptionsForDialect(dialect, option["options"])
 		}
 	}
 	return state
@@ -656,10 +660,14 @@ func parseModelOptions(value any) []modelOption {
 }
 
 func parseReasoningEffortOptions(value any) []reasoningEffortOption {
+	return parseReasoningEffortOptionsForDialect(DialectOpenCode, value)
+}
+
+func parseReasoningEffortOptionsForDialect(dialect Dialect, value any) []reasoningEffortOption {
 	var out []reasoningEffortOption
 	for _, item := range flattenOptionItems(value) {
 		option := reasoningEffortOption{
-			Value: normalizeOpenCodeReasoningEffort(xutil.LookupStringFromAny(item["value"])),
+			Value: normalizeACPReasoningEffort(dialect, xutil.LookupStringFromAny(item["value"])),
 			Name:  xutil.LookupStringFromAny(item["name"]),
 		}
 		if option.Value != "" {
@@ -670,8 +678,17 @@ func parseReasoningEffortOptions(value any) []reasoningEffortOption {
 }
 
 func normalizeOpenCodeReasoningEffort(value string) string {
+	return normalizeACPReasoningEffort(DialectOpenCode, value)
+}
+
+func normalizeACPReasoningEffort(dialect Dialect, value string) string {
 	effort := strings.ToLower(strings.TrimSpace(value))
 	switch effort {
+	case "minimal":
+		if normalizeDialect(dialect) == DialectAntigravity {
+			return effort
+		}
+		return ""
 	case "low", "medium", "high", "xhigh", "max":
 		return effort
 	default:

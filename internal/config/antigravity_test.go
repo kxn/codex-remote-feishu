@@ -72,6 +72,16 @@ func TestResolveAntigravityBinaryPrecedenceAndFallback(t *testing.T) {
 		t.Fatalf("primary env ResolveAntigravityBinary = %q/%v, want %q", got, err, primaryEnvAgy)
 	}
 
+	configuredEnvAgy := writeFakeExecutable(t, filepath.Join(tempHome, "configured-env"), "agy")
+	got, err = ResolveAntigravityBinary(append(append([]string{}, emptyPathEnv...),
+		AntigravityAltBinaryEnv+"="+altEnvAgy,
+		AntigravityBinaryEnv+"="+primaryEnvAgy,
+		AntigravityConfiguredBinaryEnv+"="+configuredEnvAgy,
+	), cfgAgy)
+	if err != nil || got != configuredEnvAgy {
+		t.Fatalf("CODEX_REMOTE_ANTIGRAVITY_BINARY ResolveAntigravityBinary = %q/%v, want %q", got, err, configuredEnvAgy)
+	}
+
 	if _, err := ResolveAntigravityBinary(append(append([]string{}, emptyPathEnv...), AntigravityBinaryEnv+"="+filepath.Join(tempHome, "missing")), ""); err == nil || !strings.Contains(err.Error(), AntigravityBinaryEnv) {
 		t.Fatalf("expected explicit missing AGY_BIN error, got %v", err)
 	}
@@ -83,7 +93,10 @@ func TestResolveAntigravityBinaryPrecedenceAndFallback(t *testing.T) {
 func TestAppConfigNormalizesAntigravityBinaryPath(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := AppConfig{
-		Antigravity: AntigravitySettings{BinaryPath: "  /usr/local/bin/agy  "},
+		Antigravity: AntigravitySettings{
+			BinaryPath:  "  /usr/local/bin/agy  ",
+			StateDBPath: "  /var/lib/agy/conversation_summaries.db  ",
+		},
 	}
 	if err := WriteAppConfig(cfgPath, cfg); err != nil {
 		t.Fatalf("WriteAppConfig: %v", err)
@@ -94,5 +107,8 @@ func TestAppConfigNormalizesAntigravityBinaryPath(t *testing.T) {
 	}
 	if loaded.Config.Antigravity.BinaryPath != "/usr/local/bin/agy" {
 		t.Fatalf("Antigravity.BinaryPath = %q, want trimmed path", loaded.Config.Antigravity.BinaryPath)
+	}
+	if loaded.Config.Antigravity.StateDBPath != "/var/lib/agy/conversation_summaries.db" {
+		t.Fatalf("Antigravity.StateDBPath = %q, want trimmed path", loaded.Config.Antigravity.StateDBPath)
 	}
 }

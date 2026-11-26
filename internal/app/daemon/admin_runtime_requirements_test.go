@@ -237,6 +237,7 @@ func TestAdminRuntimeRequirementsReadyWhenOpenCodeIsAvailableWithoutCodexOrClaud
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
+	t.Setenv(config.AntigravityConfiguredBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
 		return "", fmt.Errorf("claude executable not found")
@@ -285,6 +286,7 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
+	t.Setenv(config.AntigravityConfiguredBinaryEnv, "")
 	t.Setenv(config.AntigravityBinaryEnv, "")
 	t.Setenv(config.AntigravityAltBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
@@ -328,6 +330,7 @@ func TestAdminRuntimeRequirementsReadyWhenAntigravityIsAvailableWithoutOtherBack
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
+	t.Setenv(config.AntigravityConfiguredBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
 		return "", fmt.Errorf("claude executable not found")
