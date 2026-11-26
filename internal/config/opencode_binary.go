@@ -11,14 +11,14 @@ import (
 func ResolveOpenCodeBinary(env []string, configuredBinary string) (string, error) {
 	env = ensureHomeEnv(append([]string{}, env...))
 	if configured, ok := lookupEnvValue(env, OpenCodeBinaryEnv); ok && strings.TrimSpace(configured) != "" {
-		resolved, err := resolveOpenCodeBinaryCandidate(env, configured)
+		resolved, err := resolveNamedBinaryCandidate(env, configured)
 		if err != nil {
 			return "", fmt.Errorf("resolve %s %q: %w", OpenCodeBinaryEnv, strings.TrimSpace(configured), err)
 		}
 		return resolved, nil
 	}
 	if configured := strings.TrimSpace(configuredBinary); configured != "" {
-		resolved, err := resolveOpenCodeBinaryCandidate(env, configured)
+		resolved, err := resolveNamedBinaryCandidate(env, configured)
 		if err != nil {
 			return "", fmt.Errorf("resolve openCode.binaryPath %q: %w", configured, err)
 		}
@@ -33,7 +33,7 @@ func ResolveOpenCodeBinary(env []string, configuredBinary string) (string, error
 	return "", fmt.Errorf("opencode executable not found")
 }
 
-func resolveOpenCodeBinaryCandidate(env []string, value string) (string, error) {
+func resolveNamedBinaryCandidate(env []string, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", fmt.Errorf("empty executable")

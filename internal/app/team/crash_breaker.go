@@ -64,9 +64,14 @@ func IsFatalBootError(errText string) bool {
 		"prepare codex team profile",
 		"prepare claude team profile",
 		"prepare opencode team profile",
+		"prepare antigravity team",
 		"claude binary not found",
 		"codex binary not found",
 		"opencode binary not found",
+		"antigravity (agy) executable not found",
+		"antigravity_binary_not_found",
+		"antigravity_model_unavailable",
+		"antigravity_auth_required",
 	} {
 		if strings.Contains(lower, needle) {
 			return true

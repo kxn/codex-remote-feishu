@@ -7,6 +7,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/kxn/codex-remote-feishu/internal/antigravitystate"
 	"github.com/kxn/codex-remote-feishu/internal/codexstate"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/threadcatalogcontract"
@@ -201,5 +202,52 @@ func TestDaemonPersistedThreadCatalogReadsDesktopNamesByID(t *testing.T) {
 	names, err := catalog.ExplicitThreadNames([]string{"codex-thread-1", "not-found"})
 	if err != nil || len(names) != 1 || names["codex-thread-1"] != "桌面新名" {
 		t.Fatalf("daemon catalog must expose fresh batch names: %v, %v", names, err)
+	}
+}
+
+func TestDaemonPersistedThreadCatalogExposesAntigravityRowsOnlyToAntigravity(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "conversation_summaries.db")
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open test sqlite: %v", err)
+	}
+	defer db.Close()
+	workspace := filepath.ToSlash(filepath.Join(t.TempDir(), "agy-repo"))
+	if _, err := db.Exec(`
+CREATE TABLE conversation_summaries (
+	conversation_id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT "",
+	preview TEXT NOT NULL DEFAULT "",
+	step_count INTEGER NOT NULL DEFAULT 0,
+	last_modified_time DATETIME NOT NULL,
+	workspace_uris TEXT NOT NULL,
+	parent_conversation_id TEXT NOT NULL DEFAULT "",
+	nesting_depth INTEGER NOT NULL DEFAULT 0,
+	killed NUMERIC NOT NULL DEFAULT false,
+	app_data_dir TEXT NOT NULL DEFAULT ""
+);
+INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, killed, app_data_dir)
+VALUES ('agy-sess-1', 'Agy Task', 'Preview text', 4, '2026-11-27 06:00:00+00:00', ?, '', 0, 0, 'antigravity-cli');
+`, `["file://`+workspace+`"]`); err != nil {
+		t.Fatalf("create antigravity schema: %v", err)
+	}
+
+	catalog := &daemonPersistedThreadCatalog{
+		antigravity: antigravitystate.NewSQLiteThreadCatalog(dbPath, antigravitystate.SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}}),
+	}
+	agyThreads, err := catalog.RecentThreadsForBackend(agentproto.BackendAntigravity, 10)
+	if err != nil || len(agyThreads) != 1 || agyThreads[0].ThreadID != "agy-sess-1" {
+		t.Fatalf("RecentThreadsForBackend(antigravity) = %#v err=%v", agyThreads, err)
+	}
+	agyWorkspaces, err := catalog.RecentWorkspacesForBackend(agentproto.BackendAntigravity, 10)
+	if err != nil || len(agyWorkspaces) != 1 {
+		t.Fatalf("RecentWorkspacesForBackend(antigravity) = %#v err=%v", agyWorkspaces, err)
+	}
+	thread, err := catalog.ThreadByIDForBackend(agentproto.BackendAntigravity, "agy-sess-1")
+	if err != nil || thread == nil || thread.ThreadID != "agy-sess-1" {
+		t.Fatalf("ThreadByIDForBackend(antigravity) = %#v err=%v", thread, err)
+	}
+	if other, err := catalog.RecentThreadsForBackend(agentproto.BackendOpenCode, 10); err != nil || len(other) != 0 {
+		t.Fatalf("opencode must not read antigravity threads, got %#v err=%v", other, err)
 	}
 }

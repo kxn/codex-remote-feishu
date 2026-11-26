@@ -22,16 +22,17 @@ type InstanceBackendContract struct {
 }
 
 type HeadlessLaunchContract struct {
-	Backend                   agentproto.Backend
-	CodexProfileID            string
-	CodexAdmissionRef         *CodexAdmissionRef
-	CodexConnectionContract   *CodexConnectionContract
-	CodexThreadPolicy         *CodexThreadPolicy
-	ClaudeProfileID           string
-	ClaudeReasoningEffort     string
-	OpenCodeProfileID         string
-	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
-	OpenCodeRuntimeAccessMode string
+	Backend                      agentproto.Backend
+	CodexProfileID               string
+	CodexAdmissionRef            *CodexAdmissionRef
+	CodexConnectionContract      *CodexConnectionContract
+	CodexThreadPolicy            *CodexThreadPolicy
+	ClaudeProfileID              string
+	ClaudeReasoningEffort        string
+	OpenCodeProfileID            string
+	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
+	OpenCodeRuntimeAccessMode    string
+	AntigravityRuntimeAccessMode string
 }
 
 func VSCodeSurfaceBackendContract() SurfaceBackendContract {
@@ -62,6 +63,13 @@ func HeadlessOpenCodeSurfaceBackendContract(profileID string) SurfaceBackendCont
 		ProductMode:       ProductModeNormal,
 		Backend:           agentproto.BackendOpenCode,
 		OpenCodeProfileID: NormalizeDesiredOpenCodeProfileID(profileID),
+	}
+}
+
+func HeadlessAntigravitySurfaceBackendContract() SurfaceBackendContract {
+	return SurfaceBackendContract{
+		ProductMode: ProductModeNormal,
+		Backend:     agentproto.BackendAntigravity,
 	}
 }
 
@@ -107,6 +115,12 @@ func OpenCodeInstanceBackendContract(profileID string) InstanceBackendContract {
 	}
 }
 
+func AntigravityInstanceBackendContract() InstanceBackendContract {
+	return InstanceBackendContract{
+		Backend: agentproto.BackendAntigravity,
+	}
+}
+
 func HeadlessCodexLaunchContract(profileID string) HeadlessLaunchContract {
 	return HeadlessLaunchContract{
 		Backend:        agentproto.BackendCodex,
@@ -134,6 +148,17 @@ func HeadlessOpenCodeLaunchContract(profileID string, runtimeAccessMode ...strin
 	}
 }
 
+func HeadlessAntigravityLaunchContract(runtimeAccessMode ...string) HeadlessLaunchContract {
+	accessMode := ""
+	if len(runtimeAccessMode) != 0 {
+		accessMode = NormalizeAntigravityRuntimeAccessMode(runtimeAccessMode[0])
+	}
+	return HeadlessLaunchContract{
+		Backend:                      agentproto.BackendAntigravity,
+		AntigravityRuntimeAccessMode: accessMode,
+	}
+}
+
 func NormalizeHeadlessBackend(backend agentproto.Backend) agentproto.Backend {
 	return agentproto.NormalizeBackend(backend)
 }
@@ -155,6 +180,8 @@ func NormalizeSurfaceBackendContract(contract SurfaceBackendContract) SurfaceBac
 		return HeadlessClaudeSurfaceBackendContract(contract.ClaudeProfileID)
 	case agentproto.BackendOpenCode:
 		return HeadlessOpenCodeSurfaceBackendContract(contract.OpenCodeProfileID)
+	case agentproto.BackendAntigravity:
+		return HeadlessAntigravitySurfaceBackendContract()
 	default:
 		return HeadlessCodexSurfaceBackendContract(contract.CodexProfileID)
 	}
@@ -180,6 +207,8 @@ func NormalizeObservedInstanceBackendContract(contract InstanceBackendContract) 
 		return ClaudeInstanceBackendContract(contract.ClaudeProfileID)
 	case agentproto.BackendOpenCode:
 		return OpenCodeInstanceBackendContract(contract.OpenCodeProfileID)
+	case agentproto.BackendAntigravity:
+		return AntigravityInstanceBackendContract()
 	default:
 		return CodexInstanceBackendContract(contract.CodexProfileID)
 	}
@@ -206,6 +235,8 @@ func NormalizeHeadlessLaunchContract(contract HeadlessLaunchContract) HeadlessLa
 		normalized := HeadlessOpenCodeLaunchContract(contract.OpenCodeProfileID, contract.OpenCodeRuntimeAccessMode)
 		normalized.OpenCodeAdmissionRef = NormalizeOpenCodeAdmissionRef(contract.OpenCodeAdmissionRef)
 		return normalized
+	case agentproto.BackendAntigravity:
+		return HeadlessAntigravityLaunchContract(contract.AntigravityRuntimeAccessMode)
 	default:
 		normalized := HeadlessCodexLaunchContract(contract.CodexProfileID)
 		normalized.CodexAdmissionRef = NormalizeCodexAdmissionRef(contract.CodexAdmissionRef)
@@ -235,6 +266,13 @@ func HeadlessLaunchContractFromSurface(surface *SurfaceConsoleRecord) HeadlessLa
 		}
 		return NormalizeHeadlessLaunchContract(launch)
 	}
+	if desired.Backend == agentproto.BackendAntigravity {
+		accessMode := ""
+		if surface != nil {
+			accessMode = surface.PromptOverride.AccessMode
+		}
+		return HeadlessAntigravityLaunchContract(accessMode)
+	}
 	return HeadlessCodexLaunchContract(EffectiveSurfaceCodexProfileID(desired))
 }
 
@@ -243,16 +281,17 @@ func HeadlessLaunchContractFromPending(pending *HeadlessLaunchRecord) HeadlessLa
 		return NormalizeHeadlessLaunchContract(HeadlessLaunchContract{})
 	}
 	return NormalizeHeadlessLaunchContract(HeadlessLaunchContract{
-		Backend:                   pending.Backend,
-		CodexProfileID:            pending.CodexProfileID,
-		CodexAdmissionRef:         pending.CodexAdmissionRef,
-		CodexConnectionContract:   pending.CodexConnectionContract,
-		CodexThreadPolicy:         pending.CodexThreadPolicy,
-		ClaudeProfileID:           pending.ClaudeProfileID,
-		ClaudeReasoningEffort:     pending.ClaudeReasoningEffort,
-		OpenCodeProfileID:         pending.OpenCodeProfileID,
-		OpenCodeAdmissionRef:      pending.OpenCodeAdmissionRef,
-		OpenCodeRuntimeAccessMode: pending.OpenCodeRuntimeAccessMode,
+		Backend:                      pending.Backend,
+		CodexProfileID:               pending.CodexProfileID,
+		CodexAdmissionRef:            pending.CodexAdmissionRef,
+		CodexConnectionContract:      pending.CodexConnectionContract,
+		CodexThreadPolicy:            pending.CodexThreadPolicy,
+		ClaudeProfileID:              pending.ClaudeProfileID,
+		ClaudeReasoningEffort:        pending.ClaudeReasoningEffort,
+		OpenCodeProfileID:            pending.OpenCodeProfileID,
+		OpenCodeAdmissionRef:         pending.OpenCodeAdmissionRef,
+		OpenCodeRuntimeAccessMode:    pending.OpenCodeRuntimeAccessMode,
+		AntigravityRuntimeAccessMode: pending.AntigravityRuntimeAccessMode,
 	})
 }
 
@@ -261,16 +300,17 @@ func HeadlessLaunchContractFromInstance(inst *InstanceRecord) HeadlessLaunchCont
 		return NormalizeHeadlessLaunchContract(HeadlessLaunchContract{})
 	}
 	return NormalizeHeadlessLaunchContract(HeadlessLaunchContract{
-		Backend:                   inst.Backend,
-		CodexProfileID:            inst.CodexProfileID,
-		CodexAdmissionRef:         inst.CodexAdmissionRef,
-		CodexConnectionContract:   inst.CodexConnectionContract,
-		CodexThreadPolicy:         inst.CodexThreadPolicy,
-		ClaudeProfileID:           inst.ClaudeProfileID,
-		ClaudeReasoningEffort:     inst.ClaudeReasoningEffort,
-		OpenCodeProfileID:         inst.OpenCodeProfileID,
-		OpenCodeAdmissionRef:      inst.OpenCodeAdmissionRef,
-		OpenCodeRuntimeAccessMode: inst.OpenCodeRuntimeAccessMode,
+		Backend:                      inst.Backend,
+		CodexProfileID:               inst.CodexProfileID,
+		CodexAdmissionRef:            inst.CodexAdmissionRef,
+		CodexConnectionContract:      inst.CodexConnectionContract,
+		CodexThreadPolicy:            inst.CodexThreadPolicy,
+		ClaudeProfileID:              inst.ClaudeProfileID,
+		ClaudeReasoningEffort:        inst.ClaudeReasoningEffort,
+		OpenCodeProfileID:            inst.OpenCodeProfileID,
+		OpenCodeAdmissionRef:         inst.OpenCodeAdmissionRef,
+		OpenCodeRuntimeAccessMode:    inst.OpenCodeRuntimeAccessMode,
+		AntigravityRuntimeAccessMode: inst.AntigravityRuntimeAccessMode,
 	})
 }
 
@@ -283,6 +323,28 @@ func NormalizeOpenCodeRuntimeAccessMode(value string) string {
 	default:
 		return ""
 	}
+}
+
+func NormalizeAntigravityRuntimeAccessMode(value string) string {
+	switch agentproto.NormalizeAccessMode(value) {
+	case agentproto.AccessModeFullAccess:
+		return agentproto.AccessModeFullAccess
+	case agentproto.AccessModeAcceptEdits:
+		return agentproto.AccessModeAcceptEdits
+	case agentproto.AccessModeAuto:
+		return agentproto.AccessModeAuto
+	case agentproto.AccessModeConfirm:
+		return agentproto.AccessModeConfirm
+	default:
+		if strings.EqualFold(strings.TrimSpace(value), "plan") {
+			return "plan"
+		}
+		return ""
+	}
+}
+
+func AntigravityLaunchUsesSkipPermissions(value string) bool {
+	return NormalizeAntigravityRuntimeAccessMode(value) == agentproto.AccessModeFullAccess
 }
 
 func EffectiveSurfaceCodexProfileID(contract SurfaceBackendContract) string {
@@ -372,6 +434,8 @@ func SurfaceModeAlias(mode ProductMode, backend agentproto.Backend) string {
 		return "claude"
 	case agentproto.BackendOpenCode:
 		return "opencode"
+	case agentproto.BackendAntigravity:
+		return "antigravity"
 	default:
 		return "codex"
 	}

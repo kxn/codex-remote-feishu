@@ -65,6 +65,21 @@ func TestDetect(t *testing.T) {
 			want: Decision{Role: RoleWrapper, Args: []string{"claude-app-server", "--verbose"}},
 		},
 		{
+			name: "opencode acp enters wrapper",
+			args: []string{"opencode-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"opencode-acp", "--verbose"}},
+		},
+		{
+			name: "antigravity acp enters wrapper",
+			args: []string{"antigravity-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"antigravity-acp", "--verbose"}},
+		},
+		{
+			name: "explicit wrapper antigravity acp enters wrapper",
+			args: []string{"wrapper", "antigravity-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"antigravity-acp", "--verbose"}},
+		},
+		{
 			name: "daemon role",
 			args: []string{"daemon"},
 			want: Decision{Role: RoleDaemon},

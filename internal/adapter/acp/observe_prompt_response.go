@@ -17,8 +17,14 @@ func (t *Translator) observePromptResponse(pending pendingRPC, payload map[strin
 	if turn == nil {
 		return result
 	}
+	if pending.RequestID != "" && turn.PendingPromptRequests != nil {
+		delete(turn.PendingPromptRequests, pending.RequestID)
+	}
 	if usage, ok := promptUsage(payload["usage"]); ok {
 		result.Events = append(result.Events, t.updateUsage(turn.ThreadID, usage))
+	}
+	if len(turn.PendingPromptRequests) > 0 {
+		return result
 	}
 	result.Events = append(result.Events, t.completeOpenTextItems(turn)...)
 	stopReason := xutil.LookupStringFromAny(payload["stopReason"])
@@ -33,13 +39,17 @@ func (t *Translator) observePromptResponse(pending pendingRPC, payload map[strin
 		Initiator:            turn.Initiator,
 	}
 	if unknownStopReason(stopReason) && !turn.HasObservableOutput {
+		errMessage := "OpenCode 返回了空响应，请检查模型端点和协议配置。"
+		if t.isAntigravity() {
+			errMessage = "Antigravity 返回了空响应，请检查登录态和模型配置。"
+		}
 		problem := agentproto.ErrorInfo{
 			Severity:         agentproto.ErrorSeverityError,
-			Code:             "opencode_empty_response",
+			Code:             t.dialectErrorCode("empty_response"),
 			Layer:            "wrapper",
 			Stage:            "observe_server",
 			Operation:        "session/prompt",
-			Message:          "OpenCode 返回了空响应，请检查模型端点和协议配置。",
+			Message:          errMessage,
 			Details:          fmt.Sprintf("ACP session/prompt returned stopReason=%q without observable output.", strings.TrimSpace(stopReason)),
 			SurfaceSessionID: pending.Command.Origin.Surface,
 			CommandID:        turn.CommandID,

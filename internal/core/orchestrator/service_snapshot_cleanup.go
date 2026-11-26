@@ -24,9 +24,10 @@ func (s *Service) observeConfig(inst *state.InstanceRecord, threadID, cwd, scope
 	claudeHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendClaude
 	codexHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendCodex
 	opencodeHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode
+	antigravityHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity
 	switch scope {
 	case "cwd_default":
-		if codexHeadless || claudeHeadless || opencodeHeadless {
+		if codexHeadless || claudeHeadless || opencodeHeadless || antigravityHeadless {
 			return
 		}
 		s.updateInstanceCWDDefaults(inst, cwdDefaultKey, func(current *state.ModelConfigRecord) {

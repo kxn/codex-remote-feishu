@@ -95,16 +95,11 @@ func (s *Service) MaterializeSurface(surfaceID, gatewayID, chatID, actorUserID s
 }
 
 func (s *Service) MaterializeSurfaceResume(surfaceID, gatewayID, chatID, actorUserID string, mode state.ProductMode, backend agentproto.Backend, claudeProfileID string, verbosity state.SurfaceVerbosity, planMode state.PlanModeSetting) {
-	var contract state.SurfaceBackendContract
-	if state.IsVSCodeProductMode(mode) {
-		contract = state.VSCodeSurfaceBackendContract()
-	} else if agentproto.NormalizeBackend(backend) == agentproto.BackendClaude {
-		contract = state.HeadlessClaudeSurfaceBackendContract(claudeProfileID)
-	} else if agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode {
-		contract = state.HeadlessOpenCodeSurfaceBackendContract("")
-	} else {
-		contract = state.HeadlessCodexSurfaceBackendContract("")
-	}
+	contract := state.NormalizeSurfaceBackendContract(state.SurfaceBackendContract{
+		ProductMode:     mode,
+		Backend:         backend,
+		ClaudeProfileID: claudeProfileID,
+	})
 	s.MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID, contract, verbosity, planMode)
 }
 

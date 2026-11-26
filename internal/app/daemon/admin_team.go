@@ -438,7 +438,7 @@ func (a *App) resolveTeamRoleBotIdentity(gatewayID string) (botAppID, botOpenID 
 
 func isSupportedTeamRoleBackend(backend string) bool {
 	switch backend {
-	case "codex", "claude", "opencode":
+	case "codex", "claude", "opencode", "antigravity":
 		return true
 	default:
 		return false

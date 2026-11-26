@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-11-26`
-> Summary: 新增飞书 AI 团队向 Raft.Build 对齐的 15 项机制、三后端能力矩阵与 R1–R4 演进路线设计文档。
+> Updated: `2026-11-27`
+> Summary: 新增 Antigravity CLI (agy acp) 单聊与 AI 团队协作后端接入定稿设计文档。
 
 ## 1. 适用范围
 
@@ -159,6 +159,7 @@
 
 ### 6.2 `implemented`
 
+- [antigravity-acp-backend-design.md](./implemented/antigravity-acp-backend-design.md) — Antigravity CLI (`agy acp`) 单聊与 AI 团队协作全能力接入设计（只读 SQLite 离线目录、原生系统提示词追加、角色级模型指定、只读 `/review` 与分阶段路线）。
 - [cron-bitable-scheduler-design.md](./implemented/cron-bitable-scheduler-design.md)
 - [feishu-md-preview-design.md](./implemented/feishu-md-preview-design.md)
 - [feishu-request-approval-design.md](./implemented/feishu-request-approval-design.md)

@@ -1,0 +1,496 @@
+# Antigravity CLI (`agy acp`) 后端接入设计
+
+> Type: `implemented`
+> Updated: `2026-11-27`
+> Summary: 已完成 Antigravity CLI (`agy acp`) 在单聊与 AI 团队协作场景下的全量接入，涵盖真机实测协议、只读 SQLite 离线会话目录、原生系统提示词追加、团队角色级模型指定、只读 `/review` 及动态权限/模型/推理控制。
+
+---
+
+## 1. 结论与设计原则
+
+将 Antigravity CLI（`agy acp`）作为继 Codex、Claude Code、OpenCode 之后的第四个一等后端（`BackendAntigravity = "antigravity"`，交互别名 `"agy"`）接入 `codex-remote-feishu`，同时完整覆盖 **单聊（Private / Direct Surface）** 与 **AI 团队协作（Team Mode）**。
+
+本方案确立四项核心边界：
+
+1. **协议零 Hack**：运行时通信严格基于 ACP v1 标准接口与 `agy acp` 官方公开参数/扩展字段（包含实测验证的 `_meta.antigravity.systemPrompt.append`），复用并泛化现有 [ACP 适配器](../../internal/adapter/acp/translator.go)，不复制第二套 ACP 协议栈。
+2. **单聊仅内置 `default` 登录态**：Antigravity 主要面向 Google OAuth 账号体系（兼容 `GEMINI_API_KEY` / ADC 环境变量），单聊不新增多 profile CRUD、数据库表或 `/agyprofile` 命令，直接复用宿主机已登录的 `agy`（或 `agy acp --login`）凭据；同时通过 `configOptions` 原生支持账号内动态 `/model` 与 `/reasoning` 切换。
+3. **AI 团队角色按需单独指定模型**：AI 团队同一群内可能存在统筹、开发、验收等多个职责各异的同事角色，因此复用现有 `team.Role.ModelProfile` 字段允许角色可选指定一个 `agy` 模型（如 `gemini-4-neon`、`claude-opus-5-5-high`），留空或 `"default"` 时跟随宿主机默认。
+4. **可控只读离线会话目录**：在不逆向修改私有状态、不为了拉取历史列表而冷启动运行实例的前提下，通过独立包 `internal/antigravitystate` 以 SQLite **严格只读模式（`mode=ro`）** 查询本地 `~/.gemini/antigravity-cli/conversation_summaries.db`，秒级支撑未连接实例时的最近工作区与历史会话展示，并做好 schema 变更优雅降级。
+
+---
+
+## 2. 真机实测协议事实与避坑基线（`agy 1.5.18`）
+
+以下结论均已在宿主机实际安装的 `agy 1.5.18`（已登录 `Google AI Pro` 账号）上通过真实 `agy acp --process-per-session` 进程实测验证：
+
+### 2.1 `initialize` 能力声明与认证
+
+- 服务端标识：`protocolVersion: 1`，`agentInfo: {"name": "Antigravity ACP Server", "version": "1.5.18"}`。
+- `agentCapabilities` 关键字段：
+  - `loadSession: true`
+  - `promptCapabilities`: `{"image": true, "audio": false, "embeddedContext": true}`
+  - `mcpCapabilities`: `{"http": true}`
+  - `sessionCapabilities`: `{"resume": {}, "close": {}, "load": {}, "list": {}, "additionalDirectories": {}}`（**确认不包含 `fork`**）
+  - 官方扩展 `_meta.antigravity`: `{"tier": true, "systemPrompt": {"append": true}}`
+- `authMethods`：`oauth-personal`、`oauth-business`、`gemini-api-key`、`agent-platform`。
+  - 复用已登录凭据时，无需额外客户端认证 RPC；未登录时返回标准 JSON-RPC error `-32000`（`Authentication required`）。
+
+### 2.2 `session/new`、`session/resume`、`models` 与 `configOptions`
+
+- 返回 `sessionId`（UUID）。
+- 返回 `models`：
+  - `currentModelId`（例如 `"gemini-4-neon-high"`）
+  - `availableModels`（组合 ID 列表，例如 `gemini-4-neon-high`、`gemini-4-neon-xhigh`、`gemini-4-hydrogen-low`、`claude-opus-5-5-high`、`gemini-pro-orchestrator-neon`、`gpt-oss-120b-medium`，与 `agy models` 输出一致）。
+- 返回 `modes`：
+  - `currentModeId`（默认 `"default"`）
+  - `availableModes`：`default` / `accept-edits` / `auto` / `plan`。
+- 返回 3 个标准 `configOptions`（每个均携带标准 ACP `category` 字段）：
+  1. `id: "model"`, `category: "model"`, `type: "select"`：账号下全部基础模型（实测在 `clientInfo.name = "codex-remote-feishu"` 下 11 个模型全部开放，包含 Gemini 4 系列、Orchestrator、Gemini 3.8 Flash、Claude Opus/Sonnet 5.5、GPT-OSS 120B）。
+  2. `id: "thought_level"`, `category: "thought_level"`, `type: "select"`：`low` / `medium` / `high` / `xhigh`（可选值随所选模型动态变化，例如 `gemini-pro-orchestrator-*` 无独立思考档位，Claude 5.5 含 `low`/`medium`/`high`）。
+  3. `id: "mode"`, `category: "mode"`, `type: "select"`：`default` / `accept-edits` / `auto` / `plan`。
+- 实测 `session/set_config_option` 修改 `model`、`thought_level`、`mode` 均立即返回成功，且在 `session/resume` 时自动保持上次设定。
+
+### 2.3 原生系统提示词追加 `_meta.antigravity.systemPrompt.append`
+
+- 实测在 `session/new` 和 `session/resume` 的 `params` 中传入：
+  ```json
+  {
+    "_meta": {
+      "antigravity": {
+        "systemPrompt": {
+          "append": "..."
+        }
+      }
+    }
+  }
+  ```
+- 验证结果：模型在新建会话首轮及 `session/resume` 更新追加规则后的下一轮均严格生效，无需退化到用户首轮 prompt 或改写工作区文件。
+
+### 2.4 飞书 Streamable HTTP MCP 实测直通
+
+- 启动 `agy acp` 时**必须携带 `--process-per-session`**（官方明确说明客户端传入 HTTP MCP 依赖按会话隔离 worker）。
+- 实测对接本仓库真实 `github.com/modelcontextprotocol/go-sdk v1.4.0` 的 `mcp.NewStreamableHTTPHandler`（`JSONResponse: true`，路径携带 `?caller_instance_id=...` 与 `Authorization: Bearer ...` header，环境变量设置 `NO_PROXY=127.0.0.1,localhost`）：
+  1. `agy` 客户端首先探测性 POST `server/discover`；
+  2. 随后发起标准 MCP `initialize`（`protocolVersion: "2025-11-25"`）；
+  3. 发送 `notifications/initialized` → `tools/list` → `tools/call`，工具调用与返回值完整打通。
+- 可零改造直接复用 [tool_mcp.go](../../internal/app/daemon/tool_mcp.go) 与 [tool_service.go](../../internal/app/daemon/tool_service.go)。
+
+### 2.5 Steering、`/compact` 与上下文用量
+
+- **Mid-turn Steering**：在工具执行过程中向同一 `sessionId` 发送第二条 `session/prompt`，模型成功并入当前轮执行并响应追加指令。
+- **`/compact`**：通过 `session/prompt` 发送 `"/compact"`，`agy` 正常执行摘要压缩并返回 `stopReason: "end_turn"`。
+- **上下文用量**：turn 期间持续推送 `{"sessionUpdate": "usage_update", "used": N, "size": 1048576}`；turn 结束 response 附带完整 `usage`（`inputTokens`、`outputTokens`、`cachedReadTokens`、`cachedWriteTokens`、`thoughtTokens`、`totalTokens`）。
+
+### 2.6 实测发现的 5 个关键线协议差异（必须显式处理）
+
+| # | 实测差异 | 若不处理的影响 | 本方案对策 |
+| --- | --- | --- | --- |
+| 1 | `sessionCapabilities` **无 `fork`** | 直接发 `session/fork` 会失败 | `[什么？]`（`fork_ephemeral`）按后端/能力明确拦截提示；`/review` 改用 `StartEphemeral` + `mode=plan` + 只读守则替代 |
+| 2 | `tool_call` / `session/request_permission` 的 `rawInput` 使用 PascalCase 键（如 `CommandLine`、`Path`、`AbsolutePath`、`TargetFile`），而非 `cmd`/`command`/`filePath` | 单聊权限审批卡丢失命令与路径细节；AI 团队 `DetectSendIntentCommand` 漏识 `teamctl msg send` | 在 [mapping_helpers.go](../../internal/adapter/acp/mapping_helpers.go) 与 [history.go](../../internal/adapter/acp/history.go) 中兼容 PascalCase + snake/camelCase 键名，并兜底 `title` |
+| 3 | 现有 [observe.go](../../internal/adapter/acp/observe.go) 的 `observeUsageUpdate` 仅打印调试日志，未发 `EventThreadTokenUsageUpdated` | 单聊 `/status` 看不到上下文占用；AI 团队 80% 上下文回收与 RFC 070 冷缓存回收失效 | 补齐 `usage_update` 与 `prompt` 响应 `usage` 到 `agentproto.EventThreadTokenUsageUpdated` 的映射 |
+| 4 | Mid-turn Steering 并发发送第二条 `session/prompt` 时，`agy acp` 会先后返回**两条** `stopReason: "end_turn"` 响应 | 第一条/提前返回的 response 会让适配器误判整轮结束、提前关 turn 或触发错乱恢复 | `turnState` 维护活跃 `PendingPromptRequestIDs` 引用计数；仅当计数归零才发 `EventTurnCompleted` |
+| 5 | `session/list` 即便传了 `cwd` 参数，仍会返回宿主机其他工作区的全部会话（经实测确认） | `/history` 会混入其他项目历史会话 | 在 [observe.go](../../internal/adapter/acp/observe.go) 中按当前规范化 `workspaceRoot` 严格过滤 `session/list` 结果 |
+
+---
+
+## 3. Backend Identity、State Contract 与配置模型
+
+遵循 [adding-new-ai-backend.md](../general/adding-new-ai-backend.md) 的标准七步集成结构：
+
+### 3.1 `internal/core/agentproto`
+
+- 文件：[backend.go](../../internal/core/agentproto/backend.go)
+- 新增常量：`BackendAntigravity Backend = "antigravity"`。
+- `ParseBackend` 同时识别 `"antigravity"` 与别名 `"agy"`（`NormalizeBackend` 归一为 `BackendAntigravity`）。
+- `BackendDisplayName` 返回 `"Antigravity"`。
+- `DefaultCapabilitiesForBackend(BackendAntigravity)`：
+  ```go
+  Capabilities{
+      ThreadsRefresh:       true,
+      TurnSteer:            true,
+      RequestRespond:       true,
+      SessionCatalog:       true,
+      ModelCatalog:         true,
+      ResumeByThreadID:     true,
+      RequiresCWDForResume: true,
+  }
+  ```
+  说明：`ThreadShellCommand: false`、`PromptPrediction: false`、`VSCodeMode: false`。
+
+### 3.2 启动模式与 Launcher 调度
+
+- [appserverargs.go](../../internal/app/appserverargs/appserverargs.go)：新增 `ModeAntigravity Mode = "antigravity-acp"`。
+- [headless_process.go](../../internal/runtime/headless_process.go)：新增 `HeadlessLaunchModeAntigravityACP = "antigravity-acp"`，纳入 `normalizeHeadlessLaunchMode`。
+- [role.go](../../internal/app/launcher/role.go) 与 [launcher.go](../../internal/app/launcher/launcher.go)：将 `"antigravity-acp"` 路由到 `RoleWrapper`，补充帮助文案。
+- [entry.go](../../internal/app/wrapper/entry.go)：`RunMain()` 将 `ModeAntigravity` 映射到 `agentproto.BackendAntigravity`。
+
+### 3.3 配置与二进制探测（无多 Profile 表）
+
+- 新建 `internal/config/antigravity.go`（与 [configfile.go](../../internal/config/configfile.go) 联动）：
+  - `AntigravitySettings` 结构体挂在 `AppConfig.Antigravity`：
+    ```go
+    type AntigravitySettings struct {
+        BinaryPath  string `json:"binaryPath,omitempty"`
+        StateDBPath string `json:"stateDbPath,omitempty"`
+    }
+    ```
+  - 二进制解析函数 `ResolveAntigravityBinary(env []string, configuredBinary string) (string, error)`，优先级：
+    1. `CODEX_REMOTE_ANTIGRAVITY_BINARY` / `AGY_BIN`
+    2. `antigravity.binaryPath`
+    3. login-shell `PATH` → 进程 `PATH` 中的 `agy`
+    4. 常见用户安装位置兜底：`~/.local/bin/agy`、`~/.antigravity/bin/agy`
+  - 环境变量常量：
+    - `AntigravityBinaryEnv = "CODEX_REMOTE_ANTIGRAVITY_BINARY"`
+    - `AntigravityStateDBEnv = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"`
+    - `AntigravityAppendSystemPromptEnv = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"`
+    - `AntigravityModelEnv = "CODEX_REMOTE_ANTIGRAVITY_MODEL"`
+    - `AntigravityEffortEnv = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"`
+    - `AntigravityRuntimeAccessModeEnv = "CODEX_REMOTE_ANTIGRAVITY_ACCESS_MODE"`
+
+### 3.4 状态契约与 Built-in Default / Config Drift
+
+- [surface_backend.go](../../internal/core/state/surface_backend.go)：
+  - `SurfaceBackendContract` / `InstanceBackendContract` / `HeadlessLaunchContract` 增加 `AntigravityRuntimeAccessMode string`；**不增加 Profile ID 字段**（始终以隐式 `default` 运行）。
+  - `HeadlessLaunchContractMatches` 在 `BackendAntigravity` 分支比对 `effectiveAntigravityLaunchFlagMode(RuntimeAccessMode)`：仅在 `full_access`（需 `--dangerously-skip-permissions`）与非全放行模式之间切换时触发重启；`confirm` / `auto_edit` / `auto` 之间的切换通过 ACP `session/set_config_option` 零重启完成。
+- [bot_capability_settings.go](../../internal/core/state/bot_capability_settings.go) 与 [surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)：
+  - `BotCapabilitySettings` 增加 `AntigravityPromptOverride`（记录 `Model`、`ReasoningEffort`、`AccessMode`、`PlanMode`、`PlanModeOverrideSet`）。
+  - `NormalizePromptOverrideForBackend` 在 `BackendAntigravity` 下保留合法 `Model`、`ReasoningEffort`、`AccessMode`、`PlanMode`。
+- **内置 `default` 可用性探测与 Config Drift（[service_config_drift.go](../../internal/core/orchestrator/service_config_drift.go)）**：
+  - Daemon / Wrapper / Orchestrator 接入内置 `default` 可用性状态：
+    - 若宿主机未检测到 `agy` 可执行文件，`/mode antigravity` 或派发前给出清晰诊断提示并阻断无效启动，同时**不影响**其他后端正常工作；
+    - 运行中若收到 ACP `-32000` (`Authentication required`)，映射为不可盲目重试（non-retryable）的引导提示，告知用户在宿主机终端执行一次 `agy acp --login` 或交互式 `agy` 登录；
+    - 模型切换后（含 `/model` 切换模型、`session/new` / `session/load` 回报实际模型与支持列表），复用已落地的 Config Drift 守卫（[service_prompt_override_guard.go](../../internal/core/orchestrator/service_prompt_override_guard.go)）检查当前 `ReasoningEffort` 是否被目标模型支持，不兼容时自动剥离并弹出 `/reasoning` 交互修复卡片。
+
+---
+
+## 4. 只读离线会话目录设计（`internal/antigravitystate`）
+
+### 4.1 解决的问题
+
+当前单聊切工作区、`/history` 与重连恢复需要读取历史会话与最近工作区目录。若仅依赖在线 ACP `session/list`，必须在未连实例时冷启动一次 `agy acp` 进程，延迟高且可能触发无意义 worker 创建。
+
+实测确认：宿主机 `~/.gemini/antigravity-cli/conversation_summaries.db` 已由 Antigravity 统一维护，**同时索引 `app_data_dir='antigravity-cli'`（CLI/ACP 会话）和 `app_data_dir='antigravity'`（IDE/桌面会话）** 的元数据，且 SQLite 结构清晰，完全满足只读目录检索需求。
+
+### 4.2 实现架构与安全边界
+
+新建包 `internal/antigravitystate`（架构与 [internal/opencodestate/sqlite_catalog.go](../../internal/opencodestate/sqlite_catalog.go) 完全对称）：
+
+- **严格只读打开**：
+  - 使用仓库已有 `modernc.org/sqlite`，构造只读 URI：`file:<escaped-path>?mode=ro&_pragma=busy_timeout(2000)`；
+  - 每次查询短连接 + `defer db.Close()`，并发冲突时最多重试 3 次（指数退避 5ms/15ms）；**绝不写入数据库、绝不创建或修改 `-wal`/`-shm` 文件**。
+- **DB 路径解析策略**：
+  1. `CODEX_REMOTE_ANTIGRAVITY_STATE_DB` 环境变量（`:memory:` 显式跳过，相对路径不盲拼）
+  2. `AppConfig.Antigravity.StateDBPath`
+  3. `~/.gemini/antigravity-cli/conversation_summaries.db`
+  4. 若第 3 项不存在，兜底检查 `~/.gemini/antigravity/conversation_summaries.db`
+  - 若均不存在，返回 `(nil, nil)`，视为空目录处理。
+- **表与字段映射（仅读取 `conversation_summaries`，不读 `raw_summary` blob 与 `conversations_fts`）**：
+  - 查询语句核心条件：
+    ```sql
+    SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris
+    FROM conversation_summaries
+    WHERE TRIM(COALESCE(parent_conversation_id, '')) = ''
+      AND nesting_depth = 0
+      AND killed = 0
+      AND step_count > 0
+      AND TRIM(COALESCE(workspace_uris, '')) NOT IN ('', '[]')
+    ORDER BY last_modified_time DESC, conversation_id DESC
+    LIMIT ?
+    ```
+    - 过滤意义：自动排除内部 subagent（`parent_conversation_id != ''` / `nesting_depth > 0`）、被强制终止或未发送任何消息的空会话（`step_count == 0`，如本次探针产生的 `6c4c60ce...` 记录 `last_modified_time = 0001-01-01`）。
+  - **字段映射**：
+    - `ThreadID`: `conversation_id`
+    - `Name`: `COALESCE(NULLIF(TRIM(title), ''), NULLIF(TRIM(preview), ''))`
+    - `CWD`: 解析 `workspace_uris`（JSON string 数组 `["file:///..."]`），提取首个合法 `file://` URI（URL unescape、兼容 Windows `file:///C:/...`、转为 `pathcanon.Native`）
+    - `UpdatedAt` / `CreatedAt`: 兼容 Go `time.Time` 字符串（含纳秒精度如 `2026-11-26 22:20:44.228319448+00:00`）、RFC3339 及 Unix 毫秒/秒，忽略 `0001-01-01` 零值时间。
+- **接口与注入点**：
+  - 实现 `RecentThreads(limit int)`、`RecentWorkspaces(limit int)`、`ThreadByID(threadID string)`；
+  - 在 [persisted_thread_catalog.go](../../internal/app/daemon/persisted_thread_catalog.go) 的 `daemonPersistedThreadCatalog` 新增 `antigravity *antigravitystate.SQLiteThreadCatalog`，接入 `RecentThreadsForBackend`、`RecentWorkspacesForBackend`、`ThreadByIDForBackend`。
+- **Schema 漂移容错**：
+  - 若未来 `agy` 升级改动私有 SQLite 表名/列名，捕获 SQL prepare/query 错误，记录去重 warning 日志并优雅返回空集 `(nil, nil)`，**绝不阻塞 daemon 启动、不阻止会话派发、不影响连上实例后在线 ACP `session/list` 的正常工作**。
+  - 实例在线期间，仍以 ACP `session/list` 返回的实时会话列表为准覆盖刷新（按 `cwd` 过滤）。
+
+---
+
+## 5. 通用 ACP 适配器泛化设计（`internal/adapter/acp`）
+
+当前 [translator.go](../../internal/adapter/acp/translator.go) 已涵盖 ACP JSON-RPC 2.0 生命周期，但内部掺杂了若干 OpenCode 专用假设（写死的 `"opencode"`/`"OpenCode"` 字样、`id=="effort"`、吞掉 `usage_update`、忽略 `model` 的 `set_config_option`、单请求 turn 等）。本次通过引入轻量 `Dialect` 配置将其泛化为标准多后端 ACP 适配器：
+
+### 5.1 Dialect 抽象与初始化探测
+
+```go
+type Dialect string
+
+const (
+    DialectOpenCode    Dialect = "opencode"
+    DialectAntigravity Dialect = "antigravity"
+)
+```
+
+- 默认 `NewTranslator(...)` 保持 `DialectOpenCode`，确保现有 OpenCode 行为与全套单元测试/Golden 测试零回归。
+- 新增 `NewTranslatorWithOptions(TranslatorOptions{...})`（含 `Dialect`、`WorkspaceRoot`、`AppendSystemPrompt`、`InitialModel`、`InitialEffort`、`InitialMode`）。
+- 在 `initialize` 响应解析中保存服务端能力快照：
+  - `supportsLoadSession`、`supportsResume`、`supportsList`、`supportsClose`、`supportsFork`
+  - `supportsHTTPMCP`、`supportsSystemPromptAppend`（检查 `result.agentCapabilities._meta.antigravity.systemPrompt.append`）
+
+### 5.2 `_meta.antigravity.systemPrompt.append` 注入
+
+- 新增辅助方法构造 `session/new` 与 `session/resume` 请求参数：
+  - 默认系统追加来自 `Translator.appendSystemPrompt`；
+  - 对单次只读 `/review` 会话（`command.Target.Purpose == agentproto.PromptPurposeReview`），允许在本次 `session/new` 上下文中额外附加严格只读审阅守则，不影响后续普通会话或原会话恢复。
+  - 仅当 `supportsSystemPromptAppend == true`（或在 `DialectAntigravity` 下握手已声明支持）且文本非空时写入 `params._meta.antigravity.systemPrompt.append`。
+
+### 5.3 `configOptions` 与 `models.availableModels` 统一解析
+
+1. **按 `category` 优先识别**：
+   - `model` 选项：`category == "model"` 或 `id == "model"` → 记录真实 `configId`（如 `"model"`）与候选列表；
+   - `thought_level` 选项：`category == "thought_level"` 或 `id ∈ {"thought_level", "thinking_level", "effort"}` → 记录真实 `configId`（Antigravity 为 `"thought_level"`，OpenCode 为 `"effort"`）与候选档位；
+   - `mode` 选项：`category == "mode"` 或 `id == "mode"` → 记录真实 `configId`（`"mode"`）与候选模式。
+2. **精确构建每模型的思考强度支持列表（驱动 `ModelCatalog` 与 Drift 检查）**：
+   - 仅靠 `configOptions[thought_level]` 只能看到“当前选定模型”的可用档位，而 `session/new` / `session/resume` / `session/load` 同时返回了全量 `models.availableModels` 组合条目（如 `gemini-4-neon-xhigh`、`claude-opus-5-5-high`、`gemini-pro-orchestrator-neon`）。
+   - 解析器将 `configOptions[model].options` 的基础模型前缀与 `models.availableModels` 匹配，自动归并出每个基础模型实际支持的 `SupportedReasoningEfforts`：
+     - 例：`gemini-4-neon` → `[low, medium, high, xhigh]`（默认归属按 `currentModelId` 或 `high`/`medium`）
+     - 例：`claude-opus-5-5` → `[low, medium, high]`
+     - 例：`gemini-pro-orchestrator-neon` → `[]`（无独立思考强度，切到该模型时可被 Drift 守卫准确识别）
+   - 若服务端通过 `config_option_update` 变更 `thought_level` 的可选项，即时合并并刷新 `EventModelCatalogUpdated`。
+3. **动态下发 `session/set_config_option`**：
+   - 在 `promptConfigSequence` 中，允许 `DialectAntigravity` 按 `PromptOverrides` 下发 `model`、`thought_level`（对应 `ReasoningEffort`）、`mode`（对应 `PlanMode` 或受限 `AccessMode`）。
+   - 对于模型首次启动即指定模型/思考强度的场景（含 AI 团队角色指定模型，见 7.2 节），在首个 prompt 前自动通过 `session/set_config_option` 切换到目标值后再发送 `session/prompt`。
+
+### 5.4 上下文用量 `usage_update` & `prompt` Usage 映射
+
+- `observeUsageUpdate`（[observe.go](../../internal/adapter/acp/observe.go)）：
+  - 当 `used > 0 || size > 0` 时，构造并缓存会话上下文快照 `ThreadTokenUsage`（`ModelContextWindow = &size`、`Last.TotalTokens = used`），同时发出 `agentproto.EventThreadTokenUsageUpdated`。
+- `observePromptResponse`（[observe_prompt_response.go](../../internal/adapter/acp/observe_prompt_response.go)）：
+  - 若 response `result.usage` 包含 `inputTokens`/`outputTokens`/`cachedReadTokens`/`thoughtTokens`/`totalTokens`，合并入该 session 的 `ThreadTokenUsage` 细项并同步触发更新（保留已观察到的 `ModelContextWindow`）。
+
+### 5.5 工具/权限 `rawInput` 兼容与日志身份解耦
+
+- 扩展 [mapping_helpers.go](../../internal/adapter/acp/mapping_helpers.go) 与 [history.go](../../internal/adapter/acp/history.go)：
+  - 命令提取：`firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line")`，必要时回退 `update["title"]`；
+  - 路径提取：`firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")`；
+  - 检索词提取：`firstMapString(rawInput, "pattern", "glob", "query", "Pattern", "Query")`。
+- `FocusSource`（[observe.go](../../internal/adapter/acp/observe.go#L99)）按 dialect 设为 `"opencode_acp"` / `"antigravity_acp"`；权限兜底文案按 dialect 显示 `"OpenCode"` / `"Antigravity"`。
+
+### 5.6 `session/list` 按工作目录过滤
+
+- `observeSessionListResponse` 在 `DialectAntigravity` 下：
+  - 将每条会话的 `cwd` 与当前 translator 绑定的 `workspaceRoot` 均通过 `pathcanon.Native` + 路径等价比较（兼容 Linux 大小写与 Windows 盘符大小写）过滤，只保留属于当前工作区的会话。
+
+### 5.7 并发 `session/prompt` Turn Steering 与双 `end_turn` 收敛
+
+- 实现 `CommandTurnSteer`：
+  - 检查 `t.capabilities.TurnSteer` 及当前 session 处于活跃 turn；
+  - 直接向同一 `sessionId` 发送一条新的 `session/prompt`（支持文本与本地图片），将其 request ID 记入该 `turnState` 的活跃请求集合（标注为 steer 请求）。
+- 响应收敛规则：
+  - `observePromptResponse` / `observeRPCError` 收到某个 `session/prompt` 响应后，从活跃请求集合移除对应 ID；
+  - 若是 steer 请求自身出错且主请求仍在运行，仅针对 steer 发送拒绝/通知结果，不终止活跃 turn；
+  - **仅当该 turn 下全部活跃 `session/prompt` 请求均已结束，才发出 `EventTurnCompleted` 并清理 `turnState`**；
+  - 若发出 `session/cancel` 取消整个 turn，所有未返回 response 的请求同时进入中止状态并在返回后统一收敛。
+
+### 5.8 `/compact` 与只读 `session/close`
+
+- `CommandThreadCompact`：在 `DialectAntigravity` 下构造文本为 `"/compact"` 的 `session/prompt` 发往目标 `sessionId`，将其标记为 compact turn，完成后自动刷新用量与会话状态。
+- 新增内部关闭会话能力（审阅结束或显式关闭临时会话时）：向 `agy acp` 发送 `session/close`，主动释放对应 `--process-per-session` worker 进程。
+
+---
+
+## 6. Wrapper 启动与单聊完整能力方案
+
+### 6.1 Wrapper Runtime 与子进程启动
+
+- 新增 `internal/app/wrapper/app_child_session_antigravity.go`，并在 [backend_runtime.go](../../internal/app/wrapper/backend_runtime.go) 注册 `antigravityBackendRuntime`。
+- 严格遵循 `internal/execlaunch.CommandContext` 启动子进程，禁止裸 `exec.Command`。
+- CLI 启动参数构建：
+  ```text
+  agy acp --process-per-session --disable-telemetry [--dangerously-skip-permissions]
+  ```
+  - 当单聊生效权限为 `full_access` 或运行时为 AI 团队（`team-*`）时附加 `--dangerously-skip-permissions`；其余情况保持标准权限检查并通过 ACP `session/request_permission` 上报飞书审批卡。
+- 环境变量处理：
+  - 过滤宿主外部代理后附加 `a.config.ChildProxyEnv`，并确保 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`（防止本地 MCP 与 `teamctl` 回环请求误走代理）。
+- 飞书 HTTP MCP 注入：
+  - 将 [app_child_mcp.go](../../internal/app/wrapper/app_child_mcp.go) 中 `openCodeFeishuMCPServers()` 抽为通用 ACP helper `feishuACPMCPServers()`，复用于 OpenCode 与 Antigravity，自动携带 `?caller_instance_id=<id>` 与 `Authorization: Bearer <token>`。
+- 视觉辅助工具规则（[tool_vision.go](../../internal/app/daemon/tool_vision.go)）：
+  - `instanceProfileVisionSupported` 在 `case agentproto.BackendAntigravity:` 返回 `true`（`promptCapabilities.image = true`），因此 `callerRequestNeedsVisionAssist` 保持 `false`，不额外注入降级工具 `describe_image`。
+
+### 6.2 单聊 `/access` 与 `/plan` 映射（最小重启）
+
+| 飞书指令 | 生效状态 | 子进程与 ACP 动作 | 是否重启子进程 |
+| --- | --- | --- | --- |
+| `/access confirm` | 默认询问 | ACP `set_config_option(mode="default")` | **否**（仅从 `full` 退出时重启移除 flag） |
+| `/access auto_edit` | 自动改文件 | ACP `set_config_option(mode="accept-edits")` | **否**（同上） |
+| `/access auto` | 自动执行（沙盒内） | ACP `set_config_option(mode="auto")` | **否**（同上） |
+| `/plan on` | 只读规划 | ACP `set_config_option(mode="plan")` | **否**（同上） |
+| `/access full` | 全放行（AI 全自主） | 启动参数加 `--dangerously-skip-permissions` | **是**（安全升级需重建进程） |
+
+> 说明：在 [service_config_drift.go](../../internal/core/orchestrator/service_config_drift.go) 与 [service_opencode_access.go](../../internal/core/orchestrator/service_opencode_access.go) 的共享访问模式处理层中，为 `BackendAntigravity` 复用一致的无重启/按需重启切换与状态反馈文案。
+
+### 6.3 单聊只读 `/review` 完整闭环
+
+由于 `agy acp` 没有 `session/fork`，本方案利用 `PromptExecutionModeStartEphemeral` + **三重原生只读防线**实现无害、可控的独立代码审阅（同时支持未提交改动与指定 Commit SHA）：
+
+1. **状态与执行器定义**：
+   - [internal/core/state/types.go](../../internal/core/state/types.go) 新增 `ReviewExecutorAntigravityACPNew ReviewExecutorKind = "antigravity_acp_new"`。
+   - [service_review_uncommitted.go](../../internal/core/orchestrator/service_review_uncommitted.go) 在 `startReview` 中：对 `BackendAntigravity`，调用 `buildReviewTargetContext` 准备 diff/commit 上下文，按 `PromptExecutionModeStartEphemeral` + `PromptPurposeReview` 派发（不依赖 `ParentThreadID` fork）。
+2. **三重原生 ACP 只读隔离**：
+   - **第一重（系统约束）**：仅在本次审阅 `session/new` 的 `_meta.antigravity.systemPrompt.append` 追加只读审阅约束（禁止修改文件、禁止运行带副作用命令、按严重级别输出文件行号结论与测试缺口）。
+   - **第二重（原生模式切换）**：`session/new` 返回后，ACP 适配器自动调用 `session/set_config_option(mode="plan")`，由 Antigravity 服务端原生切入规划只读模式。
+   - **第三重（客户端硬闸门）**：复用 [observe.go](../../internal/adapter/acp/observe.go#L714) `reviewSessionReadOnly(sessionID)`，拦截并拒绝任何 `fs/write_text_file` 及写入/执行类权限请求。
+3. **生命周期回收**：
+   - 审阅卡片上的“继续追问”继续路由到 `ReviewThreadID`（`ResumeExisting` + `PromptPurposeReview`，保持 `mode="plan"`）；
+   - 点击“退出审阅”或按意见改代码切换回主会话后，向该审阅 `sessionId` 发 `session/close` 回收独立 worker 进程，父主会话完全零污染。
+
+### 6.4 单聊命令矩阵与能力对比
+
+在 [feishu_command_display_profiles.go](../../internal/core/control/feishu_command_display_profiles.go) 中新增 `"antigravity"` profile（[feishu_commands.go](../../internal/core/control/feishu_commands.go) 的 `/mode` 新增 `antigravity` 选项并解析 `agy` 别名）：
+
+- **可见且支持（Native / Approximation / Passthrough）**：
+  - 核心交互：`/stop`、`/steer`（Native，含 [service_reply_auto_steer.go](../../internal/core/orchestrator/service_reply_auto_steer.go) 引用回复自动插话）、`/compact`（Passthrough）、`/new`、`/status`、`/verbose`、`/sendfile`
+  - 配置控制：`/model`（Native）、`/reasoning`（Native）、`/access`（Native/按需重启）、`/plan`（Native）、`/mode`
+  - 工作区与历史：`/workspace`、`/workspace list/new/new_dir/new_git/new_worktree/detach`、`/history`、`/primary`、`/coworkers`
+  - 审阅与旁路：`/review`（Approximation：`antigravity_acp_new` 独立只读 ACP 新会话）、`[耸肩摊手]`（`start_ephemeral`）
+  - 系统：`/admin`、`/upgrade`、`/debug`、`/help`、`/menu`
+- **明确隐藏并拒绝（Reject）**：
+  - `/codexprofile`、`/claudeprofile`、`/opencodeprofile`（Antigravity 使用内置 `default` 登录态，无此类 profile）
+  - `/follow`（仅 VSCode 模式）
+  - `/autowhip`、`/autocontinue`（Codex 专属）
+  - `[什么？]`（`fork_ephemeral`，在 `service_detour.go` 对不支持 fork 的后端给出明确提示，建议改用 `[耸肩摊手]`）
+  - `PromptSuggestion`（ACP 无下一步建议能力，自动不展示，与 OpenCode 一致）
+
+### 6.5 Web Admin 环境检测
+
+- [admin_runtime_requirements.go](../../internal/app/daemon/admin_runtime_requirements.go) 新增 `antigravity_binary` 检测项与 `ResolvedAntigravityBinary` 返回字段：未安装或未登录不阻塞服务整体启动，若启用 Antigravity 角色或单聊切换前可在 Web 状态页直接看到二进制定位结果。
+
+---
+
+## 7. AI 团队协作（Team Mode）完整设计
+
+对照 `internal/app/team` 与 `internal/app/daemon/team_*` 中的 13 项 Raft 对齐协作机制，Antigravity 可全部接入且无核心能力短板：
+
+### 7.1 角色定义与后端白名单
+
+- [admin_team.go](../../internal/app/daemon/admin_team.go)：`isSupportedTeamRoleBackend` 加入 `"antigravity"`（拒绝提示文案更新为 `codex / claude / opencode / antigravity`）。
+- [TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx) & [types.ts](../../web/src/lib/types.ts)：
+  - `backendOptions` 新增 `{ value: "antigravity", label: "Antigravity (agy)" }`。
+  - 新增只读管理接口 `GET /api/admin/antigravity/models`：daemon 侧通过 `internal/execlaunch.CommandContext` 执行 `agy models`（结果内存缓存 60 秒；命令不可用时返回静默空列表与提示信息，不报错阻塞 UI）。
+  - 选择 `antigravity` 后端时，角色编辑表单中的模型栏显示：默认选项 `跟随本机 agy 默认`（空/`default`） + `GET /api/admin/antigravity/models` 拉取的账号模型列表（并支持手动输入合法模型 ID）。
+
+### 7.2 角色级模型指定与 Fail-Fast 语义
+
+- 复用现有 `team.Role.ModelProfile` 字段（零 SQLite schema 迁移）：
+  - `""` 或 `"default"`（不区分大小写）：不传覆盖参数，沿用宿主机 `agy` 默认模型与思考强度；
+  - 显式模型 ID（例：`gemini-4-neon`、`gemini-4-neon-xhigh`、`claude-opus-5-5-high`、`gemini-pro-orchestrator-neon`）：
+    1. `team_runtime.go` 在 `Launch` 时校验并通过 `CODEX_REMOTE_ANTIGRAVITY_MODEL`（及拆解后的 `EFFORT`）传入 wrapper；
+    2. Wrapper 启动 `agy acp` 完成 `session/new` / `session/resume` 后，根据返回的 `models.availableModels` 与 `configOptions` 做精确匹配：
+       - 若匹配到完整组合模型 ID（如 `gemini-4-neon-xhigh`），解析出基础 `model`（`gemini-4-neon`）与 `thought_level`（`xhigh`），在首条 prompt 前依次下发 `session/set_config_option`；
+       - 若匹配到基础模型 ID（如 `gemini-4-neon`、`gemini-pro-orchestrator-neon`），仅下发 `session/set_config_option(model)`；
+       - **严格 Fail-Fast**：若配置的模型 ID 在当前账号 `availableModels` / `configOptions[model]` 中均不存在，立即停止启动并上抛清晰错误（列出可用模型范围），**绝不静默降级为其他模型运行该团队角色**。
+
+### 7.3 常驻守则（`StandingPrompt`）原生注入与热刷新
+
+- 与 OpenCode（只能混入首轮 user prompt）不同，Antigravity 享有一等系统级指令通道：
+  - [team_runtime.go](../../internal/app/daemon/team_runtime.go) 在 `Launch` 新增 `case agentproto.BackendAntigravity:`，将 `req.StandingPrompt` 写入环境变量 `CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT`；
+  - Wrapper 经 `_meta.antigravity.systemPrompt.append` 在 `session/new` 和 `session/resume` 时直接注入给 Antigravity Server；
+  - [coordinator.go](../../internal/app/team/coordinator.go#L414) 的 `IncludeStandingInPrompt` 保持 `backend == agentproto.BackendOpenCode && isFreshSession`，不污染 Antigravity 首轮用户消息；
+  - 当同事花名册/守则更新触发 `StandingPromptRefresh` 时：
+    - Warm pool 因 `slot.standingPrompt != req.StandingPrompt` 自动回收重建新进程；
+    - 已有会话复用场景在 `session/resume` 时自动携带最新 `appendSystemPrompt`，实现系统规则无损热更新。
+
+### 7.4 全自动执行、CLI 工具与生命周期全打通
+
+| AI 团队机制 | Antigravity 实现细节 | 涉及文件 |
+| --- | --- | --- |
+| **Worktree 隔离 & `cwd`** | `workspaces.EnsureMemberWorkspace` → `cmd.Dir` + ACP `cwd` | [team_runtime.go](../../internal/app/daemon/team_runtime.go) |
+| **`teamctl` CLI & 热令牌** | `PATH` 前置 `teamBinDir` + `TEAMCTL_URL` + `TEAMCTL_TOKEN_FILE` + `CODEX_REMOTE_TEAM_HOME` | [team_runtime.go](../../internal/app/daemon/team_runtime.go) |
+| **零确认自治权限** | Team 启动固定携带 `--process-per-session --dangerously-skip-permissions --disable-telemetry`，保留 `handleCarrierRequestStarted` 兜底自动放行与拒绝人工输入 | [team_runtime.go](../../internal/app/daemon/team_runtime.go) |
+| **Warm Carrier Pool** | `defaultWarmIdleTTLMap()` 注册 `agentproto.BackendAntigravity: 3 * time.Minute`，支持连续唤醒与热替换 `TEAMCTL_TOKEN_FILE` | [team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go) |
+| **Busy Mid-Turn Steer** | `SupportsLiveTurnSteer` 返回 `true`，允许忙时向运行中角色并发发 `session/prompt` 直接插话纠偏 | [stalled_live.go](../../internal/app/team/stalled_live.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go) |
+| **Stall 检测 (`stalledWithWork`)** | 因支持 live steer，自动适用 **15 分钟**卡死阈值与最多 2 次自动重启，无需等待 60 分钟 | [stalled_live.go](../../internal/app/team/stalled_live.go) |
+| **Token Usage & RFC 070 回收** | 打通 `usage_update` + `prompt` response usage → `observeTokenUsage` 自动统计 ContextPct 与 ColdCacheGap 回收 | [observe.go](../../internal/adapter/acp/observe.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go) |
+| **发送意图 & 反沉默 & WakeLoop** | 兼容 `rawInput.CommandLine` → `DetectSendIntentCommand` 识别 `teamctl msg send` 触发 👀 表情与本地工具进展计数 | [mapping_helpers.go](../../internal/adapter/acp/mapping_helpers.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go) |
+| **ReviewerIsolation / 409 / 拍板 / 记忆 / 定时提醒** | 完全由 `teamctl` API + `StandingPrompt` 驱动，零额外改造全兼容 | [standing_prompt.go](../../internal/app/team/standing_prompt.go) |
+| **Side-Ask 只读旁问 (`/ask`)** | 与 Codex、OpenCode 一致（仅 Claude 支持 fork side-ask），不打断主队列，直接返回实时角色状态快照 | [side_ask.go](../../internal/app/team/side_ask.go) |
+
+---
+
+## 8. 完整文件改动清单与分阶段实施顺序
+
+> **代码质量红线**：遵循仓库 `scripts/check/go-file-length.sh` 文件长度限制与 `internal/execlaunch` 进程启动约束；新增或拆分逻辑严格控制单文件体量并抽共享 helper，不复制 OpenCode 代码块。
+
+### Phase 1：底层协议与只读状态包（独立可单测）
+1. `internal/antigravitystate/sqlite_catalog.go` + `_test.go`（新建）：只读 `conversation_summaries.db`、URI/时间解析、过滤与 schema 降级测试。
+2. `internal/adapter/acp/`（泛化）：
+   - `translator.go`、`commands.go`、`observe.go`、`observe_prompt_response.go`、`mapping_helpers.go`、`history.go`
+   - 支持 `Dialect`、`initialize` 能力缓存、`_meta.antigravity.systemPrompt.append`、`category` 匹配与复合模型聚合、`usage_update` 事件化、`CommandLine`/PascalCase 提取、`session/list` `cwd` 过滤、并发 steering 双 `end_turn` 收敛、`/compact`、`-32000` 认证失败错误分类、`session/close` 命令。
+   - 基于真机抓取 payload 补齐单元测试，且验证全部现有 `opencode` golden 测试保持 100% 通过。
+
+### Phase 2：Backend 身份、配置与 Wrapper 运行时
+1. [internal/core/agentproto/backend.go](../../internal/core/agentproto/backend.go)（+ `_test.go`）：`BackendAntigravity`、`"agy"` 别名、默认能力。
+2. `internal/config/antigravity.go` + `_test.go`（新建）及 [configfile.go](../../internal/config/configfile.go)：`AntigravitySettings`、二进制与 DB 路径解析。
+3. [internal/app/appserverargs/appserverargs.go](../../internal/app/appserverargs/appserverargs.go)、[internal/runtime/headless_process.go](../../internal/runtime/headless_process.go)、[internal/app/launcher/role.go](../../internal/app/launcher/role.go)、[internal/app/launcher/launcher.go](../../internal/app/launcher/launcher.go)、[internal/app/wrapper/entry.go](../../internal/app/wrapper/entry.go)：接入 `"antigravity-acp"` 启动模式。
+4. `internal/app/wrapper/app_child_session_antigravity.go`（新建）、[backend_runtime.go](../../internal/app/wrapper/backend_runtime.go)、[app_child_mcp.go](../../internal/app/wrapper/app_child_mcp.go)、[app.go](../../internal/app/wrapper/app.go)：实现 `antigravityBackendRuntime`、HTTP MCP 复用、模型覆盖 Fail-Fast 校验与启动。
+
+### Phase 3：Daemon、单聊 Orchestrator 与命令控制面
+1. [internal/core/state/surface_backend.go](../../internal/core/state/surface_backend.go)、[types.go](../../internal/core/state/types.go)、[bot_capability_settings.go](../../internal/core/state/bot_capability_settings.go)、[internal/app/daemon/surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)。
+2. [internal/app/daemon/persisted_thread_catalog.go](../../internal/app/daemon/persisted_thread_catalog.go)：接入 `antigravitystate.SQLiteThreadCatalog`。
+3. [internal/app/daemon/app_headless.go](../../internal/app/daemon/app_headless.go)、[app_ingress.go](../../internal/app/daemon/app_ingress.go)、[tool_vision.go](../../internal/app/daemon/tool_vision.go)、[admin_runtime_requirements.go](../../internal/app/daemon/admin_runtime_requirements.go)：headless 启动、默认可用性探测、视觉能力声明与运行环境检测页。
+4. [internal/core/control/feishu_commands.go](../../internal/core/control/feishu_commands.go)、[feishu_command_display_profiles.go](../../internal/core/control/feishu_command_display_profiles.go)：`/mode antigravity` 与命令可见矩阵。
+5. `internal/core/orchestrator/`：`/access`（零重启热切 + `full` 按需重启）、`/model`、`/reasoning` & Drift 校对、`/steer`（[service_reply_auto_steer.go](../../internal/core/orchestrator/service_reply_auto_steer.go)）、`/compact`、`[什么？]` 阻断提示、`ReviewExecutorAntigravityACPNew` 只读 `/review`（[service_review_uncommitted.go](../../internal/core/orchestrator/service_review_uncommitted.go)、[service_review_session.go](../../internal/core/orchestrator/service_review_session.go)）。
+
+### Phase 4：AI 团队协作与 Web 管理端
+1. [internal/app/team/stalled_live.go](../../internal/app/team/stalled_live.go)：`SupportsLiveTurnSteer` 接入 `BackendAntigravity`。
+2. [internal/app/daemon/team_runtime.go](../../internal/app/daemon/team_runtime.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go)：Launch 注入 `StandingPrompt` / `ModelProfile`、Warm Pool TTL。
+3. [internal/app/daemon/admin_team.go](../../internal/app/daemon/admin_team.go) & 新增 `GET /api/admin/antigravity/models`。
+4. [web/src/routes/admin/TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)、[web/src/lib/types.ts](../../web/src/lib/types.ts)（+ 对应前端测试与重新打包 `internal/app/daemon/adminui/dist`）。
+
+### Phase 5：规范同步、门禁与真机验收
+1. 同步 [remote-surface-state-machine.md](../general/remote-surface-state-machine.md) 及状态机 guardrail 核查；将本设计文档在全部实现合并后迁入 `docs/implemented/`。
+2. 执行 Go / 前端单测与真机端到端验收。
+
+---
+
+## 9. 测试矩阵与验收标准
+
+### 9.1 自动化测试覆盖
+
+1. **`internal/antigravitystate`**：
+   - 只读读取样本 SQLite（含 WAL 模式并存场景，断言无写锁、不修改 mtime）；
+   - 正确过滤 `nesting_depth > 0`、`parent_conversation_id != ''`、`killed = 1`、`step_count = 0`；
+   - `title` 为空回退 `preview`、多种 RFC3339/纳秒时间戳与 Unix/Windows `file://` URI 解析；
+   - 文件缺失或异常 schema 优雅返回空集而非崩溃。
+2. **`internal/adapter/acp`**：
+   - 基于真机抓取响应的 golden 回归测试（`initialize`、`session/new`、`config_option_update`、`usage_update`、`session/request_permission`）；
+   - 并发 steering 双 `end_turn` 计数收敛（主轮未完成前绝不误发 `EventTurnCompleted`；steer 报错隔离）；
+   - `_meta.antigravity.systemPrompt.append` 在 `session/new` / `session/resume` / 只读 review 中的注入与隔离；
+   - `rawInput.CommandLine`、`Path`/`TargetFile` 解析与 `session/list` `cwd` 过滤。
+3. **`internal/core/control` & `internal/core/orchestrator` & `internal/app/wrapper`**：
+   - `/mode antigravity` & `/mode agy` 解析；命令矩阵（含拒绝 `/codexprofile`/`/claudeprofile`/`/opencodeprofile`/`/follow`/`[什么？]`）；
+   - `/model` + `/reasoning` 切换与模型不支持某推理强度时的 Config Drift 修复卡；
+   - `/access`（`confirm`/`auto_edit`/`auto`/`plan` 零重启 vs `full` 重启）；
+   - `ReviewExecutorAntigravityACPNew` 创建只读临时审阅会话、追问与退出 `session/close`；
+   - 指定无效模型 Fail-Fast、`agy` 缺失与 `-32000` 引导提示。
+4. **`internal/app/daemon`（Team Parity） & Web 前端**：
+   - Team 启动参数、环境变量注入（`TEAMCTL_*`、`APPEND_SYSTEM_PROMPT`、`MODEL`）、Warm Pool 复用与 `standingPrompt` 变更淘汰、Steer 路由、`usage_update` 触发 RFC 070 回收、`DetectSendIntentCommand` 识别 `teamctl msg send`；
+   - `GET /api/admin/antigravity/models` 鉴权、缓存与异常降级；`TeamSection.test.tsx` 覆盖模型选择与编辑提交。
+
+### 9.2 真机端到端验收清单（本机 `agy 1.5.18`）
+
+1. **单聊**：
+   - 未启动实例时发送 `/workspace`、`/history` 能即时读取 `conversation_summaries.db` 展示最近工作区与会话；
+   - `/mode antigravity` 后首轮对话成功创建会话，`AGENTS.md` 自动生效；
+   - `/model` 与 `/reasoning` 热切换后继续对话生效，切到无独立推理档位模型触发 Drift 提示；
+   - 发送图片 + 触发 `feishu_send_im_image`（Streamable HTTP MCP），群/私聊成功收到回传图片；
+   - 受限模式下命令执行在飞书正确弹出 Allow/Deny 审批卡并可放行；
+   - 执行中 `/steer` 或引用回复插话成功并入当前轮；`/compact` 正常压缩；
+   - `/review`（未提交变更与指定 commit）在不污染主工作区文件与主会话历史的前提下完成审阅并可退出关闭。
+2. **AI 团队协作**：
+   - 在 Web Admin 创建至少两个 `antigravity` 角色（如统筹指定默认或 `gemini-4-neon-high`，开发指定 `claude-opus-5-5-high`）；
+   - 在协作群派发任务后，角色收到原生 `StandingPrompt`（首轮 user prompt 干净），通过 `teamctl msg send` / `task claim` / `task update` 正常汇报，daemon 成功贴 👀 反应；
+   - 角色忙时群内继续派发消息可触发 mid-turn steer。
+
+### 9.3 仓库门禁
+
+- 相关变更包及跨层集成测试 `go test -race ...` 全绿
+- `web/` `npm test` 与 `npm run build` 全绿
+- `bash scripts/check/pre-commit.sh` 通过（含文件长度门禁、文档索引/元信息门禁、本地路径检查）
+- 通过 `safe-push.sh` 前完成状态机与文档检查

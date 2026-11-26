@@ -100,6 +100,8 @@ func newBackendRuntime(cfg Config) backendRuntime {
 		return &opencodeBackendRuntime{
 			translator: acpadapter.NewTranslator(cfg.InstanceID, cfg.WorkspaceRoot),
 		}
+	case agentproto.BackendAntigravity:
+		return newAntigravityBackendRuntime(cfg)
 	default:
 		return &codexBackendRuntime{
 			translator:   codex.NewTranslator(cfg.InstanceID),

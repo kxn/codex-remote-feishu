@@ -199,14 +199,18 @@ func usageText() string {
   codex-remote teamctl <subcommand> [flags]
   codex-remote app-server [codex app-server args...]
   codex-remote claude-app-server [claude app-server args...]
+  codex-remote opencode-acp [opencode acp args...]
+  codex-remote antigravity-acp [antigravity acp args...]
   codex-remote wrapper app-server [codex app-server args...]
   codex-remote wrapper claude-app-server [claude app-server args...]
+  codex-remote wrapper opencode-acp [opencode acp args...]
+  codex-remote wrapper antigravity-acp [antigravity acp args...]
   codex-remote version
   codex-remote help
 
 Notes:
   - no arguments defaults to service mode
-  - wrapper role supports Codex and Claude app-server modes
+  - wrapper role supports Codex, Claude, OpenCode, and Antigravity modes
   - unknown top-level commands do not fall through to wrapper
 `
 }

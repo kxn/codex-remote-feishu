@@ -210,3 +210,26 @@ func TestNormalizeEntryPreservesOpenCodeProfileForOpenCodeBackend(t *testing.T) 
 		t.Fatalf("opencode entry lost admission ref: %#v", entry.OpenCodeAdmissionRef)
 	}
 }
+
+func TestNormalizeEntryPreservesAntigravityBackendWithoutProfileIDs(t *testing.T) {
+	entry, ok := NormalizeEntry(Entry{
+		SurfaceSessionID:  "surface-agy-1",
+		ProductMode:       string(state.ProductModeNormal),
+		Backend:           string(agentproto.BackendAntigravity),
+		CodexProfileID:    "team-proxy",
+		ClaudeProfileID:   "devseek",
+		OpenCodeProfileID: "op_team",
+		ResumeThreadID:    "agy-thread-1",
+		ResumeThreadCWD:   "/data/dl/repo",
+		ResumeHeadless:    true,
+	})
+	if !ok {
+		t.Fatal("expected normalized antigravity entry")
+	}
+	if entry.Backend != string(agentproto.BackendAntigravity) {
+		t.Fatalf("Backend = %q, want antigravity", entry.Backend)
+	}
+	if entry.CodexProfileID != "" || entry.ClaudeProfileID != "" || entry.OpenCodeProfileID != "" {
+		t.Fatalf("antigravity entry retained inactive backend profiles: %#v", entry)
+	}
+}

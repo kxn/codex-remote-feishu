@@ -25,3 +25,13 @@ func NormalizeOpenCodeReasoningEffort(value string) string {
 		return ""
 	}
 }
+
+func NormalizeAntigravityReasoningEffort(value string) string {
+	effort := NormalizeReasoningEffort(value)
+	switch effort {
+	case "minimal", "low", "medium", "high", "xhigh", "max":
+		return effort
+	default:
+		return ""
+	}
+}

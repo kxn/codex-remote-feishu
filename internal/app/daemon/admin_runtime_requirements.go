@@ -20,19 +20,22 @@ const (
 
 var resolveClaudeBinaryForRuntimeRequirements = config.ResolveClaudeBinary
 var resolveOpenCodeBinaryForRuntimeRequirements = config.ResolveOpenCodeBinary
+var resolveAntigravityBinaryForRuntimeRequirements = config.ResolveAntigravityBinary
 
 type runtimeRequirementsResponse struct {
-	Ready                   bool                      `json:"ready"`
-	Summary                 string                    `json:"summary"`
-	CurrentBinary           string                    `json:"currentBinary,omitempty"`
-	CodexRealBinary         string                    `json:"codexRealBinary,omitempty"`
-	CodexRealBinarySource   string                    `json:"codexRealBinarySource,omitempty"`
-	ResolvedCodexRealBinary string                    `json:"resolvedCodexRealBinary,omitempty"`
-	OpenCodeBinary          string                    `json:"openCodeBinary,omitempty"`
-	ResolvedOpenCodeBinary  string                    `json:"resolvedOpenCodeBinary,omitempty"`
-	LookupMode              string                    `json:"lookupMode,omitempty"`
-	Checks                  []runtimeRequirementCheck `json:"checks"`
-	Notes                   []string                  `json:"notes,omitempty"`
+	Ready                     bool                      `json:"ready"`
+	Summary                   string                    `json:"summary"`
+	CurrentBinary             string                    `json:"currentBinary,omitempty"`
+	CodexRealBinary           string                    `json:"codexRealBinary,omitempty"`
+	CodexRealBinarySource     string                    `json:"codexRealBinarySource,omitempty"`
+	ResolvedCodexRealBinary   string                    `json:"resolvedCodexRealBinary,omitempty"`
+	OpenCodeBinary            string                    `json:"openCodeBinary,omitempty"`
+	ResolvedOpenCodeBinary    string                    `json:"resolvedOpenCodeBinary,omitempty"`
+	AntigravityBinary         string                    `json:"antigravityBinary,omitempty"`
+	ResolvedAntigravityBinary string                    `json:"resolvedAntigravityBinary,omitempty"`
+	LookupMode                string                    `json:"lookupMode,omitempty"`
+	Checks                    []runtimeRequirementCheck `json:"checks"`
+	Notes                     []string                  `json:"notes,omitempty"`
 }
 
 type runtimeRequirementCheck struct {
@@ -91,12 +94,21 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	} else {
 		openCodeResolveErr = err
 	}
+	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
+	resolvedAntigravityBinary := ""
+	antigravityResolveErr := error(nil)
+	if value, err := resolveAntigravityBinaryForRuntimeRequirements(os.Environ(), antigravityBinary); err == nil {
+		resolvedAntigravityBinary = value
+	} else {
+		antigravityResolveErr = err
+	}
 
-	checks := make([]runtimeRequirementCheck, 0, 5)
+	checks := make([]runtimeRequirementCheck, 0, 6)
 	launcherReady := true
 	codexReady := false
 	claudeReady := false
 	openCodeReady := false
+	antigravityReady := false
 	hasWarn := false
 
 	if strings.TrimSpace(currentBinary) == "" {
@@ -205,6 +217,24 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Detail:  resolvedOpenCodeBinary,
 		})
 	}
+	if strings.TrimSpace(resolvedAntigravityBinary) == "" {
+		checks = append(checks, runtimeRequirementCheck{
+			ID:      "antigravity_binary",
+			Title:   "Antigravity 可执行文件",
+			Status:  runtimeRequirementStatusFail,
+			Summary: "当前服务环境下无法解析 Antigravity (agy) 可执行文件。",
+			Detail:  errorDetail(antigravityResolveErr),
+		})
+	} else {
+		antigravityReady = true
+		checks = append(checks, runtimeRequirementCheck{
+			ID:      "antigravity_binary",
+			Title:   "Antigravity 可执行文件",
+			Status:  runtimeRequirementStatusPass,
+			Summary: "当前服务环境下可以解析 Antigravity (agy) 可执行文件。",
+			Detail:  resolvedAntigravityBinary,
+		})
+	}
 
 	switch lookupMode {
 	case "absolute":
@@ -235,28 +265,30 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		})
 	}
 
-	ready := launcherReady && (codexReady || claudeReady || openCodeReady)
+	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady)
 	summary := "当前机器已满足基础运行条件，可以继续后面的可选配置。"
 	switch {
 	case !launcherReady:
 		summary = "当前服务缺少可用启动器，请先修复后再继续。"
-	case !codexReady && !claudeReady && !openCodeReady:
-		summary = "当前机器还不满足基础运行条件，请先保证 Claude、Codex 或 OpenCode 至少一个可用。"
+	case !codexReady && !claudeReady && !openCodeReady && !antigravityReady:
+		summary = "当前机器还不满足基础运行条件，请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。"
 	case hasWarn:
 		summary = "当前机器已满足基础运行条件，但仍有需要注意的配置风险。"
 	}
 
 	return runtimeRequirementsResponse{
-		Ready:                   ready,
-		Summary:                 summary,
-		CurrentBinary:           currentBinary,
-		CodexRealBinary:         codexRealBinary,
-		CodexRealBinarySource:   source,
-		ResolvedCodexRealBinary: resolvedRealBinary,
-		OpenCodeBinary:          openCodeBinary,
-		ResolvedOpenCodeBinary:  resolvedOpenCodeBinary,
-		LookupMode:              lookupMode,
-		Checks:                  checks,
+		Ready:                     ready,
+		Summary:                   summary,
+		CurrentBinary:             currentBinary,
+		CodexRealBinary:           codexRealBinary,
+		CodexRealBinarySource:     source,
+		ResolvedCodexRealBinary:   resolvedRealBinary,
+		OpenCodeBinary:            openCodeBinary,
+		ResolvedOpenCodeBinary:    resolvedOpenCodeBinary,
+		AntigravityBinary:         antigravityBinary,
+		ResolvedAntigravityBinary: resolvedAntigravityBinary,
+		LookupMode:                lookupMode,
+		Checks:                    checks,
 		Notes: []string{
 			"这里只检查基础运行条件，不检查登录状态、账号配置或 provider 凭据。",
 		},

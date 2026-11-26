@@ -266,6 +266,12 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 			env = projectedEnv
 			launchArgs = projectedArgs
 		}
+	case agentproto.BackendAntigravity:
+		env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, agentproto.AccessModeFullAccess)
+		env = mergeTeamAppendSystemPrompt(env, config.AntigravityAppendSystemPromptEnv, req.StandingPrompt)
+		if model := strings.TrimSpace(req.ModelProfile); model != "" && !strings.EqualFold(model, "default") {
+			env = config.UpsertEnvValue(env, config.AntigravityModelEnv, model)
+		}
 	}
 
 	pid, err := r.app.startHeadless(relayruntime.HeadlessLaunchOptions{
@@ -790,13 +796,17 @@ func buildTeamCodexResumePolicy(projection *codexprofile.RuntimeProjection, stan
 }
 
 func mergeTeamClaudeAppendSystemPrompt(env []string, standingPrompt string) []string {
+	return mergeTeamAppendSystemPrompt(env, config.ClaudeAppendSystemPromptEnv, standingPrompt)
+}
+
+func mergeTeamAppendSystemPrompt(env []string, envKey, standingPrompt string) []string {
 	standingPrompt = strings.TrimSpace(standingPrompt)
 	if standingPrompt == "" {
 		return env
 	}
-	existing := lookupTeamEnvValue(env, config.ClaudeAppendSystemPromptEnv)
+	existing := lookupTeamEnvValue(env, envKey)
 	merged := mergeStandingInstruction(existing, standingPrompt)
-	return config.UpsertEnvValue(env, config.ClaudeAppendSystemPromptEnv, merged)
+	return config.UpsertEnvValue(env, envKey, merged)
 }
 
 func mergeStandingInstruction(base, standing string) string {

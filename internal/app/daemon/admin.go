@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
@@ -20,30 +22,36 @@ import (
 )
 
 type AdminRuntimeOptions struct {
-	ConfigPath           string
-	LoadConfig           func() (config.LoadedAppConfig, error)
-	Services             config.ServicesConfig
-	AdminListenHost      string
-	AdminListenPort      string
-	AdminURL             string
-	SetupURL             string
-	SSHSession           bool
-	SetupRequired        bool
-	EnvOverrideActive    bool
-	EnvOverrideGatewayID string
+	ConfigPath             string
+	LoadConfig             func() (config.LoadedAppConfig, error)
+	Services               config.ServicesConfig
+	AdminListenHost        string
+	AdminListenPort        string
+	AdminURL               string
+	SetupURL               string
+	SSHSession             bool
+	SetupRequired          bool
+	EnvOverrideActive      bool
+	EnvOverrideGatewayID   string
+	antigravityModelsMu    sync.Mutex
+	antigravityModelsCache *antigravityModelsCacheEntry
+	probeAntigravityModels func(context.Context, string) (antigravityModelsResponse, error)
 }
 
 type adminRuntimeState struct {
-	loadConfig           func() (config.LoadedAppConfig, error)
-	services             config.ServicesConfig
-	adminListenHost      string
-	adminListenPort      string
-	adminURL             string
-	setupURL             string
-	sshSession           bool
-	setupRequired        bool
-	envOverrideActive    bool
-	envOverrideGatewayID string
+	loadConfig             func() (config.LoadedAppConfig, error)
+	services               config.ServicesConfig
+	adminListenHost        string
+	adminListenPort        string
+	adminURL               string
+	setupURL               string
+	sshSession             bool
+	setupRequired          bool
+	envOverrideActive      bool
+	envOverrideGatewayID   string
+	antigravityModelsMu    sync.Mutex
+	antigravityModelsCache *antigravityModelsCacheEntry
+	probeAntigravityModels func(context.Context, string) (antigravityModelsResponse, error)
 }
 
 type requestAuthState struct {
@@ -229,6 +237,7 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/admin/opencode/profiles/{id}", a.requireAdmin(a.handleOpenCodeProfileUpdate))
 	mux.HandleFunc("DELETE /api/admin/opencode/profiles/{id}", a.requireAdmin(a.handleOpenCodeProfileDelete))
 	mux.HandleFunc("GET /api/admin/opencode/profiles/{id}/references", a.requireAdmin(a.handleOpenCodeProfileReferences))
+	mux.HandleFunc("GET /api/admin/antigravity/models", a.requireAdmin(a.handleAntigravityModelsList))
 	mux.HandleFunc("GET /api/admin/vision-assist", a.requireAdmin(a.handleVisionAssistGet))
 	mux.HandleFunc("PUT /api/admin/vision-assist", a.requireAdmin(a.handleVisionAssistPut))
 	mux.HandleFunc("GET /api/admin/external-access/status", a.requireAdmin(a.handleAdminExternalAccessStatus))

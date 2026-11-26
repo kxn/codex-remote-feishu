@@ -59,6 +59,10 @@ func (a *App) applyClaudeFeishuMCPPublication(baseArgs, baseEnv []string) ([]str
 }
 
 func (a *App) openCodeFeishuMCPServers() []acpadapter.MCPServer {
+	return a.feishuACPMCPServers()
+}
+
+func (a *App) feishuACPMCPServers() []acpadapter.MCPServer {
 	info, ok := a.readFeishuMCPPublicationInfo()
 	if !ok {
 		return nil

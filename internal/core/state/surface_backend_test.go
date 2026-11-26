@@ -192,3 +192,60 @@ func TestHeadlessLaunchContractCarriesClaudeReasoningEffort(t *testing.T) {
 		t.Fatalf("unexpected observed reasoning effort: %#v", observed)
 	}
 }
+
+func TestAntigravitySurfaceAndLaunchContractPropagation(t *testing.T) {
+	if got := SurfaceModeAlias(ProductModeNormal, agentproto.BackendAntigravity); got != "antigravity" {
+		t.Fatalf("SurfaceModeAlias(antigravity) = %q, want antigravity", got)
+	}
+	if NormalizeAntigravityRuntimeAccessMode(" AUTO ") != agentproto.AccessModeAuto {
+		t.Fatalf("expected auto mode normalized")
+	}
+	if NormalizeAntigravityRuntimeAccessMode("accept-edits") != agentproto.AccessModeAcceptEdits {
+		t.Fatalf("expected accept-edits normalized to accept_edits")
+	}
+	if NormalizeAntigravityRuntimeAccessMode("plan") != "plan" {
+		t.Fatalf("expected plan normalized")
+	}
+	if !AntigravityLaunchUsesSkipPermissions(agentproto.AccessModeFullAccess) {
+		t.Fatal("expected full_access to require skip-permissions flag")
+	}
+	for _, mode := range []string{agentproto.AccessModeConfirm, agentproto.AccessModeAcceptEdits, agentproto.AccessModeAuto, "plan", ""} {
+		if AntigravityLaunchUsesSkipPermissions(mode) {
+			t.Fatalf("expected mode %q not to require skip-permissions flag", mode)
+		}
+	}
+
+	surface := &SurfaceConsoleRecord{
+		ProductMode:    ProductModeNormal,
+		Backend:        agentproto.BackendAntigravity,
+		PromptOverride: ModelConfigRecord{AccessMode: " AUTO "},
+	}
+	desired := SurfaceDesiredBackendContract(surface)
+	if desired != HeadlessAntigravitySurfaceBackendContract() {
+		t.Fatalf("desired contract = %#v", desired)
+	}
+	fromSurface := HeadlessLaunchContractFromSurface(surface)
+	if fromSurface.Backend != agentproto.BackendAntigravity || fromSurface.AntigravityRuntimeAccessMode != agentproto.AccessModeAuto {
+		t.Fatalf("HeadlessLaunchContractFromSurface = %#v", fromSurface)
+	}
+	fromPending := HeadlessLaunchContractFromPending(&HeadlessLaunchRecord{
+		Backend:                      agentproto.BackendAntigravity,
+		AntigravityRuntimeAccessMode: agentproto.AccessModeAcceptEdits,
+	})
+	if fromPending.AntigravityRuntimeAccessMode != agentproto.AccessModeAcceptEdits {
+		t.Fatalf("HeadlessLaunchContractFromPending = %#v", fromPending)
+	}
+	fromInst := HeadlessLaunchContractFromInstance(&InstanceRecord{
+		Backend:                      agentproto.BackendAntigravity,
+		AntigravityRuntimeAccessMode: agentproto.AccessModeFullAccess,
+	})
+	if fromInst.AntigravityRuntimeAccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("HeadlessLaunchContractFromInstance = %#v", fromInst)
+	}
+	if got := WorkspaceDefaultsIdentity(AntigravityInstanceBackendContract()); got != "default" {
+		t.Fatalf("WorkspaceDefaultsIdentity(antigravity) = %q, want default", got)
+	}
+	if key := WorkspaceDefaultsStorageKey("/repo", AntigravityInstanceBackendContract()); key == "" {
+		t.Fatal("expected non-empty workspace defaults storage key for antigravity")
+	}
+}

@@ -378,3 +378,36 @@ func TestBotCapabilitySettingsPartitionsPromptOverrideByBackend(t *testing.T) {
 		t.Fatalf("codex slot drifted on claude switch: %#v", normalizedClaude.CodexPromptOverride)
 	}
 }
+
+func TestNormalizePromptOverrideForBackendAntigravityAndAutoStripping(t *testing.T) {
+	agy := NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, ModelConfigRecord{
+		Model:           " gemini-4-neon ",
+		ReasoningEffort: " XHIGH ",
+		AccessMode:      " auto ",
+	})
+	if agy.Model != "gemini-4-neon" || agy.ReasoningEffort != "xhigh" || agy.AccessMode != agentproto.AccessModeAuto {
+		t.Fatalf("antigravity override = %#v", agy)
+	}
+	agyMinimal := NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, ModelConfigRecord{
+		ReasoningEffort: "MINIMAL",
+		AccessMode:      "accept-edits",
+	})
+	if agyMinimal.ReasoningEffort != "minimal" || agyMinimal.AccessMode != agentproto.AccessModeAcceptEdits {
+		t.Fatalf("antigravity minimal override = %#v", agyMinimal)
+	}
+
+	codex := NormalizePromptOverrideForBackend(agentproto.BackendCodex, ModelConfigRecord{
+		Model:      "gpt-5.4",
+		AccessMode: agentproto.AccessModeAuto,
+	})
+	if codex.AccessMode != "" {
+		t.Fatalf("codex must strip AccessModeAuto, got %#v", codex)
+	}
+	claude := NormalizePromptOverrideForBackend(agentproto.BackendClaude, ModelConfigRecord{
+		ReasoningEffort: "high",
+		AccessMode:      agentproto.AccessModeAuto,
+	})
+	if claude.AccessMode != "" {
+		t.Fatalf("claude must strip AccessModeAuto, got %#v", claude)
+	}
+}

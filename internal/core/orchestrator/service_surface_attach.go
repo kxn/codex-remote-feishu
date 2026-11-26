@@ -318,6 +318,8 @@ func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, in
 		case agentproto.BackendOpenCode:
 			s.setSurfaceDesiredContract(surface, state.HeadlessOpenCodeSurfaceBackendContract(pendingContract.OpenCodeProfileID))
 			surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(pendingContract.OpenCodeAdmissionRef)
+		case agentproto.BackendAntigravity:
+			s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract())
 		default:
 			s.setSurfaceDesiredContract(surface, state.HeadlessCodexSurfaceBackendContract(pendingContract.CodexProfileID))
 		}
@@ -388,6 +390,8 @@ func (s *Service) attachHeadlessWorkspaceRouteRestart(surface *state.SurfaceCons
 	case agentproto.BackendOpenCode:
 		s.setSurfaceDesiredContract(surface, state.HeadlessOpenCodeSurfaceBackendContract(pendingContract.OpenCodeProfileID))
 		surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(pendingContract.OpenCodeAdmissionRef)
+	case agentproto.BackendAntigravity:
+		s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract())
 	default:
 		s.setSurfaceDesiredContract(surface, state.HeadlessCodexSurfaceBackendContract(pendingContract.CodexProfileID))
 	}
@@ -464,6 +468,8 @@ func (s *Service) applyPendingHeadlessRuntimeToInstance(surface *state.SurfaceCo
 		inst.OpenCodeAdmissionRef = admissionRef
 		inst.OpenCodeRuntimeAccessMode = state.NormalizeOpenCodeRuntimeAccessMode(pending.OpenCodeRuntimeAccessMode)
 		surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(admissionRef)
+	case agentproto.BackendAntigravity:
+		inst.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(pending.AntigravityRuntimeAccessMode)
 	}
 }
 

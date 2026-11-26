@@ -126,6 +126,8 @@ func instanceProfileVisionSupported(cfg config.AppConfig, inst *state.InstanceRe
 		return claudeProfileVisionSupported(cfg, inst.ClaudeProfileID)
 	case agentproto.BackendOpenCode:
 		return openCodeProfileVisionSupported(cfg, inst.OpenCodeProfileID)
+	case agentproto.BackendAntigravity:
+		return true
 	default:
 		return false
 	}

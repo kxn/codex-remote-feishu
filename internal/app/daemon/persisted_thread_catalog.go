@@ -3,6 +3,7 @@ package daemon
 import (
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/antigravitystate"
 	"github.com/kxn/codex-remote-feishu/internal/claudestate"
 	"github.com/kxn/codex-remote-feishu/internal/codexstate"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -12,9 +13,10 @@ import (
 )
 
 type daemonPersistedThreadCatalog struct {
-	codex    *codexstate.SQLiteThreadCatalog
-	claude   *claudestate.SessionCatalog
-	opencode *opencodestate.SQLiteThreadCatalog
+	codex       *codexstate.SQLiteThreadCatalog
+	claude      *claudestate.SessionCatalog
+	opencode    *opencodestate.SQLiteThreadCatalog
+	antigravity *antigravitystate.SQLiteThreadCatalog
 }
 
 var _ threadcatalogcontract.BackendAwarePersistedThreadCatalog = (*daemonPersistedThreadCatalog)(nil)
@@ -28,10 +30,15 @@ func newDaemonPersistedThreadCatalog(logf func(string, ...any)) (*daemonPersiste
 	if err != nil {
 		return nil, err
 	}
+	antigravityCatalog, err := antigravitystate.NewDefaultSQLiteThreadCatalog("", antigravitystate.SQLiteThreadCatalogOptions{Logf: logf})
+	if err != nil {
+		return nil, err
+	}
 	return &daemonPersistedThreadCatalog{
-		codex:    codexCatalog,
-		claude:   claudestate.NewSessionCatalog(claudestate.SessionCatalogOptions{Logf: logf}),
-		opencode: opencodeCatalog,
+		codex:       codexCatalog,
+		claude:      claudestate.NewSessionCatalog(claudestate.SessionCatalogOptions{Logf: logf}),
+		opencode:    opencodeCatalog,
+		antigravity: antigravityCatalog,
 	}, nil
 }
 
@@ -66,6 +73,11 @@ func (c *daemonPersistedThreadCatalog) RecentThreadsForBackend(backend agentprot
 			return nil, nil
 		}
 		return c.opencode.RecentThreads(limit)
+	case agentproto.BackendAntigravity:
+		if c == nil || c.antigravity == nil {
+			return nil, nil
+		}
+		return c.antigravity.RecentThreads(limit)
 	default:
 		if c == nil || c.codex == nil {
 			return nil, nil
@@ -86,6 +98,11 @@ func (c *daemonPersistedThreadCatalog) RecentWorkspacesForBackend(backend agentp
 			return nil, nil
 		}
 		return c.opencode.RecentWorkspaces(limit)
+	case agentproto.BackendAntigravity:
+		if c == nil || c.antigravity == nil {
+			return nil, nil
+		}
+		return c.antigravity.RecentWorkspaces(limit)
 	default:
 		if c == nil || c.codex == nil {
 			return nil, nil
@@ -106,6 +123,11 @@ func (c *daemonPersistedThreadCatalog) ThreadByIDForBackend(backend agentproto.B
 			return nil, nil
 		}
 		return c.opencode.ThreadByID(threadID)
+	case agentproto.BackendAntigravity:
+		if c == nil || c.antigravity == nil {
+			return nil, nil
+		}
+		return c.antigravity.ThreadByID(threadID)
 	default:
 		if c == nil || c.codex == nil {
 			return nil, nil

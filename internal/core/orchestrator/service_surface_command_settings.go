@@ -48,6 +48,11 @@ func parseSurfaceModeSelection(value string) (surfaceModeSelection, bool) {
 			ProductMode: state.ProductModeNormal,
 			Backend:     agentproto.BackendOpenCode,
 		}, true
+	case string(agentproto.BackendAntigravity), "agy":
+		return surfaceModeSelection{
+			ProductMode: state.ProductModeNormal,
+			Backend:     agentproto.BackendAntigravity,
+		}, true
 	default:
 		if state.IsVSCodeProductModeToken(value) {
 			return surfaceModeSelection{
@@ -260,6 +265,13 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 			}
 		}, func(local *state.SurfaceConsoleRecord) {
 			s.setSurfaceDesiredContract(local, state.HeadlessOpenCodeSurfaceBackendContract(local.OpenCodeProfileID))
+		})
+	case target.Backend == agentproto.BackendAntigravity:
+		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
+			record.ProductMode = state.ProductModeNormal
+			record.Backend = agentproto.BackendAntigravity
+		}, func(local *state.SurfaceConsoleRecord) {
+			s.setSurfaceDesiredContract(local, state.HeadlessAntigravitySurfaceBackendContract())
 		})
 	default:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
@@ -908,6 +920,9 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 	if s.surfaceBackend(surface) == agentproto.BackendOpenCode {
 		return s.handleOpenCodeAccessCommand(surface, action, parts)
 	}
+	if s.surfaceBackend(surface) == agentproto.BackendAntigravity {
+		return s.handleAntigravityAccessCommand(surface, action, parts)
+	}
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
@@ -927,7 +942,7 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 		})
 	}
 	mode := agentproto.NormalizeAccessMode(parts[1])
-	if mode == "" {
+	if mode == "" || mode == agentproto.AccessModeAuto {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
 			StatusText:       "执行权限建议使用 `full` 或 `confirm`。",

@@ -132,13 +132,13 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 	if opencodeToolName != "" {
 		metadata["opencodeToolName"] = opencodeToolName
 	}
-	toolName := opencodeToolDisplayName(effectiveKind, opencodeToolName, rawInput)
+	toolName := opencodeToolDisplayName(update, effectiveKind, opencodeToolName, rawInput)
 	if toolName != "" {
 		metadata["tool"] = toolName
 	}
 	switch itemKind {
 	case "command_execution":
-		if command := firstMapString(rawInput, "cmd", "command"); command != "" {
+		if command := firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line"); command != "" {
 			metadata["command"] = command
 		}
 		if cwd := firstMapString(rawInput, "cwd"); cwd != "" {
@@ -147,7 +147,7 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 	case "file_change":
 		metadata["semanticKind"] = "file_change_request"
 		metadata["suppressFinalText"] = true
-		if path := firstMapString(rawInput, "path", "filePath", "file_path"); path != "" {
+		if path := firstMapString(rawInput, "path", "filePath", "file_path", "Path", "AbsolutePath", "TargetFile"); path != "" {
 			metadata["filePath"] = path
 		}
 	case "delegated_task":
@@ -308,25 +308,25 @@ func opencodeExplorationAction(kind string, rawInput map[string]any) (agentproto
 	switch normalizeToolKind(kind) {
 	case "read":
 		action := agentproto.ExplorationAction{Kind: agentproto.ExplorationActionRead}
-		if path := firstMapString(rawInput, "filePath", "file_path", "path"); path != "" {
+		if path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile"); path != "" {
 			action.Items = []string{path}
 		}
 		return action, true
 	case "glob":
 		action := agentproto.ExplorationAction{Kind: agentproto.ExplorationActionList}
-		action.Summary = firstMapString(rawInput, "pattern", "glob", "query", "path")
-		if path := firstMapString(rawInput, "path", "cwd", "directory", "dir"); path != "" && path != action.Summary {
+		action.Summary = firstMapString(rawInput, "pattern", "glob", "query", "Pattern", "Query", "path", "Path")
+		if path := firstMapString(rawInput, "path", "Path", "cwd", "directory", "dir", "SearchDirectory"); path != "" && path != action.Summary {
 			action.Secondary = path
 		}
 		return action, true
 	case "list", "ls":
 		action := agentproto.ExplorationAction{Kind: agentproto.ExplorationActionList}
-		action.Summary = firstMapString(rawInput, "path", "directory", "dir", "cwd", "pattern")
+		action.Summary = firstMapString(rawInput, "path", "Path", "directory", "dir", "SearchPath", "cwd", "pattern", "Pattern")
 		return action, true
 	case "grep", "search":
 		action := agentproto.ExplorationAction{Kind: agentproto.ExplorationActionSearch}
-		action.Summary = firstMapString(rawInput, "pattern", "query", "regex", "needle")
-		action.Secondary = firstMapString(rawInput, "path", "directory", "dir", "cwd", "include", "glob")
+		action.Summary = firstMapString(rawInput, "pattern", "query", "Query", "Pattern", "regex", "needle")
+		action.Secondary = firstMapString(rawInput, "path", "Path", "directory", "dir", "SearchPath", "cwd", "include", "glob")
 		return action, true
 	default:
 		return agentproto.ExplorationAction{}, false
@@ -401,13 +401,21 @@ func opencodeToolIdentity(update, metadata map[string]any, effectiveKind, itemKi
 	return ""
 }
 
-func opencodeToolDisplayName(kind, opencodeToolName string, rawInput map[string]any) string {
+func opencodeToolDisplayName(update map[string]any, kind, opencodeToolName string, rawInput map[string]any) string {
 	kind = strings.TrimSpace(kind)
 	if tool := firstMapString(rawInput, "tool", "toolName", "name"); tool != "" && strings.HasPrefix(normalizeToolKind(kind), "mcp") {
 		return tool
 	}
 	if opencodeToolName != "" {
 		return opencodeToolName
+	}
+	if normalizeToolKind(kind) == "other" || kind == "" {
+		if named := xutil.FirstNonEmpty(
+			xutil.LookupStringFromAny(update["title"]),
+			xutil.LookupStringFromAny(update["name"]),
+		); named != "" {
+			return named
+		}
 	}
 	if kind != "" {
 		return kind
@@ -516,16 +524,23 @@ func opencodePermissionRequestKind(kind string) string {
 }
 
 func opencodePermissionRequestBody(toolCall map[string]any) string {
+	return acpPermissionRequestBody("OpenCode", toolCall)
+}
+
+func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) string {
+	if strings.TrimSpace(backendLabel) == "" {
+		backendLabel = "OpenCode"
+	}
 	kind := normalizeToolKind(xutil.LookupStringFromAny(toolCall["kind"]))
 	rawInput := permissionRawInputMap(toolCall)
 	title := strings.TrimSpace(xutil.LookupStringFromAny(toolCall["title"]))
 	switch kind {
 	case "bash", "execute", "shell", "terminal":
-		command := firstMapString(rawInput, "cmd", "command")
+		command := firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line")
 		if command == "" {
 			command = title
 		}
-		lines := []string{"OpenCode 请求执行命令："}
+		lines := []string{backendLabel + " 请求执行命令："}
 		if command != "" {
 			lines = append(lines, command)
 		}
@@ -534,33 +549,33 @@ func opencodePermissionRequestBody(toolCall map[string]any) string {
 		}
 		return strings.Join(lines, "\n")
 	case "read":
-		path := firstMapString(rawInput, "filePath", "file_path", "path")
+		path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")
 		if path == "" {
 			path = permissionLocationPath(toolCall)
 		}
 		if path != "" {
-			return "OpenCode 请求读取文件：\n" + path
+			return backendLabel + " 请求读取文件：\n" + path
 		}
-		return "OpenCode 请求读取文件。"
+		return backendLabel + " 请求读取文件。"
 	case "grep", "glob", "list", "ls", "search":
-		pattern := firstMapString(rawInput, "pattern", "glob", "query")
+		pattern := firstMapString(rawInput, "pattern", "glob", "query", "Pattern", "Query")
 		if pattern == "" {
 			pattern = title
 		}
 		if pattern != "" {
-			return "OpenCode 请求搜索：\n" + pattern
+			return backendLabel + " 请求搜索：\n" + pattern
 		}
-		return "OpenCode 请求搜索。"
+		return backendLabel + " 请求搜索。"
 	case "edit", "write", "apply_patch", "patch":
-		path := firstMapString(rawInput, "filePath", "file_path", "path")
+		path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")
 		if path == "" {
 			path = permissionLocationPath(toolCall)
 		}
-		lines := []string{"OpenCode 请求修改文件："}
+		lines := []string{backendLabel + " 请求修改文件："}
 		if path != "" {
 			lines = append(lines, path)
 		} else {
-			lines = []string{"OpenCode 请求修改文件。"}
+			lines = []string{backendLabel + " 请求修改文件。"}
 		}
 		if diff := strings.TrimSpace(firstMapString(rawInput, "diff")); diff != "" {
 			if len(diff) > 2000 {
@@ -572,23 +587,24 @@ func opencodePermissionRequestBody(toolCall map[string]any) string {
 	case "fetch", "web_fetch", "websearch", "web_search":
 		url := firstMapString(rawInput, "url", "uri")
 		if url != "" {
-			return "OpenCode 请求访问网络：\n" + url
+			return backendLabel + " 请求访问网络：\n" + url
 		}
-		return "OpenCode 请求访问网络。"
+		return backendLabel + " 请求访问网络。"
 	default:
 		toolName := xutil.FirstNonEmpty(
 			xutil.LookupStringFromAny(toolCall["tool"]),
 			xutil.LookupStringFromAny(toolCall["opencodeToolName"]),
 			title,
+			xutil.LookupStringFromAny(toolCall["name"]),
 			kind,
 		)
 		if toolName == "" {
-			toolName = "OpenCode tool"
+			toolName = backendLabel + " tool"
 		}
 		if len(rawInput) != 0 {
-			return "OpenCode 请求调用工具：" + toolName + "\n" + xutil.CompactJSON(rawInput)
+			return backendLabel + " 请求调用工具：" + toolName + "\n" + xutil.CompactJSON(rawInput)
 		}
-		return "OpenCode 请求调用工具：" + toolName
+		return backendLabel + " 请求调用工具：" + toolName
 	}
 }
 
@@ -605,17 +621,18 @@ func opencodePermissionRequestMetadata(toolCall map[string]any, prompt *agentpro
 		xutil.LookupStringFromAny(toolCall["tool"]),
 		xutil.LookupStringFromAny(toolCall["opencodeToolName"]),
 		xutil.LookupStringFromAny(toolCall["title"]),
+		xutil.LookupStringFromAny(toolCall["name"]),
 		kind,
 	); toolName != "" {
 		metadata["toolName"] = toolName
 	}
-	if command := firstMapString(rawInput, "cmd", "command"); command != "" {
+	if command := firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line"); command != "" {
 		metadata["command"] = command
 	}
 	if cwd := firstMapString(rawInput, "cwd"); cwd != "" {
 		metadata["cwd"] = cwd
 	}
-	path := firstMapString(rawInput, "filePath", "file_path", "path")
+	path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")
 	if path == "" {
 		path = permissionLocationPath(toolCall)
 	}
@@ -623,7 +640,7 @@ func opencodePermissionRequestMetadata(toolCall map[string]any, prompt *agentpro
 		metadata["filePath"] = path
 		metadata["blockedPath"] = path
 	}
-	if pattern := firstMapString(rawInput, "pattern", "glob", "query"); pattern != "" {
+	if pattern := firstMapString(rawInput, "pattern", "glob", "query", "Pattern", "Query"); pattern != "" {
 		metadata["pattern"] = pattern
 	}
 	return metadata
@@ -697,35 +714,52 @@ func buildOpenCodeTodoPlanSnapshot(input map[string]any) *agentproto.TurnPlanSna
 }
 
 func normalizeOpenCodeRPCError(errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {
+	return normalizeACPRPCError(DialectOpenCode, errorPayload, defaults)
+}
+
+func normalizeACPRPCError(dialect Dialect, errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {
+	prefix := "opencode"
+	label := "OpenCode"
+	if normalizeDialect(dialect) == DialectAntigravity {
+		prefix = "antigravity"
+		label = "Antigravity"
+	}
 	payload, _ := errorPayload.(map[string]any)
 	message := strings.TrimSpace(xutil.LookupStringFromAny(payload["message"]))
 	if message == "" {
-		message = "OpenCode ACP request failed."
+		message = label + " ACP request failed."
 	}
+	rpcCode := xutil.LookupIntFromAny(payload["code"])
 	lower := strings.ToLower(message)
-	code := "opencode_acp_request_failed"
+	code := prefix + "_acp_request_failed"
 	switch {
+	case rpcCode == -32000 && (strings.Contains(lower, "auth") || strings.Contains(lower, "login") || strings.Contains(lower, "sign")):
+		code = prefix + "_auth_required"
+		if normalizeDialect(dialect) == DialectAntigravity {
+			message = "Antigravity CLI 尚未登录（Authentication required）。请先在宿主机执行 `agy acp --login` 或交互运行 `agy` 完成登录后重试。"
+		}
 	case strings.Contains(lower, "session") && (strings.Contains(lower, "not found") || strings.Contains(lower, "missing")):
-		code = "opencode_session_not_found"
+		code = prefix + "_session_not_found"
 	case strings.Contains(lower, "invalid model") || strings.Contains(lower, "unknown model") || strings.Contains(lower, "model") && strings.Contains(lower, "not found"):
-		code = "opencode_invalid_model"
+		code = prefix + "_invalid_model"
 	case strings.Contains(lower, "mcp"):
-		code = "opencode_mcp_failure"
+		code = prefix + "_mcp_failure"
 	case strings.Contains(lower, "auth") || strings.Contains(lower, "api key") || strings.Contains(lower, "oauth") || strings.Contains(lower, "login"):
-		code = "opencode_auth_required"
+		code = prefix + "_auth_required"
 	case strings.Contains(lower, "permission denied") || strings.Contains(lower, "denied by policy") || strings.Contains(lower, "not allowed"):
-		code = "opencode_permission_denied"
+		code = prefix + "_permission_denied"
 	}
 	return agentproto.ErrorInfo{
-		Severity:  agentproto.ErrorSeverityError,
-		Code:      code,
-		Layer:     defaults.Layer,
-		Stage:     defaults.Stage,
-		Operation: defaults.Operation,
-		Message:   message,
-		Details:   xutil.CompactJSON(errorPayload),
-		CommandID: defaults.CommandID,
-		ThreadID:  defaults.ThreadID,
-		TurnID:    defaults.TurnID,
+		Severity:         agentproto.ErrorSeverityError,
+		Code:             code,
+		Layer:            defaults.Layer,
+		Stage:            defaults.Stage,
+		Operation:        defaults.Operation,
+		Message:          message,
+		Details:          xutil.CompactJSON(errorPayload),
+		SurfaceSessionID: defaults.SurfaceSessionID,
+		CommandID:        defaults.CommandID,
+		ThreadID:         defaults.ThreadID,
+		TurnID:           defaults.TurnID,
 	}.Normalize()
 }

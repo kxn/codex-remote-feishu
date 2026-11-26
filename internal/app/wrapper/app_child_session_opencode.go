@@ -24,15 +24,30 @@ func (a *App) launchOpenCodeChildSession(ctx context.Context, rawLogger *debuglo
 	if translator == nil {
 		return nil, fmt.Errorf("opencode translator is nil")
 	}
-	childCtx, childCancel := context.WithCancel(ctx)
 	childArgs, childEnv := a.buildOpenCodeChildLaunch()
 	translator.SetMCPServers(a.openCodeFeishuMCPServers())
 	openCodeBinary, err := a.resolveOpenCodeBinary(childEnv)
 	if err != nil {
-		childCancel()
 		return nil, err
 	}
-	cmd := execlaunch.CommandContext(childCtx, openCodeBinary, childArgs...)
+	return a.launchACPChildSession(ctx, "opencode", openCodeBinary, childArgs, childEnv, rawLogger, reportProblem, translator)
+}
+
+func (a *App) launchACPChildSession(
+	ctx context.Context,
+	label string,
+	binaryPath string,
+	childArgs []string,
+	childEnv []string,
+	rawLogger *debuglog.RawLogger,
+	reportProblem func(agentproto.ErrorInfo),
+	translator *acpadapter.Translator,
+) (*childSession, error) {
+	if translator == nil {
+		return nil, fmt.Errorf("%s translator is nil", label)
+	}
+	childCtx, childCancel := context.WithCancel(ctx)
+	cmd := execlaunch.CommandContext(childCtx, binaryPath, childArgs...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -44,10 +59,10 @@ func (a *App) launchOpenCodeChildSession(ctx context.Context, rawLogger *debuglo
 		childCancel()
 		return nil, err
 	}
-	a.debugf("opencode child started: binary=%s pid=%d cwd=%s", openCodeBinary, cmd.Process.Pid, a.config.WorkspaceRoot)
+	a.debugf("%s child started: binary=%s pid=%d cwd=%s", label, binaryPath, cmd.Process.Pid, a.config.WorkspaceRoot)
 
 	bootstrappedStdout, err := a.runChildBootstrap(ctx, wrapperBootstrapTimeout, childCancel, func() (io.Reader, error) {
-		return a.bootstrapOpenCodeACP(translator, childStdin, childStdout, rawLogger, reportProblem)
+		return a.bootstrapACPChild(label, translator, childStdin, childStdout, rawLogger, reportProblem)
 	})
 	if err != nil {
 		childCancel()
@@ -133,6 +148,10 @@ func (a *App) resolveOpenCodeBinary(env []string) (string, error) {
 }
 
 func (a *App) bootstrapOpenCodeACP(translator *acpadapter.Translator, childStdin io.Writer, childStdout io.Reader, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (io.Reader, error) {
+	return a.bootstrapACPChild("opencode", translator, childStdin, childStdout, rawLogger, reportProblem)
+}
+
+func (a *App) bootstrapACPChild(label string, translator *acpadapter.Translator, childStdin io.Writer, childStdout io.Reader, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (io.Reader, error) {
 	frame, err := translator.BuildInitializeFrame()
 	if err != nil {
 		return nil, err
@@ -151,8 +170,8 @@ func (a *App) bootstrapOpenCodeACP(translator *acpadapter.Translator, childStdin
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			logRawFrame(rawLogger, "codex.stdout", "in", line, "", "")
-			a.debugf("opencode bootstrap: stdout from child: %s", summarizeFrame(line))
-			matched, err := matchOpenCodeBootstrapInitializeResponse(line, requestID)
+			a.debugf("%s bootstrap: stdout from child: %s", label, summarizeFrame(line))
+			matched, err := matchACPBootstrapInitializeResponse(label, line, requestID)
 			if err != nil {
 				return nil, err
 			}
@@ -168,7 +187,7 @@ func (a *App) bootstrapOpenCodeACP(translator *acpadapter.Translator, childStdin
 			continue
 		}
 		if readErr == io.EOF {
-			return nil, fmt.Errorf("opencode bootstrap: initialize response %q not received before stdout closed", requestID)
+			return nil, fmt.Errorf("%s bootstrap: initialize response %q not received before stdout closed", label, requestID)
 		}
 		return nil, readErr
 	}
@@ -186,7 +205,7 @@ func frameRequestID(frame []byte) (string, error) {
 	return id, nil
 }
 
-func matchOpenCodeBootstrapInitializeResponse(line []byte, requestID string) (bool, error) {
+func matchACPBootstrapInitializeResponse(label string, line []byte, requestID string) (bool, error) {
 	var message map[string]any
 	if err := json.Unmarshal(line, &message); err != nil {
 		return false, nil
@@ -195,10 +214,10 @@ func matchOpenCodeBootstrapInitializeResponse(line []byte, requestID string) (bo
 		return false, nil
 	}
 	if errMsg := strings.TrimSpace(jsonrpcutil.ExtractErrorMessage(message)); errMsg != "" {
-		return true, fmt.Errorf("opencode bootstrap initialize failed: %s", errMsg)
+		return true, fmt.Errorf("%s bootstrap initialize failed: %s", label, errMsg)
 	}
 	if _, ok := message["result"]; !ok {
-		return true, fmt.Errorf("opencode bootstrap initialize response missing result")
+		return true, fmt.Errorf("%s bootstrap initialize response missing result", label)
 	}
 	return true, nil
 }

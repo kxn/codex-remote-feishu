@@ -246,6 +246,25 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 		}
 		return validation
 	}
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+		normalized, ok := control.NormalizeReasoningEffortForBackend(backend, effort)
+		if !ok {
+			return modelReasoningValidation{
+				Support: modelReasoningUnsupported,
+				Model:   model,
+				Effort:  effort,
+				Detail:  "推理强度建议使用 " + control.ReasoningEffortHintForBackend(backend) + "。",
+			}
+		}
+		validation := s.checkModelReasoningSupport(inst, model, normalized)
+		if validation.Support == modelReasoningUnsupported {
+			return validation
+		}
+		if validation.Support == modelReasoningUnknown {
+			validation.Effort = normalized
+		}
+		return validation
+	}
 	validation := s.checkModelReasoningSupport(inst, model, effort)
 	if validation.Support != modelReasoningUnknown {
 		return validation

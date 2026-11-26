@@ -1,0 +1,466 @@
+package acp
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+)
+
+func decodeJSONFrame(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var frame map[string]any
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		t.Fatalf("unmarshal frame %s: %v", string(raw), err)
+	}
+	return frame
+}
+
+func antigravityRealInitializePayload() map[string]any {
+	return map[string]any{
+		"protocolVersion": 1,
+		"agentInfo": map[string]any{
+			"name":    "Antigravity ACP Server",
+			"version": "1.5.18",
+		},
+		"agentCapabilities": map[string]any{
+			"loadSession": true,
+			"promptCapabilities": map[string]any{
+				"image":           true,
+				"audio":           false,
+				"embeddedContext": true,
+			},
+			"sessionCapabilities": map[string]any{
+				"resume":                map[string]any{},
+				"close":                 map[string]any{},
+				"load":                  map[string]any{},
+				"list":                  map[string]any{},
+				"additionalDirectories": map[string]any{},
+			},
+			"mcpCapabilities": map[string]any{"http": true},
+			"_meta": map[string]any{
+				"antigravity": map[string]any{
+					"tier": true,
+					"systemPrompt": map[string]any{
+						"append": true,
+					},
+				},
+			},
+		},
+	}
+}
+
+func antigravityRealSessionNewPayload() map[string]any {
+	return map[string]any{
+		"sessionId": "agy-ses-1",
+		"models": map[string]any{
+			"currentModelId": "gemini-4-neon-high",
+			"availableModels": []any{
+				map[string]any{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+				map[string]any{"modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+				map[string]any{"modelId": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"},
+				map[string]any{"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+				map[string]any{"modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+				map[string]any{"modelId": "claude-opus-5-5-low", "name": "Claude Opus 5.5 (Low)"},
+				map[string]any{"modelId": "claude-opus-5-5-medium", "name": "Claude Opus 5.5 (Medium)"},
+				map[string]any{"modelId": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)"},
+				map[string]any{"modelId": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
+			},
+		},
+		"modes": map[string]any{
+			"currentModeId": "default",
+			"availableModes": []any{
+				map[string]any{"id": "default", "name": "Default"},
+				map[string]any{"id": "accept-edits", "name": "Accept edits"},
+				map[string]any{"id": "auto", "name": "Auto"},
+				map[string]any{"id": "plan", "name": "Plan"},
+			},
+		},
+		"configOptions": []any{
+			map[string]any{
+				"id":           "model",
+				"name":         "Model",
+				"category":     "model",
+				"type":         "select",
+				"currentValue": "gemini-4-neon",
+				"options": []any{
+					map[string]any{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+					map[string]any{"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+					map[string]any{"value": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+					map[string]any{"value": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
+				},
+			},
+			map[string]any{
+				"id":           "thought_level",
+				"name":         "Thinking Level",
+				"category":     "thought_level",
+				"type":         "select",
+				"currentValue": "high",
+				"options": []any{
+					map[string]any{"value": "low", "name": "Low"},
+					map[string]any{"value": "medium", "name": "Medium"},
+					map[string]any{"value": "high", "name": "High"},
+					map[string]any{"value": "xhigh", "name": "Extra"},
+				},
+			},
+			map[string]any{
+				"id":           "mode",
+				"name":         "Mode",
+				"category":     "mode",
+				"type":         "select",
+				"currentValue": "default",
+				"options": []any{
+					map[string]any{"value": "default", "name": "Default"},
+					map[string]any{"value": "accept-edits", "name": "Accept edits"},
+					map[string]any{"value": "auto", "name": "Auto"},
+					map[string]any{"value": "plan", "name": "Plan"},
+				},
+			},
+		},
+	}
+}
+
+func initAntigravityTranslator(t *testing.T, opts TranslatorOptions) *Translator {
+	t.Helper()
+	opts.Dialect = DialectAntigravity
+	tr := NewTranslatorWithOptions("inst-agy-1", "/tmp/ws-main", opts)
+	initFrame, err := tr.BuildInitializeFrame()
+	if err != nil {
+		t.Fatalf("BuildInitializeFrame: %v", err)
+	}
+	initReq := decodeJSONFrame(t, initFrame)
+	if _, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      initReq["id"],
+		"result":  antigravityRealInitializePayload(),
+	})); err != nil {
+		t.Fatalf("ObserveServer(initialize): %v", err)
+	}
+	return tr
+}
+
+func TestAntigravityHandshakeModelCatalogSystemPromptAndConfigOptions(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{
+		AppendSystemPrompt: "# Standing Rule\nUse teamctl.",
+		InitialModel:       "claude-opus-5-5-medium",
+	})
+
+	startRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-1",
+		Kind:      agentproto.CommandPromptSend,
+		Origin:    agentproto.Origin{Surface: "s-1"},
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+		Overrides: agentproto.PromptOverrides{AccessMode: "auto"},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand(prompt): %v", err)
+	}
+	if len(startRes.OutboundToChild) != 1 {
+		t.Fatalf("expected 1 frame, got %d", len(startRes.OutboundToChild))
+	}
+	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+	if newReq["method"] != "session/new" {
+		t.Fatalf("method = %v, want session/new", newReq["method"])
+	}
+	params := asMap(t, newReq["params"])
+	meta := asMap(t, params["_meta"])
+	agyMeta := asMap(t, meta["antigravity"])
+	sysPrompt := asMap(t, agyMeta["systemPrompt"])
+	if got := sysPrompt["append"]; got != "# Standing Rule\nUse teamctl." {
+		t.Fatalf("systemPrompt.append = %v", got)
+	}
+
+	readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(session/new): %v", err)
+	}
+
+	var catalog *agentproto.ModelCatalogSnapshot
+	for _, ev := range readyRes.Events {
+		if ev.ModelCatalog != nil {
+			catalog = ev.ModelCatalog
+		}
+	}
+	if catalog == nil || len(catalog.Entries) != 4 {
+		t.Fatalf("expected 4 model catalog entries, got %#v", catalog)
+	}
+	effortMap := map[string][]string{}
+	for _, entry := range catalog.Entries {
+		for _, opt := range entry.SupportedReasoningEfforts {
+			effortMap[entry.Model] = append(effortMap[entry.Model], opt.ReasoningEffort)
+		}
+	}
+	if len(effortMap["gemini-4-neon"]) != 4 {
+		t.Fatalf("gemini-4-neon efforts = %v, want 4", effortMap["gemini-4-neon"])
+	}
+	if len(effortMap["claude-opus-5-5"]) != 3 {
+		t.Fatalf("claude-opus-5-5 efforts = %v, want 3", effortMap["claude-opus-5-5"])
+	}
+	if len(effortMap["gemini-pro-orchestrator-neon"]) != 0 {
+		t.Fatalf("orchestrator should have 0 separate efforts, got %v", effortMap["gemini-pro-orchestrator-neon"])
+	}
+
+	// Verify config option chain: model=claude-opus-5-5 -> thought_level=medium -> mode=auto -> session/prompt.
+	step1 := decodeJSONFrame(t, readyRes.OutboundToChild[0])
+	if step1["method"] != "session/set_config_option" || asMap(t, step1["params"])["configId"] != "model" || asMap(t, step1["params"])["value"] != "claude-opus-5-5" {
+		t.Fatalf("unexpected step1: %#v", step1)
+	}
+	r2, err := tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": step1["id"], "result": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step2 := decodeJSONFrame(t, r2.OutboundToChild[0])
+	if asMap(t, step2["params"])["configId"] != "thought_level" || asMap(t, step2["params"])["value"] != "medium" {
+		t.Fatalf("unexpected step2: %#v", step2)
+	}
+	r3, err := tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": step2["id"], "result": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step3 := decodeJSONFrame(t, r3.OutboundToChild[0])
+	if asMap(t, step3["params"])["configId"] != "mode" || asMap(t, step3["params"])["value"] != "auto" {
+		t.Fatalf("unexpected step3: %#v", step3)
+	}
+	r4, err := tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": step3["id"], "result": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	promptFrame := decodeJSONFrame(t, r4.OutboundToChild[0])
+	if promptFrame["method"] != "session/prompt" {
+		t.Fatalf("expected session/prompt after config chain, got %#v", promptFrame)
+	}
+}
+
+func TestAntigravityInvalidInitialModelFailsFast(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{
+		InitialModel: "does-not-exist-model",
+	})
+	startRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-bad-model",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+	readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundErr := false
+	for _, ev := range readyRes.Events {
+		if ev.Kind == agentproto.EventSystemError && ev.Problem != nil && ev.Problem.Code == "antigravity_prompt_config_invalid" {
+			foundErr = true
+		}
+	}
+	if !foundErr || len(readyRes.OutboundToChild) != 0 {
+		t.Fatalf("expected fail-fast antigravity_prompt_config_invalid with no outbound prompt, got events=%#v outbound=%d", readyRes.Events, len(readyRes.OutboundToChild))
+	}
+}
+
+func TestAntigravitySteerRefCountUsageRawInputCWDFilterCompactCloseAndErrors(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{})
+
+	// 1. Start active session & main turn.
+	startRes, _ := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-main",
+		Kind:      agentproto.CommandPromptSend,
+		Origin:    agentproto.Origin{Surface: "s-1"},
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "work"}}},
+	})
+	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+	readyRes, _ := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	}))
+	mainPromptReq := decodeJSONFrame(t, readyRes.OutboundToChild[0])
+	mainPromptID := mainPromptReq["id"]
+
+	// 2. usage_update emits EventThreadTokenUsageUpdated for Antigravity.
+	usageRes, err := tr.ObserveServer(mustLine(t, sessionUpdate("agy-ses-1", map[string]any{
+		"sessionUpdate": "usage_update",
+		"used":          11119,
+		"size":          1048576,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEventKinds(t, usageRes.Events, agentproto.EventThreadTokenUsageUpdated)
+	if usageRes.Events[0].TokenUsage.ModelContextWindow == nil || *usageRes.Events[0].TokenUsage.ModelContextWindow != 1048576 || usageRes.Events[0].TokenUsage.Last.TotalTokens != 11119 {
+		t.Fatalf("unexpected usage event: %#v", usageRes.Events[0].TokenUsage)
+	}
+
+	// 3. Tool call with CommandLine rawInput extracts metadata["command"] & permission body.
+	toolRes, err := tr.ObserveServer(mustLine(t, sessionUpdate("agy-ses-1", map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "call_1",
+		"name":          "run_command",
+		"kind":          "execute",
+		"status":        "in_progress",
+		"title":         "teamctl msg send --to #group hi",
+		"rawInput":      map[string]any{"CommandLine": "teamctl msg send --to #group hi"},
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEventKinds(t, toolRes.Events, agentproto.EventItemStarted)
+	if got := toolRes.Events[0].Metadata["command"]; got != "teamctl msg send --to #group hi" {
+		t.Fatalf("metadata command = %v, want CommandLine value", got)
+	}
+	permRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "perm-1",
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": "agy-ses-1",
+			"toolCall": map[string]any{
+				"toolCallId": "call_1",
+				"kind":       "execute",
+				"rawInput":   map[string]any{"CommandLine": "teamctl msg send --to #group hi"},
+			},
+			"options": []any{
+				map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+				map[string]any{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(permRes.Events[0].RequestPrompt.Body, "Antigravity 请求执行命令") || !strings.Contains(permRes.Events[0].RequestPrompt.Body, "teamctl msg send") {
+		t.Fatalf("unexpected permission body: %q", permRes.Events[0].RequestPrompt.Body)
+	}
+
+	// 4. Steer concurrently while main turn is running; first response must NOT end turn!
+	steerRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-steer",
+		Kind:      agentproto.CommandTurnSteer,
+		Target:    agentproto.Target{ThreadID: "agy-ses-1"},
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "adjust"}}},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand(steer): %v", err)
+	}
+	steerReq := decodeJSONFrame(t, steerRes.OutboundToChild[0])
+
+	midRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      steerReq["id"],
+		"result": map[string]any{
+			"stopReason": "end_turn",
+			"usage":      map[string]any{"inputTokens": 200, "outputTokens": 20, "cachedReadTokens": 100, "thoughtTokens": 5, "totalTokens": 220},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEventKinds(t, midRes.Events, agentproto.EventThreadTokenUsageUpdated)
+
+	// Main response finishes turn and keeps ModelContextWindow.
+	finalRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      mainPromptID,
+		"result":  map[string]any{"stopReason": "end_turn"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEventKinds(t, finalRes.Events, agentproto.EventTurnCompleted)
+	if tr.threadUsage["agy-ses-1"].ModelContextWindow == nil || *tr.threadUsage["agy-ses-1"].ModelContextWindow != 1048576 {
+		t.Fatalf("lost context window after prompt usage merge: %#v", tr.threadUsage["agy-ses-1"])
+	}
+
+	// 5. session/list filters out sessions from unrelated cwds.
+	listRes, err := tr.TranslateCommand(agentproto.Command{CommandID: "cmd-list", Kind: agentproto.CommandThreadsRefresh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listReq := decodeJSONFrame(t, listRes.OutboundToChild[0])
+	listed, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      listReq["id"],
+		"result": map[string]any{
+			"sessions": []any{
+				map[string]any{"sessionId": "agy-ses-1", "cwd": "/tmp/ws-main", "title": "Current"},
+				map[string]any{"sessionId": "agy-other", "cwd": "/tmp/ws-other", "title": "Other"},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Events[0].Threads) != 1 || listed.Events[0].Threads[0].ThreadID != "agy-ses-1" {
+		t.Fatalf("expected CWD filter to keep only agy-ses-1, got %#v", listed.Events[0].Threads)
+	}
+
+	// 6. Compact passthrough, fork rejection, auth error, and session/close.
+	compactRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-compact",
+		Kind:      agentproto.CommandThreadCompactStart,
+		Target:    agentproto.Target{ThreadID: "agy-ses-1"},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand(compact): %v", err)
+	}
+	compactReq := decodeJSONFrame(t, compactRes.OutboundToChild[0])
+	if compactReq["method"] != "session/prompt" || asMap(t, compactReq["params"])["prompt"].([]any)[0].(map[string]any)["text"] != "/compact" {
+		t.Fatalf("unexpected compact frame: %#v", compactReq)
+	}
+
+	// Finish compact turn then close.
+	_, _ = tr.ObserveServer(mustLine(t, map[string]any{"jsonrpc": "2.0", "id": compactReq["id"], "result": map[string]any{"stopReason": "end_turn"}}))
+
+	if _, forkErr := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-fork",
+		Kind:      agentproto.CommandPromptSend,
+		Target:    agentproto.Target{ExecutionMode: agentproto.PromptExecutionModeForkEphemeral, SourceThreadID: "agy-ses-1"},
+	}); forkErr == nil || !strings.Contains(forkErr.Error(), "不支持") {
+		t.Fatalf("expected fork unsupported error, got %v", forkErr)
+	}
+
+	// Review session injects read-only append & sets mode=plan.
+	revRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-rev",
+		Kind:      agentproto.CommandPromptSend,
+		Target:    agentproto.Target{ExecutionMode: agentproto.PromptExecutionModeStartEphemeral, Purpose: agentproto.PromptPurposeReview},
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "review"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revNew := decodeJSONFrame(t, revRes.OutboundToChild[0])
+	revAppend := asMap(t, asMap(t, asMap(t, asMap(t, revNew["params"])["_meta"])["antigravity"])["systemPrompt"])["append"].(string)
+	if !strings.Contains(revAppend, "STRICT READ-ONLY CODE REVIEW MODE") {
+		t.Fatalf("review session missing read-only system append: %q", revAppend)
+	}
+
+	closeRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-close",
+		Kind:      agentproto.CommandSessionClose,
+		Target:    agentproto.Target{ThreadID: "agy-ses-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeReq := decodeJSONFrame(t, closeRes.OutboundToChild[0])
+	if closeReq["method"] != "session/close" {
+		t.Fatalf("expected session/close, got %#v", closeReq)
+	}
+
+	// -32000 Auth required error maps cleanly.
+	authProblem := normalizeACPRPCError(DialectAntigravity, map[string]any{"code": -32000, "message": "Authentication required"}, agentproto.ErrorInfo{Operation: "session/new"})
+	if authProblem.Code != "antigravity_auth_required" || !strings.Contains(authProblem.Message, "agy acp --login") {
+		t.Fatalf("unexpected auth problem: %#v", authProblem)
+	}
+}

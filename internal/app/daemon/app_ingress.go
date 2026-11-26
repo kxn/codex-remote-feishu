@@ -558,6 +558,11 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		inst.OpenCodeAdmissionRef = nil
 		inst.OpenCodeRuntimeAccessMode = ""
 	}
+	if backend == agentproto.BackendAntigravity {
+		inst.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(hello.Instance.AntigravityRuntimeAccessMode)
+	} else {
+		inst.AntigravityRuntimeAccessMode = ""
+	}
 	inst.Source = xutil.FirstNonEmpty(strings.TrimSpace(hello.Instance.Source), string(state.InstanceSourceVSCode))
 	inst.Capabilities = capabilities
 	inst.CapabilitiesDeclared = hello.CapabilitiesDeclared

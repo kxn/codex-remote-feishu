@@ -169,7 +169,10 @@ func (s *Service) surfaceUsesLocalRequestedPromptOverrides(surface *state.Surfac
 
 func surfaceUsesLocalRequestedPlanMode(contract state.SurfaceBackendContract) bool {
 	contract = state.NormalizeSurfaceBackendContract(contract)
-	return state.IsVSCodeProductMode(contract.ProductMode) || agentproto.NormalizeBackend(contract.Backend) == agentproto.BackendOpenCode
+	backend := agentproto.NormalizeBackend(contract.Backend)
+	return state.IsVSCodeProductMode(contract.ProductMode) ||
+		backend == agentproto.BackendOpenCode ||
+		backend == agentproto.BackendAntigravity
 }
 
 func (s *Service) freezePlanModeForPrompt(surface *state.SurfaceConsoleRecord) state.PlanModeSetting {

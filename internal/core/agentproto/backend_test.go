@@ -42,8 +42,30 @@ func TestParseBackendDistinguishesEmptyLegacyDefaultFromUnknown(t *testing.T) {
 	if got, ok := ParseBackend(" OPENCODE "); got != BackendOpenCode || !ok {
 		t.Fatalf("ParseBackend(opencode) = %q/%v, want opencode/true", got, ok)
 	}
+	if got, ok := ParseBackend(" ANTIGRAVITY "); got != BackendAntigravity || !ok {
+		t.Fatalf("ParseBackend(antigravity) = %q/%v, want antigravity/true", got, ok)
+	}
+	if got, ok := ParseBackend(" agy "); got != BackendAntigravity || !ok {
+		t.Fatalf("ParseBackend(agy) = %q/%v, want antigravity/true", got, ok)
+	}
 	if got, ok := ParseBackend("mystery"); got != "" || ok {
 		t.Fatalf("ParseBackend(unknown) = %q/%v, want empty/false", got, ok)
+	}
+}
+
+func TestAntigravityBackendIdentityAndCapabilities(t *testing.T) {
+	if got := NormalizeBackend("agy"); got != BackendAntigravity {
+		t.Fatalf("NormalizeBackend(agy) = %q, want %q", got, BackendAntigravity)
+	}
+	if got := BackendDisplayName(BackendAntigravity); got != "Antigravity" {
+		t.Fatalf("BackendDisplayName(antigravity) = %q", got)
+	}
+	caps := DefaultCapabilitiesForBackend(BackendAntigravity)
+	if !caps.ThreadsRefresh || !caps.TurnSteer || !caps.RequestRespond || !caps.SessionCatalog || !caps.ModelCatalog || !caps.ResumeByThreadID || !caps.RequiresCWDForResume {
+		t.Fatalf("antigravity required capabilities missing: %#v", caps)
+	}
+	if caps.ThreadShellCommand || caps.PromptPrediction || caps.VSCodeMode {
+		t.Fatalf("antigravity default capabilities should not overstate unsupported features: %#v", caps)
 	}
 }
 

@@ -53,6 +53,12 @@ func TestBuildHeadlessWrapperArgsUsesExplicitLaunchMode(t *testing.T) {
 		t.Fatalf("buildHeadlessWrapperArgs opencode = %#v", got)
 	}
 	if got := buildHeadlessWrapperArgs(HeadlessLaunchOptions{
+		LaunchMode: HeadlessLaunchModeAntigravityACP,
+		Args:       []string{"--flag"},
+	}); strings.Join(got, "\x00") != strings.Join([]string{HeadlessLaunchModeAntigravityACP, "--flag"}, "\x00") {
+		t.Fatalf("buildHeadlessWrapperArgs antigravity = %#v", got)
+	}
+	if got := buildHeadlessWrapperArgs(HeadlessLaunchOptions{
 		LaunchMode: "",
 		Args:       []string{"--flag"},
 	}); strings.Join(got, "\x00") != strings.Join([]string{HeadlessLaunchModeAppServer, "--flag"}, "\x00") {

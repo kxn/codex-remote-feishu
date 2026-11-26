@@ -117,12 +117,34 @@ func TestBuildFeishuCommandConfigPageViewResolvesFromCatalogFamily(t *testing.T)
 	}
 }
 
-func TestBuildFeishuModeConfigPageIncludesOpenCodeOption(t *testing.T) {
+func TestBuildFeishuModeConfigPageIncludesOpenCodeAndAntigravityOptions(t *testing.T) {
 	page := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{CommandID: FeishuCommandMode})
 	got := commandTextsForFirstButtonRow(page)
-	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode vscode"}
+	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode vscode"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("mode options = %#v, want %#v", got, want)
+	}
+	if action, ok := ParseFeishuMenuActionWithoutCatalog("mode_agy"); !ok || action.Text != "/mode antigravity" {
+		t.Fatalf("ParseFeishuMenuActionWithoutCatalog(mode_agy) = %#v/%v", action, ok)
+	}
+}
+
+func TestBuildFeishuAccessConfigPageAntigravityOptions(t *testing.T) {
+	agyPage := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{
+		CommandID:      FeishuCommandAccess,
+		CatalogBackend: agentproto.BackendAntigravity,
+	})
+	wantAgy := []string{"/access full", "/access auto", "/access accept-edits", "/access confirm", "/access clear"}
+	if got := commandTextsForFirstButtonRow(agyPage); !reflect.DeepEqual(got, wantAgy) {
+		t.Fatalf("antigravity access options = %#v, want %#v", got, wantAgy)
+	}
+	codexPage := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{
+		CommandID:      FeishuCommandAccess,
+		CatalogBackend: agentproto.BackendCodex,
+	})
+	wantCodex := []string{"/access full", "/access confirm", "/access clear"}
+	if got := commandTextsForFirstButtonRow(codexPage); !reflect.DeepEqual(got, wantCodex) {
+		t.Fatalf("codex access options = %#v, want %#v", got, wantCodex)
 	}
 }
 
@@ -168,6 +190,22 @@ func TestBuildFeishuReasoningConfigPageUsesBackendSpecificOptions(t *testing.T) 
 		"/reasoning clear",
 	}) {
 		t.Fatalf("unexpected opencode reasoning options: %#v", got)
+	}
+
+	agyPage := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{
+		CommandID:      FeishuCommandReasoning,
+		CatalogBackend: agentproto.BackendAntigravity,
+	})
+	if got := commandTextsForFirstButtonRow(agyPage); !reflect.DeepEqual(got, []string{
+		"/reasoning minimal",
+		"/reasoning low",
+		"/reasoning medium",
+		"/reasoning high",
+		"/reasoning xhigh",
+		"/reasoning max",
+		"/reasoning clear",
+	}) {
+		t.Fatalf("unexpected antigravity reasoning options: %#v", got)
 	}
 }
 

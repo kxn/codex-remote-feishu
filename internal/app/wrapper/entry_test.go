@@ -50,6 +50,11 @@ func TestWrapperBackendFromArgs(t *testing.T) {
 			want: agentproto.BackendOpenCode,
 		},
 		{
+			name: "antigravity acp",
+			args: []string{"--cd=/tmp/work", "antigravity-acp", "--verbose"},
+			want: agentproto.BackendAntigravity,
+		},
+		{
 			name:    "empty args",
 			args:    nil,
 			wantErr: "requires app-server",

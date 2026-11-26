@@ -168,6 +168,11 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 			env = config.UpsertEnvValue(env, config.OpenCodeRuntimeAccessModeEnv, accessMode)
 		}
 	}
+	if backend == agentproto.BackendAntigravity {
+		if accessMode := state.NormalizeAntigravityRuntimeAccessMode(command.AntigravityRuntimeAccessMode); accessMode != "" {
+			env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, accessMode)
+		}
+	}
 	launchArgs := append([]string{}, cfg.LaunchArgs...)
 	env, launchArgs, codexProjection, err := a.applyCodexHeadlessProfileConfigLocked(env, launchArgs, backend, command.CodexProfileID, command.CodexAdmissionRef)
 	if err != nil {
@@ -396,6 +401,8 @@ func headlessLaunchModeForBackend(backend agentproto.Backend) string {
 		return relayruntime.HeadlessLaunchModeClaudeAppServer
 	case agentproto.BackendOpenCode:
 		return relayruntime.HeadlessLaunchModeOpenCodeACP
+	case agentproto.BackendAntigravity:
+		return relayruntime.HeadlessLaunchModeAntigravityACP
 	default:
 		return relayruntime.HeadlessLaunchModeAppServer
 	}

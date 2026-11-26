@@ -22,6 +22,18 @@ type surfaceProfileDriftIssue struct {
 	BackendLabel string
 }
 
+func (s *Service) SetAntigravityAvailability(avail state.AntigravityAvailability) {
+	if s == nil || s.root == nil {
+		return
+	}
+	s.root.AntigravityAvailability = state.AntigravityAvailability{
+		Checked:        avail.Checked,
+		BinaryResolved: avail.BinaryResolved,
+		BinaryPath:     strings.TrimSpace(avail.BinaryPath),
+		ErrorMessage:   strings.TrimSpace(avail.ErrorMessage),
+	}
+}
+
 func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord, backend agentproto.Backend) string {
 	backend = agentproto.NormalizeBackend(backend)
 	if s != nil && s.root != nil && surface != nil {
@@ -31,6 +43,8 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 				return state.NormalizeDesiredClaudeProfileID(record.ClaudeProfileID)
 			case agentproto.BackendOpenCode:
 				return state.NormalizeDesiredOpenCodeProfileID(record.OpenCodeProfileID)
+			case agentproto.BackendAntigravity:
+				return "default"
 			default:
 				return state.NormalizeDesiredCodexProfileID(record.CodexProfileID)
 			}
@@ -41,6 +55,8 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 		return s.surfaceClaudeProfileID(surface)
 	case agentproto.BackendOpenCode:
 		return s.surfaceOpenCodeProfileID(surface)
+	case agentproto.BackendAntigravity:
+		return "default"
 	default:
 		return s.surfaceCodexProfileID(surface)
 	}
@@ -116,6 +132,24 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 			}, false
 		}
 		return surfaceProfileDriftIssue{}, true
+	case agentproto.BackendAntigravity:
+		avail := s.root.AntigravityAvailability
+		if !avail.Checked || avail.BinaryResolved {
+			return surfaceProfileDriftIssue{}, true
+		}
+		reason := "当前宿主机未检测到可用的 Antigravity (agy) 可执行文件。"
+		if errText := strings.TrimSpace(avail.ErrorMessage); errText != "" {
+			reason = fmt.Sprintf("Antigravity (agy) 当前不可用：%s", errText)
+		}
+		return surfaceProfileDriftIssue{
+			Backend:      agentproto.BackendAntigravity,
+			ProfileID:    "default",
+			ProfileName:  "default",
+			Reason:       reason,
+			CommandID:    control.FeishuCommandMode,
+			SlashCommand: "/mode",
+			BackendLabel: "Antigravity",
+		}, false
 	default:
 		if len(s.root.CodexProfiles) == 0 {
 			return surfaceProfileDriftIssue{}, true
@@ -173,6 +207,13 @@ func profileIssueMetadataForBackend(backend agentproto.Backend) surfaceProfileDr
 			SlashCommand: "/opencodeprofile",
 			BackendLabel: "OpenCode",
 		}
+	case agentproto.BackendAntigravity:
+		return surfaceProfileDriftIssue{
+			Backend:      agentproto.BackendAntigravity,
+			CommandID:    control.FeishuCommandMode,
+			SlashCommand: "/mode",
+			BackendLabel: "Antigravity",
+		}
 	default:
 		return surfaceProfileDriftIssue{
 			Backend:      agentproto.BackendCodex,
@@ -189,6 +230,8 @@ func (s *Service) availableProfileOptionsForBackend(backend agentproto.Backend) 
 		return s.claudeProfileCommandOptionsForSelection(false)
 	case agentproto.BackendOpenCode:
 		return s.openCodeProfileCommandOptionsForSelection(false)
+	case agentproto.BackendAntigravity:
+		return nil
 	default:
 		return s.codexProfileCommandOptions(false)
 	}

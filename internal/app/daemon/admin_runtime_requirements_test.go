@@ -22,6 +22,15 @@ func withRuntimeRequirementsClaudeResolver(t *testing.T, fn func(env []string) (
 	})
 }
 
+func withRuntimeRequirementsAntigravityResolver(t *testing.T, fn func(env []string, configuredBinary string) (string, error)) {
+	t.Helper()
+	original := resolveAntigravityBinaryForRuntimeRequirements
+	resolveAntigravityBinaryForRuntimeRequirements = fn
+	t.Cleanup(func() {
+		resolveAntigravityBinaryForRuntimeRequirements = original
+	})
+}
+
 func TestSameExecutablePathUsesPlatformCanonicalComparison(t *testing.T) {
 	if !sameExecutablePath(`\\?\C:\Tools\Codex.exe`, `c:\tools\codex.exe`) {
 		t.Fatal("expected sameExecutablePath to use platform canonical path comparison after executable symlink resolution")
@@ -276,9 +285,15 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
+	t.Setenv(config.AntigravityBinaryEnv, "")
+	t.Setenv(config.AntigravityAltBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
 		return "", fmt.Errorf("claude executable not found")
+	})
+	withRuntimeRequirementsAntigravityResolver(t, func(env []string, configuredBinary string) (string, error) {
+		_, _ = env, configuredBinary
+		return "", fmt.Errorf("antigravity (agy) executable not found")
 	})
 
 	binaryPath := filepath.Join(home, executableName("codex-remote"))
@@ -300,8 +315,53 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	if got := checkStatusByID(payload.Checks, "claude_binary"); got != runtimeRequirementStatusFail {
 		t.Fatalf("claude_binary status = %q, want fail", got)
 	}
-	if !strings.Contains(payload.Summary, "Claude、Codex 或 OpenCode") {
-		t.Fatalf("summary = %q, want Claude/Codex/OpenCode prerequisite hint", payload.Summary)
+	if got := checkStatusByID(payload.Checks, "antigravity_binary"); got != runtimeRequirementStatusFail {
+		t.Fatalf("antigravity_binary status = %q, want fail", got)
+	}
+	if !strings.Contains(payload.Summary, "Claude、Codex、OpenCode 或 Antigravity") {
+		t.Fatalf("summary = %q, want Claude/Codex/OpenCode/Antigravity prerequisite hint", payload.Summary)
+	}
+}
+
+func TestAdminRuntimeRequirementsReadyWhenAntigravityIsAvailableWithoutOtherBackends(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
+	t.Setenv(config.ClaudeBinaryEnv, "")
+	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
+		_ = env
+		return "", fmt.Errorf("claude executable not found")
+	})
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+	agyPath := filepath.Join(home, "bin", executableName("agy"))
+	writeExecutableFile(t, agyPath, "real-agy")
+	t.Setenv(config.AntigravityBinaryEnv, agyPath)
+
+	app, configPath, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	loaded.Config.Wrapper.CodexRealBinary = filepath.Join(home, "missing-codex")
+	if err := config.WriteAppConfig(configPath, loaded.Config); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+
+	rec := performAdminRequest(t, app, http.MethodGet, "/api/admin/runtime-requirements/detect", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detect status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var payload runtimeRequirementsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode detect: %v", err)
+	}
+	if !payload.Ready {
+		t.Fatalf("expected runtime requirements to be ready with Antigravity, got %#v", payload)
+	}
+	if got := checkStatusByID(payload.Checks, "antigravity_binary"); got != runtimeRequirementStatusPass {
+		t.Fatalf("antigravity_binary status = %q, want pass", got)
 	}
 }
 

@@ -188,6 +188,25 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 			true,
 		)...)
 	}
+	if backend == agentproto.BackendAntigravity {
+		events := append(clearSuggestionEvents, noticeEvent)
+		return append(events, s.enqueueQueueItemWithTarget(
+			surface,
+			strings.TrimSpace(start.SourceMessageID),
+			reviewPrompt,
+			nil,
+			[]agentproto.Input{{Type: agentproto.InputText, Text: reviewPrompt}},
+			"",
+			strings.TrimSpace(start.ThreadCWD),
+			surface.RouteMode,
+			surface.PromptOverride,
+			agentproto.PromptExecutionModeStartEphemeral,
+			"",
+			agentproto.SurfaceBindingPolicyKeepSurfaceSelection,
+			agentproto.PromptPurposeReview,
+			true,
+		)...)
+	}
 	return append(clearSuggestionEvents,
 		noticeEvent,
 		eventcontract.Event{
@@ -224,6 +243,8 @@ func reviewExecutorForBackend(backend agentproto.Backend) state.ReviewExecutorKi
 		return state.ReviewExecutorClaudeForkSession
 	case agentproto.BackendOpenCode:
 		return state.ReviewExecutorOpenCodeACPFork
+	case agentproto.BackendAntigravity:
+		return state.ReviewExecutorAntigravityACPNew
 	default:
 		return ""
 	}

@@ -181,6 +181,33 @@ func TestProjectSnapshotShowsOpenCodeMode(t *testing.T) {
 	}
 }
 
+func TestProjectSnapshotRendersAntigravityModeLabel(t *testing.T) {
+	projector := NewProjector()
+	ops := projector.ProjectEvent("chat-1", eventcontract.Event{
+		Kind: eventcontract.KindSnapshot,
+		Snapshot: &control.Snapshot{
+			ProductMode: "normal",
+			Backend:     agentproto.BackendAntigravity,
+			Attachment: control.AttachmentSummary{
+				InstanceID:  "inst-antigravity",
+				DisplayName: "Antigravity",
+				Source:      "headless",
+				RouteMode:   "pinned",
+			},
+			NextPrompt: control.PromptRouteSummary{
+				EffectiveModel: "gemini-4-neon",
+			},
+		},
+	})
+	if len(ops) != 1 || ops[0].Kind != OperationSendCard {
+		t.Fatalf("unexpected ops: %#v", ops)
+	}
+	rendered := renderedV2CardText(t, ops[0])
+	if !containsAll(rendered, "当前模式：antigravity") {
+		t.Fatalf("expected snapshot rendering to show antigravity mode, got %q", rendered)
+	}
+}
+
 func TestProjectSnapshotShowsGateAndRetainedOfflineAttachment(t *testing.T) {
 	projector := NewProjector()
 	ops := projector.ProjectEvent("chat-1", eventcontract.Event{

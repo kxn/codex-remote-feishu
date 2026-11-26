@@ -46,6 +46,7 @@ type AppConfig struct {
 	Codex          CodexSettings          `json:"codex,omitempty"`
 	Claude         ClaudeSettings         `json:"claude,omitempty"`
 	OpenCode       OpenCodeSettings       `json:"openCode,omitempty"`
+	Antigravity    AntigravitySettings    `json:"antigravity,omitempty"`
 	Feishu         FeishuSettings         `json:"feishu"`
 	VisionAssist   VisionAssistSettings   `json:"visionAssist,omitempty"`
 	Debug          DebugSettings          `json:"debug"`
@@ -437,6 +438,7 @@ func (cfg AppConfig) normalized() AppConfig {
 	cfg.Claude.Profiles = NormalizeClaudeProfiles(cfg.Claude.Profiles)
 	cfg.OpenCode.BinaryPath = strings.TrimSpace(cfg.OpenCode.BinaryPath)
 	cfg.OpenCode.Profiles = NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles)
+	cfg.Antigravity.BinaryPath = strings.TrimSpace(cfg.Antigravity.BinaryPath)
 
 	if cfg.Debug.Pprof != nil {
 		normalized := cfg.Debug.Pprof.normalized()

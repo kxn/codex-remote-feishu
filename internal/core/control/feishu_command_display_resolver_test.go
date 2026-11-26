@@ -376,6 +376,58 @@ func TestResolveFeishuCommandDisplayProfileForContextUsesOpenCodeProfile(t *test
 	}
 }
 
+func TestResolveFeishuCommandDisplayProfileForContextUsesAntigravityProfile(t *testing.T) {
+	ctx := CatalogContext{
+		Backend:     agentproto.BackendAntigravity,
+		ProductMode: "normal",
+		MenuStage:   string(FeishuCommandMenuStageNormalWorking),
+	}
+	profile := ResolveFeishuCommandDisplayProfileForContext(ctx)
+	if profile.VisibleMode != "antigravity" {
+		t.Fatalf("VisibleMode = %q, want antigravity", profile.VisibleMode)
+	}
+	for _, family := range []string{FeishuCommandCompact, FeishuCommandSteerAll, FeishuCommandModel, FeishuCommandReview} {
+		if !profile.IncludesFamily(family) {
+			t.Fatalf("expected Antigravity profile to include %s", family)
+		}
+	}
+
+	sendSettings := ResolveFeishuCommandDisplayGroup(FeishuCommandGroupSendSettings, false, ctx)
+	for _, command := range []string{"/model", "/reasoning", "/access", "/plan", "/verbose", "/mode"} {
+		if !containsCommandSlash(sendSettings, command) {
+			t.Fatalf("antigravity send_settings should include %q, got %#v", command, resolvedDisplayCommands(sendSettings))
+		}
+	}
+	for _, command := range []string{"/codexprofile", "/claudeprofile", "/opencodeprofile"} {
+		if containsCommandSlash(sendSettings, command) {
+			t.Fatalf("antigravity send_settings should hide %q, got %#v", command, resolvedDisplayCommands(sendSettings))
+		}
+	}
+
+	for _, tt := range []struct {
+		familyID string
+		kind     FeishuCommandSupportKind
+	}{
+		{familyID: FeishuCommandCompact, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandSteerAll, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandModel, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandReasoning, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandAccess, kind: FeishuCommandSupportNative},
+		{familyID: FeishuCommandReview, kind: FeishuCommandSupportApproximation},
+		{familyID: FeishuCommandAutoWhip, kind: FeishuCommandSupportReject},
+		{familyID: FeishuCommandAutoContinue, kind: FeishuCommandSupportReject},
+		{familyID: FeishuCommandOpenCodeProfile, kind: FeishuCommandSupportReject},
+	} {
+		support, ok := ResolveFeishuCommandSupport(ctx, tt.familyID)
+		if !ok {
+			t.Fatalf("ResolveFeishuCommandSupport(%q) missing", tt.familyID)
+		}
+		if support.Kind != tt.kind || support.DispatchAllowed != (tt.kind != FeishuCommandSupportReject) {
+			t.Fatalf("support for %q = %#v, want kind %q", tt.familyID, support, tt.kind)
+		}
+	}
+}
+
 func TestBuildFeishuCommandMenuHomePageUsesProfileAwareRootEntry(t *testing.T) {
 	normal := BuildFeishuCommandMenuHomePageViewForContext(CatalogContext{ProductMode: "normal"})
 	if got := commandTextForMenuHomeEntry(normal, "工作区与会话"); got != "/workspace" {

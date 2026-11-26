@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   formatError,
   requestJSON,
@@ -6,6 +6,8 @@ import {
   sendJSON,
 } from "../../lib/api";
 import type {
+  AntigravityModelOption,
+  AntigravityModelsResponse,
   ClaudeProfileSummary,
   CodexProfileSummary,
   FeishuAppSummary,
@@ -120,6 +122,7 @@ const backendOptions = [
   { value: "codex", label: "Codex" },
   { value: "claude", label: "Claude Code" },
   { value: "opencode", label: "OpenCode" },
+  { value: "antigravity", label: "Antigravity (agy)" },
 ] as const;
 
 export function TeamSection(props: TeamSectionProps) {
@@ -133,6 +136,23 @@ export function TeamSection(props: TeamSectionProps) {
   const [loadError, setLoadError] = useState("");
   const [projectNotice, setProjectNotice] = useState<DetailNotice | null>(null);
   const [projectBusy, setProjectBusy] = useState("");
+  const [antigravityModelsState, setAntigravityModelsState] = useState<{
+    loaded: boolean;
+    loading: boolean;
+    available: boolean;
+    defaultModel: string;
+    models: AntigravityModelOption[];
+    error: string;
+  }>({
+    loaded: false,
+    loading: false,
+    available: false,
+    defaultModel: "",
+    models: [],
+    error: "",
+  });
+  const antigravityFetchStartedRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const createEmptyDraft = useCallback((): RoleDraft => ({
     name: "",
@@ -211,6 +231,48 @@ export function TeamSection(props: TeamSectionProps) {
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (draft.backend !== "antigravity" || antigravityFetchStartedRef.current) {
+      return;
+    }
+    antigravityFetchStartedRef.current = true;
+    setAntigravityModelsState((prev) => ({ ...prev, loading: true, error: "" }));
+    void requestJSON<AntigravityModelsResponse>("/api/admin/antigravity/models")
+      .then((data) => {
+        if (!mountedRef.current) {
+          return;
+        }
+        setAntigravityModelsState({
+          loaded: true,
+          loading: false,
+          available: Boolean(data.available),
+          defaultModel: data.defaultModel ?? "",
+          models: Array.isArray(data.models) ? data.models : [],
+          error: data.error ?? "",
+        });
+      })
+      .catch((error) => {
+        if (!mountedRef.current) {
+          return;
+        }
+        setAntigravityModelsState({
+          loaded: true,
+          loading: false,
+          available: false,
+          defaultModel: "",
+          models: [],
+          error: formatError(error),
+        });
+      });
+  }, [draft.backend]);
 
   async function handleSaveRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -356,6 +418,8 @@ export function TeamSection(props: TeamSectionProps) {
     codexProfiles,
     claudeProfiles,
     openCodeProfiles,
+    antigravityModelsState.models,
+    draft.modelProfile,
   );
 
   const detailTitle =
@@ -486,7 +550,13 @@ export function TeamSection(props: TeamSectionProps) {
                         setDraft((current) => ({ ...current, modelProfile: event.target.value }))
                       }
                     >
-                      <option value="">默认配置</option>
+                      <option value="">
+                        {draft.backend === "antigravity"
+                          ? antigravityModelsState.defaultModel
+                            ? `默认模型（${antigravityModelsState.defaultModel}）`
+                            : "默认模型（宿主机 agy 登录账号）"
+                          : "默认配置"}
+                      </option>
                       {availableModelProfiles.map((profile) => (
                         <option key={profile.id} value={profile.id}>
                           {profile.name}
@@ -494,6 +564,29 @@ export function TeamSection(props: TeamSectionProps) {
                       ))}
                     </select>
                   </label>
+
+                  {draft.backend === "antigravity" &&
+                  (antigravityModelsState.loading ||
+                    !antigravityModelsState.available ||
+                    antigravityModelsState.models.length === 0) ? (
+                    <label className="field form-grid-span-2">
+                      <span>Antigravity 自定义模型 ID</span>
+                      <input
+                        placeholder="留空用默认，或手动输入模型 ID（如 gemini-4-neon）"
+                        value={draft.modelProfile}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, modelProfile: event.target.value }))
+                        }
+                      />
+                      {antigravityModelsState.loading ? (
+                        <small className="field-hint">正在探测宿主机 agy 可用模型列表…</small>
+                      ) : antigravityModelsState.error ? (
+                        <small className="field-hint">
+                          未自动获取到模型列表（{antigravityModelsState.error}），可直接输入模型 ID 或留空使用默认。
+                        </small>
+                      ) : null}
+                    </label>
+                  ) : null}
 
                   <label className="field form-grid-span-2">
                     <span>快捷角色模板</span>
@@ -690,12 +783,25 @@ function profilesForBackend(
   codexProfiles: CodexProfileSummary[],
   claudeProfiles: ClaudeProfileSummary[],
   openCodeProfiles: OpenCodeProfileSummary[],
+  antigravityModels: AntigravityModelOption[],
+  currentModelProfile: string,
 ): Array<{ id: string; name: string }> {
   switch (backend) {
     case "claude":
       return claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
     case "opencode":
       return openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+    case "antigravity": {
+      const items = antigravityModels.map((item) => ({
+        id: item.id,
+        name: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id,
+      }));
+      const trimmed = currentModelProfile.trim();
+      if (trimmed && !items.some((item) => item.id === trimmed)) {
+        items.unshift({ id: trimmed, name: trimmed });
+      }
+      return items;
+    }
     default:
       return codexProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
   }
@@ -707,6 +813,8 @@ function backendLabel(backend: string): string {
       return "Claude Code";
     case "opencode":
       return "OpenCode";
+    case "antigravity":
+      return "Antigravity (agy)";
     default:
       return "Codex";
   }

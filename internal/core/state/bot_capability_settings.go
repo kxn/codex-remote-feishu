@@ -55,6 +55,7 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	record.OpenCodePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
+	record.AntigravityPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, record.AntigravityPromptOverride)
 	activeOverride := NormalizePromptOverrideForBackend(record.Backend, record.PromptOverride)
 	if BotBackendPromptOverride(record, record.Backend) == (ModelConfigRecord{}) && activeOverride != (ModelConfigRecord{}) {
 		SetBotBackendPromptOverride(&record, record.Backend, activeOverride)
@@ -91,6 +92,8 @@ func BotBackendPromptOverride(record BotCapabilitySettingsRecord, backend agentp
 		return NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	case agentproto.BackendOpenCode:
 		return NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
+	case agentproto.BackendAntigravity:
+		return NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, record.AntigravityPromptOverride)
 	default:
 		return NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	}
@@ -107,6 +110,8 @@ func SetBotBackendPromptOverride(record *BotCapabilitySettingsRecord, backend ag
 		record.ClaudePromptOverride = normalizedOverride
 	case agentproto.BackendOpenCode:
 		record.OpenCodePromptOverride = normalizedOverride
+	case agentproto.BackendAntigravity:
+		record.AntigravityPromptOverride = normalizedOverride
 	default:
 		record.CodexPromptOverride = normalizedOverride
 	}
@@ -126,17 +131,23 @@ func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {
 
 func NormalizePromptOverrideForBackend(backend agentproto.Backend, record ModelConfigRecord) ModelConfigRecord {
 	record = NormalizeModelConfigRecord(record)
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode {
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendOpenCode:
 		return ModelConfigRecord{
 			ReasoningEffort: NormalizeOpenCodeReasoningEffort(record.ReasoningEffort),
 			AccessMode:      NormalizeOpenCodeRuntimeAccessMode(record.AccessMode),
 		}
-	}
-	if !BackendAcceptsFeishuPromptOverrides(backend) {
-		return ModelConfigRecord{}
-	}
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendClaude {
+	case agentproto.BackendAntigravity:
+		return ModelConfigRecord{
+			Model:           strings.TrimSpace(record.Model),
+			ReasoningEffort: NormalizeAntigravityReasoningEffort(record.ReasoningEffort),
+			AccessMode:      NormalizeAntigravityRuntimeAccessMode(record.AccessMode),
+		}
+	case agentproto.BackendClaude:
 		record.ReasoningEffort = NormalizeClaudeReasoningEffort(record.ReasoningEffort)
+	}
+	if record.AccessMode == agentproto.AccessModeAuto {
+		record.AccessMode = ""
 	}
 	return record
 }

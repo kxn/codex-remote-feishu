@@ -233,10 +233,20 @@ func accessPageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPag
 	if view.Sealed {
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
 	}
+	options := def.Options
+	if agentproto.NormalizeBackend(view.CatalogBackend) == agentproto.BackendAntigravity {
+		options = []FeishuCommandOption{
+			commandOption("/access", "access", "full", "full", "把后续飞书消息切到 full 权限，直到 clear 或接管清理。"),
+			commandOption("/access", "access", "auto", "auto", "把后续飞书消息切到 auto 权限，由 Antigravity 自动判断是否需要确认。"),
+			commandOption("/access", "access", "accept-edits", "accept-edits", "把后续飞书消息切到 accept-edits 权限，自动放行文件编辑。"),
+			commandOption("/access", "access", "confirm", "confirm", "把后续飞书消息切到 confirm 权限，直到 clear 或接管清理。"),
+			commandOption("/access", "access", "clear", "clear", "恢复飞书默认执行权限。"),
+		}
+	}
 	return commandConfigPageView(def, view, bodySections, noticeSections, []CommandCatalogSection{{
 		Title: "立即应用",
 		Entries: []CommandCatalogEntry{{
-			Buttons: choiceButtonsFromOptions(def.Options, strings.TrimSpace(view.OverrideValue), ""),
+			Buttons: choiceButtonsFromOptions(options, strings.TrimSpace(view.OverrideValue), ""),
 		}},
 	}})
 }

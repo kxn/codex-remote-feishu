@@ -220,6 +220,8 @@ func displaySnapshotMode(mode string, backend agentproto.Backend) string {
 		return string(agentproto.BackendClaude)
 	case agentproto.BackendOpenCode:
 		return string(agentproto.BackendOpenCode)
+	case agentproto.BackendAntigravity:
+		return string(agentproto.BackendAntigravity)
 	default:
 		return string(agentproto.BackendCodex)
 	}

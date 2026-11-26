@@ -75,9 +75,12 @@ func (s *Service) prepareSurfaceForExecutionReattachWithOverlayCleanup(surface *
 	if surface == nil {
 		return nil
 	}
-	preservedOpenCodeRuntimeOverride := state.ModelConfigRecord{}
-	if agentproto.NormalizeBackend(state.SurfaceDesiredBackendContract(surface).Backend) == agentproto.BackendOpenCode {
-		preservedOpenCodeRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, surface.PromptOverride)
+	preservedRuntimeOverride := state.ModelConfigRecord{}
+	switch agentproto.NormalizeBackend(state.SurfaceDesiredBackendContract(surface).Backend) {
+	case agentproto.BackendOpenCode:
+		preservedRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, surface.PromptOverride)
+	case agentproto.BackendAntigravity:
+		preservedRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, surface.PromptOverride)
 	}
 	events := s.discardDrafts(surface)
 	if strings.TrimSpace(surface.AttachedInstanceID) != "" {
@@ -91,7 +94,7 @@ func (s *Service) prepareSurfaceForExecutionReattachWithOverlayCleanup(surface *
 		clearSurfaceRequests(surface)
 		s.clearPreparedNewThreadRouteCore(surface)
 	}
-	surface.PromptOverride = preservedOpenCodeRuntimeOverride
+	surface.PromptOverride = preservedRuntimeOverride
 	s.consumeSurfacePendingHeadlessLaunch(surface, "")
 	s.clearSurfaceActiveQueueItem(surface, "")
 	s.resetSurfaceExecutionGates(surface)

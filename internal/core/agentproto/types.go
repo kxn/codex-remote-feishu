@@ -217,6 +217,7 @@ const (
 	CommandThreadsRefresh          CommandKind = "threads.refresh"
 	CommandThreadHistoryRead       CommandKind = "thread.history.read"
 	CommandModelList               CommandKind = "model.list"
+	CommandSessionClose            CommandKind = "session.close"
 	CommandProcessChildRestart     CommandKind = "process.child.restart"
 	CommandProcessExit             CommandKind = "process.exit"
 	CommandThreadGoalSet           CommandKind = "thread.goal.set"

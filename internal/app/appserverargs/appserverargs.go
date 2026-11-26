@@ -3,9 +3,10 @@ package appserverargs
 type Mode string
 
 const (
-	ModeCodex    Mode = "app-server"
-	ModeClaude   Mode = "claude-app-server"
-	ModeOpenCode Mode = "opencode-acp"
+	ModeCodex       Mode = "app-server"
+	ModeClaude      Mode = "claude-app-server"
+	ModeOpenCode    Mode = "opencode-acp"
+	ModeAntigravity Mode = "antigravity-acp"
 )
 
 type Match struct {
@@ -15,7 +16,7 @@ type Match struct {
 
 func IsMode(arg string) bool {
 	switch Mode(arg) {
-	case ModeCodex, ModeClaude, ModeOpenCode:
+	case ModeCodex, ModeClaude, ModeOpenCode, ModeAntigravity:
 		return true
 	default:
 		return false

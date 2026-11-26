@@ -63,6 +63,8 @@ func reviewExecutorMatchesBackend(executor state.ReviewExecutorKind, backend age
 		return executor == state.ReviewExecutorClaudeForkSession
 	case agentproto.BackendOpenCode:
 		return executor == state.ReviewExecutorOpenCodeACPFork
+	case agentproto.BackendAntigravity:
+		return executor == state.ReviewExecutorAntigravityACPNew
 	default:
 		return false
 	}
@@ -428,6 +430,39 @@ func (s *Service) maybeCaptureReviewSessionResultCandidate(instanceID string, ev
 	}
 }
 
+func (s *Service) reviewSessionCloseEvents(surface *state.SurfaceConsoleRecord, session *state.ReviewSessionRecord) []eventcontract.Event {
+	if s == nil || surface == nil || session == nil {
+		return nil
+	}
+	if session.ExecutorKind != state.ReviewExecutorAntigravityACPNew {
+		return nil
+	}
+	threadID := strings.TrimSpace(session.ReviewThreadID)
+	if threadID == "" {
+		return nil
+	}
+	var inst *state.InstanceRecord
+	if s.root != nil {
+		inst = s.root.Instances[strings.TrimSpace(surface.AttachedInstanceID)]
+	}
+	return []eventcontract.Event{{
+		Kind:             eventcontract.KindAgentCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		Command: &agentproto.Command{
+			Kind: agentproto.CommandSessionClose,
+			Origin: agentproto.Origin{
+				Surface: surface.SurfaceSessionID,
+				UserID:  surface.ActorUserID,
+				ChatID:  surface.ChatID,
+			},
+			Target: agentproto.Target{
+				ThreadID: threadID,
+				CWD:      reviewSessionCWD(inst, session),
+			},
+		},
+	}}
+}
+
 func (s *Service) maybeCompleteReviewSessionTurn(instanceID string, event agentproto.Event) []eventcontract.Event {
 	surface, session := s.reviewSessionSurface(instanceID, event.ThreadID)
 	if session == nil {
@@ -458,7 +493,9 @@ func (s *Service) maybeCompleteReviewSessionTurn(instanceID string, event agentp
 	if strings.TrimSpace(session.ActiveTurnID) == "" {
 		s.releaseFeishuRoomReviewReservations(surface)
 	}
+	var closeEvents []eventcontract.Event
 	if exitRequested || completedInitialTurn && strings.TrimSpace(session.LastReviewText) == "" {
+		closeEvents = s.reviewSessionCloseEvents(surface, session)
 		s.clearPendingReviewStart(surface)
 		surface.ReviewSession = nil
 	}
@@ -470,7 +507,7 @@ func (s *Service) maybeCompleteReviewSessionTurn(instanceID string, event agentp
 		if text == "" {
 			text = "审阅启动失败，请稍后重试。"
 		}
-		return []eventcontract.Event{{
+		return append(closeEvents, eventcontract.Event{
 			Kind:             eventcontract.KindNotice,
 			SurfaceSessionID: surface.SurfaceSessionID,
 			Notice: &control.Notice{
@@ -478,9 +515,9 @@ func (s *Service) maybeCompleteReviewSessionTurn(instanceID string, event agentp
 				Text:                  text,
 				TemporarySessionLabel: s.temporarySessionLabel(surface, instanceID, event.ThreadID, event.TurnID),
 			},
-		}}
+		})
 	}
-	return nil
+	return closeEvents
 }
 
 func (s *Service) maybeApplyReviewLifecycleItem(instanceID string, event agentproto.Event) bool {

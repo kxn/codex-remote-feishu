@@ -91,7 +91,22 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			return compactPromptOverride(override), promptOverrideGuardResult{}
 		}
 	}
-	guard := promptOverrideGuardResult{Backend: agentproto.BackendCodex}
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+		if effort := strings.TrimSpace(override.ReasoningEffort); effort != "" {
+			normalized, ok := control.NormalizeReasoningEffortForBackend(agentproto.BackendAntigravity, effort)
+			if !ok {
+				override.ReasoningEffort = ""
+				return compactPromptOverride(override), promptOverrideGuardResult{
+					Backend:          agentproto.BackendAntigravity,
+					DroppedReasoning: true,
+					ReasoningEffort:  effort,
+					SupportedEfforts: []string{"minimal", "low", "medium", "high", "xhigh", "max"},
+				}
+			}
+			override.ReasoningEffort = normalized
+		}
+	}
+	guard := promptOverrideGuardResult{Backend: agentproto.NormalizeBackend(backend)}
 	if model := strings.TrimSpace(override.Model); model != "" && modelMissingFromCompleteCatalog(inst, model) {
 		guard.DroppedModel = true
 		guard.Model = model

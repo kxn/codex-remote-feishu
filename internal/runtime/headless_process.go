@@ -9,6 +9,7 @@ const (
 	HeadlessLaunchModeAppServer       = "app-server"
 	HeadlessLaunchModeClaudeAppServer = "claude-app-server"
 	HeadlessLaunchModeOpenCodeACP     = "opencode-acp"
+	HeadlessLaunchModeAntigravityACP  = "antigravity-acp"
 )
 
 type HeadlessLaunchOptions struct {
@@ -47,6 +48,8 @@ func normalizeHeadlessLaunchMode(mode string) string {
 		return HeadlessLaunchModeClaudeAppServer
 	case HeadlessLaunchModeOpenCodeACP:
 		return HeadlessLaunchModeOpenCodeACP
+	case HeadlessLaunchModeAntigravityACP:
+		return HeadlessLaunchModeAntigravityACP
 	default:
 		return HeadlessLaunchModeAppServer
 	}

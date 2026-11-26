@@ -17,15 +17,17 @@ func (t *Translator) translatePromptSend(command agentproto.Command) (Result, er
 	}
 	if mode == agentproto.PromptExecutionModeStartNew || mode == agentproto.PromptExecutionModeStartEphemeral || threadID == "" {
 		requestID := t.NextRequest("session-new")
-		t.pendingRPC[requestID] = pendingRPC{Kind: "session/new", Command: command}
+		t.pendingRPC[requestID] = pendingRPC{Kind: "session/new", RequestID: requestID, Command: command}
+		params := map[string]any{
+			"cwd":        t.commandCWD(command),
+			"mcpServers": t.mcpServersParam(),
+		}
+		t.applySessionMetaParams(params, command.Target.Purpose)
 		frame, err := marshalLine(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      requestID,
 			"method":  "session/new",
-			"params": map[string]any{
-				"cwd":        t.commandCWD(command),
-				"mcpServers": t.mcpServersParam(),
-			},
+			"params":  params,
 		})
 		if err != nil {
 			return Result{}, err
@@ -34,16 +36,18 @@ func (t *Translator) translatePromptSend(command agentproto.Command) (Result, er
 	}
 	if t.currentSessionID != threadID {
 		requestID := t.NextRequest("session-resume")
-		t.pendingRPC[requestID] = pendingRPC{Kind: "session/resume", Command: command}
+		t.pendingRPC[requestID] = pendingRPC{Kind: "session/resume", RequestID: requestID, Command: command}
+		params := map[string]any{
+			"cwd":        t.commandCWD(command),
+			"sessionId":  threadID,
+			"mcpServers": t.mcpServersParam(),
+		}
+		t.applySessionMetaParams(params, command.Target.Purpose)
 		frame, err := marshalLine(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      requestID,
 			"method":  "session/resume",
-			"params": map[string]any{
-				"cwd":        t.commandCWD(command),
-				"sessionId":  threadID,
-				"mcpServers": t.mcpServersParam(),
-			},
+			"params":  params,
 		})
 		if err != nil {
 			return Result{}, err
@@ -78,6 +82,19 @@ func opencodeACPEffortForReasoningOverride(value string) (string, bool, error) {
 }
 
 func (t *Translator) translatePromptFork(command agentproto.Command) (Result, error) {
+	if t.isAntigravity() || (t.serverCaps.Initialized && !t.serverCaps.Fork) {
+		return Result{}, agentproto.ErrorInfo{
+			Code:             t.dialectErrorCode("fork_not_supported"),
+			Layer:            "wrapper",
+			Stage:            "translate_command",
+			Operation:        string(command.Kind),
+			Message:          fmt.Sprintf("%s ACP 当前不支持会话分支（session/fork）。", t.dialectLabel()),
+			SurfaceSessionID: command.Origin.Surface,
+			CommandID:        command.CommandID,
+			ThreadID:         command.Target.ThreadID,
+			TurnID:           command.Target.TurnID,
+		}.Normalize()
+	}
 	sourceThreadID := xutil.FirstNonEmpty(command.Target.SourceThreadID, command.Target.ThreadID)
 	if sourceThreadID == "" {
 		return Result{}, fmt.Errorf("prompt.send fork_ephemeral requires source thread id")
@@ -229,7 +246,7 @@ func (t *Translator) translateModelList(command agentproto.Command) (Result, err
 			ModelCatalog: &agentproto.ModelCatalogSnapshot{
 				IncludeHidden: command.ModelList.IncludeHidden,
 				Unsupported:   true,
-				ErrorMessage:  "OpenCode 尚未返回可用模型配置。",
+				ErrorMessage:  fmt.Sprintf("%s 尚未返回可用模型配置。", t.dialectLabel()),
 				RefreshedAt:   time.Now().UTC(),
 			},
 		}
@@ -243,18 +260,35 @@ func modelCatalogEventForConfigOptions(session sessionState, commandID string) (
 	snapshot := agentproto.ModelCatalogSnapshot{
 		RefreshedAt: time.Now().UTC(),
 	}
+	fallbackEfforts := openCodeReasoningEffortCatalogOptions(session.EffortOptions)
+	hasPerModelEffortMap := len(session.ModelSupportedEfforts) > 0
 	for _, option := range session.ModelOptions {
 		if strings.TrimSpace(option.Value) == "" {
 			continue
 		}
-		reasoningEfforts := openCodeReasoningEffortCatalogOptions(session.EffortOptions)
+		var reasoningEfforts []agentproto.ReasoningEffortOption
+		if hasPerModelEffortMap {
+			if perModel := session.ModelSupportedEfforts[option.Value]; len(perModel) > 0 {
+				reasoningEfforts = openCodeReasoningEffortCatalogOptions(perModel)
+			}
+		} else {
+			reasoningEfforts = fallbackEfforts
+		}
+		defaultEffort := ""
+		if strings.EqualFold(option.Value, session.CurrentModel) {
+			defaultEffort = session.CurrentEffort
+		} else if !hasPerModelEffortMap {
+			defaultEffort = session.CurrentEffort
+		} else if len(reasoningEfforts) > 0 {
+			defaultEffort = defaultEffortForOptions(reasoningEfforts)
+		}
 		snapshot.Entries = append(snapshot.Entries, agentproto.ModelCatalogEntry{
 			ID:                        option.Value,
 			Model:                     option.Value,
 			DisplayName:               xutil.FirstNonEmpty(option.Name, option.Value),
 			SupportedReasoningEfforts: reasoningEfforts,
-			DefaultReasoningEffort:    session.CurrentEffort,
-			IsDefault:                 option.Value == session.CurrentModel,
+			DefaultReasoningEffort:    defaultEffort,
+			IsDefault:                 strings.EqualFold(option.Value, session.CurrentModel),
 		})
 	}
 	if len(snapshot.Entries) == 0 {
@@ -265,6 +299,23 @@ func modelCatalogEventForConfigOptions(session sessionState, commandID string) (
 		CommandID:    commandID,
 		ModelCatalog: &snapshot,
 	}, true
+}
+
+func defaultEffortForOptions(options []agentproto.ReasoningEffortOption) string {
+	for _, opt := range options {
+		if opt.ReasoningEffort == "medium" {
+			return "medium"
+		}
+	}
+	for _, opt := range options {
+		if opt.ReasoningEffort == "high" {
+			return "high"
+		}
+	}
+	if len(options) > 0 {
+		return options[0].ReasoningEffort
+	}
+	return ""
 }
 
 func openCodeReasoningEffortCatalogOptions(options []reasoningEffortOption) []agentproto.ReasoningEffortOption {

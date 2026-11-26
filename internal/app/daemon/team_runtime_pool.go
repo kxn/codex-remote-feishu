@@ -7,6 +7,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
@@ -16,9 +17,10 @@ const maxAssistantTextBufferBytes = 4096
 
 func defaultWarmIdleTTLMap() map[agentproto.Backend]time.Duration {
 	return map[agentproto.Backend]time.Duration{
-		agentproto.BackendCodex:    4 * time.Minute,
-		agentproto.BackendClaude:   4 * time.Minute,
-		agentproto.BackendOpenCode: 2 * time.Minute,
+		agentproto.BackendCodex:       4 * time.Minute,
+		agentproto.BackendClaude:      4 * time.Minute,
+		agentproto.BackendOpenCode:    2 * time.Minute,
+		agentproto.BackendAntigravity: 3 * time.Minute,
 	}
 }
 
@@ -326,7 +328,7 @@ func (r *TeamCarrierRuntime) observeItemCommandIntent(ctx context.Context, connI
 	if coord == nil || !isCommandItemKind(ev.ItemKind) {
 		return
 	}
-	snippet := strings.TrimSpace(ev.Preview + " " + ev.Delta + " " + ev.Name)
+	snippet := strings.TrimSpace(ev.Preview + " " + ev.Delta + " " + ev.Name + " " + xutil.MetadataString(ev.Metadata, "command"))
 	if snippet == "" {
 		return
 	}

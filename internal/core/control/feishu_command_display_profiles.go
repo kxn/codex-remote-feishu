@@ -120,7 +120,8 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, claudeDefaultRejectNote),
 	),
-	"opencode": newOpenCodeFeishuCommandDisplayProfile(),
+	"opencode":    newOpenCodeFeishuCommandDisplayProfile(),
+	"antigravity": newAntigravityFeishuCommandDisplayProfile(),
 	"vscode": newFeishuCommandDisplayProfile("vscode", true,
 		commandSupportVisible(FeishuCommandStop),
 		commandSupportVisible(FeishuCommandCompact),
@@ -155,11 +156,59 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 }
 
 const (
-	claudeDefaultRejectNote   = "当前 Claude 模式暂不支持这个命令。"
-	opencodeApproxNote        = "OpenCode 当前按现有会话控制近似处理。"
-	opencodeDefaultRejectNote = "当前 OpenCode 模式暂不支持这个命令。"
-	opencodeSteerRejectNote   = "OpenCode ACP 当前暂不支持把补充输入并入当前执行。"
+	claudeDefaultRejectNote      = "当前 Claude 模式暂不支持这个命令。"
+	opencodeApproxNote           = "OpenCode 当前按现有会话控制近似处理。"
+	opencodeDefaultRejectNote    = "当前 OpenCode 模式暂不支持这个命令。"
+	opencodeSteerRejectNote      = "OpenCode ACP 当前暂不支持把补充输入并入当前执行。"
+	antigravityApproxNote        = "Antigravity 会话切换沿用现有产品壳，基于只读 SQLite 目录与 ACP resume 协议恢复会话。"
+	antigravityDefaultRejectNote = "当前 Antigravity 模式暂不支持这个命令。"
 )
+
+func newAntigravityFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
+	profile := newFeishuCommandDisplayProfile("antigravity", false,
+		commandSupportVisible(FeishuCommandStop),
+		commandSupportVisible(FeishuCommandCompact),
+		commandSupportVisible(FeishuCommandSteerAll),
+		commandSupportVisibleAs(FeishuCommandNew, FeishuCommandSupportApproximation, antigravityApproxNote),
+		commandSupportVisible(FeishuCommandStatus),
+		commandSupportVisible(FeishuCommandModel),
+		commandSupportVisible(FeishuCommandReasoning),
+		commandSupportVisible(FeishuCommandAccess),
+		commandSupportVisible(FeishuCommandPlan),
+		commandSupportVisible(FeishuCommandVerbose),
+		commandSupportVisible(FeishuCommandWorkspace),
+		commandSupportVisibleAs(FeishuCommandWorkspaceList, FeishuCommandSupportApproximation, antigravityApproxNote),
+		commandSupportVisible(FeishuCommandWorkspaceNew),
+		commandSupportVisible(FeishuCommandWorkspaceNewDir),
+		commandSupportVisible(FeishuCommandWorkspaceNewGit),
+		commandSupportVisible(FeishuCommandWorkspaceNewWorktree),
+		commandSupportVisible(FeishuCommandWorkspaceDetach),
+		commandSupportVisible(FeishuCommandPrimary),
+		commandSupportVisible(FeishuCommandCoworkers),
+		commandSupportVisible(FeishuCommandHistory),
+		commandSupportVisibleAs(FeishuCommandReview, FeishuCommandSupportApproximation, "Antigravity `/review` 使用独立只读 ACP 会话执行审阅。"),
+		commandSupportVisible(FeishuCommandSendFile),
+		commandSupportVisible(FeishuCommandMode),
+		commandSupportVisible(FeishuCommandAdmin),
+		commandSupportHiddenAllowed(FeishuCommandAdminSubcommand),
+		commandSupportVisible(FeishuCommandUpgrade),
+		commandSupportVisible(FeishuCommandDebug),
+		commandSupportVisible(FeishuCommandHelp),
+		commandSupportVisible(FeishuCommandMenu),
+		commandSupportHiddenAllowed(FeishuCommandList),
+		commandSupportHiddenAllowed(FeishuCommandUse),
+		commandSupportHiddenAllowed(FeishuCommandDetach),
+		commandSupportHiddenAllowed(FeishuCommandUseAll),
+		commandSupportHiddenReject(FeishuCommandAutoWhip, FeishuCommandSupportReject, antigravityDefaultRejectNote),
+		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, antigravityDefaultRejectNote),
+		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
+		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
+		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, antigravityDefaultRejectNote),
+	)
+	profile.DefaultRejectNote = antigravityDefaultRejectNote
+	return profile
+}
 
 func newOpenCodeFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 	profile := newFeishuCommandDisplayProfile("opencode", false,

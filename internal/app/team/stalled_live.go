@@ -40,10 +40,10 @@ type LiveStallVerdict struct {
 }
 
 // SupportsLiveTurnSteer returns true for backends that accept live mid-turn
-// CommandTurnSteer injection (Codex & Claude); OpenCode returns turn_steer_not_supported.
+// CommandTurnSteer injection (Codex, Claude & Antigravity); OpenCode returns turn_steer_not_supported.
 func SupportsLiveTurnSteer(backend agentproto.Backend) bool {
 	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendCodex, agentproto.BackendClaude:
+	case agentproto.BackendCodex, agentproto.BackendClaude, agentproto.BackendAntigravity:
 		return true
 	default:
 		return false

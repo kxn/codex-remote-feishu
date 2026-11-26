@@ -57,6 +57,7 @@ func (a *App) runProfileCatalogMigrationLocked() error {
 		a.syncCodexProfilesCatalogLocked(loaded.Config)
 		a.syncClaudeProfilesCatalogLocked(loaded.Config)
 		a.syncOpenCodeProfilesCatalogLocked(loaded.Config)
+		a.syncAntigravityAvailabilityLocked(loaded.Config)
 		a.mu.Unlock()
 		return nil
 	}
@@ -112,6 +113,7 @@ func (a *App) runProfileCatalogMigrationLocked() error {
 	a.syncCodexProfilesCatalogLocked(planned)
 	a.syncClaudeProfilesCatalogLocked(planned)
 	a.syncOpenCodeProfilesCatalogLocked(planned)
+	a.syncAntigravityAvailabilityLocked(planned)
 	a.materializeBotCapabilitySettingsStateLocked()
 	a.syncSurfaceResumeStateLocked(nil)
 	a.mu.Unlock()

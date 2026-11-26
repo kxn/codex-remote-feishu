@@ -42,6 +42,8 @@ func (s *Service) setSurfaceDesiredContract(surface *state.SurfaceConsoleRecord,
 		surface.ClaudeProfileID = contract.ClaudeProfileID
 	case contract.Backend == agentproto.BackendOpenCode:
 		surface.OpenCodeProfileID = contract.OpenCodeProfileID
+	case contract.Backend == agentproto.BackendAntigravity:
+		// Antigravity uses the host's built-in OAuth default without profile IDs.
 	default:
 		surface.CodexProfileID = contract.CodexProfileID
 	}
@@ -59,6 +61,8 @@ func (s *Service) headlessLaunchContract(surface *state.SurfaceConsoleRecord) st
 		if surface != nil {
 			launch.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(surface.OpenCodeAdmissionRef)
 		}
+	case agentproto.BackendAntigravity:
+		launch = state.HeadlessAntigravityLaunchContract(settings.PromptOverride.AccessMode)
 	default:
 		launch = state.HeadlessCodexLaunchContract(state.EffectiveSurfaceCodexProfileID(contract))
 	}
@@ -81,6 +85,9 @@ func (s *Service) headlessLaunchContractWithOverride(surface *state.SurfaceConso
 	if contract.Backend == agentproto.BackendOpenCode {
 		contract.OpenCodeRuntimeAccessMode = state.NormalizeOpenCodeRuntimeAccessMode(override.AccessMode)
 	}
+	if contract.Backend == agentproto.BackendAntigravity {
+		contract.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(override.AccessMode)
+	}
 	return state.NormalizeHeadlessLaunchContract(contract)
 }
 
@@ -99,6 +106,7 @@ func (s *Service) applyHeadlessLaunchContract(command *control.DaemonCommand, co
 	command.OpenCodeProfileID = contract.OpenCodeProfileID
 	command.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(contract.OpenCodeAdmissionRef)
 	command.OpenCodeRuntimeAccessMode = contract.OpenCodeRuntimeAccessMode
+	command.AntigravityRuntimeAccessMode = contract.AntigravityRuntimeAccessMode
 }
 
 func (s *Service) surfaceModeAlias(surface *state.SurfaceConsoleRecord) string {
@@ -168,6 +176,8 @@ func (s *Service) surfaceWorkspaceDefaultsContract(surface *state.SurfaceConsole
 				return observed
 			}
 			return state.OpenCodeInstanceBackendContract("")
+		case agentproto.BackendAntigravity:
+			return state.AntigravityInstanceBackendContract()
 		default:
 			if desired.Backend == agentproto.BackendCodex && state.EffectiveSurfaceCodexProfileID(desired) != "" {
 				return state.CodexInstanceBackendContract(state.EffectiveSurfaceCodexProfileID(desired))

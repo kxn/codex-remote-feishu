@@ -5,9 +5,10 @@ import "strings"
 type Backend string
 
 const (
-	BackendCodex    Backend = "codex"
-	BackendClaude   Backend = "claude"
-	BackendOpenCode Backend = "opencode"
+	BackendCodex       Backend = "codex"
+	BackendClaude      Backend = "claude"
+	BackendOpenCode    Backend = "opencode"
+	BackendAntigravity Backend = "antigravity"
 )
 
 func NormalizeBackend(value Backend) Backend {
@@ -16,6 +17,8 @@ func NormalizeBackend(value Backend) Backend {
 		return BackendClaude
 	case string(BackendOpenCode):
 		return BackendOpenCode
+	case string(BackendAntigravity), "agy":
+		return BackendAntigravity
 	default:
 		return BackendCodex
 	}
@@ -31,6 +34,8 @@ func ParseBackend(value Backend) (Backend, bool) {
 		return BackendClaude, true
 	case string(BackendOpenCode):
 		return BackendOpenCode, true
+	case string(BackendAntigravity), "agy":
+		return BackendAntigravity, true
 	default:
 		return "", false
 	}
@@ -42,6 +47,8 @@ func BackendDisplayName(backend Backend) string {
 		return "Claude"
 	case BackendOpenCode:
 		return "OpenCode"
+	case BackendAntigravity:
+		return "Antigravity"
 	default:
 		return "Codex"
 	}
@@ -63,6 +70,16 @@ func DefaultCapabilitiesForBackend(backend Backend) Capabilities {
 			ThreadsRefresh:       true,
 			RequestRespond:       true,
 			SessionCatalog:       true,
+			ResumeByThreadID:     true,
+			RequiresCWDForResume: true,
+		}
+	case BackendAntigravity:
+		return Capabilities{
+			ThreadsRefresh:       true,
+			TurnSteer:            true,
+			RequestRespond:       true,
+			SessionCatalog:       true,
+			ModelCatalog:         true,
 			ResumeByThreadID:     true,
 			RequiresCWDForResume: true,
 		}

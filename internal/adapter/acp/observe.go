@@ -52,11 +52,12 @@ func (t *Translator) observeResponseFrame(frame map[string]any, result Result) (
 	payload, _ := frame["result"].(map[string]any)
 	switch pending.Kind {
 	case "initialize":
+		t.observeInitializeResponse(payload)
 		return result, nil
 	case "session/new", "session/resume", "session/fork":
 		return t.observeSessionReady(pending, payload, result)
 	case "session/set_config_option":
-		return t.observeSetConfigOptionResponse(pending, result)
+		return t.observeSetConfigOptionResponse(pending, payload, result)
 	case "session/prompt":
 		return t.observePromptResponse(pending, payload, result), nil
 	case "session/list":
@@ -96,14 +97,14 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 			Kind:        agentproto.EventThreadFocused,
 			ThreadID:    sessionID,
 			CWD:         session.CWD,
-			FocusSource: "opencode_acp",
+			FocusSource: t.dialectFocusSource(),
 			Initiator:   initiator,
 		},
 	}
 	if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, session); ok {
 		events = append(events, settingsEvent)
 	}
-	if len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
+	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
 		if catalogEvent, ok := modelCatalogEventForConfigOptions(session, ""); ok {
 			events = append(events, catalogEvent)
 		}
@@ -111,11 +112,11 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 	promptResult, err := t.startPromptForSession(sessionID, command)
 	if err != nil {
 		problem := agentproto.ErrorInfo{
-			Code:             "opencode_prompt_config_invalid",
+			Code:             t.dialectErrorCode("prompt_config_invalid"),
 			Layer:            "wrapper",
 			Stage:            "prepare_prompt",
 			Operation:        "session/prompt",
-			Message:          "OpenCode 无法为当前请求准备所需的会话配置。",
+			Message:          fmt.Sprintf("%s 无法为当前请求准备所需的会话配置。", t.dialectLabel()),
 			Details:          err.Error(),
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
@@ -140,10 +141,10 @@ func (t *Translator) startPromptForSession(sessionID string, command agentproto.
 	session := t.sessions[sessionID]
 	session.Purpose = command.Target.Purpose
 	t.sessions[sessionID] = session
-	if command.Target.Purpose == agentproto.PromptPurposeReview && !containsConfigOption(t.sessions[sessionID].ModeOptions, "review") {
+	if !t.isAntigravity() && command.Target.Purpose == agentproto.PromptPurposeReview && !containsConfigOption(t.sessions[sessionID].ModeOptions, "review") {
 		return Result{}, fmt.Errorf("OpenCode session does not expose required review mode")
 	}
-	sequence, err := promptConfigSequence(command)
+	sequence, err := t.buildPromptConfigSequence(session, command)
 	if err != nil {
 		return Result{}, err
 	}
@@ -187,6 +188,7 @@ func (t *Translator) setConfigBeforePrompt(sessionID string, command agentproto.
 	requestID := t.NextRequest("session-set-config")
 	t.pendingRPC[requestID] = pendingRPC{
 		Kind:           "session/set_config_option",
+		RequestID:      requestID,
 		Command:        command,
 		SessionID:      sessionID,
 		ConfigSequence: append([]configOptionSet(nil), sequence...),
@@ -208,13 +210,19 @@ func (t *Translator) setConfigBeforePrompt(sessionID string, command agentproto.
 	return Result{OutboundToChild: [][]byte{frame}}, nil
 }
 
-func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, result Result) (Result, error) {
+func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload map[string]any, result Result) (Result, error) {
 	sessionID := strings.TrimSpace(pending.SessionID)
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(pending.Command.Target.ThreadID)
 	}
 	if sessionID == "" {
 		return result, fmt.Errorf("%s response missing sessionId", pending.Kind)
+	}
+	if pending.ConfigIndex >= 0 && pending.ConfigIndex < len(pending.ConfigSequence) {
+		t.sessions[sessionID] = applyConfigOptionSetToSession(t.sessions[sessionID], pending.ConfigSequence[pending.ConfigIndex])
+	}
+	if len(xutil.MapsFromAny(payload["configOptions"])) > 0 {
+		t.sessions[sessionID] = t.parseSessionStateFromPayload(t.sessions[sessionID], payload)
 	}
 	nextIndex := pending.ConfigIndex + 1
 	if nextIndex < len(pending.ConfigSequence) {
@@ -242,7 +250,8 @@ func (t *Translator) startPromptForSessionNow(sessionID string, command agentpro
 		return Result{}, err
 	}
 	requestID := t.NextRequest("session-prompt")
-	t.pendingRPC[requestID] = pendingRPC{Kind: "session/prompt", Command: command, Turn: turn}
+	turn.PendingPromptRequests[requestID] = true
+	t.pendingRPC[requestID] = pendingRPC{Kind: "session/prompt", RequestID: requestID, Command: command, Turn: turn}
 	frame, err := marshalLine(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      requestID,
@@ -283,6 +292,9 @@ func (t *Translator) observeSessionListResponse(pending pendingRPC, payload map[
 			continue
 		}
 		cwd := xutil.LookupStringFromAny(item["cwd"])
+		if !t.filterSessionListCWDAllowed(cwd) {
+			continue
+		}
 		title := xutil.LookupStringFromAny(item["title"])
 		session := t.upsertSession(sessionID, cwd, map[string]any{"title": title})
 		threads = append(threads, agentproto.ThreadSnapshotRecord{
@@ -331,15 +343,22 @@ func (t *Translator) observeRPCError(pending pendingRPC, errorPayload any, resul
 	if pending.Kind == "session/load" {
 		delete(t.historyHydrations, strings.TrimSpace(pending.Command.Target.ThreadID))
 	}
-	problem := normalizeOpenCodeRPCError(errorPayload, agentproto.ErrorInfo{
-		Layer:     "wrapper",
-		Stage:     "observe_server",
-		Operation: pending.Kind,
-		CommandID: pending.Command.CommandID,
-		ThreadID:  xutil.FirstNonEmpty(pending.SessionID, pending.Command.Target.ThreadID),
-		TurnID:    pending.Command.Target.TurnID,
+	problem := normalizeACPRPCError(t.dialect, errorPayload, agentproto.ErrorInfo{
+		Layer:            "wrapper",
+		Stage:            "observe_server",
+		Operation:        pending.Kind,
+		CommandID:        pending.Command.CommandID,
+		SurfaceSessionID: pending.Command.Origin.Surface,
+		ThreadID:         xutil.FirstNonEmpty(pending.SessionID, pending.Command.Target.ThreadID),
+		TurnID:           pending.Command.Target.TurnID,
 	})
 	if pending.Turn != nil {
+		delete(pending.Turn.PendingPromptRequests, pending.RequestID)
+		if pending.IsSteer && len(pending.Turn.PendingPromptRequests) > 0 {
+			problem.CommandID = pending.Command.CommandID
+			result.Events = append(result.Events, agentproto.Event{Kind: agentproto.EventSystemError, CommandID: pending.Command.CommandID, ThreadID: pending.Turn.ThreadID, TurnID: pending.Turn.TurnID, Problem: &problem})
+			return result
+		}
 		result.Events = append(result.Events, agentproto.Event{
 			Kind:                 agentproto.EventTurnCompleted,
 			CommandID:            pending.Turn.CommandID,
@@ -380,7 +399,7 @@ func (t *Translator) observeSessionUpdate(params map[string]any, result Result) 
 	case "tool_call_update":
 		result.Events = append(result.Events, t.observeToolCallUpdate(sessionID, update)...)
 	case "usage_update":
-		t.observeUsageUpdate(sessionID, update)
+		result.Events = append(result.Events, t.observeUsageUpdate(sessionID, update)...)
 	case "session_info_update":
 		t.observeSessionInfoUpdate(sessionID, update)
 	case "config_option_update":
@@ -629,7 +648,7 @@ func (t *Translator) observePermissionRequest(frame map[string]any, result Resul
 	prompt := &agentproto.RequestPrompt{
 		Type:         agentproto.RequestTypeApproval,
 		RawType:      "session/request_permission",
-		Title:        xutil.FirstNonEmpty(xutil.LookupStringFromAny(mergedToolCall["title"]), "OpenCode permission request"),
+		Title:        xutil.FirstNonEmpty(xutil.LookupStringFromAny(mergedToolCall["title"]), t.dialectLabel()+" permission request"),
 		ItemID:       toolID,
 		AcceptLabel:  "Allow",
 		DeclineLabel: "Reject",
@@ -638,7 +657,7 @@ func (t *Translator) observePermissionRequest(frame map[string]any, result Resul
 			Permissions: []map[string]any{mergedToolCall},
 		},
 	}
-	prompt.Body = opencodePermissionRequestBody(mergedToolCall)
+	prompt.Body = acpPermissionRequestBody(t.dialectLabel(), mergedToolCall)
 	result.Events = append(result.Events, agentproto.Event{
 		Kind:          agentproto.EventRequestStarted,
 		ThreadID:      sessionID,
@@ -660,7 +679,7 @@ func (t *Translator) observeWriteTextFile(frame map[string]any, result Result) (
 	rawPath := strings.TrimSpace(xutil.LookupStringFromAny(params["path"]))
 	content := xutil.LookupStringFromAny(params["content"])
 	if !t.hasWriteApproval(sessionID) {
-		return t.rejectClientRequest(frame, result, -32000, "fs/write_text_file requires an approved OpenCode permission request")
+		return t.rejectClientRequest(frame, result, -32000, "fs/write_text_file requires an approved "+t.dialectLabel()+" permission request")
 	}
 	workspace := t.sessionWorkspace(sessionID)
 	targetPath, relPath, err := resolveWorkspaceWritePath(workspace, rawPath)
@@ -754,13 +773,8 @@ func (t *Translator) rejectClientRequest(frame map[string]any, result Result, co
 	return result, nil
 }
 
-func (t *Translator) observeUsageUpdate(sessionID string, update map[string]any) {
-	used := xutil.LookupIntFromAny(update["used"])
-	size := xutil.LookupIntFromAny(update["size"])
-	if used == 0 && size == 0 {
-		return
-	}
-	t.Debugf("opencode usage_update session=%s used=%d size=%d payload=%s", sessionID, used, size, xutil.CompactJSON(update))
+func (t *Translator) observeUsageUpdate(sessionID string, update map[string]any) []agentproto.Event {
+	return t.projectUsageUpdateEvent(sessionID, update)
 }
 
 func (t *Translator) observeSessionInfoUpdate(sessionID string, update map[string]any) {
@@ -779,7 +793,7 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 		option, _ = update["option"].(map[string]any)
 	}
 	if option == nil {
-		t.Debugf("opencode config_option_update session=%s payload=%s", sessionID, xutil.CompactJSON(update))
+		t.Debugf("%s config_option_update session=%s payload=%s", t.dialectPrefix(), sessionID, xutil.CompactJSON(update))
 		return nil
 	}
 	session := t.sessions[sessionID]
@@ -787,15 +801,22 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 	session.CWD = t.canonicalCWD(session.CWD, t.workspaceRoot)
 	session.ConfigOptions = upsertConfigOption(session.ConfigOptions, option)
 	state := parseConfigOptions(session.ConfigOptions)
+	session.ModelConfigID = state.ModelConfigID
+	session.EffortConfigID = state.EffortConfigID
+	session.ModeConfigID = state.ModeConfigID
 	session.ModelOptions = state.ModelOptions
 	session.EffortOptions = state.EffortOptions
 	session.CurrentModel = state.CurrentModel
 	session.CurrentMode = state.CurrentMode
+	session.ModeOptions = state.ModeOptions
 	session.CurrentEffort = state.CurrentEffort
+	if len(session.AvailableCombinedModels) > 0 {
+		session.ModelSupportedEfforts = aggregateModelSupportedEfforts(session.ModelOptions, session.AvailableCombinedModels)
+	}
 	t.sessions[sessionID] = session
-	t.Debugf("opencode config_option_update session=%s option=%s", sessionID, xutil.CompactJSON(option))
+	t.Debugf("%s config_option_update session=%s option=%s", t.dialectPrefix(), sessionID, xutil.CompactJSON(option))
 	var events []agentproto.Event
-	switch strings.TrimSpace(xutil.LookupStringFromAny(option["id"])) {
+	switch configOptionKind(option) {
 	case "model":
 		if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, session); ok {
 			events = append(events, settingsEvent)
@@ -804,12 +825,12 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 		if settingsEvent, ok := threadSettingsEventForCurrentMode(sessionID, session); ok {
 			events = append(events, settingsEvent)
 		}
-	case "effort":
+	case "thought_level":
 		if settingsEvent, ok := threadSettingsEventForCurrentEffort(sessionID, session); ok {
 			events = append(events, settingsEvent)
 		}
 	}
-	if len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
+	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(openCodeReasoningEffortCatalogOptions(session.EffortOptions)) > 0 {
 		if catalogEvent, ok := modelCatalogEventForConfigOptions(session, ""); ok {
 			events = append(events, catalogEvent)
 		}
@@ -866,7 +887,7 @@ func feishuPlanModeForOpenCodeACPMode(value string) string {
 	switch strings.ToLower(trimmed) {
 	case "plan", "on":
 		return "on"
-	case "build", "off":
+	case "build", "off", "default", "accept-edits", "auto":
 		return "off"
 	default:
 		return trimmed

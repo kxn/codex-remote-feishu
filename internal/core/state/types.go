@@ -182,7 +182,15 @@ type Root struct {
 	CodexProfiles                   map[string]CodexProfileSummary
 	ClaudeProfiles                  map[string]ClaudeProfileRecord
 	OpenCodeProfiles                map[string]OpenCodeProfileSummary
+	AntigravityAvailability         AntigravityAvailability
 	ClaudeWorkspaceProfileSnapshots map[string]ClaudeWorkspaceProfileSnapshotRecord
+}
+
+type AntigravityAvailability struct {
+	Checked        bool
+	BinaryResolved bool
+	BinaryPath     string
+	ErrorMessage   string
 }
 
 type ModelConfigRecord struct {
@@ -197,22 +205,23 @@ type ClaudeWorkspaceProfileSnapshotRecord struct {
 }
 
 type BotCapabilitySettingsRecord struct {
-	GatewayID              string
-	ProductMode            ProductMode
-	Backend                agentproto.Backend
-	CodexProfileID         string
-	LegacyCodexProviderID  string `json:"CodexProviderID,omitempty"`
-	ClaudeProfileID        string
-	OpenCodeProfileID      string
-	OpenCodeAdmissionRef   *OpenCodeAdmissionRef
-	PromptOverride         ModelConfigRecord
-	CodexPromptOverride    ModelConfigRecord
-	ClaudePromptOverride   ModelConfigRecord
-	OpenCodePromptOverride ModelConfigRecord
-	PlanMode               PlanModeSetting
-	PlanModeOverrideSet    bool
-	UpdatedBy              string
-	UpdatedAt              time.Time
+	GatewayID                 string
+	ProductMode               ProductMode
+	Backend                   agentproto.Backend
+	CodexProfileID            string
+	LegacyCodexProviderID     string `json:"CodexProviderID,omitempty"`
+	ClaudeProfileID           string
+	OpenCodeProfileID         string
+	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
+	PromptOverride            ModelConfigRecord
+	CodexPromptOverride       ModelConfigRecord
+	ClaudePromptOverride      ModelConfigRecord
+	OpenCodePromptOverride    ModelConfigRecord
+	AntigravityPromptOverride ModelConfigRecord
+	PlanMode                  PlanModeSetting
+	PlanModeOverrideSet       bool
+	UpdatedBy                 string
+	UpdatedAt                 time.Time
 }
 
 type SurfaceCapabilitySettings struct {
@@ -224,35 +233,36 @@ type SurfaceCapabilitySettings struct {
 }
 
 type InstanceRecord struct {
-	InstanceID                string
-	DisplayName               string
-	WorkspaceRoot             string
-	WorkspaceKey              string
-	ShortName                 string
-	Backend                   agentproto.Backend
-	CodexProfileID            string
-	CodexAdmissionRef         *CodexAdmissionRef
-	CodexConnectionContract   *CodexConnectionContract
-	CodexThreadPolicy         *CodexThreadPolicy
-	ClaudeProfileID           string
-	ClaudeReasoningEffort     string
-	OpenCodeProfileID         string
-	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
-	OpenCodeRuntimeAccessMode string
-	Source                    string
-	Capabilities              agentproto.Capabilities
-	CapabilitiesDeclared      bool
-	Managed                   bool
-	PID                       int
-	Online                    bool
-	ObservedFocusedThreadID   string
-	ActiveThreadID            string
-	ActiveTurnID              string
-	ModelCatalog              *agentproto.ModelCatalogSnapshot
-	LastCapabilityState       *agentproto.CapabilityStateUpdate
-	ProtocolNotices           []agentproto.ProtocolNotice
-	CWDDefaults               map[string]ModelConfigRecord
-	Threads                   map[string]*ThreadRecord
+	InstanceID                   string
+	DisplayName                  string
+	WorkspaceRoot                string
+	WorkspaceKey                 string
+	ShortName                    string
+	Backend                      agentproto.Backend
+	CodexProfileID               string
+	CodexAdmissionRef            *CodexAdmissionRef
+	CodexConnectionContract      *CodexConnectionContract
+	CodexThreadPolicy            *CodexThreadPolicy
+	ClaudeProfileID              string
+	ClaudeReasoningEffort        string
+	OpenCodeProfileID            string
+	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
+	OpenCodeRuntimeAccessMode    string
+	AntigravityRuntimeAccessMode string
+	Source                       string
+	Capabilities                 agentproto.Capabilities
+	CapabilitiesDeclared         bool
+	Managed                      bool
+	PID                          int
+	Online                       bool
+	ObservedFocusedThreadID      string
+	ActiveThreadID               string
+	ActiveTurnID                 string
+	ModelCatalog                 *agentproto.ModelCatalogSnapshot
+	LastCapabilityState          *agentproto.CapabilityStateUpdate
+	ProtocolNotices              []agentproto.ProtocolNotice
+	CWDDefaults                  map[string]ModelConfigRecord
+	Threads                      map[string]*ThreadRecord
 }
 
 type ThreadRecord struct {
@@ -436,6 +446,7 @@ const (
 	ReviewExecutorCodexNative       ReviewExecutorKind = "codex_native_detached"
 	ReviewExecutorClaudeForkSession ReviewExecutorKind = "claude_fork_session"
 	ReviewExecutorOpenCodeACPFork   ReviewExecutorKind = "opencode_acp_fork"
+	ReviewExecutorAntigravityACPNew ReviewExecutorKind = "antigravity_acp_new"
 )
 
 // PendingTextInputRecord holds a user text message that could not be processed
@@ -646,31 +657,32 @@ const (
 )
 
 type HeadlessLaunchRecord struct {
-	InstanceID                string
-	ThreadID                  string
-	ThreadTitle               string
-	WorkspaceKey              string
-	ThreadCWD                 string
-	Backend                   agentproto.Backend
-	CodexProfileID            string
-	CodexAdmissionRef         *CodexAdmissionRef
-	CodexConnectionContract   *CodexConnectionContract
-	CodexThreadPolicy         *CodexThreadPolicy
-	ClaudeProfileID           string
-	ClaudeReasoningEffort     string
-	OpenCodeProfileID         string
-	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
-	OpenCodeRuntimeAccessMode string
-	ThreadName                string
-	ThreadPreview             string
-	RequestedAt               time.Time
-	ExpiresAt                 time.Time
-	Status                    HeadlessLaunchStatus
-	Purpose                   HeadlessLaunchPurpose
-	PrepareNewThread          bool
-	PID                       int
-	SourceInstanceID          string
-	AutoRestore               bool
+	InstanceID                   string
+	ThreadID                     string
+	ThreadTitle                  string
+	WorkspaceKey                 string
+	ThreadCWD                    string
+	Backend                      agentproto.Backend
+	CodexProfileID               string
+	CodexAdmissionRef            *CodexAdmissionRef
+	CodexConnectionContract      *CodexConnectionContract
+	CodexThreadPolicy            *CodexThreadPolicy
+	ClaudeProfileID              string
+	ClaudeReasoningEffort        string
+	OpenCodeProfileID            string
+	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
+	OpenCodeRuntimeAccessMode    string
+	AntigravityRuntimeAccessMode string
+	ThreadName                   string
+	ThreadPreview                string
+	RequestedAt                  time.Time
+	ExpiresAt                    time.Time
+	Status                       HeadlessLaunchStatus
+	Purpose                      HeadlessLaunchPurpose
+	PrepareNewThread             bool
+	PID                          int
+	SourceInstanceID             string
+	AutoRestore                  bool
 }
 
 type SelectionAnnouncementRecord struct {

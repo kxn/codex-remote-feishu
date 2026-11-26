@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-11-26`
-> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；实现 Codex/Claude/OpenCode 内置默认配置真实可用性探测、按 backend 分区的 Bot PromptOverride 槽位、Claude Profile 改名/删除同步、配置漂移统一对账与交互式修复卡片（含启动自动恢复、单聊/群聊只读边界）。
+> Updated: `2026-11-27`
+> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；实现 Codex/Claude/OpenCode 内置默认配置真实可用性探测、Antigravity (`agy acp`) headless 接入、按 backend 分区的 Bot PromptOverride 槽位、Claude Profile 改名/删除同步、配置漂移统一对账与交互式修复卡片（含启动自动恢复、单聊/群聊只读边界）。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -478,7 +478,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 7. `V1 Active` / `V2 Ready` 都不会把 surface route 从 `pinned/follow` 改成新的 route 值。普通聊天框始终属于主线程；Review overlay 只负责在未显式选择动作时阻断普通文字/图片/文件，以及在 `AwaitingFollowUpText=true` 时消费恰好一条纯文字。图片和文件在 staging 前拒绝，不会变成后续主线程草稿。
 8. `继续追问审阅` 只接受最新 `ActionMessageID` 对应结果卡、ready 且无 queued / dispatching / running review work 的 session；按钮本身不发送 prompt，只设置一次性 capture。下一条纯文字冻结为 `resume_existing + ReviewThreadID + SourceThreadID=ParentThreadID + keep_surface_selection`，随后立即清 capture；capture 尚未消费时可用 `/stop` 取消本次追问输入并保留 ReviewSession。追问结果和 lifecycle 都不会覆盖初始 `LastReviewText`。
 9. `退出审阅` 在 ready 时直接退出；active turn 上会先按 review thread / turn 发送一次 interrupt，并保持 overlay 与 room reservation，直到匹配终态到达后再清理。queued / dispatching 但尚无可中断 turn id 时拒绝提前清理，避免孤儿 review child。`按审阅意见继续修改` 只接受 ready 且 review work 全部为空的 session，随后清理 overlay，并以新的 `prompt.send(resume_existing)` 把固化结果发回 parent thread。三个结果卡动作都要求命中最新 `ActionMessageID`；同 daemon 下的旧结果卡返回 `review_action_card_expired`，不能再改写当前 session。
-10. `ReviewSession` 明确记录 `Backend` 与 `ExecutorKind`，当前允许 `codex_native_detached`、`claude_fork_session` 和 `opencode_acp_fork`；surface backend、attached instance backend、session backend/executor 必须一致。backend mismatch 的文字、图片、文件和结果卡动作统一 fail closed；idle mismatch 会释放 reservation 并清 overlay。三种 backend 的 `/review` 均可见，OpenCode 以 approximation 暴露 ACP fork executor。
+10. `ReviewSession` 明确记录 `Backend` 与 `ExecutorKind`，当前允许 `codex_native_detached`、`claude_fork_session`、`opencode_acp_fork` 与 `antigravity_acp_new`；surface backend、attached instance backend、session backend/executor 必须一致。backend mismatch 的文字、图片、文件和结果卡动作统一 fail closed；idle mismatch 会释放 reservation 并清 overlay。四种 backend 的 `/review` 均可见，OpenCode 以 approximation 暴露 ACP fork executor，Antigravity 以 approximation 暴露 `antigravity_acp_new`（`PromptExecutionModeStartEphemeral` + `PromptPurposeReview` + `_meta.antigravity.systemPrompt.append` 只读约束 + ACP `mode=plan` + wrapper 拒绝写入/权限放行），并在退出审阅、应用修改或异常中止时下发 `session/close` 回收临时 worker。
 11. 当前 review session 没有独立的 attach/list 暴露语义，也不会自动把 review thread 变成 surface 默认选中 thread；普通 attach/list/use 候选现在会显式过滤 `source=review` 的 detached review thread。OpenCode ACP 的 `thread.focused` 仍可更新 instance-level observed focus，但 follow surface 会把 `source=review` 视为不可跟随目标并保留当前 parent selection；review 结束或失败后也不会延迟误绑到 fork。
 12. 当 `ReviewSession.ActiveTurnID` 非空时，这层 overlay 还会进入统一 route-mutation blocker seam：`/use`、`/follow`、`/new`、`/claudeprofile`、`/codexprofile`、`/compact` 等会改工作目标的动作都会直接拒绝，并返回 `review_running`；只有 idle review session 会在 detach-like cleanup 或 route change 时被自动清掉。
 13. Claude `/review` 复用普通 queue/dispatch 生命周期，但启动 plan 固定为 `fork_ephemeral + SourceThreadID=parent + keep_surface_selection + Purpose=review`。wrapper 按同一 command id 重启 child，并以 `--resume parent --fork-session` 创建新 session；restart 后同一 command 的第二次翻译只发送 prompt，不会重复 fork。review child 使用专用 reviewer agent，工具面只开放 `Read/Glob/Grep`，明确禁用 Bash/Edit/Write/Task 等写入或任意执行能力；普通 Claude start/resume/fork 不继承 reviewer flags。
@@ -851,6 +851,16 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 6. OpenCode observed config 不写回 workspace/default model/reasoning/access，避免把某个 OpenCode 实例的 runtime snapshot 污染 Codex/Claude 默认值。
 7. OpenCode 模式下未知 slash command 不直接送进 backend：只有登记在本地 command catalog 的命令会进入 action path；未登记 `/xxx` 会被本地 preflight 拒绝，避免 OpenCode 空 `end_turn` 被误投影成成功。
 8. Plan/sandbox/context meter 缺口按 Claude 当前产品基线处理：普通计划文本按 assistant text，稳定 todo 才投影 plan snapshot；不展示“OpenCode 不支持内部 carrier”这类提示。
+
+### 4.1.2b `antigravity`（别名 `agy`）复用 headless 工作会话壳、只读 SQLite 离线目录与 ACP 动态合同
+
+`antigravity` 使用宿主机已登录 `agy` 账号的隐式内置 `default` 模式，不设多 profile CRUD 或 `/agyprofile` 命令：
+
+1. command display profile 开放 `/stop`、`/compact`、`/steerall`、`/new`（approximation）、`/status`、`/model`、`/reasoning`、`/access`（含 `full` / `auto` / `accept-edits` / `confirm` / `clear`）、`/plan`、`/verbose`、`/review`（approximation）、`workspace` 命令族、`/history`、`/sendfile`、`/mode` 等。
+2. 离线目录仅通过 `antigravitystate` 以 strict SQLite `mode=ro` 读取宿主机 `conversation_summaries.db` 索引，不触发冷启动 `agy` 进程；运行时通过 `agy acp --process-per-session --disable-telemetry` 启动，`--dangerously-skip-permissions` 仅在 `full_access` 或 AI Team carrier 时附加。
+3. `/access` 在 `confirm` / `accept_edits` / `auto` / `plan` 间切换时通过 ACP `session/set_config_option(mode)` 零重启动态生效；仅在切换 `full_access`（涉及 `--dangerously-skip-permissions` 启动参数）时触发 `prompt_dispatch_restart` / workspace rebuild。Codex/Claude `/access` 与 `NormalizePromptOverrideForBackend` 会继续拒绝并剥离 `AccessModeAuto`。
+4. `[什么？]`（`fork_ephemeral`）因 `agy acp` 不支持 `session/fork` 会明确拒绝并建议改用 `[耸肩摊手]`（`start_ephemeral`）；`/review` 使用 `ReviewExecutorAntigravityACPNew` 并在结束时发送 `session/close`。
+5. 配置漂移检测依赖 daemon 启动/迁移探测并同步 `Root.AntigravityAvailability`；当 `Checked && !BinaryResolved` 时，`checkSurfaceProfileDrift` 返回指向 `/mode` 与 Web 管理页面的不可用修复卡片。
 
 ### 4.1.3 `vscode` `/list` 先选 instance，并显式投影“当前实例”
 
@@ -1527,7 +1537,7 @@ E3 Running
    4. thread 丢失 / 被强踢
    都会清掉当前 episode，只保留 enable 开关
 22. detached-branch 文本入口当前已经直接挂在普通 text ingress：
-   1. 文本里出现 `[什么？]` 时，当前会走 `fork_ephemeral + keep_surface_selection`；它要求 surface 当前已经选中一个可见 thread，服务端会把这个 thread 作为 `source/main thread`
+   1. 文本里出现 `[什么？]` 时，当前会走 `fork_ephemeral + keep_surface_selection`；它要求 surface 当前已经选中一个可见 thread，服务端会把这个 thread 作为 `source/main thread`；若当前 backend 为 Antigravity，则因 `agy acp` 不支持 `session/fork` 而直接拒绝并引导改用 `[耸肩摊手]`。
    2. 文本里出现 `[耸肩摊手]` 时，当前会走 `start_ephemeral + keep_surface_selection`；它不要求 surface 已有选中 thread
    3. detour 触发文本只作为入口信号：服务端会先把它从实际 prompt 文本里剥掉，再把消息派发给上游
    4. detour 文本当前会显式绕过 reply auto-steer、implicit `/new` 准备态推进，以及 normal/vscode 的 unbound 输入门禁；运行时只把“当前选中 thread 的 cwd / prepared cwd / workspace root”当作临时会话的 base cwd，不会因此改写 surface 自己的 `SelectedThreadID` 或 `RouteMode`
@@ -1841,9 +1851,9 @@ transport degraded retained attachment
 | `/status` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
 | `/detach` | 允许但通常只提示已 detached；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；dispatching/running 时走 abandoning；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias |
 | bare `/mode` / bare `/autowhip` / bare `/autocontinue` | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
-| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 三者均开放，Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
+| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 与 Antigravity 三者均开放（Antigravity `/access` 额外开放 `auto` 与 `accept-edits`），Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
 | bare `/debug` `/upgrade` | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 |
-| 带参数 `/model` `/reasoning` `/access` | Feishu 私聊 headless：Codex 三者均允许，Claude 允许 reasoning/access，OpenCode 允许 access；OpenCode reasoning 因缺 ACP `effort` 证据拒绝，Claude/OpenCode model 由 command support 拒绝。VS Code 与非 Feishu surface 保持拒绝 | 允许 | 允许 | 允许 | 允许 | 允许 |
+| 带参数 `/model` `/reasoning` `/access` | Feishu 私聊 headless：Codex 与 Antigravity 三者均允许（Codex/Claude 拒绝 `auto`），Claude 允许 reasoning/access，OpenCode 允许 access；OpenCode reasoning 因缺 ACP `effort` 证据拒绝，Claude/OpenCode model 由 command support 拒绝。VS Code 与非 Feishu surface 保持拒绝 | 允许 | 允许 | 允许 | 允许 | 允许 |
 
 Feishu 群聊 surface 对 bot 能力设置有额外覆盖规则：`/mode`、provider/profile、`/model`、`/reasoning`、`/access`、`/plan` 的 bare open、带参数 apply 与同卡 callback 都不修改群 surface 或 bot SSOT，并提示到私聊修改；`/autowhip`、`/autocontinue`、`/verbose` 仍按当前群 surface/context 生效。`/primary` 只改 room primary gateway，不改 workspace/session/thread route；`/primary on` 只强制刷新当前 gateway 的群普通消息权限并写入 `PrimaryGatewayID`，不查询飞书群管理员；群聊纯 @ 当前 bot 且没有其它非空内容时等价于 `/primary on`，但已是当前 primary 时静默 no-op。机器人进群自动 bootstrap 只在 `chat.get` 证明群内唯一机器人且 room primary 为空时写入，不替换已有 primary。已有 room workspace 时，只有当前 primary bot 能切换；无 primary 或其他 bot 必须先对目标 bot 执行 `/primary on`。
 

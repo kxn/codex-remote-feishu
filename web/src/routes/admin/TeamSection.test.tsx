@@ -308,4 +308,57 @@ describe("TeamSection", () => {
       reviewerIsolation: true,
     });
   });
+
+  it("loads Antigravity models when antigravity backend is selected and creates role with chosen model", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: [], projects: [] },
+      },
+      "/api/admin/antigravity/models": {
+        body: {
+          available: true,
+          defaultModel: "gemini-4-neon",
+          models: [
+            { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+          ],
+        },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          status: 201,
+          body: {
+            role: {
+              id: "role-agy",
+              ...body,
+            },
+          },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.type(screen.getByLabelText(/角色名称/), "架构师");
+    await user.selectOptions(screen.getByLabelText("对话后端"), "antigravity");
+
+    expect(await screen.findByRole("option", { name: "Gemini 4 Neon (gemini-4-neon)" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("模型配置"), "gemini-4-neon");
+    await user.type(screen.getByLabelText("职责说明"), "负责架构设计");
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/team/roles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      name: "架构师",
+      backend: "antigravity",
+      modelProfile: "gemini-4-neon",
+      responsibilities: "负责架构设计",
+    });
+  });
 });

@@ -103,11 +103,12 @@ func (s *Service) discardReviewSession(surface *state.SurfaceConsoleRecord, acti
 			},
 		}
 	}
+	closeEvents := s.reviewSessionCloseEvents(surface, session)
 	s.ensureReviewSessionParentSelection(surface, session)
 	s.releaseFeishuRoomReviewReservations(surface)
 	s.clearPendingReviewStart(surface)
 	surface.ReviewSession = nil
-	return []eventcontract.Event{{
+	return append(closeEvents, eventcontract.Event{
 		Kind:             eventcontract.KindNotice,
 		SurfaceSessionID: surface.SurfaceSessionID,
 		Notice: &control.Notice{
@@ -116,7 +117,7 @@ func (s *Service) discardReviewSession(surface *state.SurfaceConsoleRecord, acti
 			Text:     "已退出当前审阅会话。",
 			ThemeKey: "system",
 		},
-	}}
+	})
 }
 
 func (s *Service) applyReviewSessionResult(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
@@ -157,22 +158,21 @@ func (s *Service) applyReviewSessionResult(surface *state.SurfaceConsoleRecord, 
 	}
 	promptText := reviewApplyPromptPrefix + reviewText
 	sourceMessageID := xutil.FirstNonEmpty(strings.TrimSpace(action.MessageID), strings.TrimSpace(session.SourceMessageID))
+	closeEvents := s.reviewSessionCloseEvents(surface, session)
 	s.ensureReviewSessionParentSelection(surface, session)
 	s.releaseFeishuRoomReviewReservations(surface)
 	s.clearPendingReviewStart(surface)
 	surface.ReviewSession = nil
-	events := []eventcontract.Event{
-		{
-			Kind:             eventcontract.KindNotice,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			Notice: &control.Notice{
-				Code:     "review_apply_requested",
-				Title:    "正在继续修改",
-				Text:     "已退出审阅，正在把审阅意见带回原会话继续修改。",
-				ThemeKey: "system",
-			},
+	events := append(closeEvents, eventcontract.Event{
+		Kind:             eventcontract.KindNotice,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		Notice: &control.Notice{
+			Code:     "review_apply_requested",
+			Title:    "正在继续修改",
+			Text:     "已退出审阅，正在把审阅意见带回原会话继续修改。",
+			ThemeKey: "system",
 		},
-	}
+	})
 	return append(events, s.enqueueQueueItemWithTarget(
 		surface,
 		sourceMessageID,

@@ -89,7 +89,7 @@ func (h *historyHydrationState) observeHistoryToolCall(update map[string]any) {
 	})
 	if item.Kind == "command_execution" {
 		if rawInput, _ := update["rawInput"].(map[string]any); rawInput != nil {
-			item.Command = xutil.LookupStringFromAny(rawInput["cmd"])
+			item.Command = firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line")
 			item.CWD = xutil.LookupStringFromAny(rawInput["cwd"])
 		}
 	}

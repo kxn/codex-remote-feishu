@@ -38,9 +38,17 @@ type ResolvedCommandResponse struct {
 
 type Translator struct {
 	adapterkit.TranslatorBase
-	instanceID    string
-	workspaceRoot string
-	mcpServers    []MCPServer
+	dialect            Dialect
+	instanceID         string
+	workspaceRoot      string
+	mcpServers         []MCPServer
+	appendSystemPrompt string
+	initialModel       string
+	initialEffort      string
+	initialMode        string
+
+	serverCaps          serverCapabilities
+	initialModelApplied map[string]bool
 
 	currentSessionID string
 	sessions         map[string]sessionState
@@ -55,17 +63,23 @@ type Translator struct {
 }
 
 type sessionState struct {
-	ID            string
-	CWD           string
-	Title         string
-	Purpose       agentproto.PromptPurpose
-	ModelOptions  []modelOption
-	EffortOptions []reasoningEffortOption
-	CurrentModel  string
-	CurrentMode   string
-	ModeOptions   []string
-	CurrentEffort string
-	ConfigOptions []map[string]any
+	ID                      string
+	CWD                     string
+	Title                   string
+	Purpose                 agentproto.PromptPurpose
+	ModelConfigID           string
+	EffortConfigID          string
+	ModeConfigID            string
+	ModelOptions            []modelOption
+	AvailableCombinedModels []modelOption
+	EffortOptions           []reasoningEffortOption
+	ModelSupportedEfforts   map[string][]reasoningEffortOption
+	CurrentModel            string
+	CurrentCombinedModel    string
+	CurrentMode             string
+	ModeOptions             []string
+	CurrentEffort           string
+	ConfigOptions           []map[string]any
 }
 
 type modelOption struct {
@@ -79,19 +93,24 @@ type reasoningEffortOption struct {
 }
 
 type configOptionState struct {
-	ModelOptions  []modelOption
-	ModeOptions   []string
-	EffortOptions []reasoningEffortOption
-	CurrentModel  string
-	CurrentMode   string
-	CurrentEffort string
+	ModelConfigID  string
+	EffortConfigID string
+	ModeConfigID   string
+	ModelOptions   []modelOption
+	ModeOptions    []string
+	EffortOptions  []reasoningEffortOption
+	CurrentModel   string
+	CurrentMode    string
+	CurrentEffort  string
 }
 
 type pendingRPC struct {
 	Kind           string
+	RequestID      string
 	Command        agentproto.Command
 	SessionID      string
 	Turn           *turnState
+	IsSteer        bool
 	ConfigSequence []configOptionSet
 	ConfigIndex    int
 }
@@ -121,16 +140,18 @@ type writeApproval struct {
 }
 
 type turnState struct {
-	CommandID           string
-	Initiator           agentproto.Initiator
-	Purpose             agentproto.PromptPurpose
-	ThreadID            string
-	TurnID              string
-	StartedAt           time.Time
-	Completed           bool
-	HasObservableOutput bool
-	Traffic             agentproto.TrafficClass
-	MessageIDs          map[string]bool
+	CommandID             string
+	Initiator             agentproto.Initiator
+	Purpose               agentproto.PromptPurpose
+	ThreadID              string
+	TurnID                string
+	StartedAt             time.Time
+	Completed             bool
+	HasObservableOutput   bool
+	Traffic               agentproto.TrafficClass
+	MessageIDs            map[string]bool
+	PendingPromptRequests map[string]bool
+	SteerPromptRequests   map[string]bool
 }
 
 type itemState struct {
@@ -159,17 +180,29 @@ type historyItemRef struct {
 }
 
 func NewTranslator(instanceID, workspaceRoot string) *Translator {
+	return NewTranslatorWithOptions(instanceID, workspaceRoot, TranslatorOptions{
+		Dialect: DialectOpenCode,
+	})
+}
+
+func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorOptions) *Translator {
 	translator := &Translator{
-		instanceID:         strings.TrimSpace(instanceID),
-		workspaceRoot:      pathcanon.Native(workspaceRoot),
-		sessions:           map[string]sessionState{},
-		activeTurns:        map[string]*turnState{},
-		messageItems:       map[string]*itemState{},
-		threadUsage:        map[string]*agentproto.ThreadTokenUsage{},
-		pendingRPC:         map[string]pendingRPC{},
-		pendingPermissions: map[string]pendingPermission{},
-		writeApprovals:     map[string]writeApproval{},
-		historyHydrations:  map[string]*historyHydrationState{},
+		dialect:             normalizeDialect(opts.Dialect),
+		instanceID:          strings.TrimSpace(instanceID),
+		workspaceRoot:       pathcanon.Native(workspaceRoot),
+		appendSystemPrompt:  strings.TrimSpace(opts.AppendSystemPrompt),
+		initialModel:        strings.TrimSpace(opts.InitialModel),
+		initialEffort:       strings.TrimSpace(opts.InitialEffort),
+		initialMode:         strings.TrimSpace(opts.InitialMode),
+		initialModelApplied: map[string]bool{},
+		sessions:            map[string]sessionState{},
+		activeTurns:         map[string]*turnState{},
+		messageItems:        map[string]*itemState{},
+		threadUsage:         map[string]*agentproto.ThreadTokenUsage{},
+		pendingRPC:          map[string]pendingRPC{},
+		pendingPermissions:  map[string]pendingPermission{},
+		writeApprovals:      map[string]writeApproval{},
+		historyHydrations:   map[string]*historyHydrationState{},
 	}
 	translator.InitNextID(1)
 	return translator
@@ -231,24 +264,18 @@ func (t *Translator) TranslateCommand(command agentproto.Command) (Result, error
 	case agentproto.CommandModelList:
 		return t.translateModelList(command)
 	case agentproto.CommandTurnSteer:
-		return Result{}, agentproto.ErrorInfo{
-			Code:             "opencode_steer_not_supported",
-			Layer:            "wrapper",
-			Stage:            "translate_command",
-			Operation:        string(command.Kind),
-			Message:          "OpenCode runtime 当前不支持把补充输入并入 active turn。",
-			SurfaceSessionID: command.Origin.Surface,
-			CommandID:        command.CommandID,
-			ThreadID:         command.Target.ThreadID,
-			TurnID:           command.Target.TurnID,
-		}
+		return t.translateTurnSteer(command)
+	case agentproto.CommandThreadCompactStart:
+		return t.translateThreadCompactStart(command)
+	case agentproto.CommandSessionClose:
+		return t.translateSessionClose(command)
 	default:
 		return Result{}, agentproto.ErrorInfo{
-			Code:             "opencode_command_not_supported_yet",
+			Code:             t.dialectErrorCode("command_not_supported_yet"),
 			Layer:            "wrapper",
 			Stage:            "translate_command",
 			Operation:        string(command.Kind),
-			Message:          "当前 OpenCode runtime 尚未支持该命令。",
+			Message:          fmt.Sprintf("当前 %s runtime 尚未支持该命令。", t.dialectLabel()),
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
 			ThreadID:         command.Target.ThreadID,
@@ -264,34 +291,30 @@ func (t *Translator) upsertSession(sessionID, cwd string, payload map[string]any
 	session.Title = xutil.FirstNonEmpty(xutil.LookupStringFromAny(payload["title"]), session.Title)
 	if options := xutil.MapsFromAny(payload["configOptions"]); len(options) != 0 {
 		session.ConfigOptions = options
-		state := parseConfigOptions(options)
-		session.ModelOptions = state.ModelOptions
-		session.EffortOptions = state.EffortOptions
-		session.CurrentModel = state.CurrentModel
-		session.CurrentMode = state.CurrentMode
-		session.ModeOptions = state.ModeOptions
-		session.CurrentEffort = state.CurrentEffort
 	}
+	session = t.parseSessionStateFromPayload(session, payload)
 	t.sessions[sessionID] = session
 	return session
 }
 
 func (t *Translator) newTurn(sessionID string, command agentproto.Command) *turnState {
-	turnID := "opencode-turn-" + strconv.Itoa(t.NextID())
+	turnID := t.dialectPrefix() + "-turn-" + strconv.Itoa(t.NextID())
 	initiator := commandInitiator(command)
 	traffic := agentproto.TrafficClass("")
 	if command.Target.InternalHelper {
 		traffic = agentproto.TrafficClassInternalHelper
 	}
 	return &turnState{
-		CommandID:  command.CommandID,
-		Initiator:  initiator,
-		Purpose:    command.Target.Purpose,
-		ThreadID:   sessionID,
-		TurnID:     turnID,
-		StartedAt:  time.Now().UTC(),
-		Traffic:    traffic,
-		MessageIDs: map[string]bool{},
+		CommandID:             command.CommandID,
+		Initiator:             initiator,
+		Purpose:               command.Target.Purpose,
+		ThreadID:              sessionID,
+		TurnID:                turnID,
+		StartedAt:             time.Now().UTC(),
+		Traffic:               traffic,
+		MessageIDs:            map[string]bool{},
+		PendingPromptRequests: map[string]bool{},
+		SteerPromptRequests:   map[string]bool{},
 	}
 }
 
@@ -303,10 +326,12 @@ func (t *Translator) ensureTurnForSession(sessionID string) *turnState {
 		return turn
 	}
 	turn := &turnState{
-		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorUnknown},
-		ThreadID:  sessionID,
-		TurnID:    "opencode-observed-turn-" + strconv.Itoa(t.NextID()),
-		StartedAt: time.Now().UTC(),
+		Initiator:             agentproto.Initiator{Kind: agentproto.InitiatorUnknown},
+		ThreadID:              sessionID,
+		TurnID:                t.dialectPrefix() + "-observed-turn-" + strconv.Itoa(t.NextID()),
+		StartedAt:             time.Now().UTC(),
+		PendingPromptRequests: map[string]bool{},
+		SteerPromptRequests:   map[string]bool{},
 	}
 	t.activeTurns[sessionID] = turn
 	return turn
@@ -341,19 +366,19 @@ func (t *Translator) buildPromptContent(inputs []agentproto.Input) ([]map[string
 			output = append(output, image)
 		case agentproto.InputRemoteImage:
 			return nil, agentproto.ErrorInfo{
-				Code:      "opencode_remote_image_not_supported",
+				Code:      t.dialectErrorCode("remote_image_not_supported"),
 				Layer:     "wrapper",
 				Stage:     "translate_command",
 				Operation: string(agentproto.CommandPromptSend),
-				Message:   "OpenCode runtime 当前只支持文本与本地图片输入。",
+				Message:   fmt.Sprintf("%s runtime 当前只支持文本与本地图片输入。", t.dialectLabel()),
 			}
 		default:
 			return nil, agentproto.ErrorInfo{
-				Code:      "opencode_prompt_input_not_supported",
+				Code:      t.dialectErrorCode("prompt_input_not_supported"),
 				Layer:     "wrapper",
 				Stage:     "translate_command",
 				Operation: string(agentproto.CommandPromptSend),
-				Message:   "OpenCode runtime 当前只支持文本与本地图片输入。",
+				Message:   fmt.Sprintf("%s runtime 当前只支持文本与本地图片输入。", t.dialectLabel()),
 			}
 		}
 	}
@@ -572,27 +597,33 @@ func promptUsage(value any) (agentproto.TokenUsageBreakdown, bool) {
 		return agentproto.TokenUsageBreakdown{}, false
 	}
 	usage := agentproto.TokenUsageBreakdown{
-		InputTokens:  xutil.LookupIntFromAny(raw["inputTokens"]),
-		OutputTokens: xutil.LookupIntFromAny(raw["outputTokens"]),
-		TotalTokens:  xutil.LookupIntFromAny(raw["totalTokens"]),
+		InputTokens:           xutil.LookupIntFromAny(raw["inputTokens"]),
+		CachedInputTokens:     xutil.LookupIntFromAny(raw["cachedReadTokens"]),
+		OutputTokens:          xutil.LookupIntFromAny(raw["outputTokens"]),
+		ReasoningOutputTokens: xutil.LookupIntFromAny(raw["thoughtTokens"]),
+		TotalTokens:           xutil.LookupIntFromAny(raw["totalTokens"]),
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
-	return usage, usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.TotalTokens != 0
+	return usage, usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.TotalTokens != 0 || usage.CachedInputTokens != 0 || usage.ReasoningOutputTokens != 0
 }
 
 func parseConfigOptions(options []map[string]any) configOptionState {
 	var state configOptionState
 	for _, option := range options {
-		switch xutil.LookupStringFromAny(option["id"]) {
+		rawID := strings.TrimSpace(xutil.LookupStringFromAny(option["id"]))
+		switch configOptionKind(option) {
 		case "model":
+			state.ModelConfigID = xutil.FirstNonEmpty(rawID, "model")
 			state.CurrentModel = xutil.LookupStringFromAny(option["currentValue"])
 			state.ModelOptions = parseModelOptions(option["options"])
 		case "mode":
+			state.ModeConfigID = xutil.FirstNonEmpty(rawID, "mode")
 			state.CurrentMode = xutil.LookupStringFromAny(option["currentValue"])
 			state.ModeOptions = parseConfigOptionValues(option["options"])
-		case "effort":
+		case "thought_level":
+			state.EffortConfigID = xutil.FirstNonEmpty(rawID, "effort")
 			state.CurrentEffort = normalizeOpenCodeReasoningEffort(xutil.LookupStringFromAny(option["currentValue"]))
 			state.EffortOptions = parseReasoningEffortOptions(option["options"])
 		}

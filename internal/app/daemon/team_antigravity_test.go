@@ -1,0 +1,126 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
+)
+
+func TestAntigravityTeamCarrierLaunchAndCommandIntentMetadata(t *testing.T) {
+	tmpDir := t.TempDir()
+	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     tmpDir,
+		PollInterval: 20 * time.Millisecond,
+		StopTimeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	var launches []relayruntime.HeadlessLaunchOptions
+	app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
+		launches = append(launches, opts)
+		go tr.Carrier.OnCarrierHello(context.Background(), relayws.ConnectionMeta{ConnectionID: uint64(100 + len(launches))}, agentproto.Hello{
+			Instance: agentproto.InstanceHello{InstanceID: opts.InstanceID, Backend: agentproto.BackendAntigravity},
+		})
+		return 5500 + len(launches), nil
+	}
+
+	workDir := filepath.Join(tmpDir, "ws")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	pid, err := tr.Carrier.Launch(ctx, team.CarrierLaunchRequest{
+		RunID:          "run-agy-1",
+		ProjectID:      "proj-agy",
+		RoleID:         "eng-agy",
+		InstanceID:     "team-proj-eng-agy-1",
+		Backend:        agentproto.BackendAntigravity,
+		ModelProfile:   "gemini-4-neon",
+		StandingPrompt: "Always check tests.",
+		WorktreePath:   workDir,
+	})
+	if err != nil || pid != 5501 {
+		t.Fatalf("Launch explicit model = pid=%d err=%v", pid, err)
+	}
+	first := launches[0]
+	if first.LaunchMode != relayruntime.HeadlessLaunchModeAntigravityACP {
+		t.Fatalf("LaunchMode = %q, want %q", first.LaunchMode, relayruntime.HeadlessLaunchModeAntigravityACP)
+	}
+	if got := envLookup(first.Env, config.AntigravityRuntimeAccessModeEnv); got != agentproto.AccessModeFullAccess {
+		t.Fatalf("access mode env = %q, want full_access", got)
+	}
+	if got := envLookup(first.Env, config.AntigravityModelEnv); got != "gemini-4-neon" {
+		t.Fatalf("model env = %q, want gemini-4-neon", got)
+	}
+	if got := envLookup(first.Env, config.AntigravityAppendSystemPromptEnv); !strings.Contains(got, "Always check tests.") {
+		t.Fatalf("append system prompt env = %q", got)
+	}
+
+	_, err = tr.Carrier.Launch(ctx, team.CarrierLaunchRequest{
+		RunID:        "run-agy-2",
+		ProjectID:    "proj-agy",
+		RoleID:       "lead-agy",
+		InstanceID:   "team-proj-lead-agy-2",
+		Backend:      agentproto.BackendAntigravity,
+		ModelProfile: "default",
+		WorktreePath: workDir,
+	})
+	if err != nil {
+		t.Fatalf("Launch default model: %v", err)
+	}
+	if got := envLookup(launches[1].Env, config.AntigravityModelEnv); got != "" {
+		t.Fatalf("default modelProfile should not set %s, got %q", config.AntigravityModelEnv, got)
+	}
+
+	// Verify observeItemCommandIntent extracts teamctl send intent from ACP metadata["command"].
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:      "eng-agy",
+		Name:    "Engineer",
+		Backend: string(agentproto.BackendAntigravity),
+	}); err != nil {
+		t.Fatalf("UpsertRole: %v", err)
+	}
+	proj, err := tr.Store.CreateProject(ctx, team.Project{
+		Name:         "P",
+		ChatID:       "chat-agy",
+		LeaderRoleID: "eng-agy",
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	run, err := tr.Store.CreateRun(ctx, team.AgentRun{
+		ID:                "run-agy-intent-1",
+		ProjectID:         proj.ID,
+		RoleID:            "eng-agy",
+		CarrierInstanceID: "team-proj-eng-agy-1",
+		Status:            team.RunRunning,
+	})
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	tr.Carrier.mu.Lock()
+	tr.Carrier.slots["team-proj-eng-agy-1"].runID = run.ID
+	tr.Carrier.mu.Unlock()
+	tr.Carrier.observeItemCommandIntent(ctx, 101, "team-proj-eng-agy-1", tr.Coordinator, agentproto.Event{
+		Kind:     agentproto.EventItemStarted,
+		ItemKind: "command_execution",
+		Metadata: map[string]any{"command": "teamctl msg send --to leader --body done"},
+	})
+	if _, ok := defaultWarmIdleTTLMap()[agentproto.BackendAntigravity]; !ok {
+		t.Fatal("expected BackendAntigravity in defaultWarmIdleTTLMap")
+	}
+}

@@ -531,6 +531,21 @@ export interface RuntimeRequirementCheck {
   detail?: string;
 }
 
+export interface AntigravityModelOption {
+  id: string;
+  name: string;
+  description?: string;
+  efforts?: string[];
+}
+
+export interface AntigravityModelsResponse {
+  available: boolean;
+  binaryPath?: string;
+  defaultModel?: string;
+  models: AntigravityModelOption[];
+  error?: string;
+}
+
 export interface RuntimeRequirementsDetectResponse {
   ready: boolean;
   summary: string;
@@ -538,6 +553,10 @@ export interface RuntimeRequirementsDetectResponse {
   codexRealBinary?: string;
   codexRealBinarySource?: string;
   resolvedCodexRealBinary?: string;
+  openCodeBinary?: string;
+  resolvedOpenCodeBinary?: string;
+  antigravityBinary?: string;
+  resolvedAntigravityBinary?: string;
   lookupMode?: string;
   checks: RuntimeRequirementCheck[];
   notes?: string[];
@@ -713,7 +732,7 @@ export interface TeamRoleSummary {
   isLeader: boolean;
   reviewerIsolation?: boolean;
   responsibilities: string;
-  backend: "codex" | "claude" | "opencode" | string;
+  backend: "codex" | "claude" | "opencode" | "antigravity" | string;
   modelProfile: string;
   gatewayId: string;
   botAppId?: string;
