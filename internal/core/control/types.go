@@ -139,6 +139,7 @@ type PromptSuggestionView struct {
 	SourceTurnID  string
 	MessageID     string
 	Text          string
+	Editing       bool
 	Clear         bool
 	SubmittedText string
 }

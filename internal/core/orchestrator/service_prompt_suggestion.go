@@ -6,6 +6,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	frontstagecontract "github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -376,14 +377,51 @@ func (s *Service) handleSubmitPromptSuggestion(surface *state.SurfaceConsoleReco
 		return notice(surface, "prompt_suggestion_stale", "这条建议已失效，请直接发送新消息。")
 	}
 
-	rawInput := strings.TrimSpace(action.Text)
+	messageID := strings.TrimSpace(xutil.FirstNonEmpty(rec.MessageID, action.MessageID))
+	optionID := strings.TrimSpace(action.OptionID)
+	switch optionID {
+	case frontstagecontract.PromptSuggestionOptionEdit:
+		rec.Editing = true
+		ev := promptSuggestionUpdatedEvent(surface, control.PromptSuggestionView{
+			InstanceID:   rec.InstanceID,
+			ThreadID:     rec.ThreadID,
+			SourceTurnID: rec.SourceTurnID,
+			MessageID:    messageID,
+			Text:         rec.SuggestionText,
+			Editing:      true,
+		}, true)
+		if strings.TrimSpace(action.GatewayID) != "" {
+			ev.GatewayID = strings.TrimSpace(action.GatewayID)
+		}
+		return []eventcontract.Event{ev}
+	case frontstagecontract.PromptSuggestionOptionCancel:
+		rec.Editing = false
+		ev := promptSuggestionUpdatedEvent(surface, control.PromptSuggestionView{
+			InstanceID:   rec.InstanceID,
+			ThreadID:     rec.ThreadID,
+			SourceTurnID: rec.SourceTurnID,
+			MessageID:    messageID,
+			Text:         rec.SuggestionText,
+			Editing:      false,
+		}, true)
+		if strings.TrimSpace(action.GatewayID) != "" {
+			ev.GatewayID = strings.TrimSpace(action.GatewayID)
+		}
+		return []eventcontract.Event{ev}
+	}
+
 	var submitText string
-	if action.PromptSuggestionInputPresent {
-		submitText = rawInput
-	} else if rawInput != "" {
-		submitText = rawInput
-	} else {
+	if optionID == frontstagecontract.PromptSuggestionOptionSend {
 		submitText = strings.TrimSpace(rec.SuggestionText)
+	} else {
+		rawInput := strings.TrimSpace(action.Text)
+		if action.PromptSuggestionInputPresent {
+			submitText = rawInput
+		} else if rawInput != "" {
+			submitText = rawInput
+		} else {
+			submitText = strings.TrimSpace(rec.SuggestionText)
+		}
 	}
 	if submitText == "" {
 		return notice(surface, "prompt_suggestion_empty", "提示词内容为空，未发送；请填写内容或直接发送消息。")
@@ -410,7 +448,6 @@ func (s *Service) handleSubmitPromptSuggestion(surface *state.SurfaceConsoleReco
 	}
 
 	rec.Submitted = true
-	messageID := strings.TrimSpace(xutil.FirstNonEmpty(rec.MessageID, action.MessageID))
 	surface.PromptSuggestion = nil
 
 	clearEvent := promptSuggestionUpdatedEvent(surface, control.PromptSuggestionView{
@@ -456,5 +493,6 @@ func (s *Service) ActivePromptSuggestion(surfaceID string) (control.PromptSugges
 		SourceTurnID: strings.TrimSpace(rec.SourceTurnID),
 		MessageID:    strings.TrimSpace(rec.MessageID),
 		Text:         strings.TrimSpace(rec.SuggestionText),
+		Editing:      rec.Editing,
 	}, true
 }

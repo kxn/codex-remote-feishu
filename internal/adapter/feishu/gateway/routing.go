@@ -593,6 +593,7 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 		if threadID == "" || turnID == "" {
 			return control.Action{}, false
 		}
+		optionID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyOptionID))
 		fieldName := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyFieldName))
 		if fieldName == "" {
 			fieldName = cardPromptSuggestionInputFieldName
@@ -618,6 +619,7 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 			ChatID:                       chatID,
 			ActorUserID:                  operatorID,
 			MessageID:                    messageID,
+			OptionID:                     optionID,
 			InstanceID:                   instanceID,
 			ThreadID:                     threadID,
 			TurnID:                       turnID,

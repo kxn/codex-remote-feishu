@@ -141,13 +141,15 @@ func (a *App) buildPromptSuggestionPatchedOpLocked(surfaceID string, view contro
 		return op, true
 	}
 
-	formElems := feishu.BuildPromptSuggestionFormElements(
-		xutil.FirstNonEmpty(view.InstanceID, snap.InstanceID),
-		xutil.FirstNonEmpty(view.ThreadID, snap.ThreadID),
-		xutil.FirstNonEmpty(view.SourceTurnID, snap.TurnID),
-		view.Text,
-		a.daemonLifecycleID,
-	)
+	resolved := control.PromptSuggestionView{
+		InstanceID:   xutil.FirstNonEmpty(view.InstanceID, snap.InstanceID),
+		ThreadID:     xutil.FirstNonEmpty(view.ThreadID, snap.ThreadID),
+		SourceTurnID: xutil.FirstNonEmpty(view.SourceTurnID, snap.TurnID),
+		MessageID:    messageID,
+		Text:         view.Text,
+		Editing:      view.Editing,
+	}
+	formElems := feishu.BuildPromptSuggestionElements(resolved, a.daemonLifecycleID)
 	if len(formElems) == 0 {
 		return feishu.Operation{}, false
 	}
@@ -235,13 +237,15 @@ func (a *App) syncSecondChanceFinalSuggestionCardLocked(job secondChanceFinalPat
 	if strings.TrimSpace(view.MessageID) != "" && strings.TrimSpace(view.MessageID) != strings.TrimSpace(messageID) {
 		return op
 	}
-	formElems := feishu.BuildPromptSuggestionFormElements(
-		xutil.FirstNonEmpty(view.InstanceID, snap.InstanceID),
-		xutil.FirstNonEmpty(view.ThreadID, snap.ThreadID),
-		xutil.FirstNonEmpty(view.SourceTurnID, snap.TurnID),
-		view.Text,
-		a.daemonLifecycleID,
-	)
+	resolved := control.PromptSuggestionView{
+		InstanceID:   xutil.FirstNonEmpty(view.InstanceID, snap.InstanceID),
+		ThreadID:     xutil.FirstNonEmpty(view.ThreadID, snap.ThreadID),
+		SourceTurnID: xutil.FirstNonEmpty(view.SourceTurnID, snap.TurnID),
+		MessageID:    strings.TrimSpace(messageID),
+		Text:         view.Text,
+		Editing:      view.Editing,
+	}
+	formElems := feishu.BuildPromptSuggestionElements(resolved, a.daemonLifecycleID)
 	if len(formElems) == 0 {
 		return op
 	}

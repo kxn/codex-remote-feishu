@@ -7,6 +7,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	frontstagecontract "github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -182,11 +183,63 @@ func TestOrchestratorPromptSuggestionBothArrivalOrderingsAndSubmit(t *testing.T)
 		if len(events) != 1 || events[0].Kind != eventcontract.KindPromptSuggestionUpdated || events[0].PromptSuggestion == nil {
 			t.Fatalf("expected KindPromptSuggestionUpdated, got %#v", events)
 		}
-		if events[0].PromptSuggestion.MessageID != "om-final-1" || events[0].PromptSuggestion.Text != "Run go test ./... next" {
+		if events[0].PromptSuggestion.MessageID != "om-final-1" || events[0].PromptSuggestion.Text != "Run go test ./... next" || events[0].PromptSuggestion.Editing {
 			t.Fatalf("unexpected PromptSuggestionView: %#v", events[0].PromptSuggestion)
 		}
 
-		// Explicit empty clearing must keep PromptSuggestion intact and emit empty notice.
+		// Edit button toggles inline multiline edit mode without clearing active suggestion.
+		editRes := svc.ApplySurfaceAction(control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "chat-1",
+			ActorUserID:      "user-1",
+			MessageID:        "om-final-1",
+			OptionID:         frontstagecontract.PromptSuggestionOptionEdit,
+			InstanceID:       "inst-claude",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-1",
+		})
+		if len(editRes) != 1 || editRes[0].Kind != eventcontract.KindPromptSuggestionUpdated || !editRes[0].InlineReplaceCurrentCard || editRes[0].PromptSuggestion == nil || !editRes[0].PromptSuggestion.Editing || editRes[0].PromptSuggestion.Clear {
+			t.Fatalf("expected inline edit mode event, got %#v", editRes)
+		}
+		if surface.PromptSuggestion == nil || !surface.PromptSuggestion.Editing {
+			t.Fatalf("expected surface.PromptSuggestion.Editing=true, got %#v", surface.PromptSuggestion)
+		}
+
+		// Cancel button returns cleanly to preview mode.
+		cancelRes := svc.ApplySurfaceAction(control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "chat-1",
+			ActorUserID:      "user-1",
+			MessageID:        "om-final-1",
+			OptionID:         frontstagecontract.PromptSuggestionOptionCancel,
+			InstanceID:       "inst-claude",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-1",
+		})
+		if len(cancelRes) != 1 || cancelRes[0].Kind != eventcontract.KindPromptSuggestionUpdated || !cancelRes[0].InlineReplaceCurrentCard || cancelRes[0].PromptSuggestion == nil || cancelRes[0].PromptSuggestion.Editing || cancelRes[0].PromptSuggestion.Clear {
+			t.Fatalf("expected inline cancel returning to preview mode, got %#v", cancelRes)
+		}
+		if surface.PromptSuggestion == nil || surface.PromptSuggestion.Editing {
+			t.Fatalf("expected surface.PromptSuggestion.Editing=false, got %#v", surface.PromptSuggestion)
+		}
+
+		// Re-enter edit mode and verify explicit empty clearing keeps PromptSuggestion intact in edit mode.
+		svc.ApplySurfaceAction(control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "chat-1",
+			ActorUserID:      "user-1",
+			MessageID:        "om-final-1",
+			OptionID:         frontstagecontract.PromptSuggestionOptionEdit,
+			InstanceID:       "inst-claude",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-1",
+		})
 		emptyRes := svc.ApplySurfaceAction(control.Action{
 			Kind:                         control.ActionSubmitPromptSuggestion,
 			GatewayID:                    "gw-1",
@@ -194,6 +247,7 @@ func TestOrchestratorPromptSuggestionBothArrivalOrderingsAndSubmit(t *testing.T)
 			ChatID:                       "chat-1",
 			ActorUserID:                  "user-1",
 			MessageID:                    "om-final-1",
+			OptionID:                     frontstagecontract.PromptSuggestionOptionSubmitEdit,
 			InstanceID:                   "inst-claude",
 			ThreadID:                     "thread-1",
 			TurnID:                       "turn-1",
@@ -203,8 +257,8 @@ func TestOrchestratorPromptSuggestionBothArrivalOrderingsAndSubmit(t *testing.T)
 		if len(emptyRes) != 1 || emptyRes[0].Kind != eventcontract.KindNotice || emptyRes[0].Notice.Code != "prompt_suggestion_empty" {
 			t.Fatalf("expected prompt_suggestion_empty notice, got %#v", emptyRes)
 		}
-		if surface.PromptSuggestion == nil || surface.PromptSuggestion.Submitted {
-			t.Fatalf("empty submit must preserve active PromptSuggestion, got %#v", surface.PromptSuggestion)
+		if surface.PromptSuggestion == nil || surface.PromptSuggestion.Submitted || !surface.PromptSuggestion.Editing {
+			t.Fatalf("empty submit must preserve active PromptSuggestion in editing mode, got %#v", surface.PromptSuggestion)
 		}
 
 		// Valid edited submit emits inline replace clear event + dispatches edited text.
@@ -215,6 +269,7 @@ func TestOrchestratorPromptSuggestionBothArrivalOrderingsAndSubmit(t *testing.T)
 			ChatID:                       "chat-1",
 			ActorUserID:                  "user-1",
 			MessageID:                    "om-final-1",
+			OptionID:                     frontstagecontract.PromptSuggestionOptionSubmitEdit,
 			InstanceID:                   "inst-claude",
 			ThreadID:                     "thread-1",
 			TurnID:                       "turn-1",
@@ -280,6 +335,46 @@ func TestOrchestratorPromptSuggestionBothArrivalOrderingsAndSubmit(t *testing.T)
 		}
 		if followup[0].PromptSuggestion.MessageID != "om-final-late" || followup[0].PromptSuggestion.Text != "Check git diff" {
 			t.Fatalf("unexpected flushed suggestion: %#v", followup[0].PromptSuggestion)
+		}
+	})
+
+	t.Run("direct send button dispatches suggestion without opening edit form", func(t *testing.T) {
+		svc, surface := setupPromptSuggestionSurface(t, "inst-claude", "surface-1", agentproto.BackendClaude, agentproto.Capabilities{})
+		runSingleCompletedTurn(t, svc, "inst-claude", "surface-1", "turn-1")
+		svc.RecordPromptSuggestionAnchor("surface-1", "inst-claude", "thread-1", "turn-1", "om-final-direct")
+		svc.ApplyAgentEvent("inst-claude", agentproto.Event{
+			Kind:     agentproto.EventPromptSuggestion,
+			ThreadID: "thread-1",
+			TurnID:   "turn-1",
+			PromptSuggestion: &agentproto.PromptSuggestionEvent{
+				SourceTurnID: "turn-1",
+				Text:         "Run linter now",
+			},
+		})
+
+		directRes := svc.ApplySurfaceAction(control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "chat-1",
+			ActorUserID:      "user-1",
+			MessageID:        "om-final-direct",
+			OptionID:         frontstagecontract.PromptSuggestionOptionSend,
+			InstanceID:       "inst-claude",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-1",
+		})
+		if len(directRes) < 2 || directRes[0].Kind != eventcontract.KindPromptSuggestionUpdated || !directRes[0].InlineReplaceCurrentCard || !directRes[0].PromptSuggestion.Clear || directRes[0].PromptSuggestion.SubmittedText != "Run linter now" {
+			t.Fatalf("unexpected direct send result: %#v", directRes)
+		}
+		var dispatchedText string
+		for _, ev := range directRes[1:] {
+			if ev.Command != nil && ev.Command.Kind == agentproto.CommandPromptSend && len(ev.Command.Prompt.Inputs) > 0 {
+				dispatchedText = ev.Command.Prompt.Inputs[0].Text
+			}
+		}
+		if dispatchedText != "Run linter now" || surface.PromptSuggestion != nil {
+			t.Fatalf("expected direct send to dispatch 'Run linter now' and clear record, got %q record=%#v", dispatchedText, surface.PromptSuggestion)
 		}
 	})
 }

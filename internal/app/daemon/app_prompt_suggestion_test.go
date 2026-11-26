@@ -154,9 +154,85 @@ func TestDaemonPromptSuggestionSplitBottomPatchAndInlineSubmit(t *testing.T) {
 	if len(patched) != 1 || patched[0].MessageID != bottomCardID {
 		t.Fatalf("expected single OperationUpdateCard on bottom card %q, got %#v", bottomCardID, patched)
 	}
-	if !strings.Contains(cardPayloadJSON(t, patched[0]), "Verify edge cases") || !strings.Contains(cardPayloadJSON(t, patched[0]), frontstagecontract.CardActionKindPromptSuggestionSubmit) {
-		t.Fatalf("expected suggestion form in patched card elements, got %s", cardPayloadJSON(t, patched[0]))
+	previewJSON := cardPayloadJSON(t, patched[0])
+	if !strings.Contains(previewJSON, "下一步建议") ||
+		!strings.Contains(previewJSON, "Verify edge cases") ||
+		!strings.Contains(previewJSON, "直接发送") ||
+		!strings.Contains(previewJSON, "编辑后发送") ||
+		strings.Contains(previewJSON, `"tag":"form"`) {
+		t.Fatalf("expected preview mode (heading + plain text + direct/edit buttons) in patched card elements, got %s", previewJSON)
 	}
+
+	// Clicking "编辑后发送" switches card synchronously to multiline edit form.
+	editResult := app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionSubmitPromptSuggestion,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_chat_1",
+		ActorUserID:      "ou_user_1",
+		MessageID:        bottomCardID,
+		OptionID:         frontstagecontract.PromptSuggestionOptionEdit,
+		InstanceID:       "inst-1",
+		ThreadID:         "thread-1",
+		TurnID:           "turn-1",
+		Inbound: &control.ActionInboundMeta{
+			CardCallback:          true,
+			CardDaemonLifecycleID: app.daemonLifecycleID,
+		},
+	})
+	if editResult == nil || editResult.ReplaceCurrentCard == nil {
+		t.Fatalf("expected synchronous ReplaceCurrentCard for edit toggle, got %#v", editResult)
+	}
+	editJSON := cardPayloadJSON(t, *editResult.ReplaceCurrentCard)
+	if !strings.Contains(editJSON, `"tag":"form"`) ||
+		!strings.Contains(editJSON, `"multiline_text"`) ||
+		!strings.Contains(editJSON, `"发送"`) ||
+		!strings.Contains(editJSON, `"取消"`) {
+		t.Fatalf("expected multiline edit form in ReplaceCurrentCard, got %s", editJSON)
+	}
+
+	// Clicking "取消" switches card synchronously back to preview mode.
+	cancelResult := app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionSubmitPromptSuggestion,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_chat_1",
+		ActorUserID:      "ou_user_1",
+		MessageID:        bottomCardID,
+		OptionID:         frontstagecontract.PromptSuggestionOptionCancel,
+		InstanceID:       "inst-1",
+		ThreadID:         "thread-1",
+		TurnID:           "turn-1",
+		Inbound: &control.ActionInboundMeta{
+			CardCallback:          true,
+			CardDaemonLifecycleID: app.daemonLifecycleID,
+		},
+	})
+	if cancelResult == nil || cancelResult.ReplaceCurrentCard == nil {
+		t.Fatalf("expected synchronous ReplaceCurrentCard for cancel toggle, got %#v", cancelResult)
+	}
+	cancelJSON := cardPayloadJSON(t, *cancelResult.ReplaceCurrentCard)
+	if strings.Contains(cancelJSON, `"tag":"form"`) || !strings.Contains(cancelJSON, "直接发送") || !strings.Contains(cancelJSON, "编辑后发送") {
+		t.Fatalf("expected cancel to return to preview mode, got %s", cancelJSON)
+	}
+
+	// Re-open edit form, test explicit empty clearing keeps reply card intact, then submit edited text.
+	_ = app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionSubmitPromptSuggestion,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_chat_1",
+		ActorUserID:      "ou_user_1",
+		MessageID:        bottomCardID,
+		OptionID:         frontstagecontract.PromptSuggestionOptionEdit,
+		InstanceID:       "inst-1",
+		ThreadID:         "thread-1",
+		TurnID:           "turn-1",
+		Inbound: &control.ActionInboundMeta{
+			CardCallback:          true,
+			CardDaemonLifecycleID: app.daemonLifecycleID,
+		},
+	})
 
 	// Explicit empty clearing must keep reply card unreplaced (ReplaceCurrentCard == nil).
 	emptyResult := app.HandleGatewayAction(context.Background(), control.Action{
@@ -166,6 +242,7 @@ func TestDaemonPromptSuggestionSplitBottomPatchAndInlineSubmit(t *testing.T) {
 		ChatID:                       "oc_chat_1",
 		ActorUserID:                  "ou_user_1",
 		MessageID:                    bottomCardID,
+		OptionID:                     frontstagecontract.PromptSuggestionOptionSubmitEdit,
 		InstanceID:                   "inst-1",
 		ThreadID:                     "thread-1",
 		TurnID:                       "turn-1",
@@ -193,6 +270,7 @@ func TestDaemonPromptSuggestionSplitBottomPatchAndInlineSubmit(t *testing.T) {
 		ChatID:                       "oc_chat_1",
 		ActorUserID:                  "ou_user_1",
 		MessageID:                    bottomCardID,
+		OptionID:                     frontstagecontract.PromptSuggestionOptionSubmitEdit,
 		InstanceID:                   "inst-1",
 		ThreadID:                     "thread-1",
 		TurnID:                       "turn-1",
@@ -278,6 +356,32 @@ func TestDaemonSecondChancePatchPreservesSuggestionFormAndSkipsOversized(t *test
 			},
 		}})
 
+		var firstAnchorID string
+		for _, op := range gateway.snapshotOperations() {
+			if op.Kind == feishu.OperationSendCard && op.MessageID != "" {
+				firstAnchorID = op.MessageID
+			}
+		}
+		editRes := app.HandleGatewayAction(context.Background(), control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "oc_chat_1",
+			ActorUserID:      "ou_user_1",
+			MessageID:        firstAnchorID,
+			OptionID:         frontstagecontract.PromptSuggestionOptionEdit,
+			InstanceID:       "inst-1",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-1",
+			Inbound: &control.ActionInboundMeta{
+				CardCallback:          true,
+				CardDaemonLifecycleID: app.daemonLifecycleID,
+			},
+		})
+		if editRes == nil || editRes.ReplaceCurrentCard == nil {
+			t.Fatalf("expected edit mode toggle before second-chance patch, got %#v", editRes)
+		}
+
 		close(previewer.secondGate)
 		<-previewer.secondDone
 
@@ -300,8 +404,101 @@ func TestDaemonSecondChancePatchPreservesSuggestionFormAndSkipsOversized(t *test
 		if lastUpdate == nil {
 			t.Fatalf("timed out waiting for second-chance update op: %#v", gateway.snapshotOperations())
 		}
-		if !strings.Contains(cardPayloadJSON(t, *lastUpdate), "Follow-up suggestion") {
-			t.Fatalf("second-chance patch dropped active prompt suggestion form: %s", cardPayloadJSON(t, *lastUpdate))
+		patchedJSON := cardPayloadJSON(t, *lastUpdate)
+		if !strings.Contains(patchedJSON, "Follow-up suggestion") || !strings.Contains(patchedJSON, `"multiline_text"`) {
+			t.Fatalf("second-chance patch dropped active multiline edit form: %s", patchedJSON)
+		}
+	})
+
+	t.Run("direct send dispatches suggestion from preview card", func(t *testing.T) {
+		app, gateway, sentCommands, sentMu := setupDaemonPromptSuggestionApp(t, agentproto.BackendClaude)
+		app.HandleAction(context.Background(), control.Action{
+			Kind:             control.ActionTextMessage,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "oc_chat_1",
+			ActorUserID:      "ou_user_1",
+			MessageID:        "om-user-direct",
+			Text:             "check build",
+		})
+		app.onEvents(context.Background(), "inst-1", []agentproto.Event{
+			{
+				Kind:      agentproto.EventTurnStarted,
+				ThreadID:  "thread-1",
+				TurnID:    "turn-direct",
+				Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: "surface-1"},
+			},
+			{
+				Kind:     agentproto.EventItemDelta,
+				ThreadID: "thread-1",
+				TurnID:   "turn-direct",
+				ItemID:   "item-direct",
+				ItemKind: "agent_message",
+				Delta:    "Build succeeded.",
+			},
+			{
+				Kind:     agentproto.EventItemCompleted,
+				ThreadID: "thread-1",
+				TurnID:   "turn-direct",
+				ItemID:   "item-direct",
+				ItemKind: "agent_message",
+			},
+			{
+				Kind:      agentproto.EventTurnCompleted,
+				ThreadID:  "thread-1",
+				TurnID:    "turn-direct",
+				Status:    "completed",
+				Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: "surface-1"},
+			},
+		})
+		app.onEvents(context.Background(), "inst-1", []agentproto.Event{{
+			Kind:     agentproto.EventPromptSuggestion,
+			ThreadID: "thread-1",
+			TurnID:   "turn-direct",
+			PromptSuggestion: &agentproto.PromptSuggestionEvent{
+				SourceTurnID: "turn-direct",
+				Text:         "Run full test suite",
+			},
+		}})
+
+		var cardID string
+		for _, op := range gateway.snapshotOperations() {
+			if op.Kind == feishu.OperationSendCard && op.MessageID != "" {
+				cardID = op.MessageID
+			}
+		}
+
+		sentMu.Lock()
+		beforeCmds := len(*sentCommands)
+		sentMu.Unlock()
+
+		res := app.HandleGatewayAction(context.Background(), control.Action{
+			Kind:             control.ActionSubmitPromptSuggestion,
+			GatewayID:        "gw-1",
+			SurfaceSessionID: "surface-1",
+			ChatID:           "oc_chat_1",
+			ActorUserID:      "ou_user_1",
+			MessageID:        cardID,
+			OptionID:         frontstagecontract.PromptSuggestionOptionSend,
+			InstanceID:       "inst-1",
+			ThreadID:         "thread-1",
+			TurnID:           "turn-direct",
+			Inbound: &control.ActionInboundMeta{
+				CardCallback:          true,
+				CardDaemonLifecycleID: app.daemonLifecycleID,
+			},
+		})
+		if res == nil || res.ReplaceCurrentCard == nil {
+			t.Fatalf("expected synchronous ReplaceCurrentCard for direct send, got %#v", res)
+		}
+		replacedJSON := cardPayloadJSON(t, *res.ReplaceCurrentCard)
+		if strings.Contains(replacedJSON, "直接发送") || !strings.Contains(replacedJSON, "Run full test suite") {
+			t.Fatalf("expected preview buttons removed and submitted footer present, got %s", replacedJSON)
+		}
+		sentMu.Lock()
+		defer sentMu.Unlock()
+		if len(*sentCommands) != beforeCmds+1 || (*sentCommands)[len(*sentCommands)-1].Prompt.Inputs[0].Text != "Run full test suite" {
+			t.Fatalf("expected dispatched CommandPromptSend for direct send, got %#v", *sentCommands)
 		}
 	})
 

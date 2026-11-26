@@ -86,6 +86,10 @@ const (
 	CardActionKindHistoryDetail               = "history_detail"
 	CardActionKindPromptSuggestionSubmit      = "prompt_suggestion_submit"
 	CardActionKindTeamDecision                = "team_decision"
+	PromptSuggestionOptionSend                = "send"
+	PromptSuggestionOptionEdit                = "edit"
+	PromptSuggestionOptionSubmitEdit          = "submit_edit"
+	PromptSuggestionOptionCancel              = "cancel"
 )
 
 func ActionPayloadKind(value map[string]any) string {

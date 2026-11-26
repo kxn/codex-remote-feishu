@@ -373,6 +373,7 @@ type PromptSuggestionRecord struct {
 	MessageID         string
 	SuggestionText    string
 	PendingCodexTurn  string
+	Editing           bool
 	Submitted         bool
 	DaemonLifecycleID string
 	CreatedAt         time.Time
