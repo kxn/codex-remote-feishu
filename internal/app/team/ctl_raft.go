@@ -41,6 +41,8 @@ func dispatchRaftCLI(ctx context.Context, group, action string, args []string, b
 		return true, runTaskReply(ctx, args, baseURL, token, stdin, stdout, stderr)
 	case group == "task" && action == "read":
 		return true, runTaskRead(ctx, args, baseURL, token, stdout, stderr)
+	case group == "manual":
+		return true, runManualCLI(ctx, action, args, baseURL, token, stdout, stderr)
 	default:
 		return false, nil
 	}

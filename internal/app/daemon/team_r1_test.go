@@ -265,10 +265,20 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 	})
 
 	var claudeInstID string
-	select {
-	case claudeInstID = <-promptCh:
-	case <-time.After(4 * time.Second):
-		t.Fatal("timed out waiting for claude team prompt")
+	claudeDeadline := time.NewTimer(4 * time.Second)
+	defer claudeDeadline.Stop()
+	for claudeInstID == "" {
+		select {
+		case id := <-promptCh:
+			mu.Lock()
+			entry := captures[id]
+			mu.Unlock()
+			if entry != nil && envLookup(entry.opts.Env, "CODEX_REMOTE_INSTANCE_BACKEND") == string(agentproto.BackendClaude) {
+				claudeInstID = id
+			}
+		case <-claudeDeadline.C:
+			t.Fatal("timed out waiting for claude team prompt")
+		}
 	}
 
 	mu.Lock()

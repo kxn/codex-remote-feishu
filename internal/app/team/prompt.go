@@ -11,6 +11,8 @@ type RunPromptOptions struct {
 	IncludeStandingInPrompt bool
 	Roster                  []RosterMemberInfo
 	TeamHomeDir             string
+	StartupMemory           string
+	WakeBriefing            string
 	WorkroomMessages        []TeamMessage
 }
 
@@ -37,6 +39,12 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	}
 	if strings.TrimSpace(opts.TeamHomeDir) != "" {
 		fmt.Fprintf(&b, "- TEAM_HOME: `%s`\n", opts.TeamHomeDir)
+	}
+	if memIdx := strings.TrimSpace(opts.StartupMemory); memIdx != "" {
+		fmt.Fprintf(&b, "\n%s\n", memIdx)
+	}
+	if briefing := strings.TrimSpace(opts.WakeBriefing); briefing != "" {
+		fmt.Fprintf(&b, "\n%s\n", briefing)
 	}
 
 	fmt.Fprintf(&b, "\n## 当前项目\n")

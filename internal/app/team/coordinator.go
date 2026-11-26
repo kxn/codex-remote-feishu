@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -27,9 +25,11 @@ type CarrierLaunchRequest struct {
 	IsFreshSession bool
 	ToolBaseURL    string
 	ToolToken      string
+	TokenFilePath  string
 	TeamctlPath    string
 	TeamBinDir     string
 	TeamHomeDir    string
+	RecycleReason  string
 	StandingPrompt string
 	Prompt         string
 }
@@ -42,23 +42,28 @@ type CarrierRuntime interface {
 }
 
 type CoordinatorConfig struct {
-	StateDir     string
-	ToolBaseURL  string
-	TeamctlPath  string
-	StopTimeout  time.Duration
-	RunTimeout   time.Duration
-	PollInterval time.Duration
-	Now          func() time.Time
-	DocDeliverer DocDeliverer
+	StateDir        string
+	ToolBaseURL     string
+	TeamctlPath     string
+	StopTimeout     time.Duration
+	RunTimeout      time.Duration
+	PollInterval    time.Duration
+	Now             func() time.Time
+	DocDeliverer    DocDeliverer
+	RecyclePolicy   SessionRecyclePolicy
+	Guards          GuardConfig
+	IdleGapBriefing time.Duration
+	DisableWarmPool bool
 }
 
 type activeRunHandle struct {
-	run     AgentRun
-	inboxID string
-	pid     int
-	cancel  context.CancelFunc
-	doneCh  chan struct{}
-	once    sync.Once
+	run         AgentRun
+	inboxID     string
+	teamHomeDir string
+	pid         int
+	cancel      context.CancelFunc
+	doneCh      chan struct{}
+	once        sync.Once
 }
 
 func (h *activeRunHandle) closeDone() {
@@ -79,12 +84,15 @@ type Coordinator struct {
 	workspaces *WorkspaceManager
 	tokens     *TokenRegistry
 	ledger     *VisibleDeliveryLedger
+	guards     *GuardTracker
 	runtime    CarrierRuntime
 	cfg        CoordinatorConfig
 
-	mu         sync.Mutex
-	activeRuns map[string]*activeRunHandle
-	wakeCh     chan struct{}
+	mu             sync.Mutex
+	activeRuns     map[string]*activeRunHandle
+	wakeCh         chan struct{}
+	lastStallCheck time.Time
+	stallSeq       int64
 }
 
 func NewCoordinator(
@@ -110,12 +118,19 @@ func NewCoordinator(
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
+	if cfg.RecyclePolicy.MaxTurns <= 0 && cfg.RecyclePolicy.MaxAge <= 0 && cfg.RecyclePolicy.MaxContextPct <= 0 {
+		cfg.RecyclePolicy = DefaultSessionRecyclePolicy()
+	}
+	if cfg.IdleGapBriefing <= 0 {
+		cfg.IdleGapBriefing = 15 * time.Minute
+	}
 	return &Coordinator{
 		store:      store,
 		outbox:     outbox,
 		workspaces: workspaces,
 		tokens:     tokens,
 		ledger:     NewVisibleDeliveryLedger(cfg.Now),
+		guards:     NewGuardTracker(cfg.Guards),
 		runtime:    runtime,
 		cfg:        cfg,
 		activeRuns: map[string]*activeRunHandle{},
@@ -207,6 +222,7 @@ func (c *Coordinator) runLoop(ctx context.Context) {
 			return
 		case <-c.wakeCh:
 		case <-ticker.C:
+			c.checkStalledWork(ctx)
 		}
 		if _, err := c.DispatchOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("team dispatch failed: %v", err)
@@ -221,15 +237,27 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var deferredIDs []string
+	defer func() {
+		for _, id := range deferredIDs {
+			_ = c.store.RequeueInbox(context.Background(), id)
+		}
+	}()
 	dispatched := 0
 	for i := 0; i < 16; i++ {
-		msg, err := c.store.ClaimNextInbox(ctx, c.cfg.Now().UTC())
+		now := c.cfg.Now().UTC()
+		msg, err := c.store.ClaimNextInbox(ctx, now)
 		if err != nil {
 			return dispatched, err
 		}
 		if msg == nil {
 			break
 		}
+		if allowed, _ := c.guards.IsDispatchAllowed(msg.ProjectID, msg.TargetRoleID, now); !allowed {
+			deferredIDs = append(deferredIDs, msg.ID)
+			continue
+		}
+		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
 			return dispatched, err
 		}
@@ -278,6 +306,19 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	if !ok {
 		backend = agentproto.BackendCodex
 	}
+	now := c.cfg.Now().UTC()
+	ctxPct := c.guards.ContextUtilization(project.ID, role.ID)
+	recycled, recycleReason := ShouldRecycleSession(member, ctxPct, now, c.effectiveRecyclePolicy())
+	if recycled {
+		_ = c.store.ClearMemberSession(ctx, project.ID, role.ID)
+		c.releaseWarmRole(project.ID, role.ID)
+		c.ledger.ResetSession(project.ID, role.ID)
+		c.guards.ResetContextUtilization(project.ID, role.ID)
+		member.NativeSessionID = ""
+		member.SessionTurnCount = 0
+		member.SessionStartedAt = time.Time{}
+	}
+
 	runID := NewID("run")
 	instanceID := fmt.Sprintf("team-%s-%s-%s", sanitizePathToken(project.ID, "proj"), sanitizePathToken(role.ID, "role"), sanitizePathToken(runID, "r"))
 	run, err := c.store.CreateRun(ctx, AgentRun{
@@ -296,21 +337,32 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		return err
 	}
 
-	stateDir := strings.TrimSpace(c.cfg.StateDir)
-	if stateDir == "" && c.workspaces != nil {
-		stateDir = strings.TrimSpace(c.workspaces.StateDir())
-	}
+	stateDir := c.resolveStateDir()
 	teamBinDir, _ := EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
 	var teamHomeDir string
 	if stateDir != "" {
-		teamHomeDir = filepath.Join(filepath.Clean(stateDir), "team-homes", sanitizePathToken(role.ID, "role"))
-		_ = os.MkdirAll(teamHomeDir, 0o755)
+		teamHomeDir, _ = EnsureRoleHome(stateDir, role.ID)
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
 	standingPrompt := BuildStandingPrompt(project, role, roster, teamHomeDir)
 	isFreshSession := strings.TrimSpace(member.NativeSessionID) == ""
+	var startupMemory string
 	if isFreshSession {
 		c.ledger.ResetSession(project.ID, role.ID)
+		if teamHomeDir != "" {
+			startupMemory = ReadStartupMemoryIndex(teamHomeDir)
+		}
+	}
+	var wakeBriefing string
+	idleGapExceeded := !member.LastActiveAt.IsZero() && now.Sub(member.LastActiveAt.UTC()) >= c.effectiveIdleGapBriefing()
+	if isFreshSession || idleGapExceeded {
+		reason := "fresh_session"
+		if recycleReason != "" {
+			reason = "recycle:" + recycleReason
+		} else if !isFreshSession {
+			reason = "idle_resume"
+		}
+		wakeBriefing = BuildWakeBriefingPanel(ctx, c.store, project.ID, role.ID, reason)
 	}
 	workroomMsgs := c.collectWakeWorkroomMessages(ctx, project.ID, role, taskPtr)
 	c.recordWakeSourceSeen(ctx, project.ID, role.ID, msg, workroomMsgs)
@@ -320,6 +372,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
 		Roster:                  roster,
 		TeamHomeDir:             teamHomeDir,
+		StartupMemory:           startupMemory,
+		WakeBriefing:            wakeBriefing,
 		WorkroomMessages:        workroomMsgs,
 	})
 	if err != nil {
@@ -334,13 +388,34 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		TaskID:      msg.TaskID,
 		SpecVersion: specVersion,
 	})
+	var tokenFilePath string
+	if teamHomeDir != "" {
+		tokenFilePath = WriteRoleTokenFile(teamHomeDir, token)
+	}
+
+	triggerKind := ""
+	if strings.HasPrefix(msg.FromActor, "user:") || msg.FromActor == "user" {
+		triggerKind = "human"
+	} else if msg.FromActor == "system:anti-silence" {
+		triggerKind = "anti-silence"
+	}
+	c.guards.StartRun(RunTelemetry{
+		RunID:       run.ID,
+		ProjectID:   project.ID,
+		RoleID:      role.ID,
+		TaskID:      msg.TaskID,
+		TriggerKind: triggerKind,
+		ReplyTarget: c.findAntiSilenceReplyTarget(taskPtr),
+		SourceMsgID: msg.SourceMsgID,
+	})
 
 	runCtx, runCancel := context.WithCancel(context.Background())
 	handle := &activeRunHandle{
-		run:     run,
-		inboxID: msg.ID,
-		cancel:  runCancel,
-		doneCh:  make(chan struct{}),
+		run:         run,
+		inboxID:     msg.ID,
+		teamHomeDir: teamHomeDir,
+		cancel:      runCancel,
+		doneCh:      make(chan struct{}),
 	}
 	c.mu.Lock()
 	c.activeRuns[run.ID] = handle
@@ -359,9 +434,11 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		IsFreshSession: isFreshSession,
 		ToolBaseURL:    c.toolBaseURL(),
 		ToolToken:      token,
+		TokenFilePath:  tokenFilePath,
 		TeamctlPath:    c.cfg.TeamctlPath,
 		TeamBinDir:     teamBinDir,
 		TeamHomeDir:    teamHomeDir,
+		RecycleReason:  recycleReason,
 		StandingPrompt: standingPrompt,
 		Prompt:         prompt,
 	})
@@ -390,6 +467,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	c.tokens.RevokeByRun(handle.run.ID, reason)
+	ClearRoleTokenFile(handle.teamHomeDir)
+	_ = c.guards.FinishRun(handle.run.ID, RunFailed, c.cfg.Now().UTC())
 	if pid > 0 {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
 	}
@@ -430,15 +509,22 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 			return err
 		}
 	}
-	if stringsTrim := sessionID; stringsTrim != "" && status == RunDone {
-		_ = c.store.UpdateMemberSessionAndWorktree(ctx, run.ProjectID, run.RoleID, sessionID, "")
+	now := c.cfg.Now().UTC()
+	if status == RunDone {
+		_ = c.store.RecordMemberSessionTurn(ctx, run.ProjectID, run.RoleID, sessionID, now)
 	}
-	if handle := c.removeActiveRun(runID); handle != nil {
+	handle := c.removeActiveRun(runID)
+	if handle != nil {
+		ClearRoleTokenFile(handle.teamHomeDir)
 		if handle.inboxID != "" {
 			_ = c.store.MarkInboxDone(ctx, handle.inboxID)
 		}
 		handle.closeDone()
+	} else if th := c.roleTeamHomeDir(run.RoleID); th != "" {
+		ClearRoleTokenFile(th)
 	}
+	guardOut := c.guards.FinishRun(runID, status, now)
+	c.handleRunGuardOutcome(ctx, run, guardOut)
 	c.Wake()
 	return nil
 }
@@ -488,6 +574,11 @@ func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error 
 	for _, run := range runs {
 		c.stopRun(ctx, run, RunCanceled, "project_paused", true)
 	}
+	if members, mErr := c.store.ListProjectMembers(ctx, projectID); mErr == nil {
+		for _, m := range members {
+			c.releaseWarmRole(projectID, m.RoleID)
+		}
+	}
 	return nil
 }
 
@@ -498,6 +589,7 @@ func (c *Coordinator) ResumeProject(ctx context.Context, projectID string) error
 	if err := c.store.UpdateProjectStatus(ctx, projectID, ProjectActive); err != nil {
 		return err
 	}
+	c.ClearProjectParks(ctx, projectID)
 	c.Wake()
 	return nil
 }
@@ -538,6 +630,7 @@ func (c *Coordinator) StopRoleRuns(ctx context.Context, projectID, roleID, reaso
 			c.stopRun(ctx, run, RunCanceled, reason, false)
 		}
 	}
+	c.releaseWarmRole(projectID, roleID)
 	return nil
 }
 
@@ -596,6 +689,7 @@ func (c *Coordinator) StopAllActiveRuns(ctx context.Context, reason string) {
 	for _, run := range runs {
 		c.stopRun(ctx, run, RunCanceled, reason, false)
 	}
+	c.releaseAllWarm()
 }
 
 func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus RunStatus, reason string, requeueInbox bool) {
@@ -624,7 +718,9 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 	}
 
 	_ = c.store.FinishRun(ctx, run.ID, finalStatus, "", reason)
+	_ = c.guards.FinishRun(run.ID, finalStatus, c.cfg.Now().UTC())
 	if removed := c.removeActiveRun(run.ID); removed != nil {
+		ClearRoleTokenFile(removed.teamHomeDir)
 		if removed.inboxID != "" {
 			if requeueInbox {
 				_ = c.store.RequeueInbox(ctx, removed.inboxID)
@@ -633,7 +729,10 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 			}
 		}
 		removed.closeDone()
+	} else if th := c.roleTeamHomeDir(run.RoleID); th != "" {
+		ClearRoleTokenFile(th)
 	}
+	c.releaseWarmRole(run.ProjectID, run.RoleID)
 }
 
 func (c *Coordinator) getActiveRun(runID string) *activeRunHandle {

@@ -421,6 +421,7 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("恢复项目失败：%v", err))
 			return
 		}
+		g.coord.ClearProjectParks(ctx, project.ID)
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "▶ 项目已恢复，待处理任务将继续执行。")
 
 	case "stop":
@@ -543,6 +544,7 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 	if !ok || strings.TrimSpace(targetRoleID) == "" {
 		return
 	}
+	g.coord.ClearRolePark(project.ID, targetRoleID)
 
 	inboxContent := content
 	if savedMsg.ID != "" {

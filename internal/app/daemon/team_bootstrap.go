@@ -161,6 +161,9 @@ func (a *App) stopTeamCoordinator(ctx context.Context) {
 	stopCtx, cancelStop := context.WithTimeout(ctx, 2*time.Second)
 	tr.Coordinator.StopAllActiveRuns(stopCtx, "daemon_shutdown")
 	cancelStop()
+	if tr.Carrier != nil {
+		tr.Carrier.ReleaseAllWarm()
+	}
 
 	tr.mu.Lock()
 	cancel := tr.cancel
@@ -196,6 +199,9 @@ func (a *App) closeTeamRuntime() {
 		tr.mu.Unlock()
 		if cancel != nil {
 			cancel()
+		}
+		if tr.Carrier != nil {
+			tr.Carrier.ReleaseAllWarm()
 		}
 		if tr.Store != nil {
 			if err := tr.Store.Close(); err != nil {

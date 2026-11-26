@@ -26,17 +26,24 @@ type teamCarrierSlot struct {
 	projectID         string
 	roleID            string
 	instanceID        string
+	carrierInstanceID string
 	backend           agentproto.Backend
+	modelProfile      string
 	worktreePath      string
 	sessionID         string
 	turnID            string
+	standingPrompt    string
+	tokenFilePath     string
 	pid               int
 	connID            uint64
 	codexResumePolicy *agentproto.CodexResumePolicy
 	helloCh           chan struct{}
 	helloOnce         sync.Once
+	idleTimer         *time.Timer
+	idle              bool
 	finished          bool
 	stopping          bool
+	assistantBuf      strings.Builder
 }
 
 // TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
@@ -46,9 +53,12 @@ type TeamCarrierRuntime struct {
 	coord         *team.Coordinator
 	launchTimeout time.Duration
 
-	mu       sync.Mutex
-	relayURL string
-	slots    map[string]*teamCarrierSlot
+	mu           sync.Mutex
+	relayURL     string
+	slots        map[string]*teamCarrierSlot
+	carrierSlots map[string]*teamCarrierSlot
+	idleSlots    map[string]*teamCarrierSlot
+	warmIdleTTL  map[agentproto.Backend]time.Duration
 }
 
 func NewTeamCarrierRuntime(app *App, coord *team.Coordinator) *TeamCarrierRuntime {
@@ -57,6 +67,9 @@ func NewTeamCarrierRuntime(app *App, coord *team.Coordinator) *TeamCarrierRuntim
 		coord:         coord,
 		launchTimeout: defaultTeamCarrierLaunchTimeout,
 		slots:         map[string]*teamCarrierSlot{},
+		carrierSlots:  map[string]*teamCarrierSlot{},
+		idleSlots:     map[string]*teamCarrierSlot{},
+		warmIdleTTL:   defaultWarmIdleTTLMap(),
 	}
 }
 
@@ -119,24 +132,39 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		backend = agentproto.BackendCodex
 	}
 
+	if warmPID, reused := r.tryAcquireWarmSlot(req, backend); reused {
+		return warmPID, nil
+	}
+
 	slot := &teamCarrierSlot{
-		runID:        req.RunID,
-		projectID:    req.ProjectID,
-		roleID:       req.RoleID,
-		instanceID:   instanceID,
-		backend:      backend,
-		worktreePath: req.WorktreePath,
-		sessionID:    strings.TrimSpace(req.SessionID),
-		helloCh:      make(chan struct{}),
+		runID:             req.RunID,
+		projectID:         req.ProjectID,
+		roleID:            req.RoleID,
+		instanceID:        instanceID,
+		carrierInstanceID: instanceID,
+		backend:           backend,
+		modelProfile:      req.ModelProfile,
+		worktreePath:      req.WorktreePath,
+		sessionID:         strings.TrimSpace(req.SessionID),
+		standingPrompt:    req.StandingPrompt,
+		tokenFilePath:     strings.TrimSpace(req.TokenFilePath),
+		helloCh:           make(chan struct{}),
 	}
 	r.mu.Lock()
 	r.slots[instanceID] = slot
+	if r.carrierSlots == nil {
+		r.carrierSlots = map[string]*teamCarrierSlot{}
+	}
+	r.carrierSlots[instanceID] = slot
 	r.mu.Unlock()
 
 	cleanupSlot := func() {
 		r.mu.Lock()
 		if r.slots[instanceID] == slot {
 			delete(r.slots, instanceID)
+		}
+		if r.carrierSlots[instanceID] == slot {
+			delete(r.carrierSlots, instanceID)
 		}
 		r.mu.Unlock()
 	}
@@ -160,6 +188,9 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 	}
 	if strings.TrimSpace(req.ToolToken) != "" {
 		env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN", strings.TrimSpace(req.ToolToken))
+	}
+	if strings.TrimSpace(req.TokenFilePath) != "" {
+		env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN_FILE", strings.TrimSpace(req.TokenFilePath))
 	}
 	if strings.TrimSpace(req.TeamctlPath) != "" {
 		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAMCTL_PATH", strings.TrimSpace(req.TeamctlPath))
@@ -269,12 +300,16 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 	}
 	_ = ctx
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	var roleID, projectID string
 	var codexPolicy *agentproto.CodexResumePolicy
+	targetWSID := instanceID
 	if slot != nil {
 		roleID = slot.roleID
 		projectID = slot.projectID
+		if slot.carrierInstanceID != "" {
+			targetWSID = slot.carrierInstanceID
+		}
 		if strings.TrimSpace(sessionID) == "" {
 			sessionID = slot.sessionID
 		}
@@ -308,7 +343,7 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 			}},
 		},
 	}
-	if err := r.app.SendCarrierCommand(instanceID, cmd); err != nil {
+	if err := r.app.SendCarrierCommand(targetWSID, cmd); err != nil {
 		return "", err
 	}
 	return cmdID, nil
@@ -320,11 +355,15 @@ func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionI
 	}
 	_ = ctx
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	var roleID, projectID string
+	targetWSID := instanceID
 	if slot != nil {
 		roleID = slot.roleID
 		projectID = slot.projectID
+		if slot.carrierInstanceID != "" {
+			targetWSID = slot.carrierInstanceID
+		}
 		if strings.TrimSpace(sessionID) == "" {
 			sessionID = slot.sessionID
 		}
@@ -334,7 +373,7 @@ func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionI
 	}
 	r.mu.Unlock()
 
-	return r.app.SendCarrierCommand(instanceID, agentproto.Command{
+	return r.app.SendCarrierCommand(targetWSID, agentproto.Command{
 		CommandID: team.NewID("tintr"),
 		IssuedAt:  time.Now().UTC(),
 		Kind:      agentproto.CommandTurnInterrupt,
@@ -357,27 +396,40 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 	}
 	_ = ctx
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	var connID uint64
+	targetWSID := instanceID
 	if slot != nil {
 		slot.stopping = true
 		slot.finished = true
+		slot.idle = false
+		if slot.idleTimer != nil {
+			slot.idleTimer.Stop()
+			slot.idleTimer = nil
+		}
 		connID = slot.connID
 		if pid <= 0 {
 			pid = slot.pid
 		}
+		if slot.carrierInstanceID != "" {
+			targetWSID = slot.carrierInstanceID
+		}
 		slot.helloOnce.Do(func() { close(slot.helloCh) })
-		delete(r.slots, instanceID)
+		delete(r.slots, slot.instanceID)
+		delete(r.carrierSlots, slot.carrierInstanceID)
+		if key := warmRoleKey(slot.projectID, slot.roleID); r.idleSlots != nil && r.idleSlots[key] == slot {
+			delete(r.idleSlots, key)
+		}
 	}
 	r.mu.Unlock()
 
 	if connID != 0 {
-		_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
+		_ = r.app.SendCarrierCommand(targetWSID, agentproto.Command{
 			CommandID: team.NewID("texit"),
 			IssuedAt:  time.Now().UTC(),
 			Kind:      agentproto.CommandProcessExit,
 		})
-		_ = r.app.CloseCarrierConnection(instanceID, connID)
+		_ = r.app.CloseCarrierConnection(targetWSID, connID)
 	}
 	if pid > 0 && r.app.stopProcess != nil {
 		if grace <= 0 {
@@ -391,7 +443,7 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 func (r *TeamCarrierRuntime) OnCarrierHello(_ context.Context, meta relayws.ConnectionMeta, hello agentproto.Hello) {
 	instanceID := strings.TrimSpace(hello.Instance.InstanceID)
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	if slot != nil {
 		slot.connID = meta.ConnectionID
 		slot.helloOnce.Do(func() { close(slot.helloCh) })
@@ -409,7 +461,7 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 		case agentproto.EventThreadsSnapshot:
 			if len(ev.Threads) > 0 {
 				r.mu.Lock()
-				if slot := r.slots[instanceID]; slot != nil && r.sameConnLocked(slot, meta.ConnectionID) && slot.sessionID == "" {
+				if slot := r.lookupSlotLocked(instanceID); slot != nil && r.sameConnLocked(slot, meta.ConnectionID) && slot.sessionID == "" {
 					for _, th := range ev.Threads {
 						if tid := strings.TrimSpace(th.ThreadID); tid != "" {
 							slot.sessionID = tid
@@ -423,7 +475,7 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 		case agentproto.EventThreadDiscovered, agentproto.EventThreadFocused:
 			if tid := strings.TrimSpace(ev.ThreadID); tid != "" {
 				r.mu.Lock()
-				if slot := r.slots[instanceID]; slot != nil && r.sameConnLocked(slot, meta.ConnectionID) {
+				if slot := r.lookupSlotLocked(instanceID); slot != nil && r.sameConnLocked(slot, meta.ConnectionID) {
 					slot.sessionID = tid
 				}
 				r.mu.Unlock()
@@ -431,8 +483,8 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 
 		case agentproto.EventTurnStarted:
 			r.mu.Lock()
-			slot := r.slots[instanceID]
-			if slot == nil || !r.sameConnLocked(slot, meta.ConnectionID) {
+			slot := r.lookupSlotLocked(instanceID)
+			if slot == nil || slot.finished || !r.sameConnLocked(slot, meta.ConnectionID) {
 				r.mu.Unlock()
 				continue
 			}
@@ -451,20 +503,14 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 		case agentproto.EventRequestStarted:
 			r.handleCarrierRequestStarted(meta.ConnectionID, instanceID, ev)
 
+		case agentproto.EventItemDelta:
+			r.observeItemDelta(meta.ConnectionID, instanceID, ev)
+
 		case agentproto.EventItemCompleted:
-			if strings.EqualFold(strings.TrimSpace(ev.ItemKind), "contextCompaction") ||
-				strings.EqualFold(strings.TrimSpace(ev.ItemKind), "compaction") {
-				r.mu.Lock()
-				slot := r.slots[instanceID]
-				var projID, roleID string
-				if slot != nil {
-					projID, roleID = slot.projectID, slot.roleID
-				}
-				r.mu.Unlock()
-				if coord != nil && coord.Ledger() != nil && projID != "" && roleID != "" {
-					coord.Ledger().ResetSession(projID, roleID)
-				}
-			}
+			r.observeItemCompleted(meta.ConnectionID, instanceID, coord, ev)
+
+		case agentproto.EventThreadTokenUsageUpdated:
+			r.observeTokenUsage(meta.ConnectionID, instanceID, coord, ev)
 
 		case agentproto.EventTurnCompleted:
 			status := mapCarrierTurnStatus(ev.Status, ev.ErrorMessage)
@@ -503,41 +549,78 @@ func (r *TeamCarrierRuntime) OnCarrierCommandAck(ctx context.Context, meta relay
 
 func (r *TeamCarrierRuntime) OnCarrierDisconnect(ctx context.Context, meta relayws.ConnectionMeta, instanceID string) {
 	r.mu.Lock()
-	slot := r.slots[instanceID]
-	if slot == nil || slot.finished || slot.stopping || !r.sameConnLocked(slot, meta.ConnectionID) {
+	slot := r.lookupSlotLocked(instanceID)
+	if slot == nil || !r.sameConnLocked(slot, meta.ConnectionID) {
 		r.mu.Unlock()
 		return
 	}
+	if slot.idle {
+		if slot.idleTimer != nil {
+			slot.idleTimer.Stop()
+			slot.idleTimer = nil
+		}
+		if r.idleSlots != nil && r.idleSlots[warmRoleKey(slot.projectID, slot.roleID)] == slot {
+			delete(r.idleSlots, warmRoleKey(slot.projectID, slot.roleID))
+		}
+		delete(r.carrierSlots, slot.carrierInstanceID)
+		slot.idle = false
+		slot.finished = true
+		r.mu.Unlock()
+		return
+	}
+	if slot.finished || slot.stopping {
+		r.mu.Unlock()
+		return
+	}
+	activeID := slot.instanceID
 	slot.finished = true
-	delete(r.slots, instanceID)
+	delete(r.slots, slot.instanceID)
+	delete(r.carrierSlots, slot.carrierInstanceID)
 	r.mu.Unlock()
 
-	if coord := r.getCoordinator(); coord != nil {
-		_ = coord.HandleCarrierDisconnect(ctx, instanceID)
+	if coord := r.getCoordinator(); coord != nil && activeID != "" {
+		_ = coord.HandleCarrierDisconnect(ctx, activeID)
 	}
 }
 
 func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uint64, instanceID, threadID string, status team.RunStatus, reason string) {
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	if slot == nil || slot.finished || !r.sameConnLocked(slot, connID) {
 		r.mu.Unlock()
 		return
 	}
-	slot.finished = true
 	if threadID == "" {
 		threadID = slot.sessionID
 	}
 	runID := slot.runID
 	pid := slot.pid
 	savedConnID := slot.connID
-	delete(r.slots, instanceID)
+	carrierID := slot.carrierInstanceID
+	if carrierID == "" {
+		carrierID = slot.instanceID
+	}
+	delete(r.slots, slot.instanceID)
+	ttl := r.warmTTLForBackendLocked(slot.backend)
+	canWarm := status == team.RunDone && !slot.stopping && slot.tokenFilePath != "" && savedConnID != 0 && ttl > 0
+	var evicted *teamCarrierSlot
+	if canWarm {
+		evicted = r.parkSlotLocked(slot, ttl)
+	} else {
+		slot.finished = true
+		delete(r.carrierSlots, carrierID)
+	}
 	r.mu.Unlock()
 
+	if evicted != nil {
+		go r.cleanupFinishedCarrier(evicted.carrierInstanceID, evicted.connID, evicted.pid)
+	}
 	if coord := r.getCoordinator(); coord != nil && runID != "" {
 		_ = coord.HandleCarrierTurnCompleted(ctx, runID, threadID, status, reason)
 	}
-	go r.cleanupFinishedCarrier(instanceID, savedConnID, pid)
+	if !canWarm {
+		go r.cleanupFinishedCarrier(carrierID, savedConnID, pid)
+	}
 }
 
 func (r *TeamCarrierRuntime) cleanupFinishedCarrier(instanceID string, connID uint64, pid int) {
@@ -590,10 +673,14 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 		return
 	}
 	r.mu.Lock()
-	slot := r.slots[instanceID]
+	slot := r.lookupSlotLocked(instanceID)
 	if slot == nil || slot.finished || !r.sameConnLocked(slot, connID) {
 		r.mu.Unlock()
 		return
+	}
+	targetWSID := slot.carrierInstanceID
+	if targetWSID == "" {
+		targetWSID = instanceID
 	}
 	projectID := slot.projectID
 	roleID := slot.roleID
@@ -629,7 +716,7 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 		}
 	}
 
-	_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
+	_ = r.app.SendCarrierCommand(targetWSID, agentproto.Command{
 		CommandID: team.NewID("treq"),
 		IssuedAt:  time.Now().UTC(),
 		Kind:      agentproto.CommandRequestRespond,

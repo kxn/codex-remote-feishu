@@ -39,7 +39,10 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 		stderr = io.Discard
 	}
 	baseURL := envLookup(env, "TEAMCTL_URL")
-	token := envLookup(env, "TEAMCTL_TOKEN")
+	token := readTokenFromFileEnv(env)
+	if token == "" {
+		token = envLookup(env, "TEAMCTL_TOKEN")
+	}
 
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch {
@@ -377,6 +380,18 @@ func readOptionalStdinText(stdin io.Reader) string {
 		return ""
 	}
 	return string(data)
+}
+
+func readTokenFromFileEnv(env []string) string {
+	path := strings.TrimSpace(envLookup(env, "TEAMCTL_TOKEN_FILE"))
+	if path == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func teamctlUsage() string {

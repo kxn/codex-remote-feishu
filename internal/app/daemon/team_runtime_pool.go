@@ -1,0 +1,350 @@
+package daemon
+
+import (
+	"strings"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+)
+
+var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
+
+const maxAssistantTextBufferBytes = 4096
+
+func defaultWarmIdleTTLMap() map[agentproto.Backend]time.Duration {
+	return map[agentproto.Backend]time.Duration{
+		agentproto.BackendCodex:    4 * time.Minute,
+		agentproto.BackendClaude:   4 * time.Minute,
+		agentproto.BackendOpenCode: 2 * time.Minute,
+	}
+}
+
+func warmRoleKey(projectID, roleID string) string {
+	return strings.TrimSpace(projectID) + "::" + strings.TrimSpace(roleID)
+}
+
+func (r *TeamCarrierRuntime) SetWarmIdleTTL(backend agentproto.Backend, ttl time.Duration) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.warmIdleTTL == nil {
+		r.warmIdleTTL = defaultWarmIdleTTLMap()
+	}
+	r.warmIdleTTL[backend] = ttl
+	r.mu.Unlock()
+}
+
+func (r *TeamCarrierRuntime) warmTTLForBackendLocked(backend agentproto.Backend) time.Duration {
+	if r.warmIdleTTL == nil {
+		return defaultWarmIdleTTLMap()[backend]
+	}
+	ttl, ok := r.warmIdleTTL[backend]
+	if !ok {
+		return 0
+	}
+	return ttl
+}
+
+func (r *TeamCarrierRuntime) lookupSlotLocked(id string) *teamCarrierSlot {
+	if r == nil {
+		return nil
+	}
+	if s := r.slots[id]; s != nil {
+		return s
+	}
+	if r.carrierSlots != nil {
+		return r.carrierSlots[id]
+	}
+	return nil
+}
+
+func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, backend agentproto.Backend) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	key := warmRoleKey(req.ProjectID, req.RoleID)
+	tokenFilePath := strings.TrimSpace(req.TokenFilePath)
+	reqSession := strings.TrimSpace(req.SessionID)
+
+	r.mu.Lock()
+	if r.idleSlots == nil {
+		r.mu.Unlock()
+		return 0, false
+	}
+	slot := r.idleSlots[key]
+	if slot == nil {
+		r.mu.Unlock()
+		return 0, false
+	}
+	delete(r.idleSlots, key)
+	if slot.idleTimer != nil {
+		slot.idleTimer.Stop()
+		slot.idleTimer = nil
+	}
+
+	matched := !req.IsFreshSession &&
+		req.RecycleReason == "" &&
+		slot.tokenFilePath != "" &&
+		slot.tokenFilePath == tokenFilePath &&
+		slot.backend == backend &&
+		slot.modelProfile == req.ModelProfile &&
+		slot.worktreePath == req.WorktreePath &&
+		slot.standingPrompt == req.StandingPrompt &&
+		(reqSession == "" || slot.sessionID == reqSession) &&
+		slot.connID != 0 &&
+		!slot.stopping
+
+	if matched {
+		slot.idle = false
+		slot.finished = false
+		slot.runID = req.RunID
+		slot.instanceID = req.InstanceID
+		slot.turnID = ""
+		slot.assistantBuf.Reset()
+		r.slots[req.InstanceID] = slot
+		if r.carrierSlots == nil {
+			r.carrierSlots = map[string]*teamCarrierSlot{}
+		}
+		r.carrierSlots[slot.carrierInstanceID] = slot
+		pid := slot.pid
+		r.mu.Unlock()
+		return pid, true
+	}
+
+	slot.stopping = true
+	slot.idle = false
+	slot.finished = true
+	carrierID := slot.carrierInstanceID
+	connID := slot.connID
+	pid := slot.pid
+	delete(r.carrierSlots, carrierID)
+	r.mu.Unlock()
+
+	go r.cleanupFinishedCarrier(carrierID, connID, pid)
+	return 0, false
+}
+
+func (r *TeamCarrierRuntime) parkSlotLocked(slot *teamCarrierSlot, ttl time.Duration) *teamCarrierSlot {
+	if slot == nil {
+		return nil
+	}
+	if r.idleSlots == nil {
+		r.idleSlots = map[string]*teamCarrierSlot{}
+	}
+	if r.carrierSlots == nil {
+		r.carrierSlots = map[string]*teamCarrierSlot{}
+	}
+	key := warmRoleKey(slot.projectID, slot.roleID)
+	prev := r.idleSlots[key]
+	if prev != nil && prev != slot {
+		if prev.idleTimer != nil {
+			prev.idleTimer.Stop()
+			prev.idleTimer = nil
+		}
+		prev.stopping = true
+		prev.idle = false
+		prev.finished = true
+		delete(r.carrierSlots, prev.carrierInstanceID)
+	} else {
+		prev = nil
+	}
+	slot.idle = true
+	slot.finished = true
+	slot.runID = ""
+	slot.turnID = ""
+	slot.assistantBuf.Reset()
+	r.carrierSlots[slot.carrierInstanceID] = slot
+	r.idleSlots[key] = slot
+	if slot.idleTimer != nil {
+		slot.idleTimer.Stop()
+	}
+	slot.idleTimer = time.AfterFunc(ttl, func() {
+		r.evictIdleSlot(key, slot)
+	})
+	return prev
+}
+
+func (r *TeamCarrierRuntime) evictIdleSlot(key string, target *teamCarrierSlot) {
+	if r == nil || target == nil {
+		return
+	}
+	r.mu.Lock()
+	cur := r.idleSlots[key]
+	if cur != target || !target.idle {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.idleSlots, key)
+	target.idle = false
+	target.stopping = true
+	target.finished = true
+	target.idleTimer = nil
+	carrierID := target.carrierInstanceID
+	connID := target.connID
+	pid := target.pid
+	delete(r.carrierSlots, carrierID)
+	r.mu.Unlock()
+
+	r.cleanupFinishedCarrier(carrierID, connID, pid)
+}
+
+func (r *TeamCarrierRuntime) ReleaseWarmRole(projectID, roleID string) {
+	if r == nil {
+		return
+	}
+	key := warmRoleKey(projectID, roleID)
+	r.mu.Lock()
+	slot := r.idleSlots[key]
+	if slot == nil {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.idleSlots, key)
+	if slot.idleTimer != nil {
+		slot.idleTimer.Stop()
+		slot.idleTimer = nil
+	}
+	slot.idle = false
+	slot.stopping = true
+	slot.finished = true
+	carrierID := slot.carrierInstanceID
+	connID := slot.connID
+	pid := slot.pid
+	delete(r.carrierSlots, carrierID)
+	r.mu.Unlock()
+
+	r.cleanupFinishedCarrier(carrierID, connID, pid)
+}
+
+func (r *TeamCarrierRuntime) ReleaseAllWarm() {
+	if r == nil {
+		return
+	}
+	type target struct {
+		carrierID string
+		connID    uint64
+		pid       int
+	}
+	r.mu.Lock()
+	var targets []target
+	for key, slot := range r.idleSlots {
+		delete(r.idleSlots, key)
+		if slot == nil {
+			continue
+		}
+		if slot.idleTimer != nil {
+			slot.idleTimer.Stop()
+			slot.idleTimer = nil
+		}
+		slot.idle = false
+		slot.stopping = true
+		slot.finished = true
+		delete(r.carrierSlots, slot.carrierInstanceID)
+		targets = append(targets, target{
+			carrierID: slot.carrierInstanceID,
+			connID:    slot.connID,
+			pid:       slot.pid,
+		})
+	}
+	r.mu.Unlock()
+
+	for _, t := range targets {
+		r.cleanupFinishedCarrier(t.carrierID, t.connID, t.pid)
+	}
+}
+
+func isAssistantTextItemKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "agentmessage", "assistantmessage", "message":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, ev agentproto.Event) {
+	if ev.Delta == "" || !isAssistantTextItemKind(ev.ItemKind) {
+		return
+	}
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+		rem := maxAssistantTextBufferBytes - slot.assistantBuf.Len()
+		if rem > 0 {
+			chunk := ev.Delta
+			if len(chunk) > rem {
+				chunk = chunk[:rem]
+			}
+			slot.assistantBuf.WriteString(chunk)
+		}
+	}
+	r.mu.Unlock()
+}
+
+func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
+	kind := strings.TrimSpace(ev.ItemKind)
+	if strings.EqualFold(kind, "contextCompaction") || strings.EqualFold(kind, "compaction") {
+		r.mu.Lock()
+		slot := r.lookupSlotLocked(instanceID)
+		var projID, roleID string
+		if slot != nil {
+			projID, roleID = slot.projectID, slot.roleID
+		}
+		r.mu.Unlock()
+		if coord != nil && coord.Ledger() != nil && projID != "" && roleID != "" {
+			coord.Ledger().ResetSession(projID, roleID)
+		}
+		return
+	}
+	if !isAssistantTextItemKind(kind) {
+		return
+	}
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	var runID, text string
+	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+		runID = slot.runID
+		text = strings.TrimSpace(ev.Preview)
+		if text == "" {
+			text = strings.TrimSpace(ev.Delta)
+		}
+		if text == "" {
+			text = strings.TrimSpace(slot.assistantBuf.String())
+		}
+		slot.assistantBuf.Reset()
+	}
+	r.mu.Unlock()
+	if coord != nil && runID != "" && text != "" {
+		coord.RecordAssistantText(runID, text)
+	}
+}
+
+func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
+	if ev.TokenUsage == nil || ev.TokenUsage.ModelContextWindow == nil || *ev.TokenUsage.ModelContextWindow <= 0 {
+		return
+	}
+	used := ev.TokenUsage.Last.TotalTokens
+	if used <= 0 {
+		used = ev.TokenUsage.Last.InputTokens + ev.TokenUsage.Last.OutputTokens
+	}
+	if used <= 0 {
+		used = ev.TokenUsage.Total.TotalTokens
+	}
+	if used <= 0 {
+		return
+	}
+	pct := (used * 100) / *ev.TokenUsage.ModelContextWindow
+
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	var projID, roleID string
+	if slot != nil && r.sameConnLocked(slot, connID) {
+		projID, roleID = slot.projectID, slot.roleID
+	}
+	r.mu.Unlock()
+	if coord != nil && projID != "" && roleID != "" {
+		coord.RecordContextUtilization(projID, roleID, pct)
+	}
+}

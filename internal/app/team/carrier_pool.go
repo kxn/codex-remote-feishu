@@ -1,0 +1,206 @@
+package team
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type SessionRecyclePolicy struct {
+	MaxTurns      int
+	MaxAge        time.Duration
+	MaxContextPct int
+}
+
+func DefaultSessionRecyclePolicy() SessionRecyclePolicy {
+	return SessionRecyclePolicy{
+		MaxTurns:      25,
+		MaxAge:        6 * time.Hour,
+		MaxContextPct: 80,
+	}
+}
+
+// WarmCarrierController is optionally implemented by CarrierRuntime to tear down
+// idle kept-alive carrier processes on session recycle, project pause, or shutdown.
+type WarmCarrierController interface {
+	ReleaseWarmRole(projectID, roleID string)
+	ReleaseAllWarm()
+}
+
+func (s *Store) RecordMemberSessionTurn(ctx context.Context, projectID, roleID, sessionID string, at time.Time) error {
+	if s == nil {
+		return nil
+	}
+	if at.IsZero() {
+		at = s.nowUTC()
+	}
+	nowStr := formatTime(at.UTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE project_members
+			SET native_session_id = CASE WHEN ? != '' THEN ? ELSE native_session_id END,
+			    session_turn_count = session_turn_count + 1,
+			    session_started_at = CASE WHEN session_started_at = '' THEN ? ELSE session_started_at END,
+			    last_active_at = ?
+			WHERE project_id = ? AND role_id = ?
+		`, strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), nowStr, nowStr, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
+		return err
+	})
+}
+
+func (s *Store) ClearMemberSession(ctx context.Context, projectID, roleID string) error {
+	if s == nil {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE project_members
+			SET native_session_id = '',
+			    session_turn_count = 0,
+			    session_started_at = ''
+			WHERE project_id = ? AND role_id = ?
+		`, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
+		return err
+	})
+}
+
+func ShouldRecycleSession(member ProjectMember, observedContextPct int, now time.Time, policy SessionRecyclePolicy) (bool, string) {
+	if strings.TrimSpace(member.NativeSessionID) == "" {
+		return false, ""
+	}
+	if policy.MaxTurns > 0 && member.SessionTurnCount >= policy.MaxTurns {
+		return true, fmt.Sprintf("turn_threshold:%d", member.SessionTurnCount)
+	}
+	if policy.MaxAge > 0 && !member.SessionStartedAt.IsZero() && now.UTC().Sub(member.SessionStartedAt.UTC()) >= policy.MaxAge {
+		return true, "session_age"
+	}
+	if policy.MaxContextPct > 0 && observedContextPct >= policy.MaxContextPct {
+		return true, fmt.Sprintf("context_pct:%d", observedContextPct)
+	}
+	return false, ""
+}
+
+// ClaimCoalescedInbox claims the next pending inbox message for an idle
+// (projectID, roleID) and merges any additional queued pending messages for that
+// same role/task window (StartPendingDeliveryBuffer coalescing).
+func ClaimCoalescedInbox(ctx context.Context, store *Store, now time.Time) (*InboxMessage, int, error) {
+	if store == nil {
+		return nil, 0, nil
+	}
+	primary, err := store.ClaimNextInbox(ctx, now)
+	if err != nil || primary == nil {
+		return primary, 0, err
+	}
+	merged, err := CoalesceClaimedInbox(ctx, store, primary, now)
+	return primary, merged, err
+}
+
+// CoalesceClaimedInbox merges up to 8 additional pending inbox messages for the
+// same (projectID, targetRoleID, taskID) window into an already-claimed message.
+func CoalesceClaimedInbox(ctx context.Context, store *Store, primary *InboxMessage, now time.Time) (int, error) {
+	if store == nil || primary == nil {
+		return 0, nil
+	}
+	if now.IsZero() {
+		now = store.nowUTC()
+	}
+	var merged int
+	err := store.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT id, dedup_key, project_id, task_id, target_role_id, from_actor,
+			       source_msg_id, content, attachments_json, status, created_at, claimed_at
+			FROM inbox_messages
+			WHERE project_id = ? AND target_role_id = ? AND status = ? AND task_id = ? AND id != ?
+			ORDER BY created_at ASC, id ASC
+			LIMIT 8
+		`, primary.ProjectID, primary.TargetRoleID, string(InboxPending), primary.TaskID, primary.ID)
+		if qErr != nil {
+			return qErr
+		}
+		var extras []InboxMessage
+		for rows.Next() {
+			m, scanErr := scanInboxMessage(rows)
+			if scanErr != nil {
+				rows.Close()
+				return scanErr
+			}
+			extras = append(extras, m)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(extras) == 0 {
+			return nil
+		}
+		var parts []string
+		parts = append(parts, strings.TrimSpace(primary.Content))
+		for _, ex := range extras {
+			if strings.TrimSpace(ex.Content) != "" {
+				parts = append(parts, strings.TrimSpace(ex.Content))
+			}
+			if _, uErr := tx.ExecContext(ctx, `
+				UPDATE inbox_messages SET status = ?, claimed_at = ? WHERE id = ?
+			`, string(InboxDone), formatTime(now.UTC()), ex.ID); uErr != nil {
+				return uErr
+			}
+			merged++
+		}
+		primary.Content = strings.Join(parts, "\n\n---\n\n")
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return 0, nil
+	}
+	return merged, nil
+}
+
+// BuildWakeBriefingPanel builds a compact state digest on fresh/recycled/resumed-after-idle
+// sessions so an agent immediately knows open tasks, unread rooms, and pending decisions.
+func BuildWakeBriefingPanel(ctx context.Context, store *Store, projectID, roleID, reason string) string {
+	if store == nil {
+		return ""
+	}
+	tasks, _ := store.ListTasksFiltered(ctx, projectID, "", roleID)
+	var ownedLines []string
+	for _, t := range tasks {
+		if IsTerminalTaskStatus(t.Status) {
+			continue
+		}
+		ownedLines = append(ownedLines, fmt.Sprintf("- #%d (%s) [%s]: %s", t.TaskNumber, t.Status, t.ID, t.Title))
+	}
+	unread, _ := store.ListUnreadSummaries(ctx, projectID, roleID)
+	decisions, _ := store.ListPendingDecisions(ctx, projectID)
+	var myDecisions []string
+	for _, d := range decisions {
+		if d.RequestedByRoleID == roleID {
+			myDecisions = append(myDecisions, fmt.Sprintf("- %s: %s", d.ID, compactLine(d.Question, 80)))
+		}
+	}
+	if len(ownedLines) == 0 && len(unread) == 0 && len(myDecisions) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<wake-briefing reason=%q>\n", reason)
+	if len(ownedLines) > 0 {
+		b.WriteString("你名下未终结任务:\n")
+		b.WriteString(strings.Join(ownedLines, "\n"))
+		b.WriteByte('\n')
+	}
+	if len(unread) > 0 {
+		b.WriteString("各房间未读动态:\n")
+		b.WriteString(FormatUnreadDigest(unread))
+		b.WriteByte('\n')
+	}
+	if len(myDecisions) > 0 {
+		b.WriteString("等待人类确认的卡片:\n")
+		b.WriteString(strings.Join(myDecisions, "\n"))
+		b.WriteByte('\n')
+	}
+	b.WriteString("</wake-briefing>")
+	return b.String()
+}

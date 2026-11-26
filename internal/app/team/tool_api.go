@@ -33,7 +33,14 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 				writeJSONError(w, status, code, msg)
 				return
 			}
-			fn(w, r, caller)
+			rec := &toolStatusRecorder{ResponseWriter: w, status: http.StatusOK}
+			fn(rec, r, caller)
+			if rec.status >= 200 && rec.status < 300 {
+				outbound, mutated := classifyToolActivityPath(r.URL.Path)
+				if outbound || mutated {
+					coord.RecordRunActivity(caller.Auth.RunID, outbound, mutated)
+				}
+			}
 		}
 	}
 
@@ -61,8 +68,39 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	mux.HandleFunc("POST /api/team/v1/memory/revoke", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
 		handleMemoryRevoke(w, r, coord, caller)
 	}))
+	registerManualRoutes(mux, withCaller)
 	registerRaftToolRoutes(mux, withCaller, coord)
 	return mux
+}
+
+type toolStatusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *toolStatusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
+	switch path {
+	case "/api/team/v1/msg/send",
+		"/api/team/v1/task/reply",
+		"/api/team/v1/decision/ask",
+		"/api/team/v1/artifact/publish":
+		return true, false
+	case "/api/team/v1/delegate",
+		"/api/team/v1/task/create",
+		"/api/team/v1/task/claim",
+		"/api/team/v1/task/unclaim",
+		"/api/team/v1/task/assign",
+		"/api/team/v1/task/update",
+		"/api/team/v1/task/amend":
+		return true, true
+	default:
+		return false, false
+	}
 }
 
 func authenticateCaller(ctx context.Context, coord *Coordinator, authHeader string) (callerContext, int, string, string) {

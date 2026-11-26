@@ -1,0 +1,343 @@
+package team
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func (c *Coordinator) Guards() *GuardTracker {
+	if c == nil {
+		return nil
+	}
+	return c.guards
+}
+
+func (c *Coordinator) ClearRolePark(projectID, roleID string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.ClearPark(projectID, roleID)
+}
+
+func (c *Coordinator) ClearProjectParks(ctx context.Context, projectID string) {
+	if c == nil || c.guards == nil || c.store == nil {
+		return
+	}
+	members, err := c.store.ListProjectMembers(ctx, projectID)
+	if err != nil {
+		return
+	}
+	for _, m := range members {
+		c.guards.ClearPark(projectID, m.RoleID)
+	}
+}
+
+func (c *Coordinator) RecordRunActivity(runID string, outbound, taskMutated bool) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordToolActivity(runID, outbound, taskMutated)
+}
+
+func (c *Coordinator) RecordAssistantText(runID, text string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordAssistantText(runID, text)
+}
+
+func (c *Coordinator) RecordContextUtilization(projectID, roleID string, pct int) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordContextUtilization(projectID, roleID, pct)
+}
+
+func (c *Coordinator) effectiveRecyclePolicy() SessionRecyclePolicy {
+	p := c.cfg.RecyclePolicy
+	if p.MaxTurns <= 0 && p.MaxAge <= 0 && p.MaxContextPct <= 0 {
+		return DefaultSessionRecyclePolicy()
+	}
+	return p
+}
+
+func (c *Coordinator) effectiveIdleGapBriefing() time.Duration {
+	if c.cfg.IdleGapBriefing <= 0 {
+		return 15 * time.Minute
+	}
+	return c.cfg.IdleGapBriefing
+}
+
+func (c *Coordinator) resolveStateDir() string {
+	stateDir := strings.TrimSpace(c.cfg.StateDir)
+	if stateDir == "" && c.workspaces != nil {
+		stateDir = strings.TrimSpace(c.workspaces.StateDir())
+	}
+	return stateDir
+}
+
+func (c *Coordinator) roleTeamHomeDir(roleID string) string {
+	stateDir := c.resolveStateDir()
+	if stateDir == "" || strings.TrimSpace(roleID) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(stateDir), "team-homes", sanitizePathToken(roleID, "role"))
+}
+
+func (c *Coordinator) releaseWarmRole(projectID, roleID string) {
+	if c == nil || c.runtime == nil {
+		return
+	}
+	if ctrl, ok := c.runtime.(WarmCarrierController); ok {
+		ctrl.ReleaseWarmRole(projectID, roleID)
+	}
+}
+
+func (c *Coordinator) releaseAllWarm() {
+	if c == nil || c.runtime == nil {
+		return
+	}
+	if ctrl, ok := c.runtime.(WarmCarrierController); ok {
+		ctrl.ReleaseAllWarm()
+	}
+}
+
+func (c *Coordinator) findAntiSilenceReplyTarget(taskPtr *Task) string {
+	if taskPtr != nil && taskPtr.TaskNumber > 0 {
+		return fmt.Sprintf("#group:#%d", taskPtr.TaskNumber)
+	}
+	return "#group"
+}
+
+func (c *Coordinator) handleRunGuardOutcome(ctx context.Context, run AgentRun, out RunGuardOutcome) {
+	if c == nil || c.store == nil {
+		return
+	}
+	if out.NeedAntiSilenceNudge {
+		target := strings.TrimSpace(out.ReplyTarget)
+		if target == "" {
+			target = "#group"
+		}
+		_, _, err := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("antisilence:%s:%s", run.ProjectID, run.ID),
+			ProjectID:    run.ProjectID,
+			TaskID:       run.TaskID,
+			TargetRoleID: run.RoleID,
+			FromActor:    "system:anti-silence",
+			SourceMsgID:  out.SourceMsgID,
+			Content: fmt.Sprintf(
+				"你刚才收到人类消息（msg_id=%s），但本轮结束后未调用 `teamctl msg send` 或任何写操作向群聊/提问者回复。请立即使用 `teamctl msg send --to %s --text \"...\"` 给出明确答复或进展同步，禁止只输出内部思考后静默结束。",
+				firstNonEmpty(out.SourceMsgID, run.ID),
+				target,
+			),
+		})
+		if err == nil {
+			c.Wake()
+		}
+		return
+	}
+
+	if strings.TrimSpace(out.FallbackRelayText) != "" {
+		c.postGuardTeamNotice(ctx, run.ProjectID, run.RoleID, run.TaskID, out.ReplyTarget, out.FallbackRelayText)
+	}
+
+	if out.ParkedNow && c.outbox != nil {
+		roleName := run.RoleID
+		if role, err := c.store.GetRole(ctx, run.RoleID); err == nil && strings.TrimSpace(role.Name) != "" {
+			roleName = role.Name
+		}
+		notice := fmt.Sprintf("⚠️ 角色 %s 连续 %d 轮未产生对外进展或任务变更，已暂停自动唤醒；请发送 `/resume` 或 `@%s` 恢复。", roleName, out.NoProgressStreak, roleName)
+		c.postGuardFeishuNotice(ctx, run.ProjectID, run.RoleID, notice)
+	}
+}
+
+func (c *Coordinator) postGuardTeamNotice(ctx context.Context, projectID, roleID, taskID, rawTarget, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" || c.store == nil {
+		return
+	}
+	project, err := c.store.GetProject(ctx, projectID)
+	if err != nil {
+		return
+	}
+	role, err := c.store.GetRole(ctx, roleID)
+	if err != nil {
+		return
+	}
+	if strings.TrimSpace(role.GatewayID) == "" {
+		return
+	}
+	if strings.TrimSpace(rawTarget) == "" {
+		rawTarget = "#group"
+	}
+	var taskPtr *Task
+	if taskID != "" {
+		if t, tErr := c.store.GetTask(ctx, taskID); tErr == nil {
+			taskPtr = &t
+		}
+	}
+	ref, rErr := ResolveTargetRef(ctx, c.store, projectID, rawTarget, "", taskPtr)
+	if rErr != nil {
+		ref = TargetRef{Kind: TargetGroup, Canonical: "#group"}
+	}
+	saved, _, aErr := c.store.AppendMessage(ctx, TeamMessage{
+		ProjectID:  projectID,
+		Target:     ref.Canonical,
+		SenderType: "agent",
+		SenderID:   role.ID,
+		SenderName: role.Name,
+		Kind:       "chat",
+		Body:       text,
+		TaskID:     taskID,
+	})
+	if aErr == nil && c.ledger != nil {
+		c.ledger.RecordSeen(projectID, role.ID, ref.Canonical, saved.Seq)
+	}
+	if c.outbox == nil || strings.TrimSpace(project.ChatID) == "" {
+		return
+	}
+	threadID := ""
+	if ref.Kind == TargetWorkroom {
+		threadID = strings.TrimSpace(ref.WorkroomCardID)
+		if threadID == "" {
+			threadID = strings.TrimSpace(ref.ThreadRootMsgID)
+		}
+	}
+	payloadBytes, _ := json.Marshal(map[string]any{
+		"text":      text,
+		"roleId":    role.ID,
+		"taskId":    taskID,
+		"target":    ref.Canonical,
+		"teamMsgId": saved.ID,
+	})
+	if _, err := c.store.EnqueueOutbox(ctx, OutboxItem{
+		GatewayID:   role.GatewayID,
+		ChatID:      project.ChatID,
+		ThreadID:    threadID,
+		MsgKind:     OutboxKindText,
+		PayloadJSON: string(payloadBytes),
+	}); err == nil {
+		c.outbox.Wake()
+	}
+}
+
+func (c *Coordinator) postGuardFeishuNotice(ctx context.Context, projectID, preferredRoleID, text string) {
+	if c == nil || c.store == nil || c.outbox == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	project, err := c.store.GetProject(ctx, projectID)
+	if err != nil || strings.TrimSpace(project.ChatID) == "" {
+		return
+	}
+	gwID := ""
+	if preferredRoleID != "" {
+		if role, rErr := c.store.GetRole(ctx, preferredRoleID); rErr == nil {
+			gwID = strings.TrimSpace(role.GatewayID)
+		}
+	}
+	if gwID == "" {
+		if leader, ok := c.resolveProjectLeader(ctx, projectID); ok {
+			gwID = strings.TrimSpace(leader.GatewayID)
+		}
+	}
+	if gwID == "" {
+		return
+	}
+	payloadBytes, _ := json.Marshal(map[string]any{
+		"text": text,
+	})
+	if _, err := c.store.EnqueueOutbox(ctx, OutboxItem{
+		GatewayID:   gwID,
+		ChatID:      project.ChatID,
+		MsgKind:     OutboxKindText,
+		PayloadJSON: string(payloadBytes),
+	}); err == nil {
+		c.outbox.Wake()
+	}
+}
+
+func (c *Coordinator) checkStalledWork(ctx context.Context) {
+	if c == nil || c.store == nil || c.guards == nil {
+		return
+	}
+	interval := 15 * time.Second
+	if c.cfg.Guards.StallThreshold > 0 && c.cfg.Guards.StallThreshold/2 < interval {
+		interval = c.cfg.Guards.StallThreshold / 2
+		if interval < 20*time.Millisecond {
+			interval = 20 * time.Millisecond
+		}
+	}
+	now := c.cfg.Now().UTC()
+	c.mu.Lock()
+	if !c.lastStallCheck.IsZero() && now.Sub(c.lastStallCheck) < interval {
+		c.mu.Unlock()
+		return
+	}
+	c.lastStallCheck = now
+	c.mu.Unlock()
+
+	actions := c.guards.EvaluateStalledTask(ctx, c.store, now)
+	for _, act := range actions {
+		c.mu.Lock()
+		c.stallSeq++
+		seq := c.stallSeq
+		c.mu.Unlock()
+		if act.EscalateMax {
+			notice := fmt.Sprintf("⚠️ 任务 #%d（%s）长时间处于 running 状态且自动恢复已达上限（%d 次），请 Leader 或人类介入检查。", act.Task.TaskNumber, act.Task.Title, c.guards.cfg.MaxStallRestarts)
+			c.postGuardFeishuNotice(ctx, act.ProjectID, act.RoleID, notice)
+			if leader, ok := c.resolveProjectLeader(ctx, act.ProjectID); ok && leader.ID != "" && leader.ID != act.RoleID {
+				_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
+					DedupKey:     fmt.Sprintf("stall-esc:%s:%d", act.Task.ID, seq),
+					ProjectID:    act.ProjectID,
+					TaskID:       act.Task.ID,
+					TargetRoleID: leader.ID,
+					FromActor:    "system:stall-guard",
+					Content:      notice,
+				})
+				c.Wake()
+			}
+			continue
+		}
+		_, _, err := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("stall-wake:%s:%d", act.Task.ID, seq),
+			ProjectID:    act.ProjectID,
+			TaskID:       act.Task.ID,
+			TargetRoleID: act.RoleID,
+			FromActor:    "system:stall-guard",
+			Content: fmt.Sprintf(
+				"系统检测到你负责的任务 #%d（%s）长时间未更新且当前无活跃运行实例。请检查进度，并通过 `teamctl task update` 或 `teamctl msg send` 汇报状态、产出或阻塞原因。",
+				act.Task.TaskNumber,
+				act.Task.Title,
+			),
+		})
+		if err == nil {
+			c.Wake()
+		}
+	}
+}
+
+func (c *Coordinator) resolveProjectLeader(ctx context.Context, projectID string) (Role, bool) {
+	if c == nil || c.store == nil {
+		return Role{}, false
+	}
+	if proj, err := c.store.GetProject(ctx, projectID); err == nil && strings.TrimSpace(proj.LeaderRoleID) != "" {
+		if leader, lErr := c.store.GetRole(ctx, proj.LeaderRoleID); lErr == nil {
+			return leader, true
+		}
+	}
+	if leader, err := c.store.FindDefaultLeaderRole(ctx); err == nil {
+		return leader, true
+	}
+	return Role{}, false
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return strings.TrimSpace(b)
+}
