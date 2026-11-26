@@ -17,7 +17,7 @@ import (
 )
 
 // FeishuOutboxClient delivers projected Feishu card/text operations.
-// If it also implements feishu.IMFileSender, OutboxKindFile items are sent via SendIMFile.
+// If it also implements feishu.IMFileSender / feishu.IMImageSender, OutboxKindFile / OutboxKindImage items are sent directly.
 type FeishuOutboxClient interface {
 	Apply(ctx context.Context, operations []feishu.Operation) error
 }
@@ -44,6 +44,22 @@ func groupSurfaceSessionID(gatewayID, chatID string) string {
 	}.SurfaceID()
 }
 
+func extractOutboxMediaPath(item OutboxItem) (string, error) {
+	var payload struct {
+		LocalPath string `json:"localPath"`
+		Path      string `json:"path"`
+		FilePath  string `json:"filePath"`
+		ImagePath string `json:"imagePath"`
+	}
+	_ = json.Unmarshal([]byte(item.PayloadJSON), &payload)
+	for _, cand := range []string{payload.LocalPath, payload.Path, payload.FilePath, payload.ImagePath} {
+		if p := strings.TrimSpace(cand); p != "" {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("missing media path on outbox item %s", item.ID)
+}
+
 func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string, bool, error) {
 	if s == nil || s.client == nil {
 		return "", false, fmt.Errorf("feishu outbox client is not configured")
@@ -53,22 +69,30 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 	}
 	surfaceID := groupSurfaceSessionID(item.GatewayID, item.ChatID)
 
-	if item.MsgKind == OutboxKindFile {
+	if item.MsgKind == OutboxKindFile || item.MsgKind == OutboxKindImage {
+		path, err := extractOutboxMediaPath(item)
+		if err != nil {
+			return "", false, err
+		}
+		if item.MsgKind == OutboxKindImage {
+			imageSender, ok := s.client.(feishu.IMImageSender)
+			if !ok {
+				return "", false, fmt.Errorf("feishu client does not support image sending")
+			}
+			res, err := imageSender.SendIMImage(ctx, feishu.IMImageSendRequest{
+				GatewayID:        item.GatewayID,
+				SurfaceSessionID: surfaceID,
+				ChatID:           item.ChatID,
+				Path:             path,
+			})
+			if err != nil {
+				return "", ClassifyFeishuOutboxError(err), err
+			}
+			return strings.TrimSpace(res.MessageID), false, nil
+		}
 		fileSender, ok := s.client.(feishu.IMFileSender)
 		if !ok {
 			return "", false, fmt.Errorf("feishu client does not support file sending")
-		}
-		var payload struct {
-			LocalPath string `json:"localPath"`
-			Path      string `json:"path"`
-		}
-		_ = json.Unmarshal([]byte(item.PayloadJSON), &payload)
-		path := strings.TrimSpace(payload.LocalPath)
-		if path == "" {
-			path = strings.TrimSpace(payload.Path)
-		}
-		if path == "" {
-			return "", false, fmt.Errorf("missing file path on outbox item %s", item.ID)
 		}
 		res, err := fileSender.SendIMFile(ctx, feishu.IMFileSendRequest{
 			GatewayID:        item.GatewayID,
@@ -363,7 +387,7 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		if strings.TrimSpace(spec.DecisionKind) == "external_commit" {
 			options = []string{"确认执行", "取消"}
 		} else if strings.TrimSpace(spec.DecisionKind) == "artifact_review" {
-			options = []string{"验收通过", "提修改意见"}
+			options = []string{"验收通过"}
 		} else {
 			options = []string{"同意推进", "暂缓/需调整"}
 		}

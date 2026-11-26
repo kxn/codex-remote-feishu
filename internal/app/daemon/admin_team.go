@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -351,18 +350,17 @@ func (a *App) handleAdminTeamProjectWorkspaceUpdate(w http.ResponseWriter, r *ht
 		return
 	}
 	workspaceRoot := strings.TrimSpace(req.WorkspaceRoot)
+	ctx := r.Context()
 	if workspaceRoot != "" {
 		workspaceRoot = filepath.Clean(workspaceRoot)
-		info, err := os.Stat(workspaceRoot)
-		if err != nil || !info.IsDir() {
+		if vErr := team.ValidateWorkspacePath(ctx, workspaceRoot); vErr != nil {
 			writeAPIError(w, http.StatusBadRequest, apiError{
 				Code:    "invalid_workspace_path",
-				Message: "工作目录不存在或不是可访问的文件夹。",
+				Message: vErr.Error(),
 			})
 			return
 		}
 	}
-	ctx := r.Context()
 	proj, err := tr.Store.UpdateProjectWorkspace(ctx, projectID, workspaceRoot, "")
 	if err != nil {
 		a.writeTeamProjectMutationError(w, "保存项目工作目录失败。", err)

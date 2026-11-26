@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -218,4 +219,74 @@ func scanOutboxItem(s rowScanner) (OutboxItem, error) {
 	item.CreatedAt = parseTime(createdAt)
 	item.UpdatedAt = parseTime(updatedAt)
 	return item, nil
+}
+
+// UpsertOrDedupePendingWorkroomAnchor updates an existing pending initial anchor
+// card for the same task or reports handled if one is already sending, preventing
+// duplicate task anchor cards in the Feishu group when workroom_card_msg_id is still empty.
+func (s *Store) UpsertOrDedupePendingWorkroomAnchor(ctx context.Context, gatewayID, chatID, threadID, workroomTaskID, payloadJSON string) (bool, error) {
+	gatewayID = strings.TrimSpace(gatewayID)
+	chatID = strings.TrimSpace(chatID)
+	threadID = strings.TrimSpace(threadID)
+	workroomTaskID = strings.TrimSpace(workroomTaskID)
+	payloadJSON = strings.TrimSpace(payloadJSON)
+	if chatID == "" || workroomTaskID == "" || payloadJSON == "" {
+		return false, nil
+	}
+	now := s.nowUTC()
+	var handled bool
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, status, payload_json
+			FROM outbox
+			WHERE chat_id = ? AND msg_kind = ? AND status IN (?, ?)
+			ORDER BY created_at DESC
+		`, chatID, string(OutboxKindCard), string(OutboxPending), string(OutboxSending))
+		if err != nil {
+			return err
+		}
+		var pendingID string
+		var sendingMatched bool
+		for rows.Next() {
+			var id, status, raw string
+			if scanErr := rows.Scan(&id, &status, &raw); scanErr != nil {
+				rows.Close()
+				return scanErr
+			}
+			var decoded struct {
+				WorkroomTaskID string `json:"workroomTaskId"`
+			}
+			if json.Unmarshal([]byte(raw), &decoded) == nil && strings.TrimSpace(decoded.WorkroomTaskID) == workroomTaskID {
+				if status == string(OutboxSending) {
+					sendingMatched = true
+					break
+				}
+				if pendingID == "" && status == string(OutboxPending) {
+					pendingID = id
+				}
+			}
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			rows.Close()
+			return rowsErr
+		}
+		rows.Close()
+
+		if sendingMatched {
+			handled = true
+			return nil
+		}
+		if pendingID != "" {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE outbox
+				SET gateway_id = ?, thread_id = ?, payload_json = ?, updated_at = ?
+				WHERE id = ?
+			`, gatewayID, threadID, payloadJSON, formatTime(now), pendingID); err != nil {
+				return err
+			}
+			handled = true
+		}
+		return nil
+	})
+	return handled, err
 }

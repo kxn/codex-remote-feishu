@@ -452,3 +452,79 @@ func indexOfArg(args []string, target string) int {
 func containsArg(args []string, target string) bool {
 	return indexOfArg(args, target) >= 0
 }
+
+func TestFeishuMCPExcludedForTeamInstancesAcrossAllBackends(t *testing.T) {
+	clearFeishuMCPBearerEnv(t)
+	statePath := writeToolServiceState(t, `{
+  "url": "http://127.0.0.1:9702",
+  "token": "secret-token",
+  "tokenType": "bearer"
+}`)
+	stateDir := t.TempDir()
+	app := New(Config{
+		InstanceID: "team-proj1-eng-run1",
+		Source:     "headless",
+		RuntimePaths: relayruntime.Paths{
+			StateDir:            stateDir,
+			ToolServiceFile:     statePath,
+			ClaudeMCPConfigFile: filepath.Join(stateDir, "codex-remote-claude-mcp.json"),
+		},
+	})
+
+	codexArgs, codexEnv := app.buildCodexChildLaunch([]string{"app-server"})
+	if containsArg(codexArgs, "-c") || lookupEnv(codexEnv, feishuMCPBearerEnvName) != "" {
+		t.Fatalf("team-* Codex carrier must not receive single-chat Feishu MCP: args=%#v env=%#v", codexArgs, codexEnv)
+	}
+
+	claudeArgs, claudeEnv := app.buildClaudeChildLaunch(nil)
+	if containsArg(claudeArgs, "--mcp-config") || lookupEnv(claudeEnv, feishuMCPBearerEnvName) != "" {
+		t.Fatalf("team-* Claude carrier must not receive single-chat Feishu MCP: args=%#v env=%#v", claudeArgs, claudeEnv)
+	}
+
+	if servers := app.openCodeFeishuMCPServers(); len(servers) != 0 {
+		t.Fatalf("team-* OpenCode carrier must not receive single-chat Feishu MCP: %#v", servers)
+	}
+}
+
+func TestClaudeFeishuMCPConfigIsolatedPerInstance(t *testing.T) {
+	clearFeishuMCPBearerEnv(t)
+	statePath := writeToolServiceState(t, `{
+  "url": "http://127.0.0.1:9702",
+  "token": "secret-token",
+  "tokenType": "bearer"
+}`)
+	stateDir := t.TempDir()
+	sharedDefault := filepath.Join(stateDir, "codex-remote-claude-mcp.json")
+
+	appA := New(Config{
+		InstanceID: "inst-alpha",
+		Source:     "headless",
+		RuntimePaths: relayruntime.Paths{
+			StateDir:            stateDir,
+			ToolServiceFile:     statePath,
+			ClaudeMCPConfigFile: sharedDefault,
+		},
+	})
+	appB := New(Config{
+		InstanceID: "inst-beta",
+		Source:     "headless",
+		RuntimePaths: relayruntime.Paths{
+			StateDir:            stateDir,
+			ToolServiceFile:     statePath,
+			ClaudeMCPConfigFile: sharedDefault,
+		},
+	})
+
+	argsA, _ := appA.buildClaudeChildLaunch(nil)
+	argsB, _ := appB.buildClaudeChildLaunch(nil)
+	pathA := argsA[indexOfArg(argsA, "--mcp-config")+1]
+	pathB := argsB[indexOfArg(argsB, "--mcp-config")+1]
+	if pathA == pathB || pathA == sharedDefault || pathB == sharedDefault {
+		t.Fatalf("expected isolated per-instance Claude MCP config paths, got A=%q B=%q", pathA, pathB)
+	}
+	rawA, _ := os.ReadFile(pathA)
+	rawB, _ := os.ReadFile(pathB)
+	if !strings.Contains(string(rawA), "codex_remote_instance_id=inst-alpha") || !strings.Contains(string(rawB), "codex_remote_instance_id=inst-beta") {
+		t.Fatalf("expected isolated URLs inside per-instance Claude MCP configs: A=%s B=%s", string(rawA), string(rawB))
+	}
+}

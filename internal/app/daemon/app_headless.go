@@ -405,6 +405,18 @@ func headlessCommandWorkspaceKey(command control.DaemonCommand) string {
 	return state.ResolveHeadlessResumeWorkspaceKey(command.WorkspaceKey, command.ThreadCWD)
 }
 
+func (a *App) applyOpenCodeHeadlessProfileConfig(baseEnv, baseArgs []string, backend agentproto.Backend, instanceID, profileID, workspaceRoot string) ([]string, []string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	env, args, _, err := a.applyOpenCodeHeadlessProfileConfigLocked(baseEnv, baseArgs, backend, control.DaemonCommand{
+		InstanceID:                instanceID,
+		OpenCodeProfileID:         profileID,
+		WorkspaceKey:              workspaceRoot,
+		OpenCodeRuntimeAccessMode: agentproto.AccessModeFullAccess,
+	})
+	return env, args, err
+}
+
 func (a *App) applyOpenCodeHeadlessProfileConfigLocked(baseEnv, baseArgs []string, backend agentproto.Backend, command control.DaemonCommand) ([]string, []string, *state.OpenCodeAdmissionRef, error) {
 	env := append([]string{}, baseEnv...)
 	args := append([]string{}, baseArgs...)

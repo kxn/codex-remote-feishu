@@ -145,6 +145,7 @@ func (a *App) RefreshFeishuBotFacts(ctx context.Context, gatewayID string) (feis
 		if updater, ok := a.gateway.(interface{ SetBotOpenID(string, string) }); ok {
 			updater.SetBotOpenID(gatewayID, record.BotOpenID)
 		}
+		a.syncTeamRoleBotIdentity(gatewayID, record.AppID, record.BotOpenID)
 	}
 
 	a.afterFeishuFactsRefresh(gatewayID, scopes, scopeErr)

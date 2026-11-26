@@ -379,8 +379,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		teamHomeDir, _ = EnsureRoleHome(stateDir, role.ID)
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
-	standingPrompt := BuildStandingPrompt(project, role, roster, teamHomeDir)
-	_, stableHash := BuildStableStandingPromptForHash(project, role, roster, teamHomeDir)
+	standingPrompt, stableHash := BuildStableStandingPromptForHash(project, role, roster, teamHomeDir)
 	isFreshSession := strings.TrimSpace(member.NativeSessionID) == ""
 	var standingRefreshPrompt string
 	if teamHomeDir != "" {

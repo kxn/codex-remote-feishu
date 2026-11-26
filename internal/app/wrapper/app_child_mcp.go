@@ -3,6 +3,7 @@ package wrapper
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,7 +102,13 @@ func (a *App) readFeishuMCPPublicationInfo() (toolservicecontract.ServiceInfo, b
 }
 
 func (a *App) feishuMCPPublicationEligible() bool {
-	return !state.IsInstanceSource(a.config.Source, state.InstanceSourceVSCode)
+	if state.IsInstanceSource(a.config.Source, state.InstanceSourceVSCode) {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(a.config.InstanceID), "team-") {
+		return false
+	}
+	return true
 }
 
 func codexMCPOverride(field, value string) string {
@@ -140,6 +147,9 @@ func (a *App) writeClaudeFeishuMCPConfig(info toolservicecontract.ServiceInfo) (
 			},
 		},
 	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
 	if err := toolservicecontract.WriteJSONFileAtomic(path, payload, 0o600); err != nil {
 		return "", err
 	}
@@ -147,13 +157,36 @@ func (a *App) writeClaudeFeishuMCPConfig(info toolservicecontract.ServiceInfo) (
 }
 
 func (a *App) claudeFeishuMCPConfigPath() string {
+	instID := strings.TrimSpace(a.config.InstanceID)
 	if path := strings.TrimSpace(a.config.RuntimePaths.ClaudeMCPConfigFile); path != "" {
+		if filepath.Base(path) == "codex-remote-claude-mcp.json" && instID != "" {
+			return filepath.Join(filepath.Dir(path), "claude-mcp", sanitizeClaudeMCPInstanceToken(instID)+".json")
+		}
 		return path
 	}
 	if stateDir := strings.TrimSpace(a.config.RuntimePaths.StateDir); stateDir != "" {
+		if instID != "" {
+			return filepath.Join(stateDir, "claude-mcp", sanitizeClaudeMCPInstanceToken(instID)+".json")
+		}
 		return filepath.Join(stateDir, "codex-remote-claude-mcp.json")
 	}
 	return ""
+}
+
+func sanitizeClaudeMCPInstanceToken(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "default"
+	}
+	return b.String()
 }
 
 func upsertEnvValue(env []string, key, value string) []string {

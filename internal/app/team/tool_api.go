@@ -354,6 +354,18 @@ func resolveTaskCompletionNotifyRole(ctx context.Context, store *Store, caller c
 	return ""
 }
 
+func resolveOptionalTaskID(ctx context.Context, coord *Coordinator, caller callerContext, rawRef string) (string, error) {
+	ref := strings.TrimSpace(rawRef)
+	if ref == "" {
+		return caller.Auth.TaskID, nil
+	}
+	t, err := coord.store.GetTaskByRef(ctx, caller.Project.ID, ref)
+	if err != nil {
+		return "", err
+	}
+	return t.ID, nil
+}
+
 func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
 	var req struct {
 		TaskID      string       `json:"task_id"`
@@ -369,9 +381,10 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	taskID := strings.TrimSpace(req.TaskID)
-	if taskID == "" {
-		taskID = caller.Auth.TaskID
+	taskID, tErr := resolveOptionalTaskID(r.Context(), coord, caller, req.TaskID)
+	if tErr != nil {
+		writeTaskMutationErr(w, tErr)
+		return
 	}
 	docToken := strings.TrimSpace(req.DocToken)
 	externalURL := strings.TrimSpace(req.ExternalURL)
@@ -424,7 +437,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 	var outboxID, decisionID string
 	if req.Notify && !caller.Auth.IsTemporaryHelper && strings.TrimSpace(caller.Role.GatewayID) != "" {
 		decID := NewID("dec")
-		reviewOpts, _ := json.Marshal([]string{"验收通过", "提修改意见"})
+		reviewOpts, _ := json.Marshal([]string{"验收通过"})
 		question := fmt.Sprintf("交付物验收：%s (v%d)", art.Title, art.Version)
 		payloadBytes, _ := json.Marshal(map[string]any{
 			"artifactId": art.ID,
@@ -486,9 +499,10 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeJSONError(w, http.StatusBadRequest, "missing_gateway", "role has no configured gatewayId")
 		return
 	}
-	taskID := strings.TrimSpace(req.TaskID)
-	if taskID == "" {
-		taskID = caller.Auth.TaskID
+	taskID, tErr := resolveOptionalTaskID(r.Context(), coord, caller, req.TaskID)
+	if tErr != nil {
+		writeTaskMutationErr(w, tErr)
+		return
 	}
 	decisionKind := strings.TrimSpace(req.DecisionKind)
 	if decisionKind == "" {

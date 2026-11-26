@@ -11,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
@@ -310,5 +313,154 @@ echo '{"result":"只读核对结论：使用 RFC6749 PKCE","is_error":false}'
 	}
 	if captured.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
 		t.Fatalf("expected CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, got %v", captured.Env)
+	}
+}
+
+func TestTeamRuntimeOpenCodeProfileProjectionAndFatalError(t *testing.T) {
+	record, err := config.PrepareOpenCodeAPIProfileCreate(nil, config.OpenCodeAPIProfileInput{
+		Name:              "Team OpenCode R6",
+		BaseURL:           "https://opencode-team.example/v1",
+		APIKey:            "oc-r6-secret",
+		Model:             "kimi-k2",
+		SmallModel:        "kimi-small",
+		ProjectConfigMode: config.OpenCodeProjectConfigDisable,
+	})
+	if err != nil {
+		t.Fatalf("PrepareOpenCodeAPIProfileCreate: %v", err)
+	}
+	profile, ok := config.CurrentOpenCodeAPIProfile(record)
+	if !ok {
+		t.Fatal("CurrentOpenCodeAPIProfile did not return created profile")
+	}
+
+	tmpDir := evalSymlinkForTest(t, t.TempDir())
+	configPath := filepath.Join(tmpDir, "config.json")
+	cfg := config.DefaultAppConfig()
+	cfg.OpenCode.Profiles = []config.OpenCodeAPIProfileRecord{record}
+	if err := config.WriteAppConfig(configPath, cfg); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+
+	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "codex-remote-test",
+		ConfigPath: configPath,
+		Paths:      relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath: configPath,
+		Services:   defaultFeishuServices(),
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     tmpDir,
+		PollInterval: 20 * time.Millisecond,
+		StopTimeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	var captured relayruntime.HeadlessLaunchOptions
+	app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
+		captured = opts
+		go tr.Carrier.OnCarrierHello(context.Background(), relayws.ConnectionMeta{ConnectionID: 88}, agentproto.Hello{
+			Instance: agentproto.InstanceHello{InstanceID: opts.InstanceID, Backend: agentproto.BackendOpenCode},
+		})
+		return 4412, nil
+	}
+
+	workDir := filepath.Join(tmpDir, "ws")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	pid, err := tr.Carrier.Launch(ctx, team.CarrierLaunchRequest{
+		RunID:        "run-oc-ok",
+		ProjectID:    "proj-oc",
+		RoleID:       "eng-oc",
+		InstanceID:   "team-proj-eng-oc",
+		Backend:      agentproto.BackendOpenCode,
+		ModelProfile: profile.ID,
+		WorktreePath: workDir,
+	})
+	if err != nil || pid != 4412 {
+		t.Fatalf("expected OpenCode team carrier Launch to succeed, got pid=%d err=%v", pid, err)
+	}
+	if got := envLookup(captured.Env, config.OpenCodeRuntimeProfileIDEnv); got != profile.ID {
+		t.Fatalf("expected %s=%q, got %q", config.OpenCodeRuntimeProfileIDEnv, profile.ID, got)
+	}
+	cfgContent := envLookup(captured.Env, config.OpenCodeConfigContentEnv)
+	authContent := envLookup(captured.Env, config.OpenCodeAuthContentEnv)
+	if !strings.Contains(cfgContent, "kimi-k2") || !strings.Contains(authContent, "oc-r6-secret") {
+		t.Fatalf("expected OpenCode profile config/auth env projected on team carrier, got cfg=%q auth=%q", cfgContent, authContent)
+	}
+
+	_, missingErr := tr.Carrier.Launch(ctx, team.CarrierLaunchRequest{
+		RunID:        "run-oc-bad",
+		ProjectID:    "proj-oc",
+		RoleID:       "eng-oc",
+		InstanceID:   "team-proj-eng-oc-bad",
+		Backend:      agentproto.BackendOpenCode,
+		ModelProfile: state.NormalizeOpenCodeProfileID("op_missing_r6"),
+		WorktreePath: workDir,
+	})
+	if missingErr == nil || !team.IsFatalBootError(missingErr.Error()) {
+		t.Fatalf("expected missing OpenCode profile to return fatal boot error matching IsFatalBootError, got %v", missingErr)
+	}
+}
+
+func TestTeamRoleBotOpenIDBackfillOnFactsRefresh(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	app.admin.loadConfig = func() (config.LoadedAppConfig, error) {
+		return config.LoadedAppConfig{Config: config.AppConfig{
+			Feishu: config.FeishuSettings{Apps: []config.FeishuAppConfig{
+				{ID: "gw-late", Name: "Late Bot", AppID: "cli_late_app", AppSecret: "secret"},
+			}},
+		}}, nil
+	}
+	app.configureFeishuFactsStateLocked(stateDir)
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     stateDir,
+		PollInterval: 20 * time.Millisecond,
+		StopTimeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	_, err = tr.Store.UpsertRole(ctx, team.Role{
+		ID: "eng-late", Name: "Late Eng", Backend: "codex", GatewayID: "gw-late",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prevBot := getFeishuBotInfo
+	prevScopes := listFeishuAppConfiguredScopes
+	defer func() {
+		getFeishuBotInfo = prevBot
+		listFeishuAppConfiguredScopes = prevScopes
+	}()
+	getFeishuBotInfo = func(context.Context, feishu.LiveGatewayConfig) (feishu.BotInfo, error) {
+		return feishu.BotInfo{AppName: "Late Bot", OpenID: "ou_late_bot_99"}, nil
+	}
+	listFeishuAppConfiguredScopes = func(context.Context, feishu.LiveGatewayConfig) ([]feishu.AppScopeStatus, error) {
+		return nil, nil
+	}
+
+	if _, err := app.RefreshFeishuBotFacts(ctx, "gw-late"); err != nil {
+		t.Fatalf("RefreshFeishuBotFacts: %v", err)
+	}
+	role, err := tr.Store.GetRole(ctx, "eng-late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role.BotAppID != "cli_late_app" || role.BotOpenID != "ou_late_bot_99" {
+		t.Fatalf("expected role bot identity backfilled on facts refresh, got %+v", role)
 	}
 }

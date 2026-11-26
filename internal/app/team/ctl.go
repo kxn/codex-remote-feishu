@@ -10,9 +10,21 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
+
+func resolveCLIMediaPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		return abs
+	}
+	return trimmed
+}
 
 type stringListFlag []string
 
@@ -120,10 +132,12 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	fs := flag.NewFlagSet("teamctl msg send", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
-	to := fs.String("to", "", "#group | #group:<short> | #group:#<N> | role:<id> | group | thread")
+	to := fs.String("to", "", "#group | #group:<short> | #group:#<N> | dm:<role> | thread")
 	targetAlias := fs.String("target", "", "Alias for --to")
 	threadID := fs.String("thread", "", "Thread root message ID")
 	text := fs.String("text", "", "Message text (reads stdin if omitted)")
+	filePath := fs.String("file", "", "Local file path to upload and send")
+	imagePath := fs.String("image", "", "Local image path to upload and send")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
 	discardDraft := fs.String("discard-draft", "", "Discard held draft ID")
 	if err := fs.Parse(args); err != nil {
@@ -131,13 +145,21 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	}
 	resolvedTo := firstNonEmptyTrimmed(*to, *targetAlias)
 	msgText := *text
-	if strings.TrimSpace(msgText) == "" && strings.TrimSpace(*sendDraft) == "" && strings.TrimSpace(*discardDraft) == "" {
+	if strings.TrimSpace(msgText) == "" &&
+		strings.TrimSpace(*sendDraft) == "" &&
+		strings.TrimSpace(*discardDraft) == "" &&
+		strings.TrimSpace(*filePath) == "" &&
+		strings.TrimSpace(*imagePath) == "" {
 		msgText = readOptionalStdinText(stdin)
 	}
+	resolvedFile := resolveCLIMediaPath(*filePath)
+	resolvedImage := resolveCLIMediaPath(*imagePath)
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
 		"to":            resolvedTo,
 		"thread_id":     *threadID,
 		"text":          msgText,
+		"file":          resolvedFile,
+		"image":         resolvedImage,
 		"send_draft":    *sendDraft,
 		"discard_draft": *discardDraft,
 	}, stdout)

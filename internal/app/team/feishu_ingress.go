@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
@@ -430,11 +430,19 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 
 	case "stop":
 		if arg != "" {
-			if err := g.coord.CancelTask(ctx, arg); err != nil {
-				g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("停止任务 `%s` 失败：%v", arg, err))
+			t, tErr := g.store.GetTaskByRef(ctx, project.ID, arg)
+			if tErr != nil {
+				g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("未找到任务 `%s`：%v", arg, tErr))
 				return
 			}
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("⏹ 已停止并取消任务 `%s`。", arg))
+			if err := g.coord.CancelTask(ctx, t.ID); err != nil {
+				g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("停止任务 #%d 失败：%v", t.TaskNumber, err))
+				return
+			}
+			if updated, gErr := g.store.GetTask(ctx, t.ID); gErr == nil {
+				enqueueTaskAnchorSync(ctx, g.coord, replyGW, project, updated)
+			}
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("⏹ 已停止并取消任务 #%d（%s）。", t.TaskNumber, t.Title))
 			return
 		}
 		n, err := g.coord.CancelProjectActiveTasks(ctx, project.ID)
@@ -455,9 +463,8 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 			return
 		}
 		cleanPath := filepath.Clean(targetPath)
-		info, statErr := os.Stat(cleanPath)
-		if statErr != nil || !info.IsDir() {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("目录不可用：%s", cleanPath))
+		if vErr := ValidateWorkspacePath(ctx, cleanPath); vErr != nil {
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, vErr.Error())
 			return
 		}
 		if _, err := g.store.UpdateProjectWorkspace(ctx, project.ID, cleanPath, ""); err != nil {
@@ -469,22 +476,27 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 	case "update":
 		fields := strings.Fields(arg)
 		if len(fields) < 2 {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "用法：`/update <task_id> <新的需求说明>`")
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "用法：`/update <#N 或 task_id> <新的需求说明>`")
 			return
 		}
-		taskID := fields[0]
+		targetTask, tErr := g.store.GetTaskByRef(ctx, project.ID, fields[0])
+		if tErr != nil {
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("未找到任务 `%s`：%v", fields[0], tErr))
+			return
+		}
 		newDesc := strings.TrimSpace(arg[len(fields[0]):])
 		updated, err := g.coord.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
-			TaskID:      taskID,
+			TaskID:      targetTask.ID,
 			Description: newDesc,
 			FromActor:   userActorLabel(action.ActorUserID),
 			SourceMsgID: action.MessageID,
 		})
 		if err != nil {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("更新任务 `%s` 失败：%v", taskID, err))
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("更新任务 #%d 失败：%v", targetTask.TaskNumber, err))
 			return
 		}
-		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 `%s` 至 v%d，旧执行已中止并将重新派发。", updated.ID, updated.SpecVersion))
+		enqueueTaskAnchorSync(ctx, g.coord, replyGW, project, updated)
+		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 #%d 至 v%d，旧执行已中止并将重新派发。", updated.TaskNumber, updated.SpecVersion))
 
 	case "tasks":
 		tasks, _ := g.store.ListTasks(ctx, project.ID)
@@ -540,7 +552,7 @@ func (g *GroupIngress) formatStatusText(ctx context.Context, project Project, le
 	}
 	fmt.Fprintf(&b, "工作区：%s\n", ws)
 	fmt.Fprintf(&b, "运行中：%d | 未完成任务：%d | 待确认决策：%d\n", len(runs), openTasks, len(decisions))
-	fmt.Fprintf(&b, "常用命令：`/status`、`/tasks`、`/ask [角色] <问题>`、`/pause`、`/resume`、`/stop [task_id]`、`/workspace <路径>`、`/update <task_id> <新要求>`")
+	fmt.Fprintf(&b, "常用命令：`/status`、`/tasks`、`/ask [角色] <问题>`、`/pause`、`/resume`、`/stop [#N|task_id]`、`/workspace <路径>`、`/update <#N|task_id> <新要求>`")
 	return b.String()
 }
 
@@ -575,12 +587,33 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 	if !ok || strings.TrimSpace(targetRoleID) == "" {
 		return
 	}
-	g.coord.ClearRolePark(project.ID, targetRoleID)
-
 	inboxContent := content
 	if savedMsg.ID != "" {
 		inboxContent = FormatMessageEnvelope(savedMsg)
 	}
+	if project.Status == ProjectPaused {
+		dedupKey := fmt.Sprintf("feishu:%s:%s:%s", chatID, msgID, targetRoleID)
+		_, inserted, err := g.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:        dedupKey,
+			ProjectID:       project.ID,
+			TaskID:          taskID,
+			TargetRoleID:    targetRoleID,
+			FromActor:       userActorLabel(action.ActorUserID),
+			SourceMsgID:     msgID,
+			Content:         inboxContent,
+			AttachmentsJSON: attachmentsJSON,
+		})
+		if err == nil && inserted {
+			replyGW := strings.TrimSpace(action.GatewayID)
+			if replyGW == "" {
+				replyGW = g.PrimaryGatewayForChat(chatID)
+			}
+			g.enqueueTextNotice(ctx, replyGW, chatID, msgID,
+				"⏸ 当前项目已暂停，你的消息已暂存，发送 `/resume` 后团队会立即继续处理。")
+		}
+		return
+	}
+	g.coord.ClearRolePark(project.ID, targetRoleID)
 	if action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 {
 		if cands, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
 			hasActive := false
@@ -759,12 +792,64 @@ func extractInboundContent(action control.Action) (content, attachmentsJSON stri
 		if text == "" {
 			text = strings.TrimSpace(action.Text)
 		}
-		if text == "" {
+		var attachments []map[string]string
+		seenPaths := map[string]bool{}
+		addAttachment := func(item map[string]string) {
+			key := firstNonEmpty(item["path"], item["url"])
+			if key != "" {
+				if seenPaths[key] {
+					return
+				}
+				seenPaths[key] = true
+			}
+			attachments = append(attachments, item)
+		}
+		var quoteTexts []string
+		for _, in := range action.Inputs {
+			switch in.Type {
+			case agentproto.InputLocalImage:
+				if p := strings.TrimSpace(in.Path); p != "" {
+					addAttachment(map[string]string{
+						"type":     "image",
+						"path":     p,
+						"mimeType": strings.TrimSpace(in.MIMEType),
+					})
+				}
+			case agentproto.InputRemoteImage:
+				if u := strings.TrimSpace(in.URL); u != "" {
+					addAttachment(map[string]string{
+						"type":     "image",
+						"url":      u,
+						"mimeType": strings.TrimSpace(in.MIMEType),
+					})
+				}
+			case agentproto.InputText:
+				q := strings.TrimSpace(in.Text)
+				if q != "" && q != strings.TrimSpace(action.Text) && !strings.Contains(action.Text, q) {
+					quoteTexts = append(quoteTexts, q)
+				}
+			}
+		}
+		for _, f := range action.Files {
+			if p := strings.TrimSpace(f.LocalPath); p != "" {
+				addAttachment(map[string]string{
+					"type":     "file",
+					"path":     p,
+					"fileName": strings.TrimSpace(f.FileName),
+				})
+			}
+		}
+		if text == "" && len(attachments) == 0 && len(quoteTexts) == 0 {
 			return "", "", false
 		}
-		if len(action.Files) > 0 {
-			raw, err := json.Marshal(action.Files)
-			if err == nil {
+		if text == "" {
+			text = "[用户发送了附图/附件消息]"
+		}
+		if len(quoteTexts) > 0 {
+			text = "[引用上下文]\n" + strings.Join(quoteTexts, "\n") + "\n\n" + text
+		}
+		if len(attachments) > 0 {
+			if raw, err := json.Marshal(attachments); err == nil {
 				attachmentsJSON = string(raw)
 			}
 		}

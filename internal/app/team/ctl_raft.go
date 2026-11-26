@@ -52,10 +52,15 @@ func runInboxCheck(ctx context.Context, args []string, baseURL, token string, st
 	fs := flag.NewFlagSet("teamctl inbox check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
+	view := fs.String("view", "all", "all | mentions")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	return callToolJSON(ctx, http.MethodGet, baseURL, token, "/api/team/v1/inbox/check", nil, stdout)
+	u := "/api/team/v1/inbox/check"
+	if v := strings.TrimSpace(*view); v != "" && strings.ToLower(v) != "all" {
+		u += "?view=" + url.QueryEscape(v)
+	}
+	return callToolJSON(ctx, http.MethodGet, baseURL, token, u, nil, stdout)
 }
 
 func runMsgRead(ctx context.Context, args []string, baseURL, token, forcedTask string, stdout, stderr io.Writer) error {
@@ -308,18 +313,26 @@ func runTaskReply(ctx context.Context, args []string, baseURL, token string, std
 	bindCommonFlags(fs, &baseURL, &token)
 	taskRef := fs.String("task", "", "Task number (#3) or ID")
 	text := fs.String("text", "", "Message body (reads stdin if omitted)")
+	filePath := fs.String("file", "", "Local file path to upload and send")
+	imagePath := fs.String("image", "", "Local image path to upload and send")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
 	discardDraft := fs.String("discard-draft", "", "Discard held draft ID")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	body := *text
-	if strings.TrimSpace(body) == "" {
+	if strings.TrimSpace(body) == "" &&
+		strings.TrimSpace(*sendDraft) == "" &&
+		strings.TrimSpace(*discardDraft) == "" &&
+		strings.TrimSpace(*filePath) == "" &&
+		strings.TrimSpace(*imagePath) == "" {
 		body = readOptionalStdinText(stdin)
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/task/reply", map[string]any{
 		"task":          *taskRef,
 		"text":          body,
+		"file":          resolveCLIMediaPath(*filePath),
+		"image":         resolveCLIMediaPath(*imagePath),
 		"send_draft":    *sendDraft,
 		"discard_draft": *discardDraft,
 	}, stdout)
@@ -339,8 +352,8 @@ func firstNonEmptyTrimmed(values ...string) string {
 }
 
 func raftTeamctlUsageLines() string {
-	return fmt.Sprintf(`  teamctl inbox check
-  teamctl msg send --to #group|#group:<short>|#group:#<N>|role:<id> [--text <msg> | stdin] [--send-draft <id> | --discard-draft <id>]
+	return fmt.Sprintf(`  teamctl inbox check [--view all|mentions]
+  teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | stdin] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
   teamctl msg read --target <target> [--unread] [--around <shortId>] [--limit N]
   teamctl msg search --query <keywords> [--target <target>]
   teamctl msg react --msg <id|shortId|om_...> --emoji <type> [--remove]

@@ -205,6 +205,15 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		env = config.UpsertEnvValue(env, config.ResumeThreadIDEnv, strings.TrimSpace(req.SessionID))
 	}
 
+	workDir := strings.TrimSpace(req.WorktreePath)
+	if workDir == "" {
+		workDir = strings.TrimSpace(cfg.Paths.StateDir)
+	}
+	if err := validateHeadlessWorkDir(workDir); err != nil {
+		cleanupSlot()
+		return 0, err
+	}
+
 	launchArgs := append([]string{}, cfg.LaunchArgs...)
 	switch backend {
 	case agentproto.BackendCodex:
@@ -244,16 +253,19 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		env = config.UpsertEnvValue(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
 		env = mergeTeamClaudeAppendSystemPrompt(env, req.StandingPrompt)
 	case agentproto.BackendOpenCode:
-		env = config.UpsertEnvValue(env, config.OpenCodeRuntimeProfileIDEnv, state.NormalizeOpenCodeProfileID(req.ModelProfile))
-	}
-
-	workDir := strings.TrimSpace(req.WorktreePath)
-	if workDir == "" {
-		workDir = strings.TrimSpace(cfg.Paths.StateDir)
-	}
-	if err := validateHeadlessWorkDir(workDir); err != nil {
-		cleanupSlot()
-		return 0, err
+		profileID := state.NormalizeOpenCodeProfileID(req.ModelProfile)
+		env = config.UpsertEnvValue(env, config.OpenCodeRuntimeProfileIDEnv, profileID)
+		projectedEnv, projectedArgs, projErr := r.app.applyOpenCodeHeadlessProfileConfig(env, launchArgs, backend, instanceID, profileID, workDir)
+		if projErr != nil {
+			if strings.TrimSpace(req.ModelProfile) != "" {
+				cleanupSlot()
+				return 0, fmt.Errorf("prepare opencode team profile %q: %w", profileID, projErr)
+			}
+			log.Printf("team carrier launch using fallback opencode env (profile=%s): %v", profileID, projErr)
+		} else {
+			env = projectedEnv
+			launchArgs = projectedArgs
+		}
 	}
 
 	pid, err := r.app.startHeadless(relayruntime.HeadlessLaunchOptions{

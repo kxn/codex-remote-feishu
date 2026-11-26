@@ -91,6 +91,26 @@ func (m *WorkspaceManager) RemoveMemberWorktree(ctx context.Context, project Pro
 	return os.RemoveAll(cleanTarget)
 }
 
+func ValidateWorkspacePath(ctx context.Context, rawPath string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cleanPath := filepath.Clean(strings.TrimSpace(rawPath))
+	if cleanPath == "" || cleanPath == "." {
+		return fmt.Errorf("工作目录不能为空")
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("目录不存在或不可访问：%s", cleanPath)
+	}
+	if isGitWorkTree(ctx, cleanPath) {
+		if _, stderr, err := runGit(ctx, cleanPath, "rev-parse", "--verify", "HEAD"); err != nil {
+			return fmt.Errorf("Git 仓库尚无初始提交（HEAD），无法创建成员隔离 worktree；请先至少提交一次 commit 后再绑定：%s", stderr)
+		}
+	}
+	return nil
+}
+
 func isGitWorkTree(ctx context.Context, dir string) bool {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return false

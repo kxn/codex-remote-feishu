@@ -63,8 +63,10 @@ func IsFatalBootError(errText string) bool {
 	for _, needle := range []string{
 		"prepare codex team profile",
 		"prepare claude team profile",
+		"prepare opencode team profile",
 		"claude binary not found",
 		"codex binary not found",
+		"opencode binary not found",
 	} {
 		if strings.Contains(lower, needle) {
 			return true

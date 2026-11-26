@@ -63,6 +63,8 @@ type msgSendPayload struct {
 	Target       string `json:"target"`
 	ThreadID     string `json:"thread_id"`
 	Text         string `json:"text"`
+	FilePath     string `json:"file"`
+	ImagePath    string `json:"image"`
 	SendDraft    string `json:"send_draft"`
 	DiscardDraft string `json:"discard_draft"`
 }
@@ -94,10 +96,18 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 	}
 	req.ThreadID = strings.TrimSpace(req.ThreadID)
 	req.Text = strings.TrimSpace(req.Text)
-	if rawTo == "" || req.Text == "" {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "to/target and text are required")
+	req.FilePath = strings.TrimSpace(req.FilePath)
+	req.ImagePath = strings.TrimSpace(req.ImagePath)
+	if rawTo == "" || (req.Text == "" && req.FilePath == "" && req.ImagePath == "") {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "to/target and text or media file/image are required")
 		return
 	}
+	attachmentsJSON, mediaItems, defaultBody, mediaErr := validateTeamMediaAttachments(req.FilePath, req.ImagePath)
+	if mediaErr != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", mediaErr.Error())
+		return
+	}
+	effectiveText := firstNonEmptyTrimmed(req.Text, defaultBody)
 
 	ref, err := ResolveTargetRef(r.Context(), coord.store, caller.Project.ID, rawTo, req.ThreadID, caller.Task)
 	if err != nil {
@@ -116,12 +126,13 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 			return
 		}
 		msg, _, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
-			DedupKey:     "peer:" + caller.Auth.RunID + ":" + NewID("m"),
-			ProjectID:    caller.Project.ID,
-			TaskID:       caller.Auth.TaskID,
-			TargetRoleID: ref.PeerRoleID,
-			FromActor:    "role:" + caller.Role.ID,
-			Content:      req.Text,
+			DedupKey:        "peer:" + caller.Auth.RunID + ":" + NewID("m"),
+			ProjectID:       caller.Project.ID,
+			TaskID:          caller.Auth.TaskID,
+			TargetRoleID:    ref.PeerRoleID,
+			FromActor:       "role:" + caller.Role.ID,
+			Content:         effectiveText,
+			AttachmentsJSON: attachmentsJSON,
 		})
 		if enqErr != nil {
 			writeJSONError(w, http.StatusInternalServerError, "enqueue_failed", enqErr.Error())
@@ -157,15 +168,16 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		taskID = ref.TaskID
 	}
 	savedMsg, _, appendErr := coord.store.AppendMessage(r.Context(), TeamMessage{
-		ProjectID:   caller.Project.ID,
-		Target:      ref.Canonical,
-		SenderType:  "agent",
-		SenderID:    caller.Role.ID,
-		SenderName:  caller.Role.Name,
-		Kind:        "chat",
-		Body:        req.Text,
-		SourceMsgID: ref.ThreadRootMsgID,
-		TaskID:      taskID,
+		ProjectID:       caller.Project.ID,
+		Target:          ref.Canonical,
+		SenderType:      "agent",
+		SenderID:        caller.Role.ID,
+		SenderName:      caller.Role.Name,
+		Kind:            "chat",
+		Body:            effectiveText,
+		SourceMsgID:     ref.ThreadRootMsgID,
+		TaskID:          taskID,
+		AttachmentsJSON: attachmentsJSON,
 	})
 	if appendErr != nil {
 		writeJSONError(w, http.StatusInternalServerError, "message_save_failed", appendErr.Error())
@@ -183,33 +195,44 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 			threadID = strings.TrimSpace(ref.ThreadRootMsgID)
 		}
 	}
-	payloadBytes, _ := json.Marshal(map[string]any{
-		"text":      req.Text,
-		"roleId":    caller.Role.ID,
-		"taskId":    taskID,
-		"target":    ref.Canonical,
-		"teamMsgId": savedMsg.ID,
-	})
-	item, outErr := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
-		GatewayID:   caller.Role.GatewayID,
-		ChatID:      caller.Project.ChatID,
-		ThreadID:    threadID,
-		MsgKind:     OutboxKindText,
-		PayloadJSON: string(payloadBytes),
-	})
-	if outErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "outbox_failed", outErr.Error())
+	var outboxIDs []string
+	if req.Text != "" {
+		payloadBytes, _ := json.Marshal(map[string]any{
+			"text":      req.Text,
+			"roleId":    caller.Role.ID,
+			"taskId":    taskID,
+			"target":    ref.Canonical,
+			"teamMsgId": savedMsg.ID,
+		})
+		item, outErr := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
+			GatewayID:   caller.Role.GatewayID,
+			ChatID:      caller.Project.ChatID,
+			ThreadID:    threadID,
+			MsgKind:     OutboxKindText,
+			PayloadJSON: string(payloadBytes),
+		})
+		if outErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", outErr.Error())
+			return
+		}
+		outboxIDs = append(outboxIDs, item.ID)
+	}
+	mediaIDs, mediaOutErr := enqueueTeamOutboxAttachments(r.Context(), coord.store, caller, ref, taskID, savedMsg.ID, req.Text == "", mediaItems)
+	if mediaOutErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "outbox_failed", mediaOutErr.Error())
 		return
 	}
+	outboxIDs = append(outboxIDs, mediaIDs...)
 	if coord.outbox != nil {
 		coord.outbox.Wake()
 	}
 	wakeTargetSubscribersAndMentions(r.Context(), coord, caller.Project, caller.Role, ref, savedMsg)
 	writeJSONOK(w, map[string]any{
-		"ok":       true,
-		"outboxId": item.ID,
-		"message":  savedMsg,
-		"target":   ref.Canonical,
+		"ok":        true,
+		"outboxId":  outboxIDs[0],
+		"outboxIds": outboxIDs,
+		"message":   savedMsg,
+		"target":    ref.Canonical,
 	})
 }
 
@@ -264,13 +287,29 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 }
 
 func handleInboxCheck(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
+	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	if view == "" {
+		view = "all"
+	}
+	if view != "all" && view != "mentions" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "view must be 'all' or 'mentions'")
+		return
+	}
 	summaries, err := coord.store.ListUnreadSummaries(r.Context(), caller.Project.ID, caller.Role.ID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "inbox_check_failed", err.Error())
 		return
 	}
+	if view == "mentions" {
+		summaries, err = filterMentionUnreadSummaries(r.Context(), coord.store, caller.Project.ID, caller.Role, summaries)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "inbox_check_failed", err.Error())
+			return
+		}
+	}
 	writeJSONOK(w, map[string]any{
 		"ok":      true,
+		"view":    view,
 		"roleId":  caller.Role.ID,
 		"unread":  summaries,
 		"summary": FormatUnreadDigest(summaries),
@@ -749,6 +788,8 @@ func handleTaskReply(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 	var req struct {
 		Task         string `json:"task"`
 		Text         string `json:"text"`
+		FilePath     string `json:"file"`
+		ImagePath    string `json:"image"`
 		SendDraft    string `json:"send_draft"`
 		DiscardDraft string `json:"discard_draft"`
 	}
@@ -773,8 +814,10 @@ func handleTaskReply(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		return
 	}
 	handleMsgSendUnified(w, r, coord, caller, msgSendPayload{
-		Target: fmt.Sprintf("#group:#%d", t.TaskNumber),
-		Text:   req.Text,
+		Target:    fmt.Sprintf("#group:#%d", t.TaskNumber),
+		Text:      req.Text,
+		FilePath:  req.FilePath,
+		ImagePath: req.ImagePath,
 	})
 }
 

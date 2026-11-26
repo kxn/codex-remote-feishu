@@ -158,6 +158,7 @@ const (
 	OutboxKindCard       OutboxMsgKind = "card"
 	OutboxKindUpdateCard OutboxMsgKind = "update_card"
 	OutboxKindFile       OutboxMsgKind = "file"
+	OutboxKindImage      OutboxMsgKind = "image"
 )
 
 type Role struct {

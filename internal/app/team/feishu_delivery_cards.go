@@ -64,32 +64,26 @@ func BuildArtifactCardOperation(spec ArtifactCardSpec) feishu.Operation {
 		bodyLines = append(bodyLines, fmt.Sprintf("**文档 Token**：`%s`", tok))
 	}
 	if len(bodyLines) == 0 {
-		bodyLines = append(bodyLines, "已完成交付物归档，点击下方按钮验收通过或回复提出修改意见。")
+		bodyLines = append(bodyLines, "已完成交付物归档，请核查确认或直接回复提出修改意见。")
 	}
 
 	var elements []map[string]any
 	if decID := strings.TrimSpace(spec.DecisionID); decID != "" {
-		var buttons []map[string]any
-		for i, opt := range []string{"验收通过", "提修改意见"} {
-			btnType := "default"
-			if i == 0 {
-				btnType = "primary"
-			}
-			buttons = append(buttons, map[string]any{
-				"tag":  "button",
-				"type": btnType,
-				"text": cardkit.PlainText(opt),
-				"behaviors": []map[string]any{{
-					"type": "callback",
-					"value": map[string]any{
-						frontstagecontract.CardActionPayloadKeyKind:             frontstagecontract.CardActionKindTeamDecision,
-						frontstagecontract.CardActionPayloadKeyDecisionID:       decID,
-						frontstagecontract.CardActionPayloadKeyOptionID:         opt,
-						frontstagecontract.CardActionPayloadKeySurfaceSessionID: surfaceID,
-					},
-				}},
-			})
-		}
+		bodyLines = append(bodyLines, "💡 点击「验收通过」确认，或**直接回复本卡片**输入具体修改意见（将自动回流给作者更新版本）。")
+		buttons := []map[string]any{{
+			"tag":  "button",
+			"type": "primary",
+			"text": cardkit.PlainText("验收通过"),
+			"behaviors": []map[string]any{{
+				"type": "callback",
+				"value": map[string]any{
+					frontstagecontract.CardActionPayloadKeyKind:             frontstagecontract.CardActionKindTeamDecision,
+					frontstagecontract.CardActionPayloadKeyDecisionID:       decID,
+					frontstagecontract.CardActionPayloadKeyOptionID:         "验收通过",
+					frontstagecontract.CardActionPayloadKeySurfaceSessionID: surfaceID,
+				},
+			}},
+		}}
 		if group := cardkit.ButtonGroupElement(buttons); len(group) > 0 {
 			elements = append(elements, group)
 		}

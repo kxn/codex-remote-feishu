@@ -1,9 +1,14 @@
 package team
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -514,4 +519,160 @@ func handleReminderLog(w http.ResponseWriter, r *http.Request, coord *Coordinato
 	}
 	entries := coord.reminders.GetLog(caller.Project.ID, strings.TrimSpace(q.Get("id")), limit)
 	writeJSONOK(w, map[string]any{"ok": true, "logs": entries})
+}
+
+func filterMentionUnreadSummaries(ctx context.Context, store *Store, projectID string, callerRole Role, summaries []UnreadTargetSummary) ([]UnreadTargetSummary, error) {
+	if store == nil || len(summaries) == 0 {
+		return nil, nil
+	}
+	roles, err := store.ListRoles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]UnreadTargetSummary, 0, len(summaries))
+	for _, s := range summaries {
+		cursor, err := store.GetReadCursor(ctx, projectID, callerRole.ID, s.Target)
+		if err != nil {
+			return nil, err
+		}
+		msgs, err := store.ListMessages(ctx, ListMessagesQuery{
+			ProjectID: projectID,
+			Target:    s.Target,
+			AfterSeq:  cursor.LastReadSeq,
+			Limit:     200,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var matchCount, chatCount, sysCount int
+		var latestSeq int64
+		var latestShortID string
+		for _, m := range msgs {
+			if m.SenderType == "agent" && m.SenderID == callerRole.ID {
+				continue
+			}
+			if !slices.Contains(MentionedRoleIDs(m.Body, roles), callerRole.ID) {
+				continue
+			}
+			matchCount++
+			if m.Kind == "system" {
+				sysCount++
+			} else {
+				chatCount++
+			}
+			if m.Seq > latestSeq {
+				latestSeq = m.Seq
+				latestShortID = m.ShortID
+			}
+		}
+		if matchCount == 0 {
+			continue
+		}
+		item := s
+		item.UnreadCount = matchCount
+		item.ChatCount = chatCount
+		item.SystemCount = sysCount
+		item.LatestSeq = latestSeq
+		item.LatestShortID = latestShortID
+		filtered = append(filtered, item)
+	}
+	return filtered, nil
+}
+
+type teamMediaSendItem struct {
+	Kind OutboxMsgKind
+	Path string
+	Name string
+}
+
+func validateSingleMediaFile(kind OutboxMsgKind, mediaType, rawPath string) (teamMediaSendItem, map[string]any, string, error) {
+	clean := filepath.Clean(strings.TrimSpace(rawPath))
+	info, err := os.Stat(clean)
+	if err != nil {
+		return teamMediaSendItem{}, nil, "", fmt.Errorf("%s path invalid: %w", mediaType, err)
+	}
+	if info.IsDir() || !info.Mode().IsRegular() {
+		return teamMediaSendItem{}, nil, "", fmt.Errorf("%s path is not a regular file: %s", mediaType, clean)
+	}
+	if info.Size() <= 0 {
+		return teamMediaSendItem{}, nil, "", fmt.Errorf("%s file is empty: %s", mediaType, clean)
+	}
+	name := filepath.Base(clean)
+	label := "[文件] " + name
+	if mediaType == "image" {
+		label = "[图片] " + name
+	}
+	att := map[string]any{
+		"type":      mediaType,
+		"name":      name,
+		"fileName":  name,
+		"path":      clean,
+		"localPath": clean,
+	}
+	return teamMediaSendItem{Kind: kind, Path: clean, Name: name}, att, label, nil
+}
+
+func validateTeamMediaAttachments(filePath, imagePath string) (string, []teamMediaSendItem, string, error) {
+	var media []teamMediaSendItem
+	var atts []map[string]any
+	var labels []string
+	if strings.TrimSpace(imagePath) != "" {
+		item, att, label, err := validateSingleMediaFile(OutboxKindImage, "image", imagePath)
+		if err != nil {
+			return "", nil, "", err
+		}
+		media = append(media, item)
+		atts = append(atts, att)
+		labels = append(labels, label)
+	}
+	if strings.TrimSpace(filePath) != "" {
+		item, att, label, err := validateSingleMediaFile(OutboxKindFile, "file", filePath)
+		if err != nil {
+			return "", nil, "", err
+		}
+		media = append(media, item)
+		atts = append(atts, att)
+		labels = append(labels, label)
+	}
+	if len(atts) == 0 {
+		return "[]", nil, "", nil
+	}
+	raw, _ := json.Marshal(atts)
+	return string(raw), media, strings.Join(labels, ", "), nil
+}
+
+func enqueueTeamOutboxAttachments(
+	ctx context.Context,
+	store *Store,
+	caller callerContext,
+	ref TargetRef,
+	taskID, teamMsgID string,
+	attachTeamMsgIDToFirst bool,
+	media []teamMediaSendItem,
+) ([]string, error) {
+	var ids []string
+	for idx, m := range media {
+		payload := map[string]any{
+			"localPath": m.Path,
+			"path":      m.Path,
+			"roleId":    caller.Role.ID,
+			"taskId":    taskID,
+			"target":    ref.Canonical,
+		}
+		if attachTeamMsgIDToFirst && idx == 0 && strings.TrimSpace(teamMsgID) != "" {
+			payload["teamMsgId"] = teamMsgID
+		}
+		payloadBytes, _ := json.Marshal(payload)
+		item, err := store.EnqueueOutbox(ctx, OutboxItem{
+			GatewayID:   caller.Role.GatewayID,
+			ChatID:      caller.Project.ChatID,
+			MsgKind:     m.Kind,
+			PayloadJSON: string(payloadBytes),
+		})
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, item.ID)
+	}
+	return ids, nil
 }

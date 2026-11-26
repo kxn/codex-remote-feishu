@@ -48,6 +48,27 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	return role, err
 }
 
+func (s *Store) SyncRoleBotIdentity(ctx context.Context, gatewayID, botAppID, botOpenID string) error {
+	gatewayID = strings.TrimSpace(gatewayID)
+	botAppID = strings.TrimSpace(botAppID)
+	botOpenID = strings.TrimSpace(botOpenID)
+	if s == nil || gatewayID == "" || (botAppID == "" && botOpenID == "") {
+		return nil
+	}
+	nowStr := formatTime(s.nowUTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE roles
+			SET bot_app_id = CASE WHEN ? != '' THEN ? ELSE bot_app_id END,
+			    bot_open_id = CASE WHEN ? != '' THEN ? ELSE bot_open_id END,
+			    updated_at = ?
+			WHERE gateway_id = ?
+			  AND ((? != '' AND bot_app_id != ?) OR (? != '' AND bot_open_id != ?))
+		`, botAppID, botAppID, botOpenID, botOpenID, nowStr, gatewayID, botAppID, botAppID, botOpenID, botOpenID)
+		return err
+	})
+}
+
 func (s *Store) GetRole(ctx context.Context, roleID string) (Role, error) {
 	var out Role
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {

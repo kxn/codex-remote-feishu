@@ -175,6 +175,14 @@ func enqueueTaskAnchorSync(ctx context.Context, coord *Coordinator, fallbackGate
 		threadID = ""
 	}
 	payloadBytes, _ := json.Marshal(spec)
+	if msgKind == OutboxKindCard {
+		if handled, err := coord.store.UpsertOrDedupePendingWorkroomAnchor(ctx, gatewayID, project.ChatID, threadID, task.ID, string(payloadBytes)); err == nil && handled {
+			if coord.outbox != nil {
+				coord.outbox.Wake()
+			}
+			return
+		}
+	}
 	if _, err := coord.store.EnqueueOutbox(ctx, OutboxItem{
 		GatewayID:   gatewayID,
 		ChatID:      project.ChatID,

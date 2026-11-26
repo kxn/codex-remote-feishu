@@ -149,11 +149,42 @@ func (a *App) startTeamRuntimeIfConfigured(parent context.Context) error {
 		close(done)
 		return err
 	}
+	a.backfillTeamRoleBotIdentities(runCtx, tr)
 	go func() {
 		defer close(done)
 		<-runCtx.Done()
 	}()
 	return nil
+}
+
+func (a *App) syncTeamRoleBotIdentity(gatewayID, botAppID, botOpenID string) {
+	tr := a.activeTeamRuntime()
+	if tr == nil || tr.Store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = tr.Store.SyncRoleBotIdentity(ctx, gatewayID, botAppID, botOpenID)
+}
+
+func (a *App) backfillTeamRoleBotIdentities(ctx context.Context, tr *TeamRuntime) {
+	if a == nil || tr == nil || tr.Store == nil {
+		return
+	}
+	roles, err := tr.Store.ListRoles(ctx)
+	if err != nil {
+		return
+	}
+	for _, r := range roles {
+		gwID := strings.TrimSpace(r.GatewayID)
+		if gwID == "" {
+			continue
+		}
+		botAppID, botOpenID := a.resolveTeamRoleBotIdentity(gwID)
+		if botAppID != "" || botOpenID != "" {
+			_ = tr.Store.SyncRoleBotIdentity(ctx, gwID, botAppID, botOpenID)
+		}
+	}
 }
 
 func (a *App) stopTeamCoordinator(ctx context.Context) {
