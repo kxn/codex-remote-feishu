@@ -620,14 +620,16 @@ func TestFeishuOutbox230429ThrottleIsolationAndConvergence(t *testing.T) {
 	now := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	cur := now
+	mockNow := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur
+	}
+	store.now = mockNow
 	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
 		MaxAttempts: 5,
 		BaseBackoff: 500 * time.Millisecond,
-		Now: func() time.Time {
-			mu.Lock()
-			defer mu.Unlock()
-			return cur
-		},
+		Now:         mockNow,
 	})
 
 	ctx := context.Background()
