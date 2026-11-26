@@ -13,6 +13,16 @@ const (
 	MaxMemoryIndexBytes = 16 * 1024
 )
 
+// RoleHomeDir computes the persistent per-role directory under `<stateDir>/team-homes/<role>`
+// without creating directories or files on disk.
+func RoleHomeDir(stateDir, roleID string) string {
+	base := strings.TrimSpace(stateDir)
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(base), "team-homes", sanitizePathToken(roleID, "role"))
+}
+
 // EnsureRoleHome prepares a persistent per-role TEAM_HOME directory containing
 // `MEMORY.md` and a `notes/` subdirectory under `<stateDir>/team-homes/<role>`.
 func EnsureRoleHome(stateDir, roleID string) (string, error) {
@@ -20,7 +30,7 @@ func EnsureRoleHome(stateDir, roleID string) (string, error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	homeDir := filepath.Join(filepath.Clean(base), "team-homes", sanitizePathToken(roleID, "role"))
+	homeDir := RoleHomeDir(base, roleID)
 	notesDir := filepath.Join(homeDir, "notes")
 	if err := os.MkdirAll(notesDir, 0o755); err != nil {
 		return "", fmt.Errorf("create team home: %w", err)
@@ -70,10 +80,13 @@ func ReadStartupMemoryIndex(homeDir string) string {
 		return ""
 	}
 	notes, _ := ListRoleNoteFiles(homeDir)
-	body, truncated := clampMemoryContent(string(raw), MaxMemoryIndexLines, MaxMemoryIndexBytes)
+	rawStr := string(raw)
+	totalLines, totalBytes, _ := measureMemoryStats(rawStr)
+	body, truncated := clampMemoryContent(rawStr, MaxMemoryIndexLines, MaxMemoryIndexBytes)
 	if strings.TrimSpace(body) == "" && len(notes) == 0 {
 		return ""
 	}
+	shownLines, shownBytes, _ := measureMemoryStats(body)
 	var b strings.Builder
 	fmt.Fprintf(&b, "<memory-index home=%q>\n", homeDir)
 	if body != "" {
@@ -81,7 +94,8 @@ func ReadStartupMemoryIndex(homeDir string) string {
 		b.WriteByte('\n')
 	}
 	if truncated {
-		b.WriteString("[记忆索引已按 200 行 / 16KB 上限截断，请将长细节拆分到 notes/*.md 并精简 MEMORY.md]\n")
+		fmt.Fprintf(&b, "[memory-index truncated: total_lines=%d total_bytes=%d shown_lines=%d shown_bytes=%d]\n",
+			totalLines, totalBytes, shownLines, shownBytes)
 	}
 	if len(notes) > 0 {
 		b.WriteString("可用专题笔记 (notes/): ")
@@ -111,6 +125,28 @@ func ListRoleNoteFiles(homeDir string) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+func InspectMemoryFile(homeDir string) (lines int, bytesLen int, exists bool) {
+	homeDir = strings.TrimSpace(homeDir)
+	if homeDir == "" {
+		return 0, 0, false
+	}
+	raw, err := os.ReadFile(filepath.Join(homeDir, "MEMORY.md"))
+	if err != nil {
+		return 0, 0, false
+	}
+	lines, bytesLen, _ = measureMemoryStats(string(raw))
+	return lines, bytesLen, true
+}
+
+func measureMemoryStats(raw string) (lines int, bytesLen int, nonEmpty bool) {
+	bytesLen = len(raw)
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, bytesLen, false
+	}
+	return strings.Count(trimmed, "\n") + 1, bytesLen, true
 }
 
 func clampMemoryContent(raw string, maxLines, maxBytes int) (string, bool) {

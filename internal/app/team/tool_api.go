@@ -74,6 +74,7 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	}))
 	registerManualRoutes(mux, withCaller)
 	registerRaftToolRoutes(mux, withCaller, coord)
+	registerWaveCToolRoutes(mux, withCaller, coord)
 	return mux
 }
 
@@ -93,7 +94,11 @@ func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
 		"/api/team/v1/msg/react",
 		"/api/team/v1/task/reply",
 		"/api/team/v1/decision/ask",
-		"/api/team/v1/artifact/publish":
+		"/api/team/v1/artifact/publish",
+		"/api/team/v1/reminder/schedule",
+		"/api/team/v1/reminder/snooze",
+		"/api/team/v1/reminder/update",
+		"/api/team/v1/reminder/cancel":
 		return true, false
 	case "/api/team/v1/delegate",
 		"/api/team/v1/task/create",
@@ -141,11 +146,7 @@ func classifyToolReadPath(path string) bool {
 		"/api/team/v1/memory/revoke",
 		"/api/team/v1/manual/search",
 		"/api/team/v1/manual/get",
-		"/api/team/v1/reminder/schedule",
 		"/api/team/v1/reminder/list",
-		"/api/team/v1/reminder/snooze",
-		"/api/team/v1/reminder/update",
-		"/api/team/v1/reminder/cancel",
 		"/api/team/v1/reminder/log":
 		return true
 	default:

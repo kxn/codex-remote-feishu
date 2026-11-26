@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,15 +24,51 @@ func (c *Coordinator) LiveStall() *LiveStallTracker {
 	return c.liveStall
 }
 
+func (c *Coordinator) Reminders() *ReminderStore {
+	if c == nil {
+		return nil
+	}
+	return c.reminders
+}
+
+func (c *Coordinator) Cleaner() *MemoryCleaner {
+	if c == nil {
+		return nil
+	}
+	return c.cleaner
+}
+
+func (c *Coordinator) CrashBreaker() *WakeCrashLoopBreaker {
+	if c == nil {
+		return nil
+	}
+	return c.crashBreaker
+}
+
+func (c *Coordinator) ReactToMessage(ctx context.Context, gatewayID, chatID, messageID, emojiType string, remove bool) (bool, error) {
+	if c == nil || c.sendIntents == nil {
+		return false, nil
+	}
+	return c.sendIntents.ApplyMessageReaction(ctx, gatewayID, chatID, messageID, emojiType, remove)
+}
+
 func (c *Coordinator) ClearRolePark(projectID, roleID string) {
-	if c == nil || c.guards == nil {
+	if c == nil {
 		return
 	}
-	c.guards.ClearPark(projectID, roleID)
+	if c.guards != nil {
+		c.guards.ClearPark(projectID, roleID)
+	}
+	if c.crashBreaker != nil {
+		c.crashBreaker.Reset(projectID, roleID)
+	}
+	if c.liveStall != nil {
+		c.liveStall.RecordProgress(projectID, roleID)
+	}
 }
 
 func (c *Coordinator) ClearProjectParks(ctx context.Context, projectID string) {
-	if c == nil || c.guards == nil || c.store == nil {
+	if c == nil || c.store == nil {
 		return
 	}
 	members, err := c.store.ListProjectMembers(ctx, projectID)
@@ -41,7 +76,7 @@ func (c *Coordinator) ClearProjectParks(ctx context.Context, projectID string) {
 		return
 	}
 	for _, m := range members {
-		c.guards.ClearPark(projectID, m.RoleID)
+		c.ClearRolePark(projectID, m.RoleID)
 	}
 }
 
@@ -191,7 +226,7 @@ func (c *Coordinator) roleTeamHomeDir(roleID string) string {
 	if stateDir == "" || strings.TrimSpace(roleID) == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Clean(stateDir), "team-homes", sanitizePathToken(roleID, "role"))
+	return RoleHomeDir(stateDir, roleID)
 }
 
 func (c *Coordinator) releaseWarmRole(projectID, roleID string) {
@@ -375,6 +410,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		c.cfg.Guards.StallThreshold,
 		c.cfg.LiveStall.StdinStallTimeout,
 		c.cfg.LiveStall.NonStdinStallTimeout,
+		c.cfg.Cleaner.CheckInterval,
 	} {
 		if d > 0 && d/2 < interval {
 			interval = d / 2
@@ -393,6 +429,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 	c.mu.Unlock()
 
 	c.checkLiveStalledRuns(ctx, now)
+	c.checkIdleMemoryCleanup(ctx, now)
 
 	actions := c.guards.EvaluateStalledTask(ctx, c.store, now)
 	for _, act := range actions {
@@ -545,4 +582,90 @@ func firstNonEmpty(a, b string) string {
 		return strings.TrimSpace(a)
 	}
 	return strings.TrimSpace(b)
+}
+
+func (c *Coordinator) postCrashBreakerNotice(ctx context.Context, projectID, roleID, reason string) {
+	if c == nil {
+		return
+	}
+	roleName := roleID
+	if c.store != nil {
+		if role, err := c.store.GetRole(ctx, roleID); err == nil && strings.TrimSpace(role.Name) != "" {
+			roleName = role.Name
+		}
+	}
+	notice := fmt.Sprintf("⛔ 角色 %s 连续启动失败或短时异常退出（%s），已触发熔断停止自动重试；排查修复后请发送 `/resume` 或 `@%s` 恢复。", roleName, reason, roleName)
+	c.postGuardFeishuNotice(ctx, projectID, roleID, notice)
+}
+
+func (c *Coordinator) checkDueReminders(ctx context.Context) {
+	if c == nil || c.reminders == nil || c.store == nil {
+		return
+	}
+	due := c.reminders.PopDue(c.cfg.Now().UTC())
+	for _, item := range due {
+		rem := item.Reminder
+		if member, err := c.store.GetProjectMember(ctx, rem.ProjectID, rem.RoleID); err != nil || member.Status != MemberActive {
+			continue
+		}
+		taskID := strings.TrimSpace(rem.TaskID)
+		if taskID == "" && strings.HasPrefix(rem.Target, "#group:#") {
+			if t, tErr := c.store.GetTaskByRef(ctx, rem.ProjectID, rem.Target); tErr == nil {
+				taskID = t.ID
+			}
+		}
+		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("reminder:%s:%d", rem.ID, item.FireSeq),
+			ProjectID:    rem.ProjectID,
+			TaskID:       taskID,
+			TargetRoleID: rem.RoleID,
+			FromActor:    "system:reminder",
+			Content: fmt.Sprintf(
+				"[定时提醒 #%d | target=%s | reminder=%s]\n%s",
+				item.FireSeq,
+				firstNonEmpty(rem.Target, "#group"),
+				rem.ID,
+				rem.Message,
+			),
+		})
+		if enqErr == nil && inserted {
+			c.Wake()
+		}
+	}
+}
+
+func (c *Coordinator) checkIdleMemoryCleanup(ctx context.Context, now time.Time) {
+	if c == nil || c.cleaner == nil || c.store == nil {
+		return
+	}
+	stateDir := c.resolveStateDir()
+	if stateDir == "" {
+		return
+	}
+	c.mu.Lock()
+	activeRoles := make(map[string]bool, len(c.activeRuns))
+	for _, h := range c.activeRuns {
+		if h != nil {
+			activeRoles[ledgerRoleKey(h.run.ProjectID, h.run.RoleID)] = true
+		}
+	}
+	c.mu.Unlock()
+
+	targets := c.cleaner.Evaluate(ctx, c.store, stateDir, activeRoles, nil, now)
+	for _, target := range targets {
+		content := fmt.Sprintf(
+			"[系统例行维护 | MEMORY.md 索引瘦身] 当前你的 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（%d 行 / %d 字节）已超过启动注入上限（%d 行 / %d 字节）。请趁空闲把细节与历史记录归档到 `notes/<topic>.md`，保持 `MEMORY.md` 精简为高层索引。",
+			target.Lines, target.Bytes, MaxMemoryIndexLines, MaxMemoryIndexBytes,
+		)
+		_, inserted, err := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("cleaner:%s:%s:%d", target.ProjectID, target.RoleID, now.Unix()),
+			ProjectID:    target.ProjectID,
+			TargetRoleID: target.RoleID,
+			FromActor:    "system:cleaner",
+			Content:      content,
+		})
+		if err == nil && inserted {
+			c.Wake()
+		}
+	}
 }

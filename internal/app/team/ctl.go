@@ -83,6 +83,9 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if handled, err := dispatchRaftCLI(ctx, group, action, rest, baseURL, token, stdin, stdout, stderr); handled {
 		return err
 	}
+	if handled, err := dispatchWaveCCLI(ctx, group, action, rest, baseURL, token, stdin, stdout, stderr); handled {
+		return err
+	}
 
 	switch {
 	case group == "msg" && action == "send":

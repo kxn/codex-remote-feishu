@@ -55,6 +55,8 @@ type CoordinatorConfig struct {
 	RecyclePolicy   SessionRecyclePolicy
 	Guards          GuardConfig
 	LiveStall       LiveStallConfig
+	Cleaner         MemoryCleanerConfig
+	CrashBreaker    CrashBreakerConfig
 	IdleGapBriefing time.Duration
 	DisableWarmPool bool
 }
@@ -90,16 +92,19 @@ func (h *activeRunHandle) closeDone() {
 }
 
 type Coordinator struct {
-	store       *Store
-	outbox      *OutboxWorker
-	workspaces  *WorkspaceManager
-	tokens      *TokenRegistry
-	ledger      *VisibleDeliveryLedger
-	guards      *GuardTracker
-	liveStall   *LiveStallTracker
-	sendIntents *SendIntentTracker
-	runtime     CarrierRuntime
-	cfg         CoordinatorConfig
+	store        *Store
+	outbox       *OutboxWorker
+	workspaces   *WorkspaceManager
+	tokens       *TokenRegistry
+	ledger       *VisibleDeliveryLedger
+	guards       *GuardTracker
+	liveStall    *LiveStallTracker
+	reminders    *ReminderStore
+	cleaner      *MemoryCleaner
+	crashBreaker *WakeCrashLoopBreaker
+	sendIntents  *SendIntentTracker
+	runtime      CarrierRuntime
+	cfg          CoordinatorConfig
 
 	mu             sync.Mutex
 	activeRuns     map[string]*activeRunHandle
@@ -138,19 +143,26 @@ func NewCoordinator(
 	if cfg.IdleGapBriefing <= 0 {
 		cfg.IdleGapBriefing = 15 * time.Minute
 	}
+	stateDir := strings.TrimSpace(cfg.StateDir)
+	if stateDir == "" && workspaces != nil {
+		stateDir = strings.TrimSpace(workspaces.StateDir())
+	}
 	return &Coordinator{
-		store:       store,
-		outbox:      outbox,
-		workspaces:  workspaces,
-		tokens:      tokens,
-		ledger:      NewVisibleDeliveryLedger(cfg.Now),
-		guards:      NewGuardTracker(cfg.Guards),
-		liveStall:   NewLiveStallTracker(),
-		sendIntents: NewSendIntentTracker(cfg.ReactionClient),
-		runtime:     runtime,
-		cfg:         cfg,
-		activeRuns:  map[string]*activeRunHandle{},
-		wakeCh:      make(chan struct{}, 1),
+		store:        store,
+		outbox:       outbox,
+		workspaces:   workspaces,
+		tokens:       tokens,
+		ledger:       NewVisibleDeliveryLedger(cfg.Now),
+		guards:       NewGuardTracker(cfg.Guards),
+		liveStall:    NewLiveStallTracker(),
+		reminders:    NewReminderStore(stateDir, cfg.Now),
+		cleaner:      NewMemoryCleaner(cfg.Cleaner),
+		crashBreaker: NewWakeCrashLoopBreaker(cfg.CrashBreaker),
+		sendIntents:  NewSendIntentTracker(cfg.ReactionClient),
+		runtime:      runtime,
+		cfg:          cfg,
+		activeRuns:   map[string]*activeRunHandle{},
+		wakeCh:       make(chan struct{}, 1),
 	}
 }
 
@@ -238,6 +250,7 @@ func (c *Coordinator) runLoop(ctx context.Context) {
 			return
 		case <-c.wakeCh:
 		case <-ticker.C:
+			c.checkDueReminders(ctx)
 			c.checkStalledWork(ctx)
 		}
 		if _, err := c.DispatchOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -270,6 +283,10 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 			break
 		}
 		if allowed, _ := c.guards.IsMessageDispatchAllowed(msg.ProjectID, msg.TargetRoleID, InboxMsgGuardKey(*msg), now); !allowed {
+			deferredIDs = append(deferredIDs, msg.ID)
+			continue
+		}
+		if blocked, _ := c.crashBreaker.IsBlocked(msg.ProjectID, msg.TargetRoleID); blocked {
 			deferredIDs = append(deferredIDs, msg.ID)
 			continue
 		}
@@ -502,10 +519,11 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 }
 
 func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
+	now := c.cfg.Now().UTC()
 	c.tokens.RevokeByRun(handle.run.ID, reason)
 	ClearRoleTokenFile(handle.teamHomeDir)
 	c.sendIntents.ClearTyping(ctx, handle.run.ID)
-	_ = c.guards.FinishRun(handle.run.ID, RunFailed, c.cfg.Now().UTC())
+	_ = c.guards.FinishRun(handle.run.ID, RunFailed, now)
 	if pid > 0 {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
 	}
@@ -513,6 +531,11 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 	_ = c.store.MarkInboxDone(ctx, handle.inboxID)
 	c.removeActiveRun(handle.run.ID)
 	handle.closeDone()
+	if c.crashBreaker != nil {
+		if tripped, tripReason := c.crashBreaker.RecordStartFailure(handle.run.ProjectID, handle.run.RoleID, reason, now); tripped {
+			c.postCrashBreakerNotice(ctx, handle.run.ProjectID, handle.run.RoleID, tripReason)
+		}
+	}
 }
 
 func (c *Coordinator) watchRunTimeout(runCtx context.Context, handle *activeRunHandle) {
@@ -555,7 +578,11 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 		}
 	}
 	handle := c.removeActiveRun(runID)
+	startedAt := run.StartedAt
 	if handle != nil {
+		if !handle.startedAt.IsZero() {
+			startedAt = handle.startedAt
+		}
 		ClearRoleTokenFile(handle.teamHomeDir)
 		if handle.inboxID != "" {
 			_ = c.store.MarkInboxDone(ctx, handle.inboxID)
@@ -563,6 +590,15 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 		handle.closeDone()
 	} else if th := c.roleTeamHomeDir(run.RoleID); th != "" {
 		ClearRoleTokenFile(th)
+	}
+	if c.crashBreaker != nil {
+		dur := now.Sub(startedAt)
+		if startedAt.IsZero() || dur < 0 {
+			dur = 0
+		}
+		if tripped, tripReason := c.crashBreaker.RecordRunFinished(run.ProjectID, run.RoleID, status, dur, exitReason, now); tripped {
+			c.postCrashBreakerNotice(ctx, run.ProjectID, run.RoleID, tripReason)
+		}
 	}
 	guardOut := c.guards.FinishRun(runID, status, now)
 	c.handleRunGuardOutcome(ctx, run, guardOut)

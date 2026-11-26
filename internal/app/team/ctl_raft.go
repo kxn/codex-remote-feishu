@@ -343,7 +343,9 @@ func raftTeamctlUsageLines() string {
   teamctl msg send --to #group|#group:<short>|#group:#<N>|role:<id> [--text <msg> | stdin] [--send-draft <id> | --discard-draft <id>]
   teamctl msg read --target <target> [--unread] [--around <shortId>] [--limit N]
   teamctl msg search --query <keywords> [--target <target>]
+  teamctl msg react --msg <id|shortId|om_...> --emoji <type> [--remove]
   teamctl channel members
   teamctl thread|task follow|unfollow [--target <target> | --task <#N>]
-  teamctl task list|view|create|claim|unclaim|assign|update|amend|reply|read ...`)
+  teamctl task list|view|create|claim|unclaim|assign|unassign|update|amend|delete|reply|read|history|convert|receipt ...
+  teamctl reminder schedule|list|snooze|update|cancel|log ...`)
 }

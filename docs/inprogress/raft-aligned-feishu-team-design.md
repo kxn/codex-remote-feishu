@@ -2,7 +2,7 @@
 
 > Type: `inprogress`
 > Updated: `2026-11-26`
-> Summary: 梳理团队协作内核向 Raft.Build 全面对齐的 15 项核心机制与依赖链、飞书呈现映射、三后端能力差异及 R1–R4 实施路线。
+> Summary: 梳理团队协作内核向 Raft.Build 全面对齐的 15 项核心机制与依赖链、飞书呈现映射、三后端能力差异及 R1–R5 实施与反向审计整改落地状态。
 
 ## 1. 目标定位与架构边界
 
@@ -194,10 +194,11 @@ flowchart TD
 | **R2** | `store_messages.go`、`addressing.go`、`envelope.go`、`freshness.go`、`tool_api_raft.go`、`ctl_raft.go`、`feishu_workroom.go` | 12 表消息流/游标、`VisibleDeliveryLedger`、`hold/attach` 写拦截、全套 `teamctl` 命令、任务锚点卡 + 话题工作间双层投影 |
 | **R3** | `memory_home.go`、`recipes.go`、`carrier_pool.go`、`guards.go`、`team_runtime_pool.go` | 角色目录 `<memory-index>` 仅冷启注入、内置中文套路手册、载体短保活+输入缓冲+会话轮换、`WakeLoopGuard` / `stalledWithWork` / 防静默检查 |
 | **R4** | `feishu_delivery_cards.go`、`send_intent.go`、`side_ask.go`；改 `doc_delivery.go` | 结构化交付卡（验收通过/修改意见）、云文档块级原位更新、`/tasks` 全局看板、`SendIntent` reaction、忙时两级 Side Ask、`sent=0` 确认卡 |
+| **R5** | `stalled_live.go`、`standing_refresh.go`、`recipes_extra.go`、`reminders.go`、`cleaner.go`、`crash_breaker.go`、`store_task_extras.go`、`tool_api_wavec.go`、`ctl_wavec.go`、`team_side_ask.go` | Raft 反向审计 17 项全面补齐（Wave A/B/C）：流式事件兼容、逐条去抖防误伤、真实 `stalledWithWork`、Claude 只读分叉、RFC 070 冷缓存轮换、常驻指令动态刷新、忙时 `TurnSteer`、25 套套路手册、持久化闹钟、`msg react`、空闲记忆瘦身、启动熔断与完整任务辅助工具 |
 
 ---
 
-## 7. 四阶段实施路线（R1–R4）
+## 7. 五阶段实施路线与 R5 Raft 反向审计整改（R1–R5）
 
 在当前 M1–M4 已稳固落地的前提下，分 4 个独立可验收阶段逐步演化；**每完成一阶段即可直接在真实飞书群使用验证**：
 
@@ -207,6 +208,7 @@ flowchart TD
 | **R2：Raft 核心协作内核与飞书工作间投影** | 引入统一信封、消息流历史、已读游标、`VisibleDeliveryLedger`、`hold/attach` 与完整 `teamctl` 读写/认领/交棒 | 1. `team.db` 新增 `messages` + `read_cursors`（总表 12），`tasks` 增加 `task_number`；<br>2. 服务端维护 `VisibleDeliveryLedger`，实现 `msg send` / `task create|claim|assign|update|amend` 的精确 `hold` vs `attach`；<br>3. 补齐 `inbox check`、`msg read/search`、`channel members`、`task list/view/create/claim/assign/reply/read/follow` 与 stdin heredoc 传正文；<br>4. 飞书落地「源话题对人确认交付 + 群内任务锚点卡 + 锚点卡下工作间话题」双层投影，任务卡片随状态/负责人自动 patch 刷新 | 两个以上 Bot 同时关注群消息时，先抢答/建任务者的后续触发会触发 `hold` 并在读取已发结果后 `--discard-draft` 退出，零重复接单；新加群 Bot 可通过 `msg read` 补齐上下文接手工作 |
 | **R3：持续记忆、Recipes 知识库与稳定性护栏** | 对齐 Raft 的抗长时间运行稳定性、缓存经济性与自动纠偏能力 | 1. 角色 `<stateDir>/team-homes/<role_id>/` 目录与 `MEMORY.md` 索引仅在 fresh/recycle 首轮注入 `<memory-index>`，保护 Prompt Cache；<br>2. 内置精选中文 `manual/recipes` 卡片库（覆盖 `pa-coordinator` / `operator` / `verify-gate` / `when-to-ask-human` / `evidence-handoff` / `discuss-then-assign` 等）+ `teamctl manual search/get`；<br>3. 载体按 `(project, role)` 短保活 + `StartPendingDeliveryBuffer` + `WakeSessionRecycle` 超窗轮换；<br>4. 落地 `WakeLoopGuard`、`stalledWithWork`（连重启上限 2）与人类唤醒轮次“防静默漏交付”补交/告警机制 | 长时间跨天测试：旧会话触发 `WakeSessionRecycle` 后仍凭 `MEMORY.md` + inbox 接续不失忆；注入 0 进展循环时 `WakeLoopGuard` 在第 2 次退避 60s、第 3 次成功挂起不再烧额度；OpenCode 假死测试自动截停重拉且不超过 2 次 |
 | **R4：高阶飞书体验与协作治理** | 把 Raft 的审阅隔离、交互反馈与人机边界做到极致顺滑 | 1. 结构化**交付卡片**（版本号、摘要、原位云文档更新、批注回流、“通过 / 提修改意见”快捷入口）与 `/tasks` 项目全局看板卡；<br>2. 嗅探 `teamctl msg send` 流式参数，提前在目标飞书消息上贴/撤回「处理中」reaction；<br>3. 忙时两级旁问：通用内存态当前状态秒答 + Claude 可选 `--fork-session --no-session-persistence` 只读分叉深问；<br>4. 独立审阅角色启用 `--reviewer-isolation` 盲审隔离，对外不可逆发布/合并前启用 `sent=0` 人类最后确认卡 | 开发提交 PR/改动附五件套证据 → 测试 Bot 盲审不受自辩文本误导独立复测 → 人对交付卡留意见后原地升级 v2 并精准推送 |
+| **R5：Raft 反向审计整改（Wave A / B / C）** | 按 `raft-source` 代码逐条对标，修补遗漏缺陷、半接入机制与缺失原语，同时严格保持单库 12 张 SQLite 表与零单聊回归 | **Wave A（关键缺陷修复）**：<br>1. `team_runtime_pool.go` 规范化 snake_case/camelCase `ItemKind` 并补全本地工具计步；<br>2. [standing_prompt.go](../../internal/app/team/standing_prompt.go) 第 4 节同步完整 `teamctl` 工具面与示例；<br>3. [guards.go](../../internal/app/team/guards.go) 将 `WakeLoopGuard` 细化为 `(role, msgKey)` 维度并计入本地工具、只读接口及 `409 held`；<br>4. [prompt.go](../../internal/app/team/prompt.go) 渲染随附图片与文件 `AttachmentsJSON`；<br>5. [freshness.go](../../internal/app/team/freshness.go) 区分会期首次重置基线且仅逐条跳过本人 `system` 消息，避免跨过未读消息。<br>**Wave B（机制补完与策略升级）**：<br>6. [stalled_live.go](../../internal/app/team/stalled_live.go) 实现纯判决型实时 `stalledWithWork`（区分 Stdin 15m / Non-Stdin 60m、未闭环工具不误杀、最多自动重启 2 次）；<br>7. [team_side_ask.go](../../internal/app/daemon/team_side_ask.go) 实现 Claude `--fork-session --no-session-persistence --tools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config` 沙箱只读旁问并剔除 `TEAMCTL_*` / `CODEX_REMOTE_*`；<br>8. [carrier_pool.go](../../internal/app/team/carrier_pool.go) 增加 RFC 070 冷缓存阈值（`ColdCacheGap=60m` 且 `ColdMinTokens>=64k` 轮换）；<br>9. [standing_refresh.go](../../internal/app/team/standing_refresh.go) 按角色保存 `.standing-prompt.json` 哈希，恢复会期成员变更时注入 `<standing-instructions-update>`；<br>10. [feishu_ingress.go](../../internal/app/team/feishu_ingress.go) 忙时收到人工 `@mention` 优先尝试 `CommandTurnSteer` 实时并入，不支持后端自动回退队列；<br>11. [recipes_extra.go](../../internal/app/team/recipes_extra.go) 将内置套路手册扩充至 25 篇。<br>**Wave C（缺失原语补全，零新增 SQLite 表）**：<br>12. [reminders.go](../../internal/app/team/reminders.go) 使用 `<stateDir>/team-reminders.json` 原子持久化定时与周期提醒（`teamctl reminder schedule|list|snooze|update|cancel|log` + 协同器到点投递）；<br>13. [send_intent.go](../../internal/app/team/send_intent.go) + `teamctl msg react` 支持角色主动贴/撤飞书表情回应；<br>14. [cleaner.go](../../internal/app/team/cleaner.go) + [memory_home.go](../../internal/app/team/memory_home.go) 将 `<memory-index>` 截断页脚改为纯事实统计，并将超限整理移入空闲巡检（`system:cleaner`）；<br>15. [crash_breaker.go](../../internal/app/team/crash_breaker.go) 落地启动崩溃熔断器（致命配置错误立即拦截，连续 3 次 60s 内异常退出或 5 次启动失败触发熔断并群内告警，人工 `@mention` 或 `/resume` 重置）；<br>16. [store_task_extras.go](../../internal/app/team/store_task_extras.go) + [tool_api_wavec.go](../../internal/app/team/tool_api_wavec.go) 补齐 `task unassign|delete|history|convert|receipt`（工作回执同时写入工作间 `#group:#N` 与 `report` 交付物）。 | [raft_parity_test.go](../../internal/app/team/raft_parity_test.go) 与 [daemon/team_parity_test.go](../../internal/app/daemon/team_parity_test.go) 全量 `-race` 通过，`team.db` 保持 12 张表不变（`reminders` 存 JSON、`standing-prompt` 哈希存 `.standing-prompt.json`），`pre-commit.sh` 全检通过并完成实机平滑切换 |
 
 ---
 

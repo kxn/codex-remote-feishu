@@ -1,0 +1,314 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
+)
+
+func TestTeamRuntimeSnakeCaseItemEventsAndUsage(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "codex-remote-test",
+		Paths:      relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     stateDir,
+		PollInterval: 20 * time.Millisecond,
+		StopTimeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	eng, _ := tr.Store.UpsertRole(ctx, team.Role{ID: "eng", Name: "Eng", Backend: "codex", GatewayID: "gw-eng"})
+	proj, _ := tr.Store.CreateProject(ctx, team.Project{Name: "SnakeCaseProj", ChatID: "oc_sc_1", LeaderRoleID: eng.ID})
+	_, _ = tr.Store.UpsertProjectMember(ctx, team.ProjectMember{ProjectID: proj.ID, RoleID: eng.ID, Status: team.MemberActive})
+
+	m1, _, _ := tr.Store.AppendMessage(ctx, team.TeamMessage{
+		ProjectID: proj.ID, Target: "#group", SenderType: "human", SenderID: "u1", Kind: "chat", Body: "seen-before-compaction",
+	})
+	tr.Coordinator.Ledger().RecordSeen(proj.ID, eng.ID, "#group", m1.Seq)
+
+	run, err := tr.Store.CreateRun(ctx, team.AgentRun{
+		ID: "run-sc-1", ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-sc-1", Status: team.RunRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Coordinator.Guards().StartRun(team.RunTelemetry{
+		RunID: run.ID, ProjectID: proj.ID, RoleID: eng.ID, MsgKey: "inbox:sc-1",
+	})
+
+	tr.Carrier.mu.Lock()
+	tr.Carrier.slots["inst-sc-1"] = &teamCarrierSlot{
+		runID:             run.ID,
+		projectID:         proj.ID,
+		roleID:            eng.ID,
+		instanceID:        "inst-sc-1",
+		carrierInstanceID: "inst-sc-1",
+		backend:           agentproto.BackendCodex,
+		connID:            77,
+	}
+	tr.Carrier.mu.Unlock()
+
+	meta := relayws.ConnectionMeta{ConnectionID: 77}
+	win := 200000
+	tr.Carrier.OnCarrierEvents(ctx, meta, "inst-sc-1", []agentproto.Event{
+		{Kind: agentproto.EventItemStarted, ItemID: "cmd-1", ItemKind: "command_execution", Preview: "ls -la"},
+		{Kind: agentproto.EventItemCompleted, ItemID: "cmd-1", ItemKind: "command_execution"},
+		{Kind: agentproto.EventItemDelta, ItemID: "msg-1", ItemKind: "agent_message", Delta: "done reading repo"},
+		{Kind: agentproto.EventItemCompleted, ItemID: "msg-1", ItemKind: "agent_message", Preview: "done reading repo"},
+		{Kind: agentproto.EventThreadTokenUsageUpdated, TokenUsage: &agentproto.ThreadTokenUsage{
+			Last:               agentproto.TokenUsageBreakdown{TotalTokens: 96000},
+			ModelContextWindow: &win,
+		}},
+		{Kind: agentproto.EventItemCompleted, ItemID: "cmp-1", ItemKind: "context_compaction"},
+	})
+
+	if got := tr.Coordinator.Guards().ContextTokens(proj.ID, eng.ID); got != 96000 {
+		t.Fatalf("expected ContextTokens=96000, got %d", got)
+	}
+	if pct := tr.Coordinator.Guards().ContextUtilization(proj.ID, eng.ID); pct != 48 {
+		t.Fatalf("expected ContextUtilization=48%%, got %d", pct)
+	}
+	if seen := tr.Coordinator.Ledger().GetSeen(proj.ID, eng.ID, "#group"); seen != 0 {
+		t.Fatalf("expected context_compaction event to ResetSession baseline to 0, got %d", seen)
+	}
+	out := tr.Coordinator.Guards().FinishRun(run.ID, team.RunDone, time.Now().UTC())
+	if out.NoProgressStreak != 0 {
+		t.Fatalf("expected snake_case command_execution + agent_message to count as progress (streak=0), got %+v", out)
+	}
+}
+
+func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "codex-remote-test",
+		Paths:      relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     stateDir,
+		PollInterval: 20 * time.Millisecond,
+		StopTimeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	go func() { _ = app.Run(runCtx) }()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.localRelayAgentURL() != "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	wsURL := app.localRelayAgentURL()
+	if wsURL == "" {
+		t.Fatal("app did not expose localRelayAgentURL in time")
+	}
+
+	ctx := context.Background()
+	var mu sync.Mutex
+	received := map[string][]agentproto.Command{}
+	connectSlot := func(instID, projID, roleID string, backend agentproto.Backend, sessID, turnID string) {
+		helloCh := make(chan struct{})
+		tr.Carrier.mu.Lock()
+		tr.Carrier.slots[instID] = &teamCarrierSlot{
+			runID:             "run-" + roleID,
+			projectID:         projID,
+			roleID:            roleID,
+			instanceID:        instID,
+			carrierInstanceID: instID,
+			backend:           backend,
+			sessionID:         sessID,
+			turnID:            turnID,
+			helloCh:           helloCh,
+		}
+		tr.Carrier.mu.Unlock()
+
+		cCtx, cCancel := context.WithCancel(ctx)
+		t.Cleanup(cCancel)
+		client := relayws.NewClient(wsURL, agentproto.Hello{
+			Instance: agentproto.InstanceHello{InstanceID: instID, Source: "headless", Managed: true},
+		}, relayws.ClientCallbacks{
+			OnCommand: func(_ context.Context, cmd agentproto.Command) error {
+				mu.Lock()
+				received[roleID] = append(received[roleID], cmd)
+				mu.Unlock()
+				return nil
+			},
+		})
+		go func() { _ = client.Run(cCtx) }()
+		select {
+		case <-helloCh:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("carrier %s did not complete OnCarrierHello in time", instID)
+		}
+	}
+
+	connectSlot("team-steer-codex", "proj-steer", "r-codex", agentproto.BackendCodex, "th-codex", "turn-codex")
+	connectSlot("team-steer-claude", "proj-steer", "r-claude", agentproto.BackendClaude, "th-claude", "turn-claude")
+	connectSlot("team-steer-opencode", "proj-steer", "r-opencode", agentproto.BackendOpenCode, "th-oc", "turn-oc")
+
+	okCodex, err := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-codex", "codex steer msg")
+	if err != nil || !okCodex {
+		t.Fatalf("expected Codex steer to succeed, got ok=%v err=%v", okCodex, err)
+	}
+	okClaude, err := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-claude", "claude steer msg")
+	if err != nil || !okClaude {
+		t.Fatalf("expected Claude steer to succeed, got ok=%v err=%v", okClaude, err)
+	}
+	okOC, sErr := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-opencode", "opencode steer msg")
+	if sErr != nil || okOC {
+		t.Fatalf("expected OpenCode steer to return (false, nil), got ok=%v err=%v", okOC, sErr)
+	}
+
+	steerDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(steerDeadline) {
+		mu.Lock()
+		done := len(received["r-codex"]) == 1 && len(received["r-claude"]) == 1
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received["r-codex"]) != 1 || received["r-codex"][0].Kind != agentproto.CommandTurnSteer || received["r-codex"][0].Target.TurnID != "turn-codex" {
+		t.Fatalf("unexpected codex steer command: %+v", received["r-codex"])
+	}
+	if len(received["r-claude"]) != 1 || received["r-claude"][0].Kind != agentproto.CommandTurnSteer || received["r-claude"][0].Target.ThreadID != "th-claude" {
+		t.Fatalf("unexpected claude steer command: %+v", received["r-claude"])
+	}
+	if len(received["r-opencode"]) != 0 {
+		t.Fatalf("opencode must not receive CommandTurnSteer, got %+v", received["r-opencode"])
+	}
+}
+
+func TestClaudeForkSideAskExecutorSandboxAndGuards(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub requires POSIX /bin/sh")
+	}
+	tmpDir := t.TempDir()
+	captureFile := filepath.Join(tmpDir, "captured.json")
+	stubPath := filepath.Join(tmpDir, "claude-stub.sh")
+	script := `#!/bin/sh
+cat > /dev/null
+python3 - "$CAPTURE_FILE" "$@" <<'PY'
+import json, os, sys
+out = {
+  "args": sys.argv[2:],
+  "env": {k: os.environ.get(k, "") for k in [
+    "TEAMCTL_TOKEN", "TEAMCTL_URL", "CODEX_REMOTE_STATE_DIR", "CLAUDECODE",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "ANTHROPIC_BASE_URL"
+  ] if k in os.environ}
+}
+with open(sys.argv[1], "w") as f:
+  json.dump(out, f)
+PY
+echo '{"result":"只读核对结论：使用 RFC6749 PKCE","is_error":false}'
+`
+	if err := os.WriteFile(stubPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TEAMCTL_TOKEN", "secret-token")
+	t.Setenv("TEAMCTL_URL", "http://127.0.0.1:9999")
+	t.Setenv("CODEX_REMOTE_STATE_DIR", "/tmp/state")
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://api.example.test")
+	t.Setenv("CAPTURE_FILE", captureFile)
+
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	store, err := team.OpenStore(filepath.Join(tmpDir, "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	coord := team.NewCoordinator(store, nil, team.NewWorkspaceManager(tmpDir), team.NewTokenRegistry(), nil, team.CoordinatorConfig{
+		StateDir: tmpDir,
+	})
+	exec := NewClaudeForkSideAskExecutor(app, coord)
+	exec.binaryOverride = stubPath
+
+	// Context >= 85% must skip safely without invoking binary.
+	coord.Guards().RecordContextUtilization("proj-1", "eng-claude", 88)
+	if _, err := exec.RunReadOnlySideAsk(context.Background(), team.SideAskRequest{
+		Project: team.Project{ID: "proj-1", Name: "P", WorkspaceRoot: tmpDir}, Role: team.Role{ID: "eng-claude", Name: "ClaudeEng"},
+		SessionID: "sess-main", Question: "进度怎么样？", CWD: tmpDir,
+	}); err == nil || !strings.Contains(err.Error(), "context utilization") {
+		t.Fatalf("expected skip when context utilization >= 85%%, got err=%v", err)
+	}
+	coord.Guards().RecordContextUtilization("proj-1", "eng-claude", 40)
+
+	ans, err := exec.RunReadOnlySideAsk(context.Background(), team.SideAskRequest{
+		Project: team.Project{ID: "proj-1", Name: "P", WorkspaceRoot: tmpDir}, Role: team.Role{ID: "eng-claude", Name: "ClaudeEng"},
+		SessionID: "sess-main", Question: "进度怎么样？", CWD: tmpDir,
+	})
+	if err != nil {
+		t.Fatalf("RunReadOnlySideAsk failed: %v", err)
+	}
+	if !strings.Contains(ans, "RFC6749 PKCE") {
+		t.Fatalf("unexpected side-ask answer: %q", ans)
+	}
+
+	raw, err := os.ReadFile(captureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var captured struct {
+		Args []string          `json:"args"`
+		Env  map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(raw, &captured); err != nil {
+		t.Fatal(err)
+	}
+	joinedArgs := strings.Join(captured.Args, " ")
+	for _, want := range []string{
+		"-p",
+		"--resume sess-main",
+		"--fork-session",
+		"--no-session-persistence",
+		"--strict-mcp-config",
+		"--tools Read,Grep,Glob",
+		"--permission-mode dontAsk",
+		"--output-format json",
+	} {
+		if !strings.Contains(joinedArgs, want) {
+			t.Fatalf("missing expected read-only fork flag %q in args: %v", want, captured.Args)
+		}
+	}
+	for _, banned := range []string{"TEAMCTL_TOKEN", "TEAMCTL_URL", "CODEX_REMOTE_STATE_DIR", "CLAUDECODE"} {
+		if _, present := captured.Env[banned]; present {
+			t.Fatalf("sensitive env %q must be stripped from side-ask fork, got env=%v", banned, captured.Env)
+		}
+	}
+	if captured.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
+		t.Fatalf("expected CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, got %v", captured.Env)
+	}
+}

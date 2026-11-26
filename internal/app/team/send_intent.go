@@ -145,3 +145,64 @@ func (t *SendIntentTracker) ClearTyping(ctx context.Context, runID string) {
 		EmojiType:        rec.emojiType,
 	}})
 }
+
+// NormalizeReactionEmoji maps friendly aliases (`eyes`, `thumbsup`, `done`, ...)
+// to Feishu reaction emoji types while passing through exact Feishu codes.
+func NormalizeReactionEmoji(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	switch strings.ToLower(trimmed) {
+	case "eyes", "look", "looking":
+		return "LOOKS"
+	case "thumbsup", "thumbs_up", "+1", "like":
+		return "THUMBSUP"
+	case "done", "check", "checkmark":
+		return "DONE"
+	case "ok":
+		return "OK"
+	case "heart":
+		return "HEART"
+	case "thinking":
+		return "THINKING"
+	case "clap", "applause":
+		return "CLAP"
+	default:
+		return trimmed
+	}
+}
+
+func (t *SendIntentTracker) ApplyMessageReaction(ctx context.Context, gatewayID, chatID, messageID, emojiType string, remove bool) (bool, error) {
+	emoji := NormalizeReactionEmoji(emojiType)
+	gatewayID = strings.TrimSpace(gatewayID)
+	chatID = strings.TrimSpace(chatID)
+	messageID = strings.TrimSpace(messageID)
+	if t == nil || emoji == "" || gatewayID == "" || chatID == "" || !strings.HasPrefix(messageID, "om_") {
+		return false, nil
+	}
+	t.mu.Lock()
+	client := t.client
+	t.mu.Unlock()
+	if client == nil {
+		return false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	kind := feishu.OperationAddReaction
+	if remove {
+		kind = feishu.OperationRemoveReaction
+	}
+	if err := client.Apply(ctx, []feishu.Operation{{
+		Kind:             kind,
+		GatewayID:        gatewayID,
+		SurfaceSessionID: groupSurfaceSessionID(gatewayID, chatID),
+		ChatID:           chatID,
+		MessageID:        messageID,
+		EmojiType:        emoji,
+	}}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
