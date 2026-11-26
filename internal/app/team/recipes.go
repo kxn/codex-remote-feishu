@@ -35,7 +35,9 @@ var builtinManualRecipes = []ManualRecipe{
 - sent-zero：外部不可逆操作先起草、确认前零发送（sent=0）
 - group-chat-debug：工作间未读拦截、寻址与漏消息排查
 - acceptance-surface：如何定义可核查验收面并坚持盲审
-- archetype/pa-coordinator | operator | verify-gate | analyst | designer | writer`),
+- gate-chain / shard-and-merge / interview-fanout / recurring-recovery
+- lane-design / one-or-many / stake-strictness / proof-of-work-receipts / reminder-cron
+- archetype/pa-coordinator | operator | verify-gate | analyst | designer | writer | patrol`),
 	},
 	{
 		Slug:     "when-to-ask-human",

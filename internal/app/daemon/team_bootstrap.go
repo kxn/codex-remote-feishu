@@ -33,6 +33,7 @@ type TeamRuntime struct {
 	Coordinator *team.Coordinator
 	Ingress     *team.GroupIngress
 	Carrier     *TeamCarrierRuntime
+	SideAsk     *ClaudeForkSideAskExecutor
 
 	mu        sync.Mutex
 	cancel    context.CancelFunc
@@ -76,17 +77,20 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	}
 
 	carrier := NewTeamCarrierRuntime(a, nil)
+	sideAskExec := NewClaudeForkSideAskExecutor(a, nil)
 	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
-		StateDir:       stateDir,
-		ToolBaseURL:    opts.ToolBaseURL,
-		TeamctlPath:    opts.TeamctlPath,
-		StopTimeout:    opts.StopTimeout,
-		RunTimeout:     opts.RunTimeout,
-		PollInterval:   opts.PollInterval,
-		DocDeliverer:   docDeliverer,
-		ReactionClient: a.gateway,
+		StateDir:        stateDir,
+		ToolBaseURL:     opts.ToolBaseURL,
+		TeamctlPath:     opts.TeamctlPath,
+		StopTimeout:     opts.StopTimeout,
+		RunTimeout:      opts.RunTimeout,
+		PollInterval:    opts.PollInterval,
+		DocDeliverer:    docDeliverer,
+		ReactionClient:  a.gateway,
+		SideAskExecutor: sideAskExec,
 	})
 	carrier.SetCoordinator(coord)
+	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)
 	if chatProvider, ok := a.gateway.(interface {
 		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
@@ -102,6 +106,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		Coordinator: coord,
 		Ingress:     ingress,
 		Carrier:     carrier,
+		SideAsk:     sideAskExec,
 	}
 
 	a.SetGroupActionHandler(ingress)
@@ -165,6 +170,9 @@ func (a *App) stopTeamCoordinator(ctx context.Context) {
 	if tr.Carrier != nil {
 		tr.Carrier.ReleaseAllWarm()
 	}
+	if tr.SideAsk != nil {
+		tr.SideAsk.StopAll()
+	}
 
 	tr.mu.Lock()
 	cancel := tr.cancel
@@ -203,6 +211,9 @@ func (a *App) closeTeamRuntime() {
 		}
 		if tr.Carrier != nil {
 			tr.Carrier.ReleaseAllWarm()
+		}
+		if tr.SideAsk != nil {
+			tr.SideAsk.StopAll()
 		}
 		if tr.Store != nil {
 			if err := tr.Store.Close(); err != nil {

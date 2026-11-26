@@ -581,6 +581,34 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 	if savedMsg.ID != "" {
 		inboxContent = FormatMessageEnvelope(savedMsg)
 	}
+	if action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 {
+		if cands, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
+			hasActive := false
+			for _, run := range cands {
+				if run.RoleID == targetRoleID {
+					hasActive = true
+					break
+				}
+			}
+			if hasActive && g.coord.TrySteerActiveRole(ctx, project.ID, targetRoleID, inboxContent) {
+				if savedMsg.ID != "" && savedMsg.Seq > 0 {
+					if g.coord.Ledger() != nil {
+						g.coord.Ledger().RecordSeen(project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq)
+					}
+					_ = g.store.AdvanceReadCursor(ctx, project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq, savedMsg.ID)
+				}
+				if strings.TrimSpace(action.GatewayID) != "" {
+					roleName := targetRoleID
+					if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
+						roleName = role.Name
+					}
+					g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
+						fmt.Sprintf("📨 已实时将你的补充信息并入 %s 的当前执行轮次。", roleName))
+				}
+				return
+			}
+		}
+	}
 	dedupKey := fmt.Sprintf("feishu:%s:%s:%s", chatID, msgID, targetRoleID)
 	_, inserted, err := g.store.EnqueueInbox(ctx, InboxMessage{
 		DedupKey:        dedupKey,

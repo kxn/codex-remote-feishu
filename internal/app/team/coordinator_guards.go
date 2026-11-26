@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 func (c *Coordinator) Guards() *GuardTracker {
@@ -14,6 +16,13 @@ func (c *Coordinator) Guards() *GuardTracker {
 		return nil
 	}
 	return c.guards
+}
+
+func (c *Coordinator) LiveStall() *LiveStallTracker {
+	if c == nil {
+		return nil
+	}
+	return c.liveStall
 }
 
 func (c *Coordinator) ClearRolePark(projectID, roleID string) {
@@ -41,6 +50,11 @@ func (c *Coordinator) RecordRunActivity(runID string, outbound, taskMutated bool
 		return
 	}
 	c.guards.RecordToolActivity(runID, outbound, taskMutated)
+	if outbound || taskMutated {
+		if h := c.getActiveRun(runID); h != nil && c.liveStall != nil {
+			c.liveStall.RecordProgress(h.run.ProjectID, h.run.RoleID)
+		}
+	}
 }
 
 func (c *Coordinator) RecordLocalToolCall(runID string) {
@@ -48,6 +62,9 @@ func (c *Coordinator) RecordLocalToolCall(runID string) {
 		return
 	}
 	c.guards.RecordLocalToolCall(runID)
+	if h := c.getActiveRun(runID); h != nil && c.liveStall != nil {
+		c.liveStall.RecordProgress(h.run.ProjectID, h.run.RoleID)
+	}
 }
 
 func (c *Coordinator) RecordReadActivity(runID string) {
@@ -62,13 +79,67 @@ func (c *Coordinator) RecordAssistantText(runID, text string) {
 		return
 	}
 	c.guards.RecordAssistantText(runID, text)
+	if strings.TrimSpace(text) != "" {
+		if h := c.getActiveRun(runID); h != nil && c.liveStall != nil {
+			c.liveStall.RecordProgress(h.run.ProjectID, h.run.RoleID)
+		}
+	}
 }
 
-func (c *Coordinator) RecordContextUtilization(projectID, roleID string, pct int) {
+func (c *Coordinator) RecordContextUsage(projectID, roleID string, tokens, pct int) {
 	if c == nil || c.guards == nil {
 		return
 	}
-	c.guards.RecordContextUtilization(projectID, roleID, pct)
+	c.guards.RecordContextUsage(projectID, roleID, tokens, pct)
+}
+
+func (c *Coordinator) RecordContextUtilization(projectID, roleID string, pct int) {
+	c.RecordContextUsage(projectID, roleID, 0, pct)
+}
+
+func (c *Coordinator) RecordRunEvent(runID, itemID, itemKind string, started, completed bool) {
+	if c == nil || strings.TrimSpace(runID) == "" {
+		return
+	}
+	now := c.cfg.Now().UTC()
+	var projID, roleID string
+	c.mu.Lock()
+	if handle := c.activeRuns[runID]; handle != nil {
+		handle.lastEventAt = now
+		projID = handle.run.ProjectID
+		roleID = handle.run.RoleID
+		if handle.openTools == nil {
+			handle.openTools = map[string]struct{}{}
+		}
+		if started && itemID != "" {
+			handle.openTools[itemID] = struct{}{}
+		}
+		if completed && itemID != "" {
+			delete(handle.openTools, itemID)
+		}
+	}
+	c.mu.Unlock()
+	if completed && c.liveStall != nil && projID != "" && roleID != "" {
+		c.liveStall.RecordProgress(projID, roleID)
+	}
+}
+
+func (c *Coordinator) TrySteerActiveRole(ctx context.Context, projectID, roleID, content string) bool {
+	if c == nil || c.runtime == nil || strings.TrimSpace(content) == "" {
+		return false
+	}
+	ctrl, ok := c.runtime.(BusySteerController)
+	if !ok {
+		return false
+	}
+	steered, err := ctrl.SteerActiveTurn(ctx, projectID, roleID, content)
+	if err != nil || !steered {
+		return false
+	}
+	if c.liveStall != nil {
+		c.liveStall.RecordProgress(projectID, roleID)
+	}
+	return true
 }
 
 func (c *Coordinator) SetReactionClient(client ReactionClient) {
@@ -94,7 +165,7 @@ func (c *Coordinator) NotifySendIntent(ctx context.Context, runID, preview strin
 
 func (c *Coordinator) effectiveRecyclePolicy() SessionRecyclePolicy {
 	p := c.cfg.RecyclePolicy
-	if p.MaxTurns <= 0 && p.MaxAge <= 0 && p.MaxContextPct <= 0 {
+	if p.MaxTurns <= 0 && p.MaxAge <= 0 && p.MaxContextPct <= 0 && p.ColdCacheGap <= 0 && p.ColdMinTokens <= 0 {
 		return DefaultSessionRecyclePolicy()
 	}
 	return p
@@ -300,11 +371,17 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		return
 	}
 	interval := 15 * time.Second
-	if c.cfg.Guards.StallThreshold > 0 && c.cfg.Guards.StallThreshold/2 < interval {
-		interval = c.cfg.Guards.StallThreshold / 2
-		if interval < 20*time.Millisecond {
-			interval = 20 * time.Millisecond
+	for _, d := range []time.Duration{
+		c.cfg.Guards.StallThreshold,
+		c.cfg.LiveStall.StdinStallTimeout,
+		c.cfg.LiveStall.NonStdinStallTimeout,
+	} {
+		if d > 0 && d/2 < interval {
+			interval = d / 2
 		}
+	}
+	if interval < 20*time.Millisecond {
+		interval = 20 * time.Millisecond
 	}
 	now := c.cfg.Now().UTC()
 	c.mu.Lock()
@@ -314,6 +391,8 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 	}
 	c.lastStallCheck = now
 	c.mu.Unlock()
+
+	c.checkLiveStalledRuns(ctx, now)
 
 	actions := c.guards.EvaluateStalledTask(ctx, c.store, now)
 	for _, act := range actions {
@@ -352,6 +431,97 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		if err == nil {
 			c.Wake()
 		}
+	}
+}
+
+func (c *Coordinator) checkLiveStalledRuns(ctx context.Context, now time.Time) {
+	if c == nil || c.store == nil || c.liveStall == nil {
+		return
+	}
+	type candidate struct {
+		handle           *activeRunHandle
+		run              AgentRun
+		backend          agentproto.Backend
+		turnInProgress   bool
+		outstandingTools int
+		staleFor         time.Duration
+		recovering       bool
+	}
+	c.mu.Lock()
+	candidates := make([]candidate, 0, len(c.activeRuns))
+	for _, h := range c.activeRuns {
+		if h == nil {
+			continue
+		}
+		lastEv := h.lastEventAt
+		if lastEv.IsZero() {
+			lastEv = h.startedAt
+		}
+		candidates = append(candidates, candidate{
+			handle:           h,
+			run:              h.run,
+			backend:          h.backend,
+			turnInProgress:   h.run.Status == RunRunning || strings.TrimSpace(h.run.NativeTurnID) != "",
+			outstandingTools: len(h.openTools),
+			staleFor:         now.Sub(lastEv),
+			recovering:       h.recovering,
+		})
+	}
+	c.mu.Unlock()
+
+	for _, cand := range candidates {
+		pending := c.store.CountPendingInboxForRole(ctx, cand.run.ProjectID, cand.run.RoleID)
+		verdict := EvaluateLiveStalledRun(LiveStallFacts{
+			Backend:           cand.backend,
+			TurnInProgress:    cand.turnInProgress,
+			PendingInboxCount: pending,
+			OutstandingTools:  cand.outstandingTools,
+			StaleFor:          cand.staleFor,
+			RecoveryUnderway:  cand.recovering,
+		}, c.cfg.LiveStall)
+		if !verdict.Broken {
+			continue
+		}
+		allowed, escalateOnce := c.liveStall.RecordRestart(cand.run.ProjectID, cand.run.RoleID, c.cfg.LiveStall.MaxRestarts)
+		if !allowed {
+			if escalateOnce {
+				roleName := cand.run.RoleID
+				if role, rErr := c.store.GetRole(ctx, cand.run.RoleID); rErr == nil && strings.TrimSpace(role.Name) != "" {
+					roleName = role.Name
+				}
+				notice := fmt.Sprintf("⚠️ 角色 %s 在仍有 %d 条待处理消息的情况下执行卡死（连续自动重启已达上限），请 Leader 或人类介入检查。", roleName, pending)
+				c.postGuardFeishuNotice(ctx, cand.run.ProjectID, cand.run.RoleID, notice)
+				if leader, ok := c.resolveProjectLeader(ctx, cand.run.ProjectID); ok && leader.ID != "" && leader.ID != cand.run.RoleID {
+					c.mu.Lock()
+					c.stallSeq++
+					seq := c.stallSeq
+					c.mu.Unlock()
+					_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
+						DedupKey:     fmt.Sprintf("live-stall-esc:%s:%d", cand.run.ID, seq),
+						ProjectID:    cand.run.ProjectID,
+						TaskID:       cand.run.TaskID,
+						TargetRoleID: leader.ID,
+						FromActor:    "system:stall-guard",
+						Content:      notice,
+					})
+					c.Wake()
+				}
+			}
+			continue
+		}
+		c.mu.Lock()
+		if cand.handle.recovering || c.activeRuns[cand.run.ID] != cand.handle {
+			c.mu.Unlock()
+			continue
+		}
+		cand.handle.recovering = true
+		c.mu.Unlock()
+
+		runCopy := cand.run
+		go func() {
+			c.stopRun(context.Background(), runCopy, RunFailed, "stalled_with_work", true)
+			c.Wake()
+		}()
 	}
 }
 

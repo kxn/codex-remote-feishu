@@ -13,13 +13,16 @@ type SessionRecyclePolicy struct {
 	MaxTurns      int
 	MaxAge        time.Duration
 	MaxContextPct int
+	ColdCacheGap  time.Duration
+	ColdMinTokens int
 }
 
 func DefaultSessionRecyclePolicy() SessionRecyclePolicy {
 	return SessionRecyclePolicy{
 		MaxTurns:      25,
-		MaxAge:        6 * time.Hour,
 		MaxContextPct: 80,
+		ColdCacheGap:  60 * time.Minute,
+		ColdMinTokens: 64_000,
 	}
 }
 
@@ -28,6 +31,12 @@ func DefaultSessionRecyclePolicy() SessionRecyclePolicy {
 type WarmCarrierController interface {
 	ReleaseWarmRole(projectID, roleID string)
 	ReleaseAllWarm()
+}
+
+// BusySteerController is optionally implemented by CarrierRuntime to inject
+// follow-up user messages mid-turn for backends that support CommandTurnSteer.
+type BusySteerController interface {
+	SteerActiveTurn(ctx context.Context, projectID, roleID, prompt string) (bool, error)
 }
 
 func (s *Store) RecordMemberSessionTurn(ctx context.Context, projectID, roleID, sessionID string, at time.Time) error {
@@ -68,17 +77,30 @@ func (s *Store) ClearMemberSession(ctx context.Context, projectID, roleID string
 }
 
 func ShouldRecycleSession(member ProjectMember, observedContextPct int, now time.Time, policy SessionRecyclePolicy) (bool, string) {
+	return ShouldRecycleSessionWithUsage(member, 0, observedContextPct, now, policy)
+}
+
+// ShouldRecycleSessionWithUsage aligns with Raft RFC 070 wake_recycle:
+// recycle when prompt cache has expired AND retained token volume is large,
+// or when context pressure/turn/age hard caps are reached.
+func ShouldRecycleSessionWithUsage(member ProjectMember, observedTokens, observedContextPct int, now time.Time, policy SessionRecyclePolicy) (bool, string) {
 	if strings.TrimSpace(member.NativeSessionID) == "" {
 		return false, ""
+	}
+	if policy.ColdCacheGap > 0 && policy.ColdMinTokens > 0 &&
+		!member.LastActiveAt.IsZero() &&
+		now.UTC().Sub(member.LastActiveAt.UTC()) >= policy.ColdCacheGap &&
+		observedTokens >= policy.ColdMinTokens {
+		return true, fmt.Sprintf("cold_cache_tokens:%d", observedTokens)
+	}
+	if policy.MaxContextPct > 0 && observedContextPct >= policy.MaxContextPct {
+		return true, fmt.Sprintf("context_pct:%d", observedContextPct)
 	}
 	if policy.MaxTurns > 0 && member.SessionTurnCount >= policy.MaxTurns {
 		return true, fmt.Sprintf("turn_threshold:%d", member.SessionTurnCount)
 	}
 	if policy.MaxAge > 0 && !member.SessionStartedAt.IsZero() && now.UTC().Sub(member.SessionStartedAt.UTC()) >= policy.MaxAge {
 		return true, "session_age"
-	}
-	if policy.MaxContextPct > 0 && observedContextPct >= policy.MaxContextPct {
-		return true, fmt.Sprintf("context_pct:%d", observedContextPct)
 	}
 	return false, ""
 }

@@ -54,18 +54,24 @@ type CoordinatorConfig struct {
 	SideAskExecutor SideAskExecutor
 	RecyclePolicy   SessionRecyclePolicy
 	Guards          GuardConfig
+	LiveStall       LiveStallConfig
 	IdleGapBriefing time.Duration
 	DisableWarmPool bool
 }
 
 type activeRunHandle struct {
 	run         AgentRun
+	backend     agentproto.Backend
 	inboxID     string
 	teamHomeDir string
 	sourceMsgID string
 	chatID      string
 	gatewayID   string
 	pid         int
+	startedAt   time.Time
+	lastEventAt time.Time
+	openTools   map[string]struct{}
+	recovering  bool
 	cancel      context.CancelFunc
 	doneCh      chan struct{}
 	once        sync.Once
@@ -90,6 +96,7 @@ type Coordinator struct {
 	tokens      *TokenRegistry
 	ledger      *VisibleDeliveryLedger
 	guards      *GuardTracker
+	liveStall   *LiveStallTracker
 	sendIntents *SendIntentTracker
 	runtime     CarrierRuntime
 	cfg         CoordinatorConfig
@@ -124,7 +131,8 @@ func NewCoordinator(
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
-	if cfg.RecyclePolicy.MaxTurns <= 0 && cfg.RecyclePolicy.MaxAge <= 0 && cfg.RecyclePolicy.MaxContextPct <= 0 {
+	if cfg.RecyclePolicy.MaxTurns <= 0 && cfg.RecyclePolicy.MaxAge <= 0 && cfg.RecyclePolicy.MaxContextPct <= 0 &&
+		cfg.RecyclePolicy.ColdCacheGap <= 0 && cfg.RecyclePolicy.ColdMinTokens <= 0 {
 		cfg.RecyclePolicy = DefaultSessionRecyclePolicy()
 	}
 	if cfg.IdleGapBriefing <= 0 {
@@ -137,6 +145,7 @@ func NewCoordinator(
 		tokens:      tokens,
 		ledger:      NewVisibleDeliveryLedger(cfg.Now),
 		guards:      NewGuardTracker(cfg.Guards),
+		liveStall:   NewLiveStallTracker(),
 		sendIntents: NewSendIntentTracker(cfg.ReactionClient),
 		runtime:     runtime,
 		cfg:         cfg,
@@ -314,13 +323,15 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		backend = agentproto.BackendCodex
 	}
 	now := c.cfg.Now().UTC()
+	ctxTokens := c.guards.ContextTokens(project.ID, role.ID)
 	ctxPct := c.guards.ContextUtilization(project.ID, role.ID)
-	recycled, recycleReason := ShouldRecycleSession(member, ctxPct, now, c.effectiveRecyclePolicy())
+	recycled, recycleReason := ShouldRecycleSessionWithUsage(member, ctxTokens, ctxPct, now, c.effectiveRecyclePolicy())
 	if recycled {
 		_ = c.store.ClearMemberSession(ctx, project.ID, role.ID)
 		c.releaseWarmRole(project.ID, role.ID)
 		c.ledger.ResetSession(project.ID, role.ID)
 		c.guards.ResetContextUtilization(project.ID, role.ID)
+		c.liveStall.RecordProgress(project.ID, role.ID)
 		member.NativeSessionID = ""
 		member.SessionTurnCount = 0
 		member.SessionStartedAt = time.Time{}
@@ -352,7 +363,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
 	standingPrompt := BuildStandingPrompt(project, role, roster, teamHomeDir)
+	_, stableHash := BuildStableStandingPromptForHash(project, role, roster, teamHomeDir)
 	isFreshSession := strings.TrimSpace(member.NativeSessionID) == ""
+	var standingRefreshPrompt string
+	if teamHomeDir != "" {
+		if CheckStandingPromptRefresh(teamHomeDir, member.NativeSessionID, stableHash, now) && !isFreshSession {
+			standingRefreshPrompt = standingPrompt
+		}
+	}
 	var startupMemory string
 	if isFreshSession {
 		c.ledger.ResetSession(project.ID, role.ID)
@@ -376,6 +394,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 	prompt, err := BuildRunPromptWithOptions(ctx, c.store, project, role, taskPtr, msg, RunPromptOptions{
 		StandingPrompt:          standingPrompt,
+		StandingRefreshPrompt:   standingRefreshPrompt,
 		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
 		Roster:                  roster,
 		TeamHomeDir:             teamHomeDir,
@@ -420,11 +439,15 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	runCtx, runCancel := context.WithCancel(context.Background())
 	handle := &activeRunHandle{
 		run:         run,
+		backend:     backend,
 		inboxID:     msg.ID,
 		teamHomeDir: teamHomeDir,
 		sourceMsgID: msg.SourceMsgID,
 		chatID:      project.ChatID,
 		gatewayID:   role.GatewayID,
+		startedAt:   now,
+		lastEventAt: now,
+		openTools:   map[string]struct{}{},
 		cancel:      runCancel,
 		doneCh:      make(chan struct{}),
 	}
@@ -468,6 +491,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	c.mu.Lock()
 	handle.run.NativeTurnID = turnID
+	handle.run.Status = RunRunning
+	handle.lastEventAt = c.cfg.Now().UTC()
 	c.mu.Unlock()
 	if err := c.store.MarkRunRunning(ctx, run.ID, member.NativeSessionID, turnID); err != nil {
 		return err
@@ -525,6 +550,9 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 	now := c.cfg.Now().UTC()
 	if status == RunDone {
 		_ = c.store.RecordMemberSessionTurn(ctx, run.ProjectID, run.RoleID, sessionID, now)
+		if c.liveStall != nil {
+			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
+		}
 	}
 	handle := c.removeActiveRun(runID)
 	if handle != nil {

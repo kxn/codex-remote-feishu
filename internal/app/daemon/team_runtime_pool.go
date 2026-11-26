@@ -10,6 +10,7 @@ import (
 )
 
 var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
+var _ team.BusySteerController = (*TeamCarrierRuntime)(nil)
 
 const maxAssistantTextBufferBytes = 4096
 
@@ -304,9 +305,6 @@ func isTrackableToolItemKind(kind string) bool {
 
 func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
 	r.observeItemCommandIntent(ctx, connID, instanceID, coord, ev)
-	if coord == nil || !isTrackableToolItemKind(ev.ItemKind) {
-		return
-	}
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var runID string
@@ -314,8 +312,13 @@ func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint
 		runID = slot.runID
 	}
 	r.mu.Unlock()
-	if runID != "" {
-		coord.RecordLocalToolCall(runID)
+	if coord != nil && runID != "" {
+		if ev.ItemID != "" || ev.ItemKind != "" {
+			coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, isTrackableToolItemKind(ev.ItemKind), false)
+		}
+		if isTrackableToolItemKind(ev.ItemKind) {
+			coord.RecordLocalToolCall(runID)
+		}
 	}
 }
 
@@ -343,46 +346,48 @@ func (r *TeamCarrierRuntime) observeItemCommandIntent(ctx context.Context, connI
 }
 
 func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, ev agentproto.Event) {
-	if ev.Delta == "" || !isAssistantTextItemKind(ev.ItemKind) {
-		return
-	}
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
+	var runID string
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
-		rem := maxAssistantTextBufferBytes - slot.assistantBuf.Len()
-		if rem > 0 {
-			chunk := ev.Delta
-			if len(chunk) > rem {
-				chunk = chunk[:rem]
+		runID = slot.runID
+		if ev.Delta != "" && isAssistantTextItemKind(ev.ItemKind) {
+			rem := maxAssistantTextBufferBytes - slot.assistantBuf.Len()
+			if rem > 0 {
+				chunk := ev.Delta
+				if len(chunk) > rem {
+					chunk = chunk[:rem]
+				}
+				slot.assistantBuf.WriteString(chunk)
 			}
-			slot.assistantBuf.WriteString(chunk)
 		}
 	}
 	r.mu.Unlock()
+	if coord := r.getCoordinator(); coord != nil && runID != "" && (ev.Delta != "" || ev.Preview != "") {
+		coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, false, false)
+	}
 }
 
 func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	var runID, projID, roleID string
+	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+		runID = slot.runID
+		projID = slot.projectID
+		roleID = slot.roleID
+	}
+	r.mu.Unlock()
+	if coord != nil && runID != "" {
+		coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, false, isTrackableToolItemKind(ev.ItemKind))
+	}
 	if isCompactionItemKind(ev.ItemKind) {
-		r.mu.Lock()
-		slot := r.lookupSlotLocked(instanceID)
-		var projID, roleID string
-		if slot != nil {
-			projID, roleID = slot.projectID, slot.roleID
-		}
-		r.mu.Unlock()
 		if coord != nil && coord.Ledger() != nil && projID != "" && roleID != "" {
 			coord.Ledger().ResetSession(projID, roleID)
 		}
 		return
 	}
 	if isTrackableToolItemKind(ev.ItemKind) {
-		r.mu.Lock()
-		slot := r.lookupSlotLocked(instanceID)
-		var runID string
-		if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
-			runID = slot.runID
-		}
-		r.mu.Unlock()
 		if coord != nil && runID != "" {
 			coord.RecordLocalToolCall(runID)
 		}
@@ -392,8 +397,8 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 		return
 	}
 	r.mu.Lock()
-	slot := r.lookupSlotLocked(instanceID)
-	var runID, text string
+	slot = r.lookupSlotLocked(instanceID)
+	var text string
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
 		text = strings.TrimSpace(ev.Preview)
@@ -435,6 +440,65 @@ func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string,
 	}
 	r.mu.Unlock()
 	if coord != nil && projID != "" && roleID != "" {
-		coord.RecordContextUtilization(projID, roleID, pct)
+		coord.RecordContextUsage(projID, roleID, used, pct)
 	}
+}
+
+func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, projectID, roleID, prompt string) (bool, error) {
+	if r == nil || r.app == nil || strings.TrimSpace(prompt) == "" {
+		return false, nil
+	}
+	r.mu.Lock()
+	var targetWSID, sessionID, turnID string
+	var matched bool
+	for _, slot := range r.slots {
+		if slot == nil || slot.finished || slot.stopping || slot.idle {
+			continue
+		}
+		if slot.projectID != projectID || slot.roleID != roleID {
+			continue
+		}
+		if !team.SupportsLiveTurnSteer(slot.backend) {
+			continue
+		}
+		if strings.TrimSpace(slot.sessionID) == "" || strings.TrimSpace(slot.turnID) == "" || slot.connID == 0 {
+			continue
+		}
+		targetWSID = slot.carrierInstanceID
+		if targetWSID == "" {
+			targetWSID = slot.instanceID
+		}
+		sessionID = slot.sessionID
+		turnID = slot.turnID
+		matched = true
+		break
+	}
+	r.mu.Unlock()
+	if !matched {
+		return false, nil
+	}
+	cmd := agentproto.Command{
+		CommandID: team.NewID("tsteer"),
+		IssuedAt:  time.Now().UTC(),
+		Kind:      agentproto.CommandTurnSteer,
+		Origin: agentproto.Origin{
+			Surface: "team:" + strings.TrimSpace(projectID),
+			UserID:  roleID,
+			ChatID:  projectID,
+		},
+		Target: agentproto.Target{
+			ThreadID: strings.TrimSpace(sessionID),
+			TurnID:   strings.TrimSpace(turnID),
+		},
+		Prompt: agentproto.Prompt{
+			Inputs: []agentproto.Input{{
+				Type: agentproto.InputText,
+				Text: prompt,
+			}},
+		},
+	}
+	if err := r.app.SendCarrierCommand(targetWSID, cmd); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -9,6 +9,7 @@ import (
 
 type RunPromptOptions struct {
 	StandingPrompt          string
+	StandingRefreshPrompt   string
 	IncludeStandingInPrompt bool
 	Roster                  []RosterMemberInfo
 	TeamHomeDir             string
@@ -29,6 +30,8 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 
 	if opts.IncludeStandingInPrompt && strings.TrimSpace(opts.StandingPrompt) != "" {
 		fmt.Fprintf(&b, "<standing-instructions>\n%s\n</standing-instructions>\n\n", strings.TrimSpace(opts.StandingPrompt))
+	} else if refresh := strings.TrimSpace(opts.StandingRefreshPrompt); refresh != "" {
+		fmt.Fprintf(&b, "<standing-instructions-update>\n以下常驻协作守则/同事花名册自本会话启动后已更新，请以本最新版为准（历史对话缓存仍有效）：\n\n%s\n</standing-instructions-update>\n\n", refresh)
 	}
 
 	fmt.Fprintf(&b, "# AI 团队协作唤醒简报\n\n")
