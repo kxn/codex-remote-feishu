@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-11-21`
-> Summary: 增加面向阅读和讨论的 Agent 团队产品说明，与研发实施规格分开呈现。
+> Updated: `2026-11-26`
+> Summary: 新增飞书 AI 团队向 Raft.Build 对齐的 15 项机制、三后端能力矩阵与 R1–R4 演进路线设计文档。
 
 ## 1. 适用范围
 
@@ -179,6 +179,7 @@
 ### 6.3 `inprogress`
 
 - [clean-private-and-teams-design.md](./inprogress/clean-private-and-teams-design.md) — 单聊直连基线与 Raft 风格 10 表群团队极简架构设计及四阶段实施路线。
+- [raft-aligned-feishu-team-design.md](./inprogress/raft-aligned-feishu-team-design.md) — 飞书 AI 团队协作内核向 Raft.Build 对齐的 15 项机制依赖、三后端能力对比、飞书映射与 R1–R4 路线图。
 - [claude-backend-integration-plan.md](./inprogress/claude-backend-integration-plan.md)
 - [claude-plan-confirmation-permission-panel-design.md](./inprogress/claude-plan-confirmation-permission-panel-design.md)
 - [claude-live-projection-semantics-design.md](./inprogress/claude-live-projection-semantics-design.md)
