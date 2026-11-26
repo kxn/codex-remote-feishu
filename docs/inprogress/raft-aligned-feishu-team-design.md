@@ -27,7 +27,7 @@
 
 1. **CLI 调用命令与环境变量名不一致**：[entry.go](../../internal/app/daemon/entry.go) 与 [team_runtime.go](../../internal/app/daemon/team_runtime.go) 向子进程注入的是 `CODEX_REMOTE_TEAMCTL_PATH`（指向主二进制，需以 `codex-remote teamctl ...` 运行），但 [prompt.go](../../internal/app/team/prompt.go) 教 AI 跑裸命令 `teamctl msg send ...`，环境 `PATH` 里并不存在独立的 `teamctl` 可执行文件。
 2. **Prompt 未注入项目成员花名册**：[prompt.go](../../internal/app/team/prompt.go) 注入了角色自身信息、项目、任务、记忆和最近交付物，但没有列出同项目其他同事的 `role_id`、名称与职责，导致 Leader 想调用 `delegate` 或发私信给某位同事时不知道目标 ID。
-3. **团队载体未接管原生工具审批事件**：[team_runtime.go](../../internal/app/daemon/team_runtime.go) 目前只监听了 turn 生命周期与系统错误事件，未处理 `EventRequestOpened`。若后端配置需要命令审批，AI 执行 `shell` 调工具时就会挂起等待授权直至超时。
+3. **团队载体未接管原生工具审批事件**：[team_runtime.go](../../internal/app/daemon/team_runtime.go) 目前只监听了 turn 生命周期与系统错误事件，未处理 `EventRequestStarted`。若后端配置需要命令审批，AI 执行 `shell` 调工具时就会挂起等待授权直至超时。
 
 ### 2.2 协作范式层面的根本差距
 
@@ -133,39 +133,45 @@ flowchart TD
 
 ---
 
-## 5. 后端接入能力差异矩阵（本仓三后端 vs Raft Drivers）
+## 5.5 已验证的代码接缝与依赖全图（Implementation-Ready Seam Audit）
 
-目前本仓团队载体复用单聊相同的三后端适配层，但 Raft 针对多 Agent 协作在原生驱动层做了多项专门工程化处理。下面基于对本仓源码与 Raft `codex.ts`、`claude.ts`、`opencode.ts` 的核查，列出真实能力差距与补齐方案：
+动工前已完成全仓关键代码接缝与三后端/飞书 SDK 依赖核查，确认 R1–R4 全部落地路径均无需临时改方案：
 
-| 能力维度 | Raft 驱动现状 | 本仓 Codex (`app-server`) | 本仓 Claude Code (`stream-json`) | 本仓 OpenCode (`opencode acp`) | 团队接入处理方案 |
-| --- | --- | --- | --- | --- | --- |
-| **1. Standing System Prompt 独立通道** | 三后端均标 `supportsNativeStandingPrompt = true`；Codex 用 `developerInstructions`（additive），Claude 用 `--append-system-prompt-file`，OpenCode 在首轮或 session config 注入 | [translator_commands.go](../../internal/adapter/codex/translator_commands.go) 已有 `DeveloperInstruction` 字段，但 [team_runtime.go](../../internal/app/daemon/team_runtime.go) **尚未在团队载体透传** | [app_headless_claude.go](../../internal/app/wrapper/app_headless_claude.go) 支持 `CODEX_REMOTE_CLAUDE_APPEND_SYSTEM_PROMPT` → `appendSystemPrompt`，但团队侧**尚未叠加角色常驻提示** | [adapter/acp](../../internal/adapter/acp/translator.go) **暂无系统级指令字段** | **R1**：为团队载体构建统一的 `TeamStandingPrompt + Role.Responsibilities`；Codex 经 launch 环境变量/ResumePolicy 传入 `developerInstructions`；Claude 拼接到 `ClaudeAppendSystemPromptEnv`；OpenCode 在冷启首条输入前置 `<standing-instructions>` 区块（不覆盖用户配置） |
-| **2. 免审批与团队权限策略** | 统一走受控全权限免手动点审批，安全边界靠 CLI/目录隔离保证 | 由 profile 决定，若设交互审批则 [team_runtime.go](../../internal/app/daemon/team_runtime.go) 未处理 `EventRequestOpened` 会卡死 | 启动参数含 `--allow-dangerously-skip-permissions`，可切 `bypassPermissions` | 由 profile `PermissionMode` 控制，支持回环审批 | **R1**：团队角色提供独立的执行权限策略（默认全自动 `never`/`bypassPermissions`，禁止团队后台因跑 `teamctl` 弹原生权限卡）；若启用受限模式，补接 `EventRequestOpened` 转飞书卡片 |
-| **3. 禁用后端自带 Auto-Memory** | `claude.ts` 显式注入防双写规则避免 Claude 自动记忆污染工作区 `MEMORY.md` | 不适用（Codex 无同构自动写入 `MEMORY.md` 冲突机制） | 目前仅隔离 settings，未针对团队禁用原生 auto-memory（可参照环境变量关闭） | 不适用 | **R1**：Claude 团队载体注入 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`，保证团队角色记忆唯一权威源为 `<teamHome>/MEMORY.md` |
-| **4. 忙时投递（`busyDeliveryMode`）** | **注意真实事实**：`claude.ts` 为 `"direct"`（直接写入 stdin）；`codex.ts` 和 `opencode.ts` 均为 **`"none"`**（稳妥起见等当前 turn 结束或显式打断后再喂新输入） | 协议虽支持 `TurnSteer`，但中断改需求以外普通并发输入宜排到 turn 边界 | `DefaultCapabilitiesForBackend` 声明 `TurnSteer: true`，支持直接打入忙碌会话 | [translator.go](../../internal/adapter/acp/translator.go) 明确返回 `opencode_steer_not_supported` | **一致策略**：日常新消息走安全边界投递（turn 结束或显式 `/update`/中断）；只有 Claude 忙时按需启用直投或排队合并；绝不假定 OpenCode 能中途 Steer |
-| **5. `cwd`（代码目录）vs `TEAM_HOME`（个人记忆目录）** | 工作目录保持在独立隔离位置，`MEMORY.md` / `notes/` 放角色个人目录 | 依赖 `worktreePath`（Git worktree 为 `team-worktrees/<proj>/<role>`） | 同左，但注意 `--setting-sources` 与工作区配置文件关系 | 通过 `--cwd` 传入 `acp` 子进程 | **分离两类路径**：进程 `cwd` 指向项目代码目录（确保能读仓库 `AGENTS.md` / `CLAUDE.md` 与 Git worktree）；另通过 env `CODEX_REMOTE_TEAM_HOME=<stateDir>/team-homes/<role>` 传个人目录路径给提示词与记忆块 |
-| **6. Prompt Cache 与上下文重置（`WakeSessionRecycle`）** | 通用：`lastTurnAt` 超冷却期且旧上下文大 → 主动清空 `sessionId` 开新 session 并喂 `<memory-index>` | 另支持原生 `ThreadCompactStart` | 有压缩观测但缺少稳定主动 compact RPC | 无主动 compact RPC | **完美抹平差异**：不依赖各后端不一致的原生 compact 接口，统一由平台侧 `WakeSessionRecycle`（超窗+过期自动重建 fresh 会话并注 `<memory-index>`）统一解决三后端老化问题 |
-| **7. 忙时旁问分叉（`Side Ask`）** | 仅对 Claude 启用 `--resume --fork-session --no-session-persistence`；状态速答全后端通用 | 暂无等价一次性无副作用分叉机制 | 原生具备所需全部参数（后续可在 wrapper 加薄封装） | 暂无无持久化只读分叉机制 | **分级降级**：第 1 级“问当前状态/进展”全三后端 100% 通用（内存态零模型秒回）；第 2 级“只读上下文深问”仅对 Claude 开放，Codex/OpenCode 返回状态摘要并提示等本轮或插队 |
-| **8. 本地 `teamctl` 通信与代理隔离** | 本地 `daemon` agentProxy 走 loopback 隔离 | [ctl.go](../../internal/app/team/ctl.go) 已对 `127.0.0.1` / `localhost` / `::1` 显式置 `Proxy = nil` | 同左 | 同左 | **已有地基**：补齐按次启动生成 `teamctl` wrapper 并注入 `PATH` 即可三后端无差异使用 |
-| **9. 进程按轮回收 vs 短保活** | 按冷空闲阈值回收；OpenCode `opencode.ts` 显式设 `terminateProcessOnTurnEnd = true` | 可长驻复用，断线可靠重连 | 可常驻 `stream-json`，注意 `turn_end` 后才算 fresh session 可恢复 | `acp` 子进程亦支持会话复用或轮后回收 | **R3**：为 Codex/Claude 启用 3~5 分钟空闲短保活；OpenCode 如稳定性有波动可保留保守回收策略 |
+1. **`teamctl` 执行与 stdin heredoc 链路**：
+   - 入口路由：`cmd/codex-remote/main.go` → `internal/app/launcher/role.go`（`RoleTeamctl`）→ `internal/app/launcher/launcher.go`（补传 `opts.Stdin` 到 `RunTeamctl`，并保留现有 5 参签名兼容 `team.RunCLI`）→ `internal/app/team/ctl.go`（`RunCLIWithIO` 支持 `--text` 缺省时读取非交互 `stdin`）。
+   - 子进程发现：`internal/app/team/cli_wrapper.go` 在 `<stateDir>/team-bin/` 生成跨平台轻量包装器 `teamctl`（调用 `$CODEX_REMOTE_TEAMCTL_PATH teamctl "$@"`），在 `TeamCarrierRuntime.Launch` 把该目录置于子进程 `PATH` 最前并注入 `CODEX_REMOTE_TEAM_HOME`。
+   - 代理隔离：`internal/app/team/ctl.go` 已为 `127.0.0.1` / `localhost` / `::1` 显式设置 `Proxy: nil`。
+
+2. **三后端 Standing Prompt 与免审批契约**：
+   - **Codex (`internal/adapter/codex/translator_config.go`, `internal/core/agentproto/codex_resume_policy.go`)**：`daemon` 侧通过 `applyCodexHeadlessProfileConfigWithProjection` 解析连接契约后构建 `*agentproto.CodexResumePolicy`（若无托管 profile 则构造 `InheritNativeProvider: true`、`Mode: CodexResumeApplyTargetProfile`、`ConnectionContractID: "team-fallback"`、`ThreadPolicyID: "team-standing"` 以通过 `NormalizeCodexResumePolicy` 非空校验），将团队常驻指令合并到 `DeveloperInstruction`；并在 `SendPrompt` 设置 `PromptOverrides{AccessMode: agentproto.AccessModeFullAccess}`。
+   - **Claude Code (`internal/app/wrapper/app_headless_claude.go`, `internal/app/daemon/app_headless_claude_profile.go`)**：`applyClaudeHeadlessProfileEnv` 之后，将团队常驻指令追加拼接到 `config.ClaudeAppendSystemPromptEnv`（不覆盖 profile 原有指令），同时强制注入 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`，并在 `SendPrompt` 设置 `PromptOverrides{AccessMode: agentproto.AccessModeFullAccess}`；`app_child_session_claude.go` 已原生支持 `--fork-session`。
+   - **OpenCode (`internal/adapter/acp/`)**：`acp` 尚无原生系统指令通道且明确不支持中途 `CommandTurnSteer`（返回 `opencode_steer_not_supported`），因此在冷启/轮换后的首轮输入前置 `<standing-instructions>` 区块，并发消息统一按 turn 边界唤醒。
+   - **统一 `EventRequestStarted` 兜底 (`internal/app/daemon/team_runtime.go`)**：监听 `agentproto.EventRequestStarted`（`types.go` 定义为 `"request.started"`），对工具审批/权限请求按三后端通用格式（`type: "approval"`, `decision: "accept"`, `approved: true`, `optionId`）自动放行，对交互式 `RequestTypeRequestUserInput` 等请求立即拒绝并提示改用 `teamctl decision ask`，彻底杜绝 30 分钟挂死。
+
+3. **飞书网关与云文档现有能力接缝**：
+   - 群成员校验：`MultiGatewayController.ProjectChatAPI(gatewayID)`（`internal/adapter/feishu/controller_gateway.go` + `project_members.go`）已暴露 `IsCallerInChat(ctx, chatID)`，可直接校验每个配置角色 Bot 是否真在当前飞书群内。
+   - Bot 入群 / 退群事件：`gateway_runtime.go` 已监听 `OnP2ChatMemberBotAddedV1`；Go SDK 已提供 `OnP2ChatMemberBotDeletedV1`，补齐 `control.ActionFeishuBotRemovedFromGroup` 即可实现退群自动停活、加群自动入组。
+   - 卡片 / Reaction / 云文档：`feishu_outbox.go` 已支持 `SendCard` + `UpdateCard` + `ThreadID`（`ReplyInThread=true`）；`gateway_runtime.go` 已实现 `OperationAddReaction` 与 `OperationRemoveReaction`；`ProjectDocumentAPI`（`project_documents.go` / `project_documents_blocks.go`）已实现 `ListDocumentBlocksPage` 与 `UpdateDocumentBlocks`，可直接做原地文档更新（无删块接口时对多余旧块保留清楚版本区段或安全回退）。
 
 ---
 
-## 6. 单库 `team.db` 轻量化扩展与同构工具面
+## 6. 单库 `team.db` 轻量化扩展、文件划分与同构工具面
 
-### 6.1 `team.db`（严格控制在 12 张表以内）
+### 6.1 `team.db`（严格控制在 12 张表以内 + 幂等迁移）
 
-沿用 [store_schema.go](../../internal/app/team/store_schema.go) 现有 10 张表（`roles`、`projects`、`project_members`、`tasks`、`inbox_messages`、`agent_runs`、`artifacts`、`memories`、`human_decisions`、`outbox`），仅做最小幅度扩展：
+在现有 [store_schema.go](../../internal/app/team/store_schema.go) 10 张表基础上通过 `CREATE TABLE IF NOT EXISTS` 与 [store_migrate.go](../../internal/app/team/store_migrate.go) 的幂等 `PRAGMA table_info` 检查平滑升级线上库：
 
 1. **新增表 11 — `messages`（统一对话与工作间消息流）**：
-   - 关键列：`id`（短 ID / full ID）、`seq INTEGER`（单调递增序号，支撑 `read_cursors` 和排序）、`project_id`、`target`（规范目标：`#group` / `#group:<msgShortId>` / `#group:#<taskNum>`）、`thread_root_msg_id`、`task_id`、`sender_kind`（`human` / `agent` / `system`）、`sender_id`、`sender_name`、`content`、`attachments_json`、`platform_msg_id`（关联飞书消息 ID）、`created_at`。
-   - **用途**：① 为新拉入群的同事提供历史回溯；② 作为 `message read` / `message search` / `task read` 的真实数据源；③ 支撑 `VisibleDeliveryLedger` 与写前新鲜度检查。
-2. **新增表 12 — `read_cursors`（每角色每目标的已读游标、关注态与草稿）**：
-   - 关键列：`project_id`、`role_id`、`target`、`PK(project_id, role_id, target)`、`last_seen_seq`、`following`（`0/1`，支持 `follow`/`unfollow`）、`draft_text`、`draft_msg_kind`、`held_at_seq`、`updated_at`。
-   - **用途**：唯一事实维护谁读到了哪、谁关注哪个话题/任务、以及被 `hold` 暂存的草稿。
-3. **现有表轻量补列（不拆库）**：
-   - `tasks`：增加 `task_number INTEGER`（项目内自增短号 `#1, #2...`，形成可读 ref `#group:#7`）、`source_msg_id TEXT`（来源消息）、`workroom_card_msg_id TEXT`（飞书锚点卡 ID）、`assignee_reason TEXT`、`revision INTEGER`。
-   - `projects`：允许 `member` 状态随飞书入群/退群同步，明确仅群成员可参与本项目调度。
+   - 关键列：`seq INTEGER PRIMARY KEY AUTOINCREMENT`（全局单调序号）、`id TEXT NOT NULL UNIQUE`、`short_id TEXT NOT NULL`（短引用如 `m1a`）、`project_id`、`target`（规范目标 `#group` / `#group:<msgShortId>` / `#group:#<taskNum>` / `dm:<role>`）、`sender_type`（`human` / `agent` / `system`）、`sender_id`、`sender_name`、`kind`（`chat` / `system`）、`body`、`feishu_msg_id`、`source_msg_id`、`task_id`、`attachments_json`、`created_at`。
+   - 索引：`idx_messages_target(project_id, target, seq)`、`idx_messages_short(project_id, short_id)`。
+2. **新增表 12 — `read_cursors`（每角色每目标的已读游标与关注态）**：
+   - 主键：`PRIMARY KEY (project_id, role_id, target)`，列：`last_read_seq`、`last_read_msg_id`、`following INTEGER DEFAULT 1`、`muted INTEGER DEFAULT 0`、`updated_at`。
+   - 写拦截暂存草稿由服务端内存草稿池按 `(run_id, draft_id)` 短周期托管，避免额外建表。
+3. **现有表幂等补列**：
+   - `roles`：`archetype TEXT NOT NULL DEFAULT ''`、`reviewer_isolation INTEGER NOT NULL DEFAULT 0`；
+   - `project_members`：`session_turn_count INTEGER NOT NULL DEFAULT 0`、`session_started_at TEXT NOT NULL DEFAULT ''`、`last_active_at TEXT NOT NULL DEFAULT ''`；
+   - `tasks`：`task_number INTEGER NOT NULL DEFAULT 0`、`source_msg_id TEXT NOT NULL DEFAULT ''`、`workroom_card_msg_id TEXT NOT NULL DEFAULT ''`、`assignee_reason TEXT NOT NULL DEFAULT ''`、`revision INTEGER NOT NULL DEFAULT 1`（迁移时为既有历史任务按项目回填 `task_number`）；
+   - `human_decisions`：`decision_kind TEXT NOT NULL DEFAULT 'decision'`（支持 `decision` / `artifact_review` / `external_commit`）。
 
 ### 6.2 Raft 同构 CLI 命令面（`teamctl`）
 
@@ -174,11 +180,20 @@ flowchart TD
 | 命令家族 | 子命令与关键能力 | 新鲜度规则 |
 | --- | --- | --- |
 | **观测与收件箱** | `teamctl inbox check [--view mentions]` | 只读；列出未读会话/任务行数及对应读取命令 |
-| **消息读写搜** | `teamctl msg send --to <target> [--send-draft\|--discard-draft]`（优先 stdin heredoc）<br>`teamctl msg read --target <target> [--unread\|--around <id>] [--limit N]`<br>`teamctl msg search --query <text> [--target <target>]`<br>`teamctl channel members` | `send` 为 **`hold`**（看 `all`）；`read` 推进已读游标 |
+| **消息读写搜** | `teamctl msg send --to <target> [--send-draft\|--discard-draft]`（支持 `--text` 与 stdin heredoc）<br>`teamctl msg read --target <target> [--unread\|--around <id>] [--limit N]`<br>`teamctl msg search --query <text> [--target <target>]`<br>`teamctl channel members` | `send` 为 **`hold`**（看 `all`）；`read` 推进已读游标 |
 | **关注控制** | `teamctl thread follow\|unfollow --target <target>`<br>`teamctl task follow\|unfollow --task <#N>` | 仅更新 `read_cursors.following` |
-| **任务生命周期** | `teamctl task list [--status ... \| --mine]`<br>`teamctl task view --task <#N>`<br>`teamctl task create --source <msgId> --title ... [--desc ...] [--assignee <role>]`<br>`teamctl task claim --task <#N>` / `unclaim`<br>`teamctl task assign --task <#N> --to <role> --reason "<等待对方做什么>"`<br>`teamctl task update --task <#N> --status <status> [--summary ...]`<br>`teamctl task amend --task <#N> [--title ...] [--desc ...]`<br>`teamctl task reply\|read --task <#N>` | `create`（`source_thread`, `hold`, `all`）<br>`claim` / `assign`（`task_conversation`, `hold`, `chat`；若设 `--reviewer-isolation` 则只报变动不透正文）<br>`unclaim` / `update` / `amend`（`task_conversation`, `attach`, `chat`） |
-| **人工拍板与交付** | `teamctl action ask [--task <#N>] --question "..." [--option "..."]`<br>`teamctl artifact publish --kind doc\|report\|file\|patch --title ... [--doc-token ...]` | 发交互决策卡或更新飞书云文档/结构化交付卡 |
-| **记忆与套路手册** | `teamctl manual search "<keywords>"` / `teamctl manual get <slug>`<br>`teamctl memory put\|get\|revoke`（并支持直接操作 `<teamHome>/MEMORY.md` 与 `notes/`） | 只读 / 作用域校验 |
+| **任务生命周期** | `teamctl task list [--status ... \| --mine]`<br>`teamctl task view --task <#N>`<br>`teamctl task create --source <msgId> --title ... [--desc ...] [--assignee <role>]`<br>`teamctl task claim --task <#N>` / `unclaim`<br>`teamctl task assign --task <#N> --to <role> --reason "<等待对方做什么>"`<br>`teamctl task update --task <#N> --status <status> [--summary ...]`<br>`teamctl task amend --task <#N> [--title ...] [--desc ...]`<br>`teamctl task reply\|read --task <#N>` | `create`（`source_thread`, `hold`, `all`）<br>`claim` / `assign`（`task_conversation`, `hold`, `chat`；若设 `reviewerIsolation` 则只报变动不透正文）<br>`unclaim` / `update` / `amend`（`task_conversation`, `attach`, `chat`） |
+| **人工拍板与交付** | `teamctl decision ask [--task <#N>] [--kind decision\|external_commit] --question "..." [--option "..."]`<br>`teamctl artifact publish --kind doc\|report\|file\|patch --title ... [--doc-token ...]` | 发交互决策卡、不可逆外部操作确认卡或原地更新飞书云文档/交付卡 |
+| **记忆与套路手册** | `teamctl manual search "<keywords>"` / `teamctl manual get <slug>`<br>`teamctl memory put\|get\|revoke`（并配合 `<teamHome>/MEMORY.md` 与 `notes/`） | 只读 / 作用域校验 |
+
+### 6.3 模块拆分与文件行数门禁（每文件 ≤ 850 行，严格低于 1000 行上限）
+
+| 阶段 | 新增 / 主要扩展文件 | 核心职责 |
+| --- | --- | --- |
+| **R1** | `store_migrate.go`、`archetypes.go`、`cli_wrapper.go`、`standing_prompt.go`；改 `ctl.go`、`launcher.go`、`team_runtime.go`、`feishu_ingress.go`、`gateway_runtime.go`、`admin_team.go`、`TeamSection.tsx` | 角色模板与盲审标识、PATH `teamctl` 与 heredoc、三后端系统提示注入、`EventRequestStarted` 审批放行、真实群成员同步、任务终态自动回流唤醒 |
+| **R2** | `store_messages.go`、`addressing.go`、`envelope.go`、`freshness.go`、`tool_api_raft.go`、`ctl_raft.go`、`feishu_workroom.go` | 12 表消息流/游标、`VisibleDeliveryLedger`、`hold/attach` 写拦截、全套 `teamctl` 命令、任务锚点卡 + 话题工作间双层投影 |
+| **R3** | `memory_home.go`、`recipes.go`、`carrier_pool.go`、`guards.go`、`team_runtime_pool.go` | 角色目录 `<memory-index>` 仅冷启注入、内置中文套路手册、载体短保活+输入缓冲+会话轮换、`WakeLoopGuard` / `stalledWithWork` / 防静默检查 |
+| **R4** | `feishu_delivery_cards.go`、`send_intent.go`、`side_ask.go`；改 `doc_delivery.go` | 结构化交付卡（验收通过/修改意见）、云文档块级原位更新、`/tasks` 全局看板、`SendIntent` reaction、忙时两级 Side Ask、`sent=0` 确认卡 |
 
 ---
 
@@ -188,7 +203,7 @@ flowchart TD
 
 | 阶段 | 目标范围 | 关键交付与代码落点 | 验收标准 |
 | --- | --- | --- | --- |
-| **R1：打通真群基线、角色模板与三后端接线** | 立即消灭 M1–M4 的 3 个实测断点，完善建群自动同步群成员与内置角色模板 | 1. 启动时生成临时 `bin/teamctl` wrapper 注入子进程 `PATH` 首部；支持 `--reviewer-isolation` 预留标记；<br>2. [prompt.go](../../internal/app/team/prompt.go) 与三后端对齐 Standing System Prompt：注入同项目成员花名册（含后端、空闲状态）与 `TEAM_HOME`；补齐 Codex `developerInstructions`、Claude `appendSystemPrompt` + `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`、OpenCode 首轮前置指令；<br>3. 团队载体明确免审批权限策略（并接管 `EventRequestOpened` 兜底）；<br>4. 进群/加人/退人事件自动同步 `project_members`，Web 端新增 6 套内置 Raft 原型模板预设；<br>5. 专家完成任务更新状态时自动给父任务/Leader 进 inbox 唤醒 | 真实飞书群拉 3 个不同后端（如 Codex Leader + Claude 开发 + OpenCode/Codex 测试）跑通需求拆解、互相委派、`teamctl` 回群和交付云文档，零手敲路径配置错误与工具报错 |
+| **R1：打通真群基线、角色模板与三后端接线** | 立即消灭 M1–M4 的 3 个实测断点，完善建群自动同步群成员与内置角色模板 | 1. 在 `<stateDir>/team-bin/` 生成跨平台 `teamctl` wrapper 注入子进程 `PATH` 首部，支持 stdin heredoc，角色表增补 `archetype` / `reviewer_isolation`；<br>2. 新增 [standing_prompt.go](../../internal/app/team/standing_prompt.go)，[prompt.go](../../internal/app/team/prompt.go) 保持精炼唤醒上下文并注入同项目成员花名册（含后端、状态）与 `TEAM_HOME`；补齐 Codex `DeveloperInstruction`、Claude `ClaudeAppendSystemPromptEnv` + `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`、OpenCode 冷启前置 `<standing-instructions>`；<br>3. 团队载体以 `AccessModeFullAccess` 运行，并在 [team_runtime.go](../../internal/app/daemon/team_runtime.go) 统一接管 `EventRequestStarted`（自动放行工具审批，拒绝阻塞式前端追问并提示走 `teamctl decision ask`）；<br>4. 接入 `OnP2ChatMemberBotAddedV1` / `OnP2ChatMemberBotDeletedV1` 与 `ProjectChatAPI.IsCallerInChat` 自动同步 `project_members`，Web 端新增 6 套内置 Raft 原型模板预设；<br>5. 任务更新为 `done` / `review` / `failed` 时自动唤醒父任务负责人或 Leader | 真实飞书群拉 3 个不同后端（如 Codex Leader + Claude 开发 + OpenCode/Codex 测试）跑通需求拆解、互相委派、`teamctl` 回群和交付云文档，零手敲路径配置错误与工具报错 |
 | **R2：Raft 核心协作内核与飞书工作间投影** | 引入统一信封、消息流历史、已读游标、`VisibleDeliveryLedger`、`hold/attach` 与完整 `teamctl` 读写/认领/交棒 | 1. `team.db` 新增 `messages` + `read_cursors`（总表 12），`tasks` 增加 `task_number`；<br>2. 服务端维护 `VisibleDeliveryLedger`，实现 `msg send` / `task create|claim|assign|update|amend` 的精确 `hold` vs `attach`；<br>3. 补齐 `inbox check`、`msg read/search`、`channel members`、`task list/view/create/claim/assign/reply/read/follow` 与 stdin heredoc 传正文；<br>4. 飞书落地「源话题对人确认交付 + 群内任务锚点卡 + 锚点卡下工作间话题」双层投影，任务卡片随状态/负责人自动 patch 刷新 | 两个以上 Bot 同时关注群消息时，先抢答/建任务者的后续触发会触发 `hold` 并在读取已发结果后 `--discard-draft` 退出，零重复接单；新加群 Bot 可通过 `msg read` 补齐上下文接手工作 |
 | **R3：持续记忆、Recipes 知识库与稳定性护栏** | 对齐 Raft 的抗长时间运行稳定性、缓存经济性与自动纠偏能力 | 1. 角色 `<stateDir>/team-homes/<role_id>/` 目录与 `MEMORY.md` 索引仅在 fresh/recycle 首轮注入 `<memory-index>`，保护 Prompt Cache；<br>2. 内置精选中文 `manual/recipes` 卡片库（覆盖 `pa-coordinator` / `operator` / `verify-gate` / `when-to-ask-human` / `evidence-handoff` / `discuss-then-assign` 等）+ `teamctl manual search/get`；<br>3. 载体按 `(project, role)` 短保活 + `StartPendingDeliveryBuffer` + `WakeSessionRecycle` 超窗轮换；<br>4. 落地 `WakeLoopGuard`、`stalledWithWork`（连重启上限 2）与人类唤醒轮次“防静默漏交付”补交/告警机制 | 长时间跨天测试：旧会话触发 `WakeSessionRecycle` 后仍凭 `MEMORY.md` + inbox 接续不失忆；注入 0 进展循环时 `WakeLoopGuard` 在第 2 次退避 60s、第 3 次成功挂起不再烧额度；OpenCode 假死测试自动截停重拉且不超过 2 次 |
 | **R4：高阶飞书体验与协作治理** | 把 Raft 的审阅隔离、交互反馈与人机边界做到极致顺滑 | 1. 结构化**交付卡片**（版本号、摘要、原位云文档更新、批注回流、“通过 / 提修改意见”快捷入口）与 `/tasks` 项目全局看板卡；<br>2. 嗅探 `teamctl msg send` 流式参数，提前在目标飞书消息上贴/撤回「处理中」reaction；<br>3. 忙时两级旁问：通用内存态当前状态秒答 + Claude 可选 `--fork-session --no-session-persistence` 只读分叉深问；<br>4. 独立审阅角色启用 `--reviewer-isolation` 盲审隔离，对外不可逆发布/合并前启用 `sent=0` 人类最后确认卡 | 开发提交 PR/改动附五件套证据 → 测试 Bot 盲审不受自辩文本误导独立复测 → 人对交付卡留意见后原地升级 v2 并精准推送 |
