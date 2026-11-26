@@ -77,13 +77,14 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 
 	carrier := NewTeamCarrierRuntime(a, nil)
 	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
-		StateDir:     stateDir,
-		ToolBaseURL:  opts.ToolBaseURL,
-		TeamctlPath:  opts.TeamctlPath,
-		StopTimeout:  opts.StopTimeout,
-		RunTimeout:   opts.RunTimeout,
-		PollInterval: opts.PollInterval,
-		DocDeliverer: docDeliverer,
+		StateDir:       stateDir,
+		ToolBaseURL:    opts.ToolBaseURL,
+		TeamctlPath:    opts.TeamctlPath,
+		StopTimeout:    opts.StopTimeout,
+		RunTimeout:     opts.RunTimeout,
+		PollInterval:   opts.PollInterval,
+		DocDeliverer:   docDeliverer,
+		ReactionClient: a.gateway,
 	})
 	carrier.SetCoordinator(coord)
 	ingress := team.NewGroupIngress(coord)

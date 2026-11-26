@@ -90,6 +90,7 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("- 更新任务状态与结果摘要：`teamctl task update [--id <task_id>] --status running|review|done|failed|canceled --summary \"...\"`\n")
 	b.WriteString("- 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <id> --notify]`\n")
 	b.WriteString("- 请求人类交互拍板：`teamctl decision ask [--task <task_id>] --question \"...\" --option \"方案A\" --option \"方案B\"`\n")
+	b.WriteString("- 高风险外部发送/合并前零发送闸门（sent=0）：`teamctl commit request --question \"确认发送邮件/合入主干？\" --preview \"拟发送内容...\"`\n")
 	b.WriteString("- 沉淀/查询/撤销长期记忆：`teamctl memory put|get|revoke --scope project|role|global --key \"...\" [--content \"...\"]`，个人长记忆索引存 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`\n")
 	b.WriteString("- 按需查阅团队协作手册：`teamctl manual search \"关键词\"`、`teamctl manual get <slug>`（`index` / `when-to-ask-human` / `evidence-handoff` / `memory-hygiene` 等）\n")
 

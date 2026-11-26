@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -261,6 +262,38 @@ func isAssistantTextItemKind(kind string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func isCommandItemKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "commandexecution", "command", "toolcall", "bash", "tool", "exec":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *TeamCarrierRuntime) observeItemCommandIntent(ctx context.Context, connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
+	if coord == nil || !isCommandItemKind(ev.ItemKind) {
+		return
+	}
+	snippet := strings.TrimSpace(ev.Preview + " " + ev.Delta + " " + ev.Name)
+	if snippet == "" {
+		return
+	}
+	if _, ok := team.DetectSendIntentCommand(snippet); !ok {
+		return
+	}
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	var runID string
+	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+		runID = slot.runID
+	}
+	r.mu.Unlock()
+	if runID != "" {
+		coord.NotifySendIntent(ctx, runID, snippet)
 	}
 }
 

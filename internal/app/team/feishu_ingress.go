@@ -362,6 +362,10 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 			return "workspace", arg, true
 		case "/update":
 			return "update", arg, true
+		case "/tasks":
+			return "tasks", arg, true
+		case "/ask":
+			return "ask", arg, true
 		case "/help":
 			return "help", arg, true
 		default:
@@ -482,6 +486,33 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 		}
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 `%s` 至 v%d，旧执行已中止并将重新派发。", updated.ID, updated.SpecVersion))
 
+	case "tasks":
+		tasks, _ := g.store.ListTasks(ctx, project.ID)
+		roleNames := map[string]string{}
+		if roles, rErr := g.store.ListRoles(ctx); rErr == nil {
+			for _, r := range roles {
+				roleNames[r.ID] = r.Name
+			}
+		}
+		op := BuildTasksDashboardCardOperation(project, tasks, roleNames, replyGW, chatID)
+		payloadBytes, _ := json.Marshal(map[string]any{
+			"title":    op.CardTitle,
+			"subtitle": op.CardSubtitle,
+			"body":     op.CardBody,
+		})
+		if _, enqErr := g.store.EnqueueOutbox(ctx, OutboxItem{
+			GatewayID:    replyGW,
+			ChatID:       chatID,
+			ReplyToMsgID: action.MessageID,
+			MsgKind:      OutboxKindCard,
+			PayloadJSON:  string(payloadBytes),
+		}); enqErr == nil && g.coord.outbox != nil {
+			g.coord.outbox.Wake()
+		}
+
+	case "ask":
+		g.handleSideAskCommand(ctx, project, leader, action, arg)
+
 	case "status", "ping", "help":
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatStatusText(ctx, project, leader))
 	}
@@ -509,7 +540,7 @@ func (g *GroupIngress) formatStatusText(ctx context.Context, project Project, le
 	}
 	fmt.Fprintf(&b, "工作区：%s\n", ws)
 	fmt.Fprintf(&b, "运行中：%d | 未完成任务：%d | 待确认决策：%d\n", len(runs), openTasks, len(decisions))
-	fmt.Fprintf(&b, "常用命令：`/status`、`/pause`、`/resume`、`/stop [task_id]`、`/workspace <路径>`、`/update <task_id> <新要求>`")
+	fmt.Fprintf(&b, "常用命令：`/status`、`/tasks`、`/ask [角色] <问题>`、`/pause`、`/resume`、`/stop [task_id]`、`/workspace <路径>`、`/update <task_id> <新要求>`")
 	return b.String()
 }
 
@@ -565,6 +596,21 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		return
 	}
 	if inserted {
+		if action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 && strings.TrimSpace(action.GatewayID) != "" {
+			if runs, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
+				for _, run := range runs {
+					if run.RoleID == targetRoleID {
+						roleName := targetRoleID
+						if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
+							roleName = role.Name
+						}
+						g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
+							fmt.Sprintf("⏳ %s 正在执行当前任务，你的消息已入队，本轮完成后会立即处理（如需只读快查可用 `/ask`）。", roleName))
+						break
+					}
+				}
+			}
+		}
 		g.coord.Wake()
 	}
 }

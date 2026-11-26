@@ -57,6 +57,27 @@ func (c *Coordinator) RecordContextUtilization(projectID, roleID string, pct int
 	c.guards.RecordContextUtilization(projectID, roleID, pct)
 }
 
+func (c *Coordinator) SetReactionClient(client ReactionClient) {
+	if c == nil || c.sendIntents == nil {
+		return
+	}
+	c.sendIntents.SetClient(client)
+}
+
+func (c *Coordinator) NotifySendIntent(ctx context.Context, runID, preview string) {
+	if c == nil || c.sendIntents == nil || strings.TrimSpace(runID) == "" {
+		return
+	}
+	if _, ok := DetectSendIntentCommand(preview); !ok {
+		return
+	}
+	handle := c.getActiveRun(runID)
+	if handle == nil {
+		return
+	}
+	c.sendIntents.MarkTyping(ctx, runID, handle.gatewayID, handle.chatID, handle.sourceMsgID)
+}
+
 func (c *Coordinator) effectiveRecyclePolicy() SessionRecyclePolicy {
 	p := c.cfg.RecyclePolicy
 	if p.MaxTurns <= 0 && p.MaxAge <= 0 && p.MaxContextPct <= 0 {

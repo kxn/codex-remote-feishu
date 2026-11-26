@@ -539,7 +539,10 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 	}
 	waitForCondition(t, 2*time.Second, "artifact notification delivered to group", func() bool {
 		for _, op := range gw.snapshotOps() {
-			if strings.Contains(op.Text, "OAuth2 设计文档") && strings.Contains(op.Text, "(v2)") {
+			if op.Kind == feishu.OperationSendCard &&
+				strings.Contains(op.CardTitle, "OAuth2 设计文档") &&
+				strings.Contains(op.CardTitle, "(v2)") &&
+				len(op.CardElements) > 0 {
 				return true
 			}
 		}

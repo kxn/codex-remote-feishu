@@ -503,7 +503,11 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 		case agentproto.EventRequestStarted:
 			r.handleCarrierRequestStarted(meta.ConnectionID, instanceID, ev)
 
+		case agentproto.EventItemStarted:
+			r.observeItemCommandIntent(ctx, meta.ConnectionID, instanceID, coord, ev)
+
 		case agentproto.EventItemDelta:
+			r.observeItemCommandIntent(ctx, meta.ConnectionID, instanceID, coord, ev)
 			r.observeItemDelta(meta.ConnectionID, instanceID, ev)
 
 		case agentproto.EventItemCompleted:

@@ -117,6 +117,12 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 			DecisionID     string   `json:"decisionId"`
 			DecisionKind   string   `json:"decisionKind"`
 			Preview        string   `json:"preview"`
+			ArtifactID     string   `json:"artifactId"`
+			ArtifactKind   string   `json:"kind"`
+			Version        int      `json:"version"`
+			Summary        string   `json:"summary"`
+			URL            string   `json:"url"`
+			DocToken       string   `json:"docToken"`
 			Question       string   `json:"question"`
 			Options        []string `json:"options"`
 			TaskID         string   `json:"taskId"`
@@ -130,6 +136,7 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 			SpecVersion    int      `json:"specVersion"`
 			ResultSummary  string   `json:"resultSummary"`
 			Title          string   `json:"title"`
+			Subtitle       string   `json:"subtitle"`
 			Body           string   `json:"body"`
 		}
 		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
@@ -137,6 +144,22 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 		}
 		var op feishu.Operation
 		switch {
+		case strings.TrimSpace(payload.ArtifactID) != "":
+			op = BuildArtifactCardOperation(ArtifactCardSpec{
+				GatewayID:        item.GatewayID,
+				SurfaceSessionID: surfaceID,
+				ChatID:           item.ChatID,
+				ArtifactID:       payload.ArtifactID,
+				DecisionID:       payload.DecisionID,
+				TaskID:           payload.TaskID,
+				RoleID:           payload.RoleID,
+				Title:            payload.Title,
+				Kind:             payload.ArtifactKind,
+				Version:          payload.Version,
+				Summary:          payload.Summary,
+				URL:              payload.URL,
+				DocToken:         payload.DocToken,
+			})
 		case strings.TrimSpace(payload.DecisionID) != "":
 			op = BuildDecisionCardOperation(DecisionCardSpec{
 				GatewayID:        item.GatewayID,
@@ -178,6 +201,7 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 				ReceiveIDType:    "chat_id",
 				ChatID:           item.ChatID,
 				CardTitle:        title,
+				CardSubtitle:     strings.TrimSpace(payload.Subtitle),
 				CardBody:         strings.TrimSpace(payload.Body),
 				CardThemeKey:     "info",
 				CardUpdateMulti:  true,

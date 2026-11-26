@@ -50,6 +50,8 @@ type CoordinatorConfig struct {
 	PollInterval    time.Duration
 	Now             func() time.Time
 	DocDeliverer    DocDeliverer
+	ReactionClient  ReactionClient
+	SideAskExecutor SideAskExecutor
 	RecyclePolicy   SessionRecyclePolicy
 	Guards          GuardConfig
 	IdleGapBriefing time.Duration
@@ -60,6 +62,9 @@ type activeRunHandle struct {
 	run         AgentRun
 	inboxID     string
 	teamHomeDir string
+	sourceMsgID string
+	chatID      string
+	gatewayID   string
 	pid         int
 	cancel      context.CancelFunc
 	doneCh      chan struct{}
@@ -79,14 +84,15 @@ func (h *activeRunHandle) closeDone() {
 }
 
 type Coordinator struct {
-	store      *Store
-	outbox     *OutboxWorker
-	workspaces *WorkspaceManager
-	tokens     *TokenRegistry
-	ledger     *VisibleDeliveryLedger
-	guards     *GuardTracker
-	runtime    CarrierRuntime
-	cfg        CoordinatorConfig
+	store       *Store
+	outbox      *OutboxWorker
+	workspaces  *WorkspaceManager
+	tokens      *TokenRegistry
+	ledger      *VisibleDeliveryLedger
+	guards      *GuardTracker
+	sendIntents *SendIntentTracker
+	runtime     CarrierRuntime
+	cfg         CoordinatorConfig
 
 	mu             sync.Mutex
 	activeRuns     map[string]*activeRunHandle
@@ -125,16 +131,17 @@ func NewCoordinator(
 		cfg.IdleGapBriefing = 15 * time.Minute
 	}
 	return &Coordinator{
-		store:      store,
-		outbox:     outbox,
-		workspaces: workspaces,
-		tokens:     tokens,
-		ledger:     NewVisibleDeliveryLedger(cfg.Now),
-		guards:     NewGuardTracker(cfg.Guards),
-		runtime:    runtime,
-		cfg:        cfg,
-		activeRuns: map[string]*activeRunHandle{},
-		wakeCh:     make(chan struct{}, 1),
+		store:       store,
+		outbox:      outbox,
+		workspaces:  workspaces,
+		tokens:      tokens,
+		ledger:      NewVisibleDeliveryLedger(cfg.Now),
+		guards:      NewGuardTracker(cfg.Guards),
+		sendIntents: NewSendIntentTracker(cfg.ReactionClient),
+		runtime:     runtime,
+		cfg:         cfg,
+		activeRuns:  map[string]*activeRunHandle{},
+		wakeCh:      make(chan struct{}, 1),
 	}
 }
 
@@ -414,6 +421,9 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		run:         run,
 		inboxID:     msg.ID,
 		teamHomeDir: teamHomeDir,
+		sourceMsgID: msg.SourceMsgID,
+		chatID:      project.ChatID,
+		gatewayID:   role.GatewayID,
 		cancel:      runCancel,
 		doneCh:      make(chan struct{}),
 	}
@@ -468,6 +478,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	c.tokens.RevokeByRun(handle.run.ID, reason)
 	ClearRoleTokenFile(handle.teamHomeDir)
+	c.sendIntents.ClearTyping(ctx, handle.run.ID)
 	_ = c.guards.FinishRun(handle.run.ID, RunFailed, c.cfg.Now().UTC())
 	if pid > 0 {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
@@ -504,6 +515,7 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 		status = RunCanceled
 	}
 	c.tokens.RevokeByRun(runID, "run_finished")
+	c.sendIntents.ClearTyping(ctx, runID)
 	if !IsTerminalRunStatus(run.Status) {
 		if err := c.store.FinishRun(ctx, runID, status, sessionID, exitReason); err != nil {
 			return err
@@ -718,6 +730,7 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 	}
 
 	_ = c.store.FinishRun(ctx, run.ID, finalStatus, "", reason)
+	c.sendIntents.ClearTyping(ctx, run.ID)
 	_ = c.guards.FinishRun(run.ID, finalStatus, c.cfg.Now().UTC())
 	if removed := c.removeActiveRun(run.ID); removed != nil {
 		ClearRoleTokenFile(removed.teamHomeDir)

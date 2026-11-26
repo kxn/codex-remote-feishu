@@ -27,12 +27,38 @@ type DocDeliverer interface {
 	PublishDoc(ctx context.Context, req DocPublishRequest) (DocPublishResult, error)
 }
 
+type projectDocumentClient interface {
+	CreateWikiNode(ctx context.Context, req feishu.ProjectCreateWikiNodeRequest) (feishu.ProjectWikiNode, error)
+	CreateDocument(ctx context.Context, req feishu.ProjectCreateDocumentRequest) (feishu.ProjectDocumentMetadata, error)
+	ListDocumentBlocksPage(ctx context.Context, req feishu.ProjectDocumentBlocksRequest) (feishu.ProjectDocumentBlocksPage, error)
+	UpdateDocumentBlocks(ctx context.Context, req feishu.ProjectUpdateDocumentBlocksRequest) (feishu.ProjectDocumentBlocksMutation, error)
+	AppendDocumentBlocks(ctx context.Context, req feishu.ProjectAppendDocumentBlocksRequest) (feishu.ProjectDocumentBlocksMutation, error)
+}
+
 type FeishuDocDeliverer struct {
-	lookupAPI func(gatewayID string) (*feishu.ProjectDocumentAPI, error)
+	lookupAPI func(gatewayID string) (projectDocumentClient, error)
 }
 
 func NewFeishuDocDeliverer(lookupAPI func(gatewayID string) (*feishu.ProjectDocumentAPI, error)) *FeishuDocDeliverer {
-	return &FeishuDocDeliverer{lookupAPI: lookupAPI}
+	return &FeishuDocDeliverer{
+		lookupAPI: func(gatewayID string) (projectDocumentClient, error) {
+			if lookupAPI == nil {
+				return nil, fmt.Errorf("feishu doc deliverer is not configured")
+			}
+			api, err := lookupAPI(gatewayID)
+			if err != nil {
+				return nil, err
+			}
+			if api == nil {
+				return nil, fmt.Errorf("project document api unavailable for gateway %q", gatewayID)
+			}
+			return api, nil
+		},
+	}
+}
+
+func newFeishuDocDelivererClient(lookup func(gatewayID string) (projectDocumentClient, error)) *FeishuDocDeliverer {
+	return &FeishuDocDeliverer{lookupAPI: lookup}
 }
 
 func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishRequest) (DocPublishResult, error) {
@@ -60,6 +86,14 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 	switch {
 	case existingToken != "":
 		docID = feishu.ProjectDocumentID(existingToken)
+		if err := syncExistingDocBlocks(ctx, api, docID, req.Content); err != nil {
+			return DocPublishResult{}, err
+		}
+		return DocPublishResult{
+			DocToken:    string(docID),
+			ExternalURL: externalURL,
+		}, nil
+
 	case wikiSpaceID != "":
 		node, err := api.CreateWikiNode(ctx, feishu.ProjectCreateWikiNodeRequest{
 			SpaceID:     wikiSpaceID,
@@ -76,6 +110,7 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 		}
 		docID = resolvedID
 		externalURL = strings.TrimSpace(node.URL)
+
 	default:
 		meta, err := api.CreateDocument(ctx, feishu.ProjectCreateDocumentRequest{
 			Title:       title,
@@ -106,20 +141,155 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 	}, nil
 }
 
-func buildDocxParagraphBlocks(content string) []*larkdocx.Block {
+func syncExistingDocBlocks(ctx context.Context, api projectDocumentClient, docID feishu.ProjectDocumentID, content string) error {
+	paragraphs := splitDocParagraphs(content)
+	if len(paragraphs) == 0 {
+		return nil
+	}
+
+	existingTextIDs, err := listEditableDocTextBlockIDs(ctx, api, docID)
+	if err != nil || len(existingTextIDs) == 0 {
+		// Graceful fallback: append updated section rather than failing delivery when
+		// block-list permission is missing or the existing document has no text blocks yet.
+		fallbackParas := append([]string{"--- 更新版本 ---"}, paragraphs...)
+		_, appendErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
+			DocumentID:    docID,
+			ParentBlockID: string(docID),
+			RevisionID:    -1,
+			Index:         -1,
+			ClientToken:   NewID("docblk"),
+			Blocks:        buildDocxBlocksFromParagraphs(fallbackParas),
+		})
+		return appendErr
+	}
+
+	updateCount := min(len(existingTextIDs), len(paragraphs))
+	var updateReqs []*larkdocx.UpdateBlockRequest
+	for i := 0; i < updateCount; i++ {
+		id := existingTextIDs[i]
+		line := paragraphs[i]
+		updateReqs = append(updateReqs, &larkdocx.UpdateBlockRequest{
+			BlockId: &id,
+			UpdateTextElements: &larkdocx.UpdateTextElementsRequest{
+				Elements: []*larkdocx.TextElement{{
+					TextRun: &larkdocx.TextRun{Content: &line},
+				}},
+			},
+		})
+	}
+	for i := updateCount; i < len(existingTextIDs); i++ {
+		id := existingTextIDs[i]
+		empty := ""
+		updateReqs = append(updateReqs, &larkdocx.UpdateBlockRequest{
+			BlockId: &id,
+			UpdateTextElements: &larkdocx.UpdateTextElementsRequest{
+				Elements: []*larkdocx.TextElement{{
+					TextRun: &larkdocx.TextRun{Content: &empty},
+				}},
+			},
+		})
+	}
+
+	if len(updateReqs) > 0 {
+		if _, uErr := api.UpdateDocumentBlocks(ctx, feishu.ProjectUpdateDocumentBlocksRequest{
+			DocumentID:  docID,
+			RevisionID:  -1,
+			ClientToken: NewID("docupd"),
+			Requests:    updateReqs,
+		}); uErr != nil {
+			fallbackParas := append([]string{"--- 更新版本 ---"}, paragraphs...)
+			_, appendErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
+				DocumentID:    docID,
+				ParentBlockID: string(docID),
+				RevisionID:    -1,
+				Index:         -1,
+				ClientToken:   NewID("docblk"),
+				Blocks:        buildDocxBlocksFromParagraphs(fallbackParas),
+			})
+			return appendErr
+		}
+	}
+
+	if len(paragraphs) > len(existingTextIDs) {
+		extra := buildDocxBlocksFromParagraphs(paragraphs[len(existingTextIDs):])
+		if _, aErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
+			DocumentID:    docID,
+			ParentBlockID: string(docID),
+			RevisionID:    -1,
+			Index:         -1,
+			ClientToken:   NewID("docblk"),
+			Blocks:        extra,
+		}); aErr != nil {
+			return aErr
+		}
+	}
+	return nil
+}
+
+func listEditableDocTextBlockIDs(ctx context.Context, api projectDocumentClient, docID feishu.ProjectDocumentID) ([]string, error) {
+	var ids []string
+	pageToken := ""
+	for page := 0; page < 10; page++ {
+		res, err := api.ListDocumentBlocksPage(ctx, feishu.ProjectDocumentBlocksRequest{
+			DocumentID: docID,
+			RevisionID: -1,
+			PageToken:  pageToken,
+			PageSize:   200,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, blk := range res.Blocks {
+			if blk == nil || blk.BlockId == nil || blk.BlockType == nil {
+				continue
+			}
+			id := strings.TrimSpace(*blk.BlockId)
+			if id == "" || id == string(docID) {
+				continue
+			}
+			if *blk.BlockType == 2 {
+				ids = append(ids, id)
+			}
+		}
+		if !res.HasMore || strings.TrimSpace(res.NextPageToken) == "" {
+			break
+		}
+		pageToken = res.NextPageToken
+	}
+	return ids, nil
+}
+
+func splitDocParagraphs(content string) []string {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil
 	}
-	paragraphs := strings.Split(content, "\n\n")
+	raw := strings.Split(content, "\n\n")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func buildDocxParagraphBlocks(content string) []*larkdocx.Block {
+	return buildDocxBlocksFromParagraphs(splitDocParagraphs(content))
+}
+
+func buildDocxBlocksFromParagraphs(paragraphs []string) []*larkdocx.Block {
+	if len(paragraphs) == 0 {
+		return nil
+	}
 	blocks := make([]*larkdocx.Block, 0, len(paragraphs))
 	textBlockType := 2
 	for _, p := range paragraphs {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		line := strings.TrimSpace(p)
+		if line == "" {
 			continue
 		}
-		line := p
 		blocks = append(blocks, &larkdocx.Block{
 			BlockType: &textBlockType,
 			Text: &larkdocx.Text{
