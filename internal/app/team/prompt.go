@@ -6,18 +6,36 @@ import (
 	"strings"
 )
 
+type RunPromptOptions struct {
+	StandingPrompt          string
+	IncludeStandingInPrompt bool
+	Roster                  []RosterMemberInfo
+	TeamHomeDir             string
+}
+
 func BuildRunPrompt(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage) (string, error) {
+	return BuildRunPromptWithOptions(ctx, store, project, role, task, msg, RunPromptOptions{})
+}
+
+func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage, opts RunPromptOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "# AI 团队协作执行简报\n\n")
+	if opts.IncludeStandingInPrompt && strings.TrimSpace(opts.StandingPrompt) != "" {
+		fmt.Fprintf(&b, "<standing-instructions>\n%s\n</standing-instructions>\n\n", strings.TrimSpace(opts.StandingPrompt))
+	}
+
+	fmt.Fprintf(&b, "# AI 团队协作唤醒简报\n\n")
 	fmt.Fprintf(&b, "## 你的身份\n")
 	fmt.Fprintf(&b, "- Role ID: `%s`\n", role.ID)
 	fmt.Fprintf(&b, "- 名称: %s (Leader: %t)\n", role.Name, role.IsLeader)
 	if resp := strings.TrimSpace(role.Responsibilities); resp != "" {
 		fmt.Fprintf(&b, "- 职责: %s\n", resp)
+	}
+	if strings.TrimSpace(opts.TeamHomeDir) != "" {
+		fmt.Fprintf(&b, "- TEAM_HOME: `%s`\n", opts.TeamHomeDir)
 	}
 
 	fmt.Fprintf(&b, "\n## 当前项目\n")
@@ -26,6 +44,24 @@ func BuildRunPrompt(ctx context.Context, store *Store, project Project, role Rol
 	fmt.Fprintf(&b, "- 参与模式: %s\n", project.ParticipationMode)
 	if strings.TrimSpace(project.WorkspaceRoot) != "" {
 		fmt.Fprintf(&b, "- 主工作目录: `%s`\n", project.WorkspaceRoot)
+	}
+
+	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {
+		fmt.Fprintf(&b, "\n## 同项目活跃成员\n")
+		for _, member := range opts.Roster {
+			if member.MemberStatus == MemberRemoved {
+				continue
+			}
+			leaderTag := ""
+			if member.Role.IsLeader {
+				leaderTag = ", Leader"
+			}
+			busyTag := ""
+			if member.ActiveBusy {
+				busyTag = ", 执行中"
+			}
+			fmt.Fprintf(&b, "- `%s` (%s%s%s): %s\n", member.Role.ID, member.Role.Name, leaderTag, busyTag, compactLine(member.Role.Responsibilities, 60))
+		}
 	}
 
 	if task != nil {
@@ -88,14 +124,10 @@ func BuildRunPrompt(ctx context.Context, store *Store, project Project, role Rol
 	}
 	fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(msg.Content))
 
-	fmt.Fprintf(&b, "\n## 显式协作工具契约 (`teamctl`)\n")
-	fmt.Fprintf(&b, "- 注意：你在标准输出打印的普通文本**不会**自动发送到飞书群。所有对人类或同事的正式交付、汇报、委派、提问与记忆沉淀，必须通过 `teamctl`（使用注入的 `TEAMCTL_URL` 与 `TEAMCTL_TOKEN` 环境变量）显式调用。\n")
-	fmt.Fprintf(&b, "- 发群消息/话题讨论/给同事发消息: `teamctl msg send --to group|thread|role:<role_id> [--thread <id>] --text \"...\"`\n")
-	fmt.Fprintf(&b, "- 拆解委派任务: `teamctl delegate --to <role_id> --title \"...\" --desc \"...\" [--parent <task_id>]`\n")
-	fmt.Fprintf(&b, "- 更新任务状态: `teamctl task update --id <task_id> --status running|review|done|failed|canceled --summary \"...\"`\n")
-	fmt.Fprintf(&b, "- 发布交付物: `teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path ... --url-ref ... --doc-token ... --task ... --notify]`\n")
-	fmt.Fprintf(&b, "- 请求人类拍板: `teamctl decision ask --task <task_id> --question \"...\" --option \"A\" --option \"B\"`\n")
-	fmt.Fprintf(&b, "- 读写/撤销长期记忆: `teamctl memory put|get|revoke --scope project|role|global ...`\n")
+	if !opts.IncludeStandingInPrompt {
+		fmt.Fprintf(&b, "\n## 执行提醒\n")
+		fmt.Fprintf(&b, "- 标准输出不会发群；所有群回复/话题回复/同事私信/委派/状态更新必须调用 `teamctl`（支持 `teamctl msg send --to ... <<'EOF'`）。\n")
+	}
 
 	return b.String(), nil
 }

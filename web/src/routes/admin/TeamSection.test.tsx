@@ -98,7 +98,9 @@ describe("TeamSection", () => {
     expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
       name: "后端开发",
+      archetype: "",
       isLeader: false,
+      reviewerIsolation: false,
       responsibilities: "负责后端 API 与数据库迁移",
       backend: "claude",
       modelProfile: "claude-dev",
@@ -155,7 +157,9 @@ describe("TeamSection", () => {
     expect(createCall).toBeDefined();
     expect(JSON.parse(String(createCall?.init?.body))).toEqual({
       name: "QA 测试",
+      archetype: "",
       isLeader: true,
+      reviewerIsolation: false,
       responsibilities: "负责端到端回归测试",
       backend: "opencode",
       modelProfile: "oc-kimi",
@@ -227,7 +231,7 @@ describe("TeamSection", () => {
     render(<TeamSection {...makeTeamTestProps()} />);
 
     expect(await screen.findByRole("button", { name: /TechLead/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "删除角色" }));
+    await user.click(await screen.findByRole("button", { name: "删除角色" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
     expect(
@@ -258,6 +262,50 @@ describe("TeamSection", () => {
     expect(workspaceCall).toBeDefined();
     expect(JSON.parse(String(workspaceCall?.init?.body))).toEqual({
       workspaceRoot: "/tmp/repo-b",
+    });
+  });
+
+  it("fills role fields automatically from a built-in archetype preset", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: [], projects: [] },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            role: {
+              id: "role-qa-preset",
+              ...body,
+            },
+          },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.selectOptions(screen.getByLabelText("快捷角色模板"), "verify-gate");
+
+    expect(screen.getByLabelText(/角色名称/)).toHaveValue("测试验收");
+    expect(screen.getByLabelText(/独立验收视角/)).toBeChecked();
+    expect(screen.getByLabelText("职责说明")).toHaveValue(
+      "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
+    );
+
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/team/roles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      name: "测试验收",
+      archetype: "verify-gate",
+      isLeader: false,
+      reviewerIsolation: true,
     });
   });
 });

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -13,19 +15,23 @@ import (
 )
 
 type CarrierLaunchRequest struct {
-	InstanceID   string
-	ProjectID    string
-	RoleID       string
-	TaskID       string
-	RunID        string
-	Backend      agentproto.Backend
-	ModelProfile string
-	WorktreePath string
-	SessionID    string
-	ToolBaseURL  string
-	ToolToken    string
-	TeamctlPath  string
-	Prompt       string
+	InstanceID     string
+	ProjectID      string
+	RoleID         string
+	TaskID         string
+	RunID          string
+	Backend        agentproto.Backend
+	ModelProfile   string
+	WorktreePath   string
+	SessionID      string
+	IsFreshSession bool
+	ToolBaseURL    string
+	ToolToken      string
+	TeamctlPath    string
+	TeamBinDir     string
+	TeamHomeDir    string
+	StandingPrompt string
+	Prompt         string
 }
 
 type CarrierRuntime interface {
@@ -36,6 +42,7 @@ type CarrierRuntime interface {
 }
 
 type CoordinatorConfig struct {
+	StateDir     string
 	ToolBaseURL  string
 	TeamctlPath  string
 	StopTimeout  time.Duration
@@ -286,7 +293,26 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		return err
 	}
 
-	prompt, err := BuildRunPrompt(ctx, c.store, project, role, taskPtr, msg)
+	stateDir := strings.TrimSpace(c.cfg.StateDir)
+	if stateDir == "" && c.workspaces != nil {
+		stateDir = strings.TrimSpace(c.workspaces.StateDir())
+	}
+	teamBinDir, _ := EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
+	var teamHomeDir string
+	if stateDir != "" {
+		teamHomeDir = filepath.Join(filepath.Clean(stateDir), "team-homes", sanitizePathToken(role.ID, "role"))
+		_ = os.MkdirAll(teamHomeDir, 0o755)
+	}
+	roster := c.buildProjectRoster(ctx, project.ID)
+	standingPrompt := BuildStandingPrompt(project, role, roster, teamHomeDir)
+	isFreshSession := strings.TrimSpace(member.NativeSessionID) == ""
+
+	prompt, err := BuildRunPromptWithOptions(ctx, c.store, project, role, taskPtr, msg, RunPromptOptions{
+		StandingPrompt:          standingPrompt,
+		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
+		Roster:                  roster,
+		TeamHomeDir:             teamHomeDir,
+	})
 	if err != nil {
 		_ = c.store.FinishRun(ctx, run.ID, RunFailed, "", err.Error())
 		_ = c.store.MarkInboxDone(ctx, msg.ID)
@@ -312,19 +338,23 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	c.mu.Unlock()
 
 	pid, err := c.runtime.Launch(ctx, CarrierLaunchRequest{
-		InstanceID:   instanceID,
-		ProjectID:    project.ID,
-		RoleID:       role.ID,
-		TaskID:       msg.TaskID,
-		RunID:        run.ID,
-		Backend:      backend,
-		ModelProfile: role.ModelProfile,
-		WorktreePath: worktreePath,
-		SessionID:    member.NativeSessionID,
-		ToolBaseURL:  c.toolBaseURL(),
-		ToolToken:    token,
-		TeamctlPath:  c.cfg.TeamctlPath,
-		Prompt:       prompt,
+		InstanceID:     instanceID,
+		ProjectID:      project.ID,
+		RoleID:         role.ID,
+		TaskID:         msg.TaskID,
+		RunID:          run.ID,
+		Backend:        backend,
+		ModelProfile:   role.ModelProfile,
+		WorktreePath:   worktreePath,
+		SessionID:      member.NativeSessionID,
+		IsFreshSession: isFreshSession,
+		ToolBaseURL:    c.toolBaseURL(),
+		ToolToken:      token,
+		TeamctlPath:    c.cfg.TeamctlPath,
+		TeamBinDir:     teamBinDir,
+		TeamHomeDir:    teamHomeDir,
+		StandingPrompt: standingPrompt,
+		Prompt:         prompt,
 	})
 	if err != nil {
 		c.failLaunch(ctx, handle, pid, "launch_failed: "+err.Error())
@@ -482,6 +512,26 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 	return nil
 }
 
+// StopRoleRuns stops any active runs owned by roleID within projectID.
+func (c *Coordinator) StopRoleRuns(ctx context.Context, projectID, roleID, reason string) error {
+	if c == nil || c.store == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runs, err := c.store.ListActiveRuns(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if run.RoleID == roleID {
+			c.stopRun(ctx, run, RunCanceled, reason, false)
+		}
+	}
+	return nil
+}
+
 func (c *Coordinator) ResolveDecision(ctx context.Context, decisionID, decisionText, decidedBy string) (HumanDecision, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -589,4 +639,35 @@ func (c *Coordinator) removeActiveRun(runID string) *activeRunHandle {
 	h := c.activeRuns[runID]
 	delete(c.activeRuns, runID)
 	return h
+}
+
+func (c *Coordinator) buildProjectRoster(ctx context.Context, projectID string) []RosterMemberInfo {
+	if c == nil || c.store == nil {
+		return nil
+	}
+	members, err := c.store.ListProjectMembers(ctx, projectID)
+	if err != nil || len(members) == 0 {
+		return nil
+	}
+	activeRuns, _ := c.store.ListActiveRuns(ctx, projectID)
+	busyRoles := make(map[string]bool, len(activeRuns))
+	for _, r := range activeRuns {
+		busyRoles[r.RoleID] = true
+	}
+	out := make([]RosterMemberInfo, 0, len(members))
+	for _, m := range members {
+		if m.Status == MemberRemoved {
+			continue
+		}
+		role, rErr := c.store.GetRole(ctx, m.RoleID)
+		if rErr != nil {
+			continue
+		}
+		out = append(out, RosterMemberInfo{
+			Role:         role,
+			MemberStatus: m.Status,
+			ActiveBusy:   busyRoles[m.RoleID],
+		})
+	}
+	return out
 }

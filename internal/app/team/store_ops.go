@@ -12,6 +12,7 @@ import (
 func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	role.ID = strings.TrimSpace(role.ID)
 	role.Name = strings.TrimSpace(role.Name)
+	role.Archetype = strings.TrimSpace(role.Archetype)
 	role.Backend = strings.TrimSpace(role.Backend)
 	if role.ID == "" || role.Name == "" || role.Backend == "" {
 		return Role{}, ErrInvalidArgument
@@ -24,12 +25,14 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
-				id, name, is_leader, responsibilities, backend, model_profile,
+				id, name, archetype, is_leader, reviewer_isolation, responsibilities, backend, model_profile,
 				gateway_id, bot_app_id, bot_open_id, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name = excluded.name,
+				archetype = excluded.archetype,
 				is_leader = excluded.is_leader,
+				reviewer_isolation = excluded.reviewer_isolation,
 				responsibilities = excluded.responsibilities,
 				backend = excluded.backend,
 				model_profile = excluded.model_profile,
@@ -37,8 +40,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				bot_app_id = excluded.bot_app_id,
 				bot_open_id = excluded.bot_open_id,
 				updated_at = excluded.updated_at
-		`, role.ID, role.Name, boolToInt(role.IsLeader), role.Responsibilities, role.Backend,
-			role.ModelProfile, role.GatewayID, role.BotAppID, role.BotOpenID,
+		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
+			role.Responsibilities, role.Backend, role.ModelProfile, role.GatewayID, role.BotAppID, role.BotOpenID,
 			formatTime(role.CreatedAt), formatTime(role.UpdatedAt))
 		return err
 	})
@@ -56,36 +59,22 @@ func (s *Store) GetRole(ctx context.Context, roleID string) (Role, error) {
 }
 
 func getRoleTx(ctx context.Context, tx *sql.Tx, roleID string) (Role, error) {
-	var role Role
-	var isLeader int
-	var createdAt, updatedAt string
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, name, is_leader, responsibilities, backend, model_profile,
-		       gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+	row := tx.QueryRowContext(ctx, `
+		SELECT `+roleSelectColumns+`
 		FROM roles WHERE id = ?
-	`, strings.TrimSpace(roleID)).Scan(
-		&role.ID, &role.Name, &isLeader, &role.Responsibilities, &role.Backend,
-		&role.ModelProfile, &role.GatewayID, &role.BotAppID, &role.BotOpenID,
-		&createdAt, &updatedAt,
-	)
+	`, strings.TrimSpace(roleID))
+	role, err := scanRoleRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Role{}, ErrNotFound
 	}
-	if err != nil {
-		return Role{}, err
-	}
-	role.IsLeader = isLeader != 0
-	role.CreatedAt = parseTime(createdAt)
-	role.UpdatedAt = parseTime(updatedAt)
-	return role, nil
+	return role, err
 }
 
 func (s *Store) ListRoles(ctx context.Context) ([]Role, error) {
 	var out []Role
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, name, is_leader, responsibilities, backend, model_profile,
-			       gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			SELECT `+roleSelectColumns+`
 			FROM roles ORDER BY is_leader DESC, name ASC, id ASC
 		`)
 		if err != nil {
@@ -93,16 +82,10 @@ func (s *Store) ListRoles(ctx context.Context) ([]Role, error) {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var r Role
-			var isLeader int
-			var c, u string
-			if err := rows.Scan(&r.ID, &r.Name, &isLeader, &r.Responsibilities, &r.Backend,
-				&r.ModelProfile, &r.GatewayID, &r.BotAppID, &r.BotOpenID, &c, &u); err != nil {
-				return err
+			r, scanErr := scanRoleRow(rows)
+			if scanErr != nil {
+				return scanErr
 			}
-			r.IsLeader = isLeader != 0
-			r.CreatedAt = parseTime(c)
-			r.UpdatedAt = parseTime(u)
 			out = append(out, r)
 		}
 		return rows.Err()
@@ -253,23 +236,15 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, roleID string) 
 }
 
 func getProjectMemberTx(ctx context.Context, tx *sql.Tx, projectID, roleID string) (ProjectMember, error) {
-	var m ProjectMember
-	var status, joined string
-	err := tx.QueryRowContext(ctx, `
-		SELECT project_id, role_id, worktree_path, native_session_id, status, joined_at
+	row := tx.QueryRowContext(ctx, `
+		SELECT `+memberSelectColumns+`
 		FROM project_members WHERE project_id = ? AND role_id = ?
-	`, strings.TrimSpace(projectID), strings.TrimSpace(roleID)).Scan(
-		&m.ProjectID, &m.RoleID, &m.WorktreePath, &m.NativeSessionID, &status, &joined,
-	)
+	`, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
+	m, err := scanProjectMemberRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectMember{}, ErrNotFound
 	}
-	if err != nil {
-		return ProjectMember{}, err
-	}
-	m.Status = MemberStatus(status)
-	m.JoinedAt = parseTime(joined)
-	return m, nil
+	return m, err
 }
 
 func (s *Store) UpdateMemberSessionAndWorktree(ctx context.Context, projectID, roleID, sessionID, worktreePath string) error {

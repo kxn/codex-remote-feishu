@@ -161,17 +161,19 @@ const (
 )
 
 type Role struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	IsLeader         bool      `json:"isLeader"`
-	Responsibilities string    `json:"responsibilities"`
-	Backend          string    `json:"backend"`
-	ModelProfile     string    `json:"modelProfile"`
-	GatewayID        string    `json:"gatewayId"`
-	BotAppID         string    `json:"botAppId"`
-	BotOpenID        string    `json:"botOpenId"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Archetype         string    `json:"archetype,omitempty"`
+	IsLeader          bool      `json:"isLeader"`
+	ReviewerIsolation bool      `json:"reviewerIsolation,omitempty"`
+	Responsibilities  string    `json:"responsibilities"`
+	Backend           string    `json:"backend"`
+	ModelProfile      string    `json:"modelProfile"`
+	GatewayID         string    `json:"gatewayId"`
+	BotAppID          string    `json:"botAppId"`
+	BotOpenID         string    `json:"botOpenId"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 type Project struct {
@@ -190,12 +192,15 @@ type Project struct {
 }
 
 type ProjectMember struct {
-	ProjectID       string       `json:"projectId"`
-	RoleID          string       `json:"roleId"`
-	WorktreePath    string       `json:"worktreePath"`
-	NativeSessionID string       `json:"nativeSessionId"`
-	Status          MemberStatus `json:"status"`
-	JoinedAt        time.Time    `json:"joinedAt"`
+	ProjectID        string       `json:"projectId"`
+	RoleID           string       `json:"roleId"`
+	WorktreePath     string       `json:"worktreePath"`
+	NativeSessionID  string       `json:"nativeSessionId"`
+	Status           MemberStatus `json:"status"`
+	JoinedAt         time.Time    `json:"joinedAt"`
+	SessionTurnCount int          `json:"sessionTurnCount,omitempty"`
+	SessionStartedAt time.Time    `json:"sessionStartedAt,omitempty"`
+	LastActiveAt     time.Time    `json:"lastActiveAt,omitempty"`
 }
 
 type Task struct {
@@ -276,6 +281,7 @@ type HumanDecision struct {
 	ProjectID         string         `json:"projectId"`
 	TaskID            string         `json:"taskId,omitempty"`
 	RequestedByRoleID string         `json:"requestedByRoleId"`
+	DecisionKind      string         `json:"decisionKind,omitempty"`
 	Question          string         `json:"question"`
 	OptionsJSON       string         `json:"optionsJson"`
 	CardMsgID         string         `json:"cardMsgId,omitempty"`

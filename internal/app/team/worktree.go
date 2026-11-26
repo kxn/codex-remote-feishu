@@ -20,6 +20,14 @@ func NewWorkspaceManager(stateDir string) *WorkspaceManager {
 	return &WorkspaceManager{stateDir: filepath.Clean(strings.TrimSpace(stateDir))}
 }
 
+// StateDir returns the base runtime state directory configured on the workspace manager.
+func (m *WorkspaceManager) StateDir() string {
+	if m == nil {
+		return ""
+	}
+	return m.stateDir
+}
+
 func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Project, roleID string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

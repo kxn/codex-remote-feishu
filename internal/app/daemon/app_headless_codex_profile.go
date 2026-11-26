@@ -55,6 +55,12 @@ func (a *App) applyCodexHeadlessProfileConfig(baseEnv, baseArgs []string, backen
 	return env, args, err
 }
 
+func (a *App) applyCodexHeadlessProfileConfigWithProjection(baseEnv, baseArgs []string, backend agentproto.Backend, profileID string) ([]string, []string, *codexprofile.RuntimeProjection, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs, backend, profileID, nil)
+}
+
 func (a *App) applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs []string, backend agentproto.Backend, profileID string, admissionRef *state.CodexAdmissionRef) ([]string, []string, *codexprofile.RuntimeProjection, error) {
 	env := append([]string{}, baseEnv...)
 	args := append([]string{}, baseArgs...)

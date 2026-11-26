@@ -450,6 +450,11 @@ func (s *Store) CreateDecision(ctx context.Context, dec HumanDecision, outboxIte
 	if dec.ID == "" {
 		dec.ID = NewID("dec")
 	}
+	if strings.TrimSpace(dec.DecisionKind) == "" {
+		dec.DecisionKind = "decision"
+	} else {
+		dec.DecisionKind = strings.TrimSpace(dec.DecisionKind)
+	}
 	if dec.OptionsJSON == "" {
 		dec.OptionsJSON = "[]"
 	}
@@ -459,10 +464,10 @@ func (s *Store) CreateDecision(ctx context.Context, dec HumanDecision, outboxIte
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO human_decisions (
-				id, project_id, task_id, requested_by_role_id, question, options_json,
+				id, project_id, task_id, requested_by_role_id, decision_kind, question, options_json,
 				card_msg_id, status, decision, decided_by, decided_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
-		`, dec.ID, dec.ProjectID, dec.TaskID, dec.RequestedByRoleID, dec.Question,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
+		`, dec.ID, dec.ProjectID, dec.TaskID, dec.RequestedByRoleID, dec.DecisionKind, dec.Question,
 			dec.OptionsJSON, dec.CardMsgID, string(dec.Status)); err != nil {
 			return err
 		}
@@ -491,24 +496,19 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 	now := s.nowUTC()
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var d HumanDecision
-		var st, decidedAt string
-		err := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, task_id, requested_by_role_id, question, options_json,
-			       card_msg_id, status, decision, decided_by, decided_at
+		row := tx.QueryRowContext(ctx, `
+			SELECT `+decisionSelectColumns+`
 			FROM human_decisions WHERE id = ?
-		`, decisionID).Scan(
-			&d.ID, &d.ProjectID, &d.TaskID, &d.RequestedByRoleID, &d.Question,
-			&d.OptionsJSON, &d.CardMsgID, &st, &d.Decision, &d.DecidedBy, &decidedAt,
-		)
+		`, decisionID)
+		d, err := scanDecisionRow(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if DecisionStatus(st) != DecisionPending {
-			return fmt.Errorf("%w: decision already %s", ErrInvalidArgument, st)
+		if d.Status != DecisionPending {
+			return fmt.Errorf("%w: decision already %s", ErrInvalidArgument, d.Status)
 		}
 		d.Status = DecisionDecided
 		d.Decision = decisionText

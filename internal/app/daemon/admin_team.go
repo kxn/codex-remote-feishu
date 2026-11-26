@@ -28,18 +28,21 @@ type adminTeamProjectSummary struct {
 }
 
 type adminTeamOverviewResponse struct {
-	Roles    []team.Role               `json:"roles"`
-	Projects []adminTeamProjectSummary `json:"projects"`
+	Roles      []team.Role               `json:"roles"`
+	Projects   []adminTeamProjectSummary `json:"projects"`
+	Archetypes []team.ArchetypePreset    `json:"archetypes"`
 }
 
 type adminTeamRoleWriteRequest struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	IsLeader         bool   `json:"isLeader"`
-	Responsibilities string `json:"responsibilities"`
-	Backend          string `json:"backend"`
-	ModelProfile     string `json:"modelProfile"`
-	GatewayID        string `json:"gatewayId"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Archetype         string `json:"archetype"`
+	IsLeader          bool   `json:"isLeader"`
+	ReviewerIsolation bool   `json:"reviewerIsolation"`
+	Responsibilities  string `json:"responsibilities"`
+	Backend           string `json:"backend"`
+	ModelProfile      string `json:"modelProfile"`
+	GatewayID         string `json:"gatewayId"`
 }
 
 type adminTeamRoleResponse struct {
@@ -116,8 +119,9 @@ func (a *App) handleAdminTeamOverview(w http.ResponseWriter, r *http.Request) {
 		summaries = append(summaries, summary)
 	}
 	writeJSON(w, http.StatusOK, adminTeamOverviewResponse{
-		Roles:    roles,
-		Projects: summaries,
+		Roles:      roles,
+		Projects:   summaries,
+		Archetypes: team.BuiltinArchetypes(),
 	})
 }
 
@@ -226,16 +230,26 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	archetype := strings.TrimSpace(req.Archetype)
+	responsibilities := strings.TrimSpace(req.Responsibilities)
+	if archetype != "" && responsibilities == "" {
+		if preset, ok := team.LookupArchetype(archetype); ok {
+			responsibilities = preset.Responsibilities
+		}
+	}
+
 	toSave := team.Role{
-		ID:               roleID,
-		Name:             name,
-		IsLeader:         req.IsLeader,
-		Responsibilities: strings.TrimSpace(req.Responsibilities),
-		Backend:          backend,
-		ModelProfile:     strings.TrimSpace(req.ModelProfile),
-		GatewayID:        gatewayID,
-		BotAppID:         botAppID,
-		BotOpenID:        botOpenID,
+		ID:                roleID,
+		Name:              name,
+		Archetype:         archetype,
+		IsLeader:          req.IsLeader,
+		ReviewerIsolation: req.ReviewerIsolation,
+		Responsibilities:  responsibilities,
+		Backend:           backend,
+		ModelProfile:      strings.TrimSpace(req.ModelProfile),
+		GatewayID:         gatewayID,
+		BotAppID:          botAppID,
+		BotOpenID:         botOpenID,
 	}
 	if existing != nil {
 		toSave.CreatedAt = existing.CreatedAt

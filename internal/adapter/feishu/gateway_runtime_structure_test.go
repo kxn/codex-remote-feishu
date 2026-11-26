@@ -15,6 +15,8 @@ func TestGatewayRuntimeRegistersBotAddedToGroupEvent(t *testing.T) {
 	for _, needle := range []string{
 		"dispatch.OnP2ChatMemberBotAddedV1",
 		"gatewaypkg.ParseBotAddedToGroupEvent",
+		"dispatch.OnP2ChatMemberBotDeletedV1",
+		"gatewaypkg.ParseBotRemovedFromGroupEvent",
 		"handleGatewayEventAction(ctx, action, handler)",
 	} {
 		if !strings.Contains(source, needle) {

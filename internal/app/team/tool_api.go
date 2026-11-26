@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -253,7 +254,52 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	notifyTarget := resolveTaskCompletionNotifyRole(r.Context(), coord.store, caller, updated)
+	if notifyTarget != "" {
+		notifyContent := fmt.Sprintf("[子任务状态回报] 任务 `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
+			updated.ID, updated.Title, updated.Status, caller.Role.ID)
+		if summary := strings.TrimSpace(updated.ResultSummary); summary != "" {
+			notifyContent += "\n结果摘要：\n" + summary
+		}
+		_, inserted, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
+			DedupKey:     fmt.Sprintf("task-status:%s:%s:%s", updated.ID, updated.Status, formatTime(updated.UpdatedAt)),
+			ProjectID:    caller.Project.ID,
+			TaskID:       updated.ParentTaskID,
+			TargetRoleID: notifyTarget,
+			FromActor:    "role:" + caller.Role.ID,
+			Content:      notifyContent,
+		})
+		if enqErr == nil && inserted {
+			coord.Wake()
+		}
+	}
 	writeJSONOK(w, map[string]any{"ok": true, "task": updated})
+}
+
+func resolveTaskCompletionNotifyRole(ctx context.Context, store *Store, caller callerContext, updated Task) string {
+	switch updated.Status {
+	case TaskDone, TaskReview, TaskFailed:
+	default:
+		return ""
+	}
+	var candidates []string
+	if strings.TrimSpace(updated.ParentTaskID) != "" {
+		if parent, err := store.GetTask(ctx, updated.ParentTaskID); err == nil && strings.TrimSpace(parent.OwnerRoleID) != "" {
+			candidates = append(candidates, strings.TrimSpace(parent.OwnerRoleID))
+		}
+	}
+	if strings.TrimSpace(caller.Project.LeaderRoleID) != "" {
+		candidates = append(candidates, strings.TrimSpace(caller.Project.LeaderRoleID))
+	}
+	for _, roleID := range candidates {
+		if roleID == "" || roleID == caller.Role.ID {
+			continue
+		}
+		if m, err := store.GetProjectMember(ctx, caller.Project.ID, roleID); err == nil && m.Status == MemberActive {
+			return roleID
+		}
+	}
+	return ""
 }
 
 func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {

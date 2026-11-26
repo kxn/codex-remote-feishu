@@ -8,12 +8,18 @@ import (
 	"strings"
 )
 
+const (
+	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
+	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
+	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, question, options_json, card_msg_id, status, decision, decided_by, decided_at`
+)
+
 func scanRoleRow(r rowScanner) (Role, error) {
 	var role Role
-	var isLeader int
+	var isLeader, isolation int
 	var createdAt, updatedAt string
 	err := r.Scan(
-		&role.ID, &role.Name, &isLeader, &role.Responsibilities, &role.Backend,
+		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation, &role.Responsibilities, &role.Backend,
 		&role.ModelProfile, &role.GatewayID, &role.BotAppID, &role.BotOpenID,
 		&createdAt, &updatedAt,
 	)
@@ -21,20 +27,41 @@ func scanRoleRow(r rowScanner) (Role, error) {
 		return Role{}, err
 	}
 	role.IsLeader = isLeader != 0
+	role.ReviewerIsolation = isolation != 0
 	role.CreatedAt = parseTime(createdAt)
 	role.UpdatedAt = parseTime(updatedAt)
 	return role, nil
+}
+
+func scanProjectMemberRow(r rowScanner) (ProjectMember, error) {
+	var m ProjectMember
+	var status, joined, sessionStarted, lastActive string
+	err := r.Scan(
+		&m.ProjectID, &m.RoleID, &m.WorktreePath, &m.NativeSessionID, &status, &joined,
+		&m.SessionTurnCount, &sessionStarted, &lastActive,
+	)
+	if err != nil {
+		return ProjectMember{}, err
+	}
+	m.Status = MemberStatus(status)
+	m.JoinedAt = parseTime(joined)
+	m.SessionStartedAt = parseTime(sessionStarted)
+	m.LastActiveAt = parseTime(lastActive)
+	return m, nil
 }
 
 func scanDecisionRow(r rowScanner) (HumanDecision, error) {
 	var d HumanDecision
 	var status, decidedAt string
 	err := r.Scan(
-		&d.ID, &d.ProjectID, &d.TaskID, &d.RequestedByRoleID, &d.Question,
+		&d.ID, &d.ProjectID, &d.TaskID, &d.RequestedByRoleID, &d.DecisionKind, &d.Question,
 		&d.OptionsJSON, &d.CardMsgID, &status, &d.Decision, &d.DecidedBy, &decidedAt,
 	)
 	if err != nil {
 		return HumanDecision{}, err
+	}
+	if strings.TrimSpace(d.DecisionKind) == "" {
+		d.DecisionKind = "decision"
 	}
 	d.Status = DecisionStatus(status)
 	d.DecidedAt = parseTime(decidedAt)
@@ -65,8 +92,7 @@ func (s *Store) GetRoleByGatewayID(ctx context.Context, gatewayID string) (Role,
 	var out Role
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, name, is_leader, responsibilities, backend, model_profile,
-			       gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			SELECT `+roleSelectColumns+`
 			FROM roles
 			WHERE gateway_id = ?
 			ORDER BY is_leader DESC, created_at ASC, id ASC
@@ -93,8 +119,7 @@ func (s *Store) GetRoleByBotOpenID(ctx context.Context, botOpenID string) (Role,
 	var out Role
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, name, is_leader, responsibilities, backend, model_profile,
-			       gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			SELECT `+roleSelectColumns+`
 			FROM roles
 			WHERE bot_open_id = ?
 			ORDER BY is_leader DESC, created_at ASC, id ASC
@@ -117,8 +142,7 @@ func (s *Store) FindDefaultLeaderRole(ctx context.Context) (Role, error) {
 	var out Role
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, name, is_leader, responsibilities, backend, model_profile,
-			       gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			SELECT `+roleSelectColumns+`
 			FROM roles
 			ORDER BY is_leader DESC,
 			         CASE WHEN gateway_id != '' THEN 0 ELSE 1 END,
@@ -226,7 +250,7 @@ func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]Pro
 	var out []ProjectMember
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT project_id, role_id, worktree_path, native_session_id, status, joined_at
+			SELECT `+memberSelectColumns+`
 			FROM project_members
 			WHERE project_id = ?
 			ORDER BY joined_at ASC, role_id ASC
@@ -236,13 +260,10 @@ func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]Pro
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var m ProjectMember
-			var status, joined string
-			if err := rows.Scan(&m.ProjectID, &m.RoleID, &m.WorktreePath, &m.NativeSessionID, &status, &joined); err != nil {
-				return err
+			m, scanErr := scanProjectMemberRow(rows)
+			if scanErr != nil {
+				return scanErr
 			}
-			m.Status = MemberStatus(status)
-			m.JoinedAt = parseTime(joined)
 			out = append(out, m)
 		}
 		return rows.Err()
@@ -334,8 +355,7 @@ func (s *Store) GetDecision(ctx context.Context, decisionID string) (HumanDecisi
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, task_id, requested_by_role_id, question, options_json,
-			       card_msg_id, status, decision, decided_by, decided_at
+			SELECT `+decisionSelectColumns+`
 			FROM human_decisions WHERE id = ?
 		`, decisionID)
 		d, err := scanDecisionRow(row)
@@ -376,8 +396,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, projectID string) ([]H
 	var out []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, project_id, task_id, requested_by_role_id, question, options_json,
-			       card_msg_id, status, decision, decided_by, decided_at
+			SELECT `+decisionSelectColumns+`
 			FROM human_decisions
 			WHERE project_id = ? AND status = ?
 			ORDER BY rowid ASC
@@ -407,8 +426,7 @@ func (s *Store) FindPendingDecisionByCardMsgID(ctx context.Context, projectID, c
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, task_id, requested_by_role_id, question, options_json,
-			       card_msg_id, status, decision, decided_by, decided_at
+			SELECT `+decisionSelectColumns+`
 			FROM human_decisions
 			WHERE project_id = ? AND card_msg_id = ? AND status = ?
 			LIMIT 1

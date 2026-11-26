@@ -34,6 +34,7 @@ type RunnerSet struct {
 	RunService              func([]string, io.Reader, io.Writer, io.Writer, string) error
 	RunUpgradeHelper        func([]string, io.Reader, io.Writer, io.Writer, string) error
 	RunTeamctl              func(context.Context, []string, []string, io.Writer, io.Writer) error
+	RunTeamctlWithIO        func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) error
 	RunWrapper              func(context.Context, []string, io.Reader, io.Writer, io.Writer, string, string) (int, error)
 }
 
@@ -110,7 +111,13 @@ func Main(opts Options) int {
 		}
 		return 0
 	case RoleTeamctl:
-		if err := opts.Runners.RunTeamctl(ctx, decision.Args, os.Environ(), opts.Stdout, opts.Stderr); err != nil {
+		var err error
+		if opts.Runners.RunTeamctlWithIO != nil {
+			err = opts.Runners.RunTeamctlWithIO(ctx, decision.Args, os.Environ(), opts.Stdin, opts.Stdout, opts.Stderr)
+		} else {
+			err = opts.Runners.RunTeamctl(ctx, decision.Args, os.Environ(), opts.Stdout, opts.Stderr)
+		}
+		if err != nil {
 			_, _ = fmt.Fprintf(opts.Stderr, "teamctl error: %v\n", err)
 			return 1
 		}
@@ -168,7 +175,10 @@ func withDefaults(opts Options) Options {
 	if opts.Runners.RunUpgradeHelper == nil {
 		opts.Runners.RunUpgradeHelper = install.RunUpgradeHelper
 	}
-	if opts.Runners.RunTeamctl == nil {
+	if opts.Runners.RunTeamctlWithIO == nil && opts.Runners.RunTeamctl == nil {
+		opts.Runners.RunTeamctlWithIO = team.RunCLIWithIO
+		opts.Runners.RunTeamctl = team.RunCLI
+	} else if opts.Runners.RunTeamctl == nil {
 		opts.Runners.RunTeamctl = team.RunCLI
 	}
 	if opts.Runners.RunWrapper == nil {

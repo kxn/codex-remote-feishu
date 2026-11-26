@@ -73,6 +73,13 @@ func InboundMetaFromBotAddedToGroupEvent(event *larkim.P2ChatMemberBotAddedV1) *
 	return newInboundMeta(headerFromBotAddedToGroupEvent(event), requestIDFromEventReq(event.EventReq))
 }
 
+func InboundMetaFromBotRemovedFromGroupEvent(event *larkim.P2ChatMemberBotDeletedV1) *control.ActionInboundMeta {
+	if event == nil {
+		return nil
+	}
+	return newInboundMeta(headerFromBotRemovedFromGroupEvent(event), requestIDFromEventReq(event.EventReq))
+}
+
 func InboundMetaFromMenuEvent(event *larkapplication.P2BotMenuV6) *control.ActionInboundMeta {
 	if event == nil {
 		return nil
@@ -143,6 +150,13 @@ func headerFromMessageReactionCreatedEvent(event *larkim.P2MessageReactionCreate
 }
 
 func headerFromBotAddedToGroupEvent(event *larkim.P2ChatMemberBotAddedV1) *larkevent.EventHeader {
+	if event == nil || event.EventV2Base == nil {
+		return nil
+	}
+	return event.EventV2Base.Header
+}
+
+func headerFromBotRemovedFromGroupEvent(event *larkim.P2ChatMemberBotDeletedV1) *larkevent.EventHeader {
 	if event == nil || event.EventV2Base == nil {
 		return nil
 	}

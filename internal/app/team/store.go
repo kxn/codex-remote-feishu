@@ -91,7 +91,7 @@ func (s *Store) applySchema(ctx context.Context) error {
 				return fmt.Errorf("apply team schema: %w", err)
 			}
 		}
-		return nil
+		return s.runMigrations(ctx, tx)
 	})
 }
 

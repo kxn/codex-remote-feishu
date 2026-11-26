@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -20,20 +22,21 @@ import (
 const defaultTeamCarrierLaunchTimeout = 20 * time.Second
 
 type teamCarrierSlot struct {
-	runID        string
-	projectID    string
-	roleID       string
-	instanceID   string
-	backend      agentproto.Backend
-	worktreePath string
-	sessionID    string
-	turnID       string
-	pid          int
-	connID       uint64
-	helloCh      chan struct{}
-	helloOnce    sync.Once
-	finished     bool
-	stopping     bool
+	runID             string
+	projectID         string
+	roleID            string
+	instanceID        string
+	backend           agentproto.Backend
+	worktreePath      string
+	sessionID         string
+	turnID            string
+	pid               int
+	connID            uint64
+	codexResumePolicy *agentproto.CodexResumePolicy
+	helloCh           chan struct{}
+	helloOnce         sync.Once
+	finished          bool
+	stopping          bool
 }
 
 // TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
@@ -161,6 +164,12 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 	if strings.TrimSpace(req.TeamctlPath) != "" {
 		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAMCTL_PATH", strings.TrimSpace(req.TeamctlPath))
 	}
+	if strings.TrimSpace(req.TeamHomeDir) != "" {
+		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_HOME", strings.TrimSpace(req.TeamHomeDir))
+	}
+	if strings.TrimSpace(req.TeamBinDir) != "" {
+		env = team.PrependPathEnv(env, req.TeamBinDir)
+	}
 	if strings.TrimSpace(req.SessionID) != "" {
 		env = config.UpsertEnvValue(env, config.ResumeThreadIDEnv, strings.TrimSpace(req.SessionID))
 	}
@@ -170,16 +179,18 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 	case agentproto.BackendCodex:
 		profileID := state.NormalizeCodexProfileID(req.ModelProfile)
 		env = config.UpsertEnvValue(env, config.CodexRuntimeProfileIDEnv, profileID)
-		projectedEnv, projectedArgs, projErr := r.app.applyCodexHeadlessProfileConfig(env, launchArgs, backend, profileID)
+		projectedEnv, projectedArgs, projection, projErr := r.app.applyCodexHeadlessProfileConfigWithProjection(env, launchArgs, backend, profileID)
 		if projErr != nil {
 			if strings.TrimSpace(req.ModelProfile) != "" {
 				cleanupSlot()
 				return 0, fmt.Errorf("prepare codex team profile %q: %w", profileID, projErr)
 			}
 			log.Printf("team carrier launch using fallback codex env (profile=%s): %v", profileID, projErr)
+			slot.codexResumePolicy = buildTeamCodexResumePolicy(nil, req.StandingPrompt)
 		} else {
 			env = projectedEnv
 			launchArgs = projectedArgs
+			slot.codexResumePolicy = buildTeamCodexResumePolicy(projection, req.StandingPrompt)
 		}
 	case agentproto.BackendClaude:
 		profileID := state.NormalizeClaudeProfileID(req.ModelProfile)
@@ -199,6 +210,8 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 				}
 			}
 		}
+		env = config.UpsertEnvValue(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+		env = mergeTeamClaudeAppendSystemPrompt(env, req.StandingPrompt)
 	case agentproto.BackendOpenCode:
 		env = config.UpsertEnvValue(env, config.OpenCodeRuntimeProfileIDEnv, state.NormalizeOpenCodeProfileID(req.ModelProfile))
 	}
@@ -258,11 +271,15 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 	r.mu.Lock()
 	slot := r.slots[instanceID]
 	var roleID, projectID string
+	var codexPolicy *agentproto.CodexResumePolicy
 	if slot != nil {
 		roleID = slot.roleID
 		projectID = slot.projectID
 		if strings.TrimSpace(sessionID) == "" {
 			sessionID = slot.sessionID
+		}
+		if slot.backend == agentproto.BackendCodex && slot.codexResumePolicy != nil {
+			codexPolicy = agentproto.CloneCodexResumePolicy(slot.codexResumePolicy)
 		}
 	}
 	r.mu.Unlock()
@@ -279,7 +296,11 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 			UserID:  roleID,
 			ChatID:  projectID,
 		},
-		Target: plan.LegacyTarget(),
+		Target:      plan.LegacyTarget(),
+		CodexResume: codexPolicy,
+		Overrides: agentproto.PromptOverrides{
+			AccessMode: agentproto.AccessModeFullAccess,
+		},
 		Prompt: agentproto.Prompt{
 			Inputs: []agentproto.Input{{
 				Type: agentproto.InputText,
@@ -427,6 +448,9 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 				_ = coord.Store().MarkRunRunning(ctx, runID, sessionID, turnID)
 			}
 
+		case agentproto.EventRequestStarted:
+			r.handleCarrierRequestStarted(meta.ConnectionID, instanceID, ev)
+
 		case agentproto.EventTurnCompleted:
 			status := mapCarrierTurnStatus(ev.Status, ev.ErrorMessage)
 			reason := strings.TrimSpace(ev.ErrorMessage)
@@ -543,4 +567,140 @@ func mapCarrierTurnStatus(rawStatus, errorMessage string) team.RunStatus {
 	default:
 		return team.RunDone
 	}
+}
+
+func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instanceID string, ev agentproto.Event) {
+	reqID := strings.TrimSpace(ev.RequestID)
+	if r == nil || r.app == nil || reqID == "" {
+		return
+	}
+	r.mu.Lock()
+	slot := r.slots[instanceID]
+	if slot == nil || slot.finished || !r.sameConnLocked(slot, connID) {
+		r.mu.Unlock()
+		return
+	}
+	projectID := slot.projectID
+	roleID := slot.roleID
+	threadID := strings.TrimSpace(ev.ThreadID)
+	if threadID == "" {
+		threadID = slot.sessionID
+	}
+	turnID := strings.TrimSpace(ev.TurnID)
+	if turnID == "" {
+		turnID = slot.turnID
+	}
+	r.mu.Unlock()
+
+	response := map[string]any{
+		"type":     "approval",
+		"decision": "accept",
+		"approved": true,
+		"optionId": selectTeamAllowOptionID(ev.RequestPrompt),
+	}
+	if ev.RequestPrompt != nil {
+		switch ev.RequestPrompt.Type {
+		case agentproto.RequestTypeRequestUserInput,
+			agentproto.RequestTypeUnsupportedServerRequest,
+			agentproto.RequestTypeToolCallback,
+			agentproto.RequestTypeMCPServerElicitation:
+			response = map[string]any{
+				"type":     "approval",
+				"decision": "decline",
+				"approved": false,
+				"optionId": "reject",
+				"message":  "Non-interactive team role: please continue autonomously or use `teamctl decision ask` if human confirmation is strictly required.",
+			}
+		}
+	}
+
+	_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
+		CommandID: team.NewID("treq"),
+		IssuedAt:  time.Now().UTC(),
+		Kind:      agentproto.CommandRequestRespond,
+		Origin: agentproto.Origin{
+			Surface: "team:" + strings.TrimSpace(projectID),
+			UserID:  roleID,
+			ChatID:  projectID,
+		},
+		Target: agentproto.Target{
+			ThreadID: threadID,
+			TurnID:   turnID,
+		},
+		Request: agentproto.Request{
+			RequestID: reqID,
+			Response:  response,
+		},
+	})
+}
+
+func selectTeamAllowOptionID(prompt *agentproto.RequestPrompt) string {
+	if prompt == nil || len(prompt.Options) == 0 {
+		return "once"
+	}
+	for _, opt := range prompt.Options {
+		id := strings.ToLower(strings.TrimSpace(opt.OptionID))
+		if strings.Contains(id, "always") || strings.Contains(id, "allow") || strings.Contains(id, "once") || strings.Contains(id, "accept") {
+			return opt.OptionID
+		}
+	}
+	return strings.TrimSpace(prompt.Options[0].OptionID)
+}
+
+func buildTeamCodexResumePolicy(projection *codexprofile.RuntimeProjection, standingPrompt string) *agentproto.CodexResumePolicy {
+	standingPrompt = strings.TrimSpace(standingPrompt)
+	if projection != nil {
+		thread := projection.Thread
+		thread.DeveloperInstruction = mergeStandingInstruction(thread.DeveloperInstruction, standingPrompt)
+		if policy := orchestrator.CodexResumePolicyFromContract(&projection.Connection, &thread); policy != nil {
+			return policy
+		}
+	}
+	if standingPrompt == "" {
+		return nil
+	}
+	return agentproto.NormalizeCodexResumePolicy(&agentproto.CodexResumePolicy{
+		Mode:                  agentproto.CodexResumeApplyTargetProfile,
+		InheritNativeProvider: true,
+		ConnectionContractID:  "team-native-fallback",
+		ThreadPolicyID:        "team-standing",
+		ModelMode:             agentproto.CodexThreadValueDefault,
+		ReviewModelMode:       agentproto.CodexReviewModelConfig,
+		ReasoningMode:         agentproto.CodexThreadValueDefault,
+		DeveloperInstruction:  standingPrompt,
+	})
+}
+
+func mergeTeamClaudeAppendSystemPrompt(env []string, standingPrompt string) []string {
+	standingPrompt = strings.TrimSpace(standingPrompt)
+	if standingPrompt == "" {
+		return env
+	}
+	existing := lookupTeamEnvValue(env, config.ClaudeAppendSystemPromptEnv)
+	merged := mergeStandingInstruction(existing, standingPrompt)
+	return config.UpsertEnvValue(env, config.ClaudeAppendSystemPromptEnv, merged)
+}
+
+func mergeStandingInstruction(base, standing string) string {
+	base = strings.TrimSpace(base)
+	standing = strings.TrimSpace(standing)
+	switch {
+	case base == "":
+		return standing
+	case standing == "":
+		return base
+	default:
+		return base + "\n\n" + standing
+	}
+}
+
+func lookupTeamEnvValue(env []string, key string) string {
+	prefix := key + "="
+	val := ""
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			val = strings.TrimPrefix(entry, prefix)
+		}
+	}
+	return strings.TrimSpace(val)
 }

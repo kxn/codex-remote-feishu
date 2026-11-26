@@ -77,6 +77,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 
 	carrier := NewTeamCarrierRuntime(a, nil)
 	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
+		StateDir:     stateDir,
 		ToolBaseURL:  opts.ToolBaseURL,
 		TeamctlPath:  opts.TeamctlPath,
 		StopTimeout:  opts.StopTimeout,
@@ -86,6 +87,11 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	})
 	carrier.SetCoordinator(coord)
 	ingress := team.NewGroupIngress(coord)
+	if chatProvider, ok := a.gateway.(interface {
+		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
+	}); ok {
+		ingress.SetMembershipChecker(feishuChatMembershipChecker{lookup: chatProvider.ProjectChatAPI})
+	}
 
 	tr := &TeamRuntime{
 		Store:       store,
@@ -223,4 +229,22 @@ func (a *App) localRelayAgentURL() string {
 		return fmt.Sprintf("ws://127.0.0.1:%d%s", tcpAddr.Port, relayurl.AgentPath)
 	}
 	return "ws://" + ln.Addr().String() + relayurl.AgentPath
+}
+
+type feishuChatMembershipChecker struct {
+	lookup func(gatewayID string) (*feishu.ProjectChatAPI, error)
+}
+
+func (c feishuChatMembershipChecker) IsBotInChat(ctx context.Context, gatewayID, chatID string) (bool, error) {
+	if c.lookup == nil {
+		return false, fmt.Errorf("chat api lookup is nil")
+	}
+	api, err := c.lookup(gatewayID)
+	if err != nil {
+		return false, err
+	}
+	if api == nil {
+		return false, fmt.Errorf("chat api unavailable for gateway %s", gatewayID)
+	}
+	return api.IsCallerInChat(ctx, chatID)
 }

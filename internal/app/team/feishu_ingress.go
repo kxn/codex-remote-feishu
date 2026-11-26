@@ -14,9 +14,14 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
+type ChatMembershipChecker interface {
+	IsBotInChat(ctx context.Context, gatewayID, chatID string) (bool, error)
+}
+
 type GroupIngress struct {
-	store *Store
-	coord *Coordinator
+	store             *Store
+	coord             *Coordinator
+	membershipChecker ChatMembershipChecker
 }
 
 func NewGroupIngress(coord *Coordinator) *GroupIngress {
@@ -28,6 +33,13 @@ func NewGroupIngress(coord *Coordinator) *GroupIngress {
 		store: store,
 		coord: coord,
 	}
+}
+
+func (g *GroupIngress) SetMembershipChecker(checker ChatMembershipChecker) {
+	if g == nil {
+		return
+	}
+	g.membershipChecker = checker
 }
 
 // PrimaryGatewayForChat returns the leader role's gateway ID for a group chat
@@ -67,6 +79,9 @@ func (g *GroupIngress) HandleGroupAction(ctx context.Context, action control.Act
 		return g.handleDecisionAction(ctx, action)
 	case control.ActionFeishuBotAddedToGroup:
 		g.handleBotAdded(ctx, action)
+		return nil
+	case control.ActionFeishuBotRemovedFromGroup:
+		g.handleBotRemoved(ctx, action)
 		return nil
 	case control.ActionTextMessage,
 		control.ActionImageMessage,
@@ -135,18 +150,45 @@ func (g *GroupIngress) handleBotAdded(ctx context.Context, action control.Action
 	if replyGW == "" {
 		return
 	}
-	roles, _ := g.store.ListRoles(ctx)
+	members, _ := g.store.ListProjectMembers(ctx, project.ID)
 	var names []string
-	for _, r := range roles {
-		label := r.Name
-		if r.IsLeader {
-			label += "(Leader)"
+	for _, m := range members {
+		if m.Status != MemberActive {
+			continue
 		}
-		names = append(names, label)
+		if r, rErr := g.store.GetRole(ctx, m.RoleID); rErr == nil {
+			label := r.Name
+			if r.IsLeader {
+				label += "(Leader)"
+			}
+			names = append(names, label)
+		}
 	}
 	msg := fmt.Sprintf("AI 团队已就绪（项目：%s）。\n当前成员：%s。\n可直接发送需求给 %s，或使用 `/workspace <目录>` 绑定代码仓库、`/status` 查看状态。",
 		project.Name, strings.Join(names, "、"), leader.Name)
 	g.enqueueTextNotice(ctx, replyGW, chatID, "", msg)
+}
+
+func (g *GroupIngress) handleBotRemoved(ctx context.Context, action control.Action) {
+	chatID := strings.TrimSpace(action.ChatID)
+	gatewayID := strings.TrimSpace(action.GatewayID)
+	if chatID == "" || gatewayID == "" {
+		return
+	}
+	proj, err := g.store.GetProjectByChatID(ctx, chatID)
+	if err != nil {
+		return
+	}
+	role, err := g.store.GetRoleByGatewayID(ctx, gatewayID)
+	if err != nil {
+		return
+	}
+	_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{
+		ProjectID: proj.ID,
+		RoleID:    role.ID,
+		Status:    MemberRemoved,
+	})
+	_ = g.coord.StopRoleRuns(ctx, proj.ID, role.ID, "bot_removed_from_group")
 }
 
 func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID string) (Project, Role, bool, error) {
@@ -154,7 +196,8 @@ func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID
 	gatewayID = strings.TrimSpace(gatewayID)
 	if existing, err := g.store.GetProjectByChatID(ctx, chatID); err == nil {
 		if role, roleErr := g.store.GetRoleByGatewayID(ctx, gatewayID); roleErr == nil {
-			if _, memErr := g.store.GetProjectMember(ctx, existing.ID, role.ID); errors.Is(memErr, ErrNotFound) {
+			mem, memErr := g.store.GetProjectMember(ctx, existing.ID, role.ID)
+			if errors.Is(memErr, ErrNotFound) || (memErr == nil && mem.Status == MemberRemoved) {
 				_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{
 					ProjectID: existing.ID,
 					RoleID:    role.ID,
@@ -197,11 +240,23 @@ func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID
 	}
 	roles, _ := g.store.ListRoles(ctx)
 	for _, r := range roles {
-		_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{
-			ProjectID: createdProj.ID,
-			RoleID:    r.ID,
-			Status:    MemberActive,
-		})
+		enroll := g.membershipChecker == nil
+		if !enroll {
+			if strings.TrimSpace(r.GatewayID) != "" && strings.TrimSpace(r.GatewayID) == gatewayID {
+				enroll = true
+			} else if strings.TrimSpace(r.GatewayID) != "" {
+				if inChat, checkErr := g.membershipChecker.IsBotInChat(ctx, r.GatewayID, chatID); checkErr == nil && inChat {
+					enroll = true
+				}
+			}
+		}
+		if enroll {
+			_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{
+				ProjectID: createdProj.ID,
+				RoleID:    r.ID,
+				Status:    MemberActive,
+			})
+		}
 	}
 	if _, memErr := g.store.GetProjectMember(ctx, createdProj.ID, leader.ID); errors.Is(memErr, ErrNotFound) {
 		_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{

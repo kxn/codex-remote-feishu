@@ -1,0 +1,88 @@
+package team
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+)
+
+func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
+	roleMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "archetype", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "reviewer_isolation", def: "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, m := range roleMigrations {
+		if err := ensureColumnTx(ctx, tx, "roles", m.col, m.def); err != nil {
+			return err
+		}
+	}
+
+	memberMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "session_turn_count", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "session_started_at", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "last_active_at", def: "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range memberMigrations {
+		if err := ensureColumnTx(ctx, tx, "project_members", m.col, m.def); err != nil {
+			return err
+		}
+	}
+
+	decisionMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "decision_kind", def: "TEXT NOT NULL DEFAULT 'decision'"},
+	}
+	for _, m := range decisionMigrations {
+		if err := ensureColumnTx(ctx, tx, "human_decisions", m.col, m.def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureColumnTx(ctx context.Context, tx *sql.Tx, table, column, columnDef string) error {
+	exists, err := tableHasColumnTx(ctx, tx, table, column)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	stmt := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s;", table, column, columnDef)
+	if _, err := tx.ExecContext(ctx, stmt); err != nil {
+		return fmt.Errorf("add column %s.%s: %w", table, column, err)
+	}
+	return nil
+}
+
+func tableHasColumnTx(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
+	if err != nil {
+		return false, fmt.Errorf("inspect table %s: %w", table, err)
+	}
+	defer rows.Close()
+
+	target := strings.ToLower(strings.TrimSpace(column))
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if strings.ToLower(strings.TrimSpace(name)) == target {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}

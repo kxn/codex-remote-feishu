@@ -43,6 +43,13 @@ func (g *LiveGateway) Start(ctx context.Context, handler ActionHandler) error {
 		}
 		return handleGatewayEventAction(ctx, action, handler)
 	})
+	dispatch.OnP2ChatMemberBotDeletedV1(func(ctx context.Context, event *larkim.P2ChatMemberBotDeletedV1) error {
+		action, ok := gatewaypkg.ParseBotRemovedFromGroupEvent(g.inboundEnv(), event)
+		if !ok {
+			return nil
+		}
+		return handleGatewayEventAction(ctx, action, handler)
+	})
 	dispatch.OnP2CardActionTrigger(func(ctx context.Context, event *larkcallback.CardActionTriggerEvent) (*larkcallback.CardActionTriggerResponse, error) {
 		action, ok := gatewaypkg.ParseCardActionTriggerEvent(g.routingEnv(), event)
 		if ok {

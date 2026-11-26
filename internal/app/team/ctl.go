@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -23,6 +24,11 @@ func (s *stringListFlag) Set(v string) error {
 
 // RunCLI executes the `teamctl` subcommands against the daemon's HTTP Team Tool API.
 func RunCLI(ctx context.Context, args []string, env []string, stdout, stderr io.Writer) error {
+	return RunCLIWithIO(ctx, args, env, nil, stdout, stderr)
+}
+
+// RunCLIWithIO executes the `teamctl` subcommands with optional stdin support (for heredoc text).
+func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -68,7 +74,7 @@ func RunCLI(ctx context.Context, args []string, env []string, stdout, stderr io.
 
 	switch {
 	case group == "msg" && action == "send":
-		return runMsgSend(ctx, rest, baseURL, token, stdout, stderr)
+		return runMsgSend(ctx, rest, baseURL, token, stdin, stdout, stderr)
 	case group == "delegate":
 		return runDelegate(ctx, rest, baseURL, token, stdout, stderr)
 	case group == "task" && action == "update":
@@ -93,20 +99,24 @@ func bindCommonFlags(fs *flag.FlagSet, baseURL, token *string) {
 	fs.StringVar(token, "token", *token, "Scoped run bearer token")
 }
 
-func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("teamctl msg send", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
 	to := fs.String("to", "", "group | thread | role:<id>")
 	threadID := fs.String("thread", "", "Thread root message ID")
-	text := fs.String("text", "", "Message text")
+	text := fs.String("text", "", "Message text (reads stdin if omitted)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	msgText := *text
+	if strings.TrimSpace(msgText) == "" {
+		msgText = readOptionalStdinText(stdin)
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
 		"to":        *to,
 		"thread_id": *threadID,
-		"text":      *text,
+		"text":      msgText,
 	}, stdout)
 }
 
@@ -329,6 +339,23 @@ func envLookup(env []string, key string) string {
 		}
 	}
 	return ""
+}
+
+func readOptionalStdinText(stdin io.Reader) string {
+	if stdin == nil {
+		return ""
+	}
+	if f, ok := stdin.(*os.File); ok {
+		info, err := f.Stat()
+		if err != nil || (info.Mode()&os.ModeCharDevice) != 0 {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, 256*1024))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func teamctlUsage() string {

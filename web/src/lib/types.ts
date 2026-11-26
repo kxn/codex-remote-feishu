@@ -695,10 +695,23 @@ export interface VisionAssistResponse {
   settings: VisionAssistSettings;
 }
 
+export interface TeamArchetypePreset {
+  id: string;
+  name: string;
+  label: string;
+  summary: string;
+  defaultName: string;
+  defaultLeader: boolean;
+  reviewerIsolation: boolean;
+  responsibilities: string;
+}
+
 export interface TeamRoleSummary {
   id: string;
   name: string;
+  archetype?: string;
   isLeader: boolean;
+  reviewerIsolation?: boolean;
   responsibilities: string;
   backend: "codex" | "claude" | "opencode" | string;
   modelProfile: string;
@@ -726,6 +739,7 @@ export interface TeamProjectSummary {
 export interface TeamOverviewResponse {
   roles: TeamRoleSummary[];
   projects: TeamProjectSummary[];
+  archetypes?: TeamArchetypePreset[];
 }
 
 export interface TeamRoleResponse {

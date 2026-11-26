@@ -221,6 +221,25 @@ func ParseBotAddedToGroupEvent(env InboundEnv, event *larkim.P2ChatMemberBotAdde
 	}, true
 }
 
+func ParseBotRemovedFromGroupEvent(env InboundEnv, event *larkim.P2ChatMemberBotDeletedV1) (control.Action, bool) {
+	if event == nil || event.Event == nil {
+		return control.Action{}, false
+	}
+	chatID := strings.TrimSpace(xutil.StringValue(event.Event.ChatId))
+	if chatID == "" {
+		return control.Action{}, false
+	}
+	actorUserID := userIDFromLarkUserID(event.Event.OperatorId)
+	return control.Action{
+		Kind:             control.ActionFeishuBotRemovedFromGroup,
+		GatewayID:        strings.TrimSpace(env.GatewayID),
+		SurfaceSessionID: SurfaceIDForInbound(env.GatewayID, chatID, "group", actorUserID),
+		ChatID:           chatID,
+		ActorUserID:      actorUserID,
+		Inbound:          InboundMetaFromBotRemovedFromGroupEvent(event),
+	}, true
+}
+
 func ParseMenuEvent(gatewayID string, event *larkapplication.P2BotMenuV6) (control.Action, bool) {
 	if event == nil || event.Event == nil || event.Event.EventKey == nil {
 		return control.Action{}, false

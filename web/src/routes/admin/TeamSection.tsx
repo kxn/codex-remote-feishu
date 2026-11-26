@@ -10,6 +10,7 @@ import type {
   CodexProfileSummary,
   FeishuAppSummary,
   OpenCodeProfileSummary,
+  TeamArchetypePreset,
   TeamOverviewResponse,
   TeamProjectResponse,
   TeamProjectSummary,
@@ -35,7 +36,9 @@ type TeamSubTab = "roles" | "projects";
 
 type RoleDraft = {
   name: string;
+  archetype: string;
   isLeader: boolean;
+  reviewerIsolation: boolean;
   responsibilities: string;
   backend: string;
   modelProfile: string;
@@ -43,6 +46,75 @@ type RoleDraft = {
 };
 
 const newRoleItemID = "new-team-role";
+
+const fallbackArchetypes: TeamArchetypePreset[] = [
+  {
+    id: "pa-coordinator",
+    name: "统筹协调官（PA）",
+    label: "主协调 / 默认负责人",
+    summary: "统筹需求拆解、跨角色讨论组织与对人清晰汇报",
+    defaultName: "统筹协调官",
+    defaultLeader: true,
+    reviewerIsolation: false,
+    responsibilities:
+      "负责项目统筹与路由：把具体实现与验证分配给合适同事，不自己包办全部细节；先讨论对齐再派活；向人汇报关键变化、结论与风险，始终维护一份带上下文的待人类拍板清单。",
+  },
+  {
+    id: "operator",
+    name: "端到端执行工程师",
+    label: "开发 / 一线执行",
+    summary: "负责功能实现、问题复现修复与交付可核查证据",
+    defaultName: "开发工程师",
+    defaultLeader: false,
+    reviewerIsolation: false,
+    responsibilities:
+      "端到端负责功能实现与问题修复：动工前先明确范围并防范围悄悄膨胀；每次交付必须附带可核查的运行、测试或预览证据（改了什么、在哪核对、测了什么、未测什么与下一步），没有运行证明不算完成。",
+  },
+  {
+    id: "verify-gate",
+    name: "独立验收 / 审核门禁",
+    label: "测试 / 独立盲审",
+    summary: "独立对照需求与原始产物验收，不轻信实现者自述",
+    defaultName: "测试验收",
+    defaultLeader: false,
+    reviewerIsolation: true,
+    responsibilities:
+      "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
+  },
+  {
+    id: "analyst",
+    name: "调研与数据分析师",
+    label: "调研 / 根因分析",
+    summary: "面向决策输出事实依据、根因分析与方案权衡",
+    defaultName: "调研分析",
+    defaultLeader: false,
+    reviewerIsolation: false,
+    responsibilities:
+      "负责调研与数据分析：输出面向决策的结论——发生了什么、为什么重要、建议怎么做，并附事实与查询来源；绝不凭记忆臆测数据，未现查内容标明未验证。",
+  },
+  {
+    id: "designer",
+    name: "界面与原型设计师",
+    label: "设计 / 交互原型",
+    summary: "负责信息架构、交互设计、接口边界与视觉方案",
+    defaultName: "方案设计",
+    defaultLeader: false,
+    reviewerIsolation: false,
+    responsibilities:
+      "负责界面、架构与原型设计，交付可编辑的源稿与效果图：先锁定信息结构与接口边界再做视觉打磨；基于真实界面或现有规范设计；已锁定的文案逐字保留，放不下时提出问题而非偷偷删字。",
+  },
+  {
+    id: "writer",
+    name: "文档与文案起草员",
+    label: "文档 / 文案整理",
+    summary: "起草长文档、方案说明与对外沟通文本，确认前零发送",
+    defaultName: "文档专员",
+    defaultLeader: false,
+    reviewerIsolation: false,
+    responsibilities:
+      "负责按团队风格起草文档和文案，最终由人确认发布：持续积累真实用词偏好与纠错清单并自检；对外部不可逆发布或发信严格遵循确认前零发送原则（sent=0）。",
+  },
+];
 
 const backendOptions = [
   { value: "codex", label: "Codex" },
@@ -55,6 +127,7 @@ export function TeamSection(props: TeamSectionProps) {
   const [subTab, setSubTab] = useState<TeamSubTab>("roles");
   const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
   const [projects, setProjects] = useState<TeamProjectSummary[]>([]);
+  const [archetypes, setArchetypes] = useState<TeamArchetypePreset[]>(fallbackArchetypes);
   const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -63,7 +136,9 @@ export function TeamSection(props: TeamSectionProps) {
 
   const createEmptyDraft = useCallback((): RoleDraft => ({
     name: "",
+    archetype: "",
     isLeader: false,
+    reviewerIsolation: false,
     responsibilities: "",
     backend: "codex",
     modelProfile: "",
@@ -72,7 +147,9 @@ export function TeamSection(props: TeamSectionProps) {
 
   const createDraftFromRole = useCallback((role: TeamRoleSummary): RoleDraft => ({
     name: role.name ?? "",
+    archetype: role.archetype ?? "",
     isLeader: Boolean(role.isLeader),
+    reviewerIsolation: Boolean(role.reviewerIsolation),
     responsibilities: role.responsibilities ?? "",
     backend: role.backend || "codex",
     modelProfile: role.modelProfile ?? "",
@@ -114,6 +191,9 @@ export function TeamSection(props: TeamSectionProps) {
       const nextProjects = data.projects ?? [];
       setRoles(nextRoles);
       setProjects(nextProjects);
+      if (data.archetypes && data.archetypes.length > 0) {
+        setArchetypes(data.archetypes);
+      }
       setWorkspaceDrafts((prev) => {
         const next: Record<string, string> = { ...prev };
         for (const p of nextProjects) {
@@ -143,7 +223,9 @@ export function TeamSection(props: TeamSectionProps) {
     setDetailNotice(null);
     const payload = {
       name: draft.name.trim(),
+      archetype: draft.archetype.trim(),
       isLeader: draft.isLeader,
+      reviewerIsolation: draft.reviewerIsolation,
       responsibilities: draft.responsibilities.trim(),
       backend: draft.backend,
       modelProfile: draft.modelProfile.trim(),
@@ -414,6 +496,36 @@ export function TeamSection(props: TeamSectionProps) {
                   </label>
 
                   <label className="field form-grid-span-2">
+                    <span>快捷角色模板</span>
+                    <select
+                      value={draft.archetype}
+                      onChange={(event) => {
+                        const selectedId = event.target.value;
+                        const preset = archetypes.find((item) => item.id === selectedId);
+                        if (!preset) {
+                          setDraft((current) => ({ ...current, archetype: selectedId }));
+                          return;
+                        }
+                        setDraft((current) => ({
+                          ...current,
+                          archetype: preset.id,
+                          name: current.name.trim() ? current.name : preset.defaultName,
+                          isLeader: preset.defaultLeader,
+                          reviewerIsolation: preset.reviewerIsolation,
+                          responsibilities: preset.responsibilities,
+                        }));
+                      }}
+                    >
+                      <option value="">自定义填写</option>
+                      {archetypes.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}（{preset.label}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field form-grid-span-2">
                     <span>职责说明</span>
                     <textarea
                       placeholder="描述这个角色在团队中负责什么工作，例如：需求拆解、代码审核、自动化测试等"
@@ -437,6 +549,17 @@ export function TeamSection(props: TeamSectionProps) {
                       }
                     />
                     <span>设为团队负责人（默认接收群内未 @ 具体同事的消息）</span>
+                  </label>
+
+                  <label className="checkbox-field form-grid-span-2">
+                    <input
+                      checked={draft.reviewerIsolation}
+                      type="checkbox"
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, reviewerIsolation: event.target.checked }))
+                      }
+                    />
+                    <span>独立验收视角（验收时隔离实现者过程对话，依据事实独立判断）</span>
                   </label>
                 </div>
               </ConfigFormDetailCard>
