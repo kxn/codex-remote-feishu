@@ -256,8 +256,15 @@ func (r *TeamCarrierRuntime) ReleaseAllWarm() {
 	}
 }
 
+func normalizeItemKind(kind string) string {
+	s := strings.ToLower(strings.TrimSpace(kind))
+	s = strings.ReplaceAll(s, "_", "")
+	s = strings.ReplaceAll(s, "-", "")
+	return s
+}
+
 func isAssistantTextItemKind(kind string) bool {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
+	switch normalizeItemKind(kind) {
 	case "", "agentmessage", "assistantmessage", "message":
 		return true
 	default:
@@ -266,11 +273,49 @@ func isAssistantTextItemKind(kind string) bool {
 }
 
 func isCommandItemKind(kind string) bool {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "commandexecution", "command", "toolcall", "bash", "tool", "exec":
+	switch normalizeItemKind(kind) {
+	case "commandexecution", "command", "toolcall", "dynamictoolcall", "mcptoolcall", "bash", "tool", "exec":
 		return true
 	default:
 		return false
+	}
+}
+
+func isCompactionItemKind(kind string) bool {
+	switch normalizeItemKind(kind) {
+	case "contextcompaction", "compaction":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTrackableToolItemKind(kind string) bool {
+	if isCommandItemKind(kind) {
+		return true
+	}
+	switch normalizeItemKind(kind) {
+	case "filechange", "delegatedtask":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
+	r.observeItemCommandIntent(ctx, connID, instanceID, coord, ev)
+	if coord == nil || !isTrackableToolItemKind(ev.ItemKind) {
+		return
+	}
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	var runID string
+	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+		runID = slot.runID
+	}
+	r.mu.Unlock()
+	if runID != "" {
+		coord.RecordLocalToolCall(runID)
 	}
 }
 
@@ -317,8 +362,7 @@ func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, 
 }
 
 func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
-	kind := strings.TrimSpace(ev.ItemKind)
-	if strings.EqualFold(kind, "contextCompaction") || strings.EqualFold(kind, "compaction") {
+	if isCompactionItemKind(ev.ItemKind) {
 		r.mu.Lock()
 		slot := r.lookupSlotLocked(instanceID)
 		var projID, roleID string
@@ -331,7 +375,20 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 		}
 		return
 	}
-	if !isAssistantTextItemKind(kind) {
+	if isTrackableToolItemKind(ev.ItemKind) {
+		r.mu.Lock()
+		slot := r.lookupSlotLocked(instanceID)
+		var runID string
+		if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
+			runID = slot.runID
+		}
+		r.mu.Unlock()
+		if coord != nil && runID != "" {
+			coord.RecordLocalToolCall(runID)
+		}
+		return
+	}
+	if !isAssistantTextItemKind(ev.ItemKind) {
 		return
 	}
 	r.mu.Lock()

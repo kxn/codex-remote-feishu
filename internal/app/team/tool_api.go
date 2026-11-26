@@ -39,7 +39,11 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 				outbound, mutated := classifyToolActivityPath(r.URL.Path)
 				if outbound || mutated {
 					coord.RecordRunActivity(caller.Auth.RunID, outbound, mutated)
+				} else if classifyToolReadPath(r.URL.Path) {
+					coord.RecordReadActivity(caller.Auth.RunID)
 				}
+			} else if rec.status == http.StatusConflict && classifyToolHeldWritePath(r.URL.Path) {
+				coord.RecordReadActivity(caller.Auth.RunID)
 			}
 		}
 	}
@@ -86,6 +90,7 @@ func (r *toolStatusRecorder) WriteHeader(code int) {
 func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
 	switch path {
 	case "/api/team/v1/msg/send",
+		"/api/team/v1/msg/react",
 		"/api/team/v1/task/reply",
 		"/api/team/v1/decision/ask",
 		"/api/team/v1/artifact/publish":
@@ -95,11 +100,56 @@ func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
 		"/api/team/v1/task/claim",
 		"/api/team/v1/task/unclaim",
 		"/api/team/v1/task/assign",
+		"/api/team/v1/task/unassign",
 		"/api/team/v1/task/update",
-		"/api/team/v1/task/amend":
+		"/api/team/v1/task/amend",
+		"/api/team/v1/task/delete",
+		"/api/team/v1/task/convert",
+		"/api/team/v1/task/receipt":
 		return true, true
 	default:
 		return false, false
+	}
+}
+
+func classifyToolHeldWritePath(path string) bool {
+	switch path {
+	case "/api/team/v1/msg/send",
+		"/api/team/v1/task/create",
+		"/api/team/v1/task/claim",
+		"/api/team/v1/task/assign":
+		return true
+	default:
+		return false
+	}
+}
+
+func classifyToolReadPath(path string) bool {
+	switch path {
+	case "/api/team/v1/inbox/check",
+		"/api/team/v1/msg/read",
+		"/api/team/v1/msg/search",
+		"/api/team/v1/channel/members",
+		"/api/team/v1/target/follow",
+		"/api/team/v1/target/unfollow",
+		"/api/team/v1/task/list",
+		"/api/team/v1/task/view",
+		"/api/team/v1/task/read",
+		"/api/team/v1/task/history",
+		"/api/team/v1/memory/put",
+		"/api/team/v1/memory/list",
+		"/api/team/v1/memory/revoke",
+		"/api/team/v1/manual/search",
+		"/api/team/v1/manual/get",
+		"/api/team/v1/reminder/schedule",
+		"/api/team/v1/reminder/list",
+		"/api/team/v1/reminder/snooze",
+		"/api/team/v1/reminder/update",
+		"/api/team/v1/reminder/cancel",
+		"/api/team/v1/reminder/log":
+		return true
+	default:
+		return false
 	}
 }
 

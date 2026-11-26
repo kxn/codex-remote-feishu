@@ -361,16 +361,17 @@ func TestWakeLoopGuardBackoffParkAndAntiSilence(t *testing.T) {
 	coord.RecordAssistantText(rt.launches[3].RunID, "直接输出在助手流里的答复")
 	_ = coord.HandleCarrierTurnCompleted(ctx, rt.launches[3].RunID, "s1", RunDone, "completed") // streak=2 -> backoff!
 
-	// Enqueue both eng (currently backed off) and lead (not backed off): lead MUST still dispatch!
+	// Enqueue repeated msgKey "om_h2" for eng (currently backed off) and "om_h4" for lead:
+	// lead MUST still dispatch, and a fresh msgKey "om_fresh_msg" for eng is NOT blocked by "om_h2"!
 	_, _, _ = store.EnqueueInbox(ctx, InboxMessage{
-		DedupKey: "blocked:eng", ProjectID: proj.ID, TargetRoleID: eng.ID, FromActor: "user:ou_u1", SourceMsgID: "om_h3", Content: "再试一次",
+		DedupKey: "blocked:eng", ProjectID: proj.ID, TargetRoleID: eng.ID, FromActor: "user:ou_u1", SourceMsgID: "om_h2", Content: "再试一次",
 	})
 	_, _, _ = store.EnqueueInbox(ctx, InboxMessage{
 		DedupKey: "peer:lead", ProjectID: proj.ID, TargetRoleID: lead.ID, FromActor: "user:ou_u1", SourceMsgID: "om_h4", Content: "Leader 同步",
 	})
 	n, err := coord.DispatchOnce(ctx)
 	if err != nil || n != 1 {
-		t.Fatalf("expected only lead dispatched while eng backed off, got (%d, %v)", n, err)
+		t.Fatalf("expected only lead dispatched while eng om_h2 backed off, got (%d, %v)", n, err)
 	}
 	rt.mu.Lock()
 	lastLaunch := rt.launches[len(rt.launches)-1]
@@ -379,7 +380,7 @@ func TestWakeLoopGuardBackoffParkAndAntiSilence(t *testing.T) {
 		t.Fatalf("expected lead to dispatch while eng backed off, got %s", lastLaunch.RoleID)
 	}
 
-	// Advance clock 61s -> backoff expires -> eng dispatches -> 3rd no-progress run parks eng!
+	// Advance clock 61s -> backoff expires -> eng dispatches om_h2 -> 3rd no-progress run parks om_h2!
 	now = now.Add(61 * time.Second)
 	n, err = coord.DispatchOnce(ctx)
 	if err != nil || n != 1 {
@@ -387,8 +388,12 @@ func TestWakeLoopGuardBackoffParkAndAntiSilence(t *testing.T) {
 	}
 	coord.RecordAssistantText(rt.launches[len(rt.launches)-1].RunID, "仍在沉默结束的流文本")
 	_ = coord.HandleCarrierTurnCompleted(ctx, rt.launches[len(rt.launches)-1].RunID, "s1", RunDone, "completed")
-	if allowed, reason := coord.Guards().IsDispatchAllowed(proj.ID, eng.ID, now); allowed || !strings.HasPrefix(reason, "parked:") {
-		t.Fatalf("expected eng parked after 3rd no-progress run, got allowed=%v reason=%q", allowed, reason)
+	if allowed, reason := coord.Guards().IsMessageDispatchAllowed(proj.ID, eng.ID, "om_h2", now); allowed || !strings.HasPrefix(reason, "parked:") {
+		t.Fatalf("expected eng om_h2 parked after 3rd no-progress run, got allowed=%v reason=%q", allowed, reason)
+	}
+	// A DIFFERENT msgKey for eng MUST remain dispatchable (per-msgKey guard does not starve unrelated work).
+	if allowed, reason := coord.Guards().IsMessageDispatchAllowed(proj.ID, eng.ID, "om_unrelated", now); !allowed {
+		t.Fatalf("expected unrelated msgKey unblocked on eng, got allowed=%v reason=%q", allowed, reason)
 	}
 
 	// Verify /resume clears project parks.

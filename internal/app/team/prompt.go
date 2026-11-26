@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -137,6 +138,9 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	if msg.SourceMsgID != "" {
 		fmt.Fprintf(&b, "- 原消息 ID: `%s`\n", msg.SourceMsgID)
 	}
+	if atts := formatInboxAttachments(msg.AttachmentsJSON); len(atts) > 0 {
+		fmt.Fprintf(&b, "\n### 随附图片/文件\n%s\n", strings.Join(atts, "\n"))
+	}
 	fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(msg.Content))
 
 	if !opts.IncludeStandingInPrompt {
@@ -145,4 +149,51 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	}
 
 	return b.String(), nil
+}
+
+func formatInboxAttachments(rawJSON string) []string {
+	rawJSON = strings.TrimSpace(rawJSON)
+	if rawJSON == "" || rawJSON == "[]" || rawJSON == "null" {
+		return nil
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(rawJSON), &items); err != nil || len(items) == 0 {
+		return nil
+	}
+	var lines []string
+	for _, it := range items {
+		if len(it) == 0 {
+			continue
+		}
+		typ, _ := it["type"].(string)
+		mimeType, _ := it["mimeType"].(string)
+		name, _ := it["name"].(string)
+		if name == "" {
+			name, _ = it["fileName"].(string)
+		}
+		path, _ := it["path"].(string)
+		if path == "" {
+			path, _ = it["localPath"].(string)
+		}
+		if path == "" {
+			path, _ = it["url"].(string)
+		}
+		var parts []string
+		if typ != "" {
+			parts = append(parts, typ)
+		}
+		if name != "" {
+			parts = append(parts, name)
+		}
+		if mimeType != "" {
+			parts = append(parts, mimeType)
+		}
+		if path != "" {
+			parts = append(parts, "`"+path+"`")
+		}
+		if len(parts) > 0 {
+			lines = append(lines, "- "+strings.Join(parts, " · "))
+		}
+	}
+	return lines
 }

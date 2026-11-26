@@ -29,22 +29,36 @@ type RunTelemetry struct {
 	ProjectID         string
 	RoleID            string
 	TaskID            string
+	MsgKey            string
 	TriggerKind       string
 	ReplyTarget       string
 	SourceMsgID       string
 	OutboundToolCalls int
 	TaskMutations     int
+	LocalToolCalls    int
+	ReadToolCalls     int
 	LastAssistantText string
 }
 
 type roleGuardState struct {
-	NoProgressStreak int
-	BackoffUntil     time.Time
-	Parked           bool
-	ParkReason       string
-	StallRestarts    map[string]int
-	AntiSilenceSent  map[string]int
-	ContextPct       int
+	MsgStreaks      map[string]int
+	MsgBackoffUntil map[string]time.Time
+	ParkedMsgs      map[string]bool
+	ParkReasons     map[string]string
+	StallRestarts   map[string]int
+	AntiSilenceSent map[string]int
+	ContextTokens   int
+	ContextPct      int
+}
+
+func InboxMsgGuardKey(msg InboxMessage) string {
+	if s := strings.TrimSpace(msg.SourceMsgID); s != "" {
+		return s
+	}
+	if d := strings.TrimSpace(msg.DedupKey); d != "" {
+		return d
+	}
+	return strings.TrimSpace(msg.ID)
 }
 
 // GuardTracker enforces Raft-style WakeLoopGuard (2 no-progress -> 60s backoff,
@@ -84,6 +98,10 @@ func (g *GuardTracker) roleStateLocked(projectID, roleID string) *roleGuardState
 	st := g.roles[key]
 	if st == nil {
 		st = &roleGuardState{
+			MsgStreaks:      map[string]int{},
+			MsgBackoffUntil: map[string]time.Time{},
+			ParkedMsgs:      map[string]bool{},
+			ParkReasons:     map[string]string{},
 			StallRestarts:   map[string]int{},
 			AntiSilenceSent: map[string]int{},
 		}
@@ -100,6 +118,14 @@ func (g *GuardTracker) StartRun(t RunTelemetry) {
 	copyT := t
 	g.runs[t.RunID] = &copyT
 	g.mu.Unlock()
+}
+
+func (g *GuardTracker) resetProgressStateLocked(st *roleGuardState, taskID string) {
+	st.MsgStreaks = map[string]int{}
+	st.MsgBackoffUntil = map[string]time.Time{}
+	if taskID != "" {
+		delete(st.StallRestarts, taskID)
+	}
 }
 
 func (g *GuardTracker) RecordToolActivity(runID string, outbound, taskMutated bool) {
@@ -119,15 +145,32 @@ func (g *GuardTracker) RecordToolActivity(runID string, outbound, taskMutated bo
 		rt.TaskMutations++
 	}
 	if outbound || taskMutated {
-		st := g.roleStateLocked(rt.ProjectID, rt.RoleID)
-		st.NoProgressStreak = 0
-		st.BackoffUntil = time.Time{}
-		st.Parked = false
-		st.ParkReason = ""
-		if rt.TaskID != "" {
-			delete(st.StallRestarts, rt.TaskID)
-		}
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
 	}
+}
+
+func (g *GuardTracker) RecordLocalToolCall(runID string) {
+	if g == nil || strings.TrimSpace(runID) == "" {
+		return
+	}
+	g.mu.Lock()
+	if rt := g.runs[runID]; rt != nil {
+		rt.LocalToolCalls++
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
+	}
+	g.mu.Unlock()
+}
+
+func (g *GuardTracker) RecordReadToolCall(runID string) {
+	if g == nil || strings.TrimSpace(runID) == "" {
+		return
+	}
+	g.mu.Lock()
+	if rt := g.runs[runID]; rt != nil {
+		rt.ReadToolCalls++
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
+	}
+	g.mu.Unlock()
 }
 
 func (g *GuardTracker) RecordAssistantText(runID, text string) {
@@ -145,13 +188,32 @@ func (g *GuardTracker) RecordAssistantText(runID, text string) {
 	g.mu.Unlock()
 }
 
-func (g *GuardTracker) RecordContextUtilization(projectID, roleID string, pct int) {
-	if g == nil || pct <= 0 {
+func (g *GuardTracker) RecordContextUsage(projectID, roleID string, tokens, pct int) {
+	if g == nil || (tokens <= 0 && pct <= 0) {
 		return
 	}
 	g.mu.Lock()
-	g.roleStateLocked(projectID, roleID).ContextPct = pct
+	st := g.roleStateLocked(projectID, roleID)
+	if tokens > 0 {
+		st.ContextTokens = tokens
+	}
+	if pct > 0 {
+		st.ContextPct = pct
+	}
 	g.mu.Unlock()
+}
+
+func (g *GuardTracker) RecordContextUtilization(projectID, roleID string, pct int) {
+	g.RecordContextUsage(projectID, roleID, 0, pct)
+}
+
+func (g *GuardTracker) ContextTokens(projectID, roleID string) int {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.roleStateLocked(projectID, roleID).ContextTokens
 }
 
 func (g *GuardTracker) ContextUtilization(projectID, roleID string) int {
@@ -168,7 +230,9 @@ func (g *GuardTracker) ResetContextUtilization(projectID, roleID string) {
 		return
 	}
 	g.mu.Lock()
-	g.roleStateLocked(projectID, roleID).ContextPct = 0
+	st := g.roleStateLocked(projectID, roleID)
+	st.ContextPct = 0
+	st.ContextTokens = 0
 	g.mu.Unlock()
 }
 
@@ -178,28 +242,48 @@ func (g *GuardTracker) ClearPark(projectID, roleID string) {
 	}
 	g.mu.Lock()
 	st := g.roleStateLocked(projectID, roleID)
-	st.NoProgressStreak = 0
-	st.BackoffUntil = time.Time{}
-	st.Parked = false
-	st.ParkReason = ""
+	st.MsgStreaks = map[string]int{}
+	st.MsgBackoffUntil = map[string]time.Time{}
+	st.ParkedMsgs = map[string]bool{}
+	st.ParkReasons = map[string]string{}
 	st.StallRestarts = map[string]int{}
 	g.mu.Unlock()
 }
 
-func (g *GuardTracker) IsDispatchAllowed(projectID, roleID string, now time.Time) (bool, string) {
+func (g *GuardTracker) IsMessageDispatchAllowed(projectID, roleID, msgKey string, now time.Time) (bool, string) {
 	if g == nil {
 		return true, ""
 	}
+	msgKey = strings.TrimSpace(msgKey)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	st := g.roleStateLocked(projectID, roleID)
-	if st.Parked {
-		return false, "parked:" + st.ParkReason
+	if msgKey != "" {
+		if st.ParkedMsgs[msgKey] {
+			return false, "parked:" + st.ParkReasons[msgKey]
+		}
+		if until, ok := st.MsgBackoffUntil[msgKey]; ok {
+			if !until.IsZero() && now.UTC().Before(until.UTC()) {
+				return false, "backoff"
+			}
+			delete(st.MsgBackoffUntil, msgKey)
+		}
+		return true, ""
 	}
-	if !st.BackoffUntil.IsZero() && now.UTC().Before(st.BackoffUntil.UTC()) {
-		return false, "backoff"
+	for k := range st.ParkedMsgs {
+		return false, "parked:" + st.ParkReasons[k]
+	}
+	for k, until := range st.MsgBackoffUntil {
+		if !until.IsZero() && now.UTC().Before(until.UTC()) {
+			return false, "backoff"
+		}
+		delete(st.MsgBackoffUntil, k)
 	}
 	return true, ""
+}
+
+func (g *GuardTracker) IsDispatchAllowed(projectID, roleID string, now time.Time) (bool, string) {
+	return g.IsMessageDispatchAllowed(projectID, roleID, "", now)
 }
 
 type RunGuardOutcome struct {
@@ -235,29 +319,35 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 		TaskID:      rt.TaskID,
 	}
 
-	if rt.OutboundToolCalls > 0 || rt.TaskMutations > 0 {
-		st.NoProgressStreak = 0
-		st.BackoffUntil = time.Time{}
-		st.Parked = false
-		st.ParkReason = ""
+	if rt.OutboundToolCalls > 0 || rt.TaskMutations > 0 || rt.LocalToolCalls > 0 || rt.ReadToolCalls > 0 {
+		g.resetProgressStateLocked(st, rt.TaskID)
 		return out
 	}
 
 	// Only count unexpected/idle endings (not explicit cancellation from human/spec change).
 	if status == RunDone || status == RunFailed {
-		st.NoProgressStreak++
-		out.NoProgressStreak = st.NoProgressStreak
-		if st.NoProgressStreak == 2 {
-			st.BackoffUntil = now.UTC().Add(g.cfg.WakeLoopBackoff)
-			out.BackoffUntil = st.BackoffUntil
-		} else if st.NoProgressStreak >= g.cfg.MaxNoProgressRun {
-			st.Parked = true
-			st.ParkReason = fmt.Sprintf("%d consecutive no-progress turns", st.NoProgressStreak)
+		msgKey := firstNonEmpty(rt.MsgKey, rt.SourceMsgID)
+		if msgKey == "" {
+			msgKey = rt.RunID
+		}
+		streak := st.MsgStreaks[msgKey] + 1
+		st.MsgStreaks[msgKey] = streak
+		out.NoProgressStreak = streak
+		if streak == 2 {
+			until := now.UTC().Add(g.cfg.WakeLoopBackoff)
+			st.MsgBackoffUntil[msgKey] = until
+			out.BackoffUntil = until
+		} else if streak >= g.cfg.MaxNoProgressRun {
+			st.ParkedMsgs[msgKey] = true
+			st.ParkReasons[msgKey] = fmt.Sprintf("msg %s: %d consecutive no-progress turns", msgKey, streak)
+			delete(st.MsgBackoffUntil, msgKey)
 			out.ParkedNow = true
 		}
 	}
 
-	if (rt.TriggerKind == "human" || rt.TriggerKind == "anti-silence") && status == RunDone {
+	// Only check anti-silence communication gap when the agent made no outward communication/mutation.
+	if (rt.TriggerKind == "human" || rt.TriggerKind == "anti-silence") && status == RunDone &&
+		rt.OutboundToolCalls == 0 && rt.TaskMutations == 0 {
 		triggerKey := rt.SourceMsgID
 		if triggerKey == "" {
 			triggerKey = rt.RunID
@@ -313,7 +403,7 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 			}
 			g.mu.Lock()
 			st := g.roleStateLocked(proj.ID, t.OwnerRoleID)
-			if st.Parked || (!st.BackoffUntil.IsZero() && now.UTC().Before(st.BackoffUntil.UTC())) {
+			if len(st.ParkedMsgs) > 0 || len(st.MsgBackoffUntil) > 0 {
 				g.mu.Unlock()
 				continue
 			}

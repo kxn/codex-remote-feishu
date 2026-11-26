@@ -260,7 +260,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		if msg == nil {
 			break
 		}
-		if allowed, _ := c.guards.IsDispatchAllowed(msg.ProjectID, msg.TargetRoleID, now); !allowed {
+		if allowed, _ := c.guards.IsMessageDispatchAllowed(msg.ProjectID, msg.TargetRoleID, InboxMsgGuardKey(*msg), now); !allowed {
 			deferredIDs = append(deferredIDs, msg.ID)
 			continue
 		}
@@ -411,6 +411,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		ProjectID:   project.ID,
 		RoleID:      role.ID,
 		TaskID:      msg.TaskID,
+		MsgKey:      InboxMsgGuardKey(msg),
 		TriggerKind: triggerKind,
 		ReplyTarget: c.findAntiSilenceReplyTarget(taskPtr),
 		SourceMsgID: msg.SourceMsgID,

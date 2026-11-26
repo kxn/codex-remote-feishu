@@ -43,6 +43,20 @@ func (c *Coordinator) RecordRunActivity(runID string, outbound, taskMutated bool
 	c.guards.RecordToolActivity(runID, outbound, taskMutated)
 }
 
+func (c *Coordinator) RecordLocalToolCall(runID string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordLocalToolCall(runID)
+}
+
+func (c *Coordinator) RecordReadActivity(runID string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordReadToolCall(runID)
+}
+
 func (c *Coordinator) RecordAssistantText(runID, text string) {
 	if c == nil || c.guards == nil {
 		return

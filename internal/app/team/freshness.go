@@ -34,10 +34,11 @@ type HeldWriteDraft struct {
 // seen in its active live session (via wake input, explicit read, own send, or hold),
 // separated from persistent read cursors and reset on fresh/recycled/compacted sessions.
 type VisibleDeliveryLedger struct {
-	mu     sync.Mutex
-	seen   map[string]map[string]int64
-	drafts map[string]HeldWriteDraft
-	now    func() time.Time
+	mu           sync.Mutex
+	seen         map[string]map[string]int64
+	sessionFresh map[string]bool
+	drafts       map[string]HeldWriteDraft
+	now          func() time.Time
 }
 
 func NewVisibleDeliveryLedger(nowFn func() time.Time) *VisibleDeliveryLedger {
@@ -45,9 +46,10 @@ func NewVisibleDeliveryLedger(nowFn func() time.Time) *VisibleDeliveryLedger {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	return &VisibleDeliveryLedger{
-		seen:   map[string]map[string]int64{},
-		drafts: map[string]HeldWriteDraft{},
-		now:    nowFn,
+		seen:         map[string]map[string]int64{},
+		sessionFresh: map[string]bool{},
+		drafts:       map[string]HeldWriteDraft{},
+		now:          nowFn,
 	}
 }
 
@@ -96,7 +98,21 @@ func (l *VisibleDeliveryLedger) ResetSession(projectID, roleID string) {
 	roleKey := ledgerRoleKey(projectID, roleID)
 	l.mu.Lock()
 	delete(l.seen, roleKey)
+	if l.sessionFresh == nil {
+		l.sessionFresh = map[string]bool{}
+	}
+	l.sessionFresh[roleKey] = true
 	l.mu.Unlock()
+}
+
+func (l *VisibleDeliveryLedger) IsSessionFresh(projectID, roleID string) bool {
+	if l == nil {
+		return false
+	}
+	roleKey := ledgerRoleKey(projectID, roleID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.sessionFresh[roleKey]
 }
 
 func (l *VisibleDeliveryLedger) SaveDraft(draft HeldWriteDraft) HeldWriteDraft {
@@ -146,13 +162,18 @@ func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliver
 	if store == nil || strings.TrimSpace(target) == "" {
 		return nil, 0, nil
 	}
-	cursor, err := store.GetReadCursor(ctx, projectID, roleID, target)
-	if err != nil {
-		return nil, 0, err
-	}
-	baseline := cursor.LastReadSeq
-	if seen := ledger.GetSeen(projectID, roleID, target); seen > baseline {
-		baseline = seen
+	var baseline int64
+	if ledger != nil && ledger.IsSessionFresh(projectID, roleID) {
+		baseline = ledger.GetSeen(projectID, roleID, target)
+	} else {
+		cursor, err := store.GetReadCursor(ctx, projectID, roleID, target)
+		if err != nil {
+			return nil, 0, err
+		}
+		baseline = cursor.LastReadSeq
+		if seen := ledger.GetSeen(projectID, roleID, target); seen > baseline {
+			baseline = seen
+		}
 	}
 	if minBaselineSeq > baseline {
 		baseline = minBaselineSeq
@@ -173,7 +194,7 @@ func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliver
 		if m.Seq > maxSeq {
 			maxSeq = m.Seq
 		}
-		if m.SenderType == "agent" && m.SenderID == roleID {
+		if m.SenderID == roleID && (m.SenderType == "agent" || m.SenderType == "system") {
 			continue
 		}
 		unseen = append(unseen, m)
