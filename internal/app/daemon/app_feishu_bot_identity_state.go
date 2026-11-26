@@ -286,8 +286,7 @@ func (a *App) purgeFeishuGatewayRuntimeStateLocked(gatewayID string, surfaceIDs 
 	for surfaceID := range surfaceSet {
 		delete(a.surfaceResumeRuntime.recovery, surfaceID)
 		delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
-		delete(a.pendingGlobalRuntimeNotices, surfaceID)
-		delete(a.recentGlobalRuntimeNotices, surfaceID)
+		a.purgeGlobalRuntimeNoticesLocked(surfaceID)
 	}
 	for key, pending := range a.pendingThreadHistoryReads {
 		if surfaceSet[strings.TrimSpace(pending.SurfaceSessionID)] {

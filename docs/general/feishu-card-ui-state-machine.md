@@ -1,7 +1,7 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-11-20`
+> Updated: `2026-11-26`
 > Summary: 明确目标选择器的内存草稿导航与最终确认的实时校验边界。
 
 ## 1. 文档定位
@@ -232,10 +232,13 @@ Goal 当前的回显约束：
 - `request_respond` / `submit_request_form` 与 `upgrade_owner_flow` / `vscode_migrate_owner_flow` 当前在 gateway 解析后只写入 `Action.Request` / `Action.OwnerFlow` family；这些回调不再依赖 root `Action.Request*` 或 root `PickerID/OptionID` 兼容字段作为 live 路径输入
 - `async_user_input` 用于原生异步问题消息，复用 page card 的按钮和 `answer` 输入表单。payload 仅传 `request_id`、`request_revision`、`option_id`，gateway 写入 `Action.Request`；题目、选项文本和 instance/thread 目标以服务端草稿为准。此动作要求当前 daemon stamp；每答一题增加 revision 并按原 MessageID 更新同一卡；拒绝回答只追加提示，不覆盖问题卡，最后封卡提示“回答已进入发送队列”。草稿在 daemon 内独立保存，不建立同步 RPC、普通输入 gate 或 active owner flow；换会话、非原发起者、旧 revision、重复提交、重启后旧卡均拒绝，未知消息结构保留文本回退。
   - 原 `agentMessage.text` 作为题前说明保留；超过 1000 字符时通过普通文本 renderer 完整输出，卡中仅留带截断提示的预览。已答题目和答案只在卡面共享显示预算，发往原会话的完整题目/答案不截断。最多 16 题、每题 16 选项、全部题目/选项合计不超过 1000 字符才使用交互卡；超出时完整输出正文、题目和全部选项并提示直接回复，不发送超预算卡，也不静默删选项。
+  - 正文完整列出编号选项，题目与选项之间留空行。短选择按钮可随窄屏换行，补充回答保持单行输入、铺满容器且标签在上方。选项仍按原索引提交，保留题前说明、草稿规则和卡片预算。
   - 问题卡标明一小时有效。每个 surface 最多 32 份活跃草稿，超过时最早草稿失效；提交或过期即释放正文/题目/答案，仅留去重记录。去重记录最多保留最近 128 份且最长 24 小时，tick 和新事件入口都会回收；保留窗口内重放不重新出卡。过期或被淘汰的回调拒绝并提示直接回复，不阻塞普通输入。
+- 参数表单的单选控件与结构化请求表单的单选、多选控件均铺满所在容器。
 - 分页导航与 target/path picker / selection dropdown 当前也复用这套 schema：projector 负责写入 `page` / `view_mode` / `return_page` / `picker_id` / `field_name` / `cursor`，gateway 负责解析回 `control.Action`，Feishu UI controller 再用这些字段重建当前页 view、thread selection view 或当前 picker 并 inline replace 原卡。其中 thread/history 等固定分页仍用 `page`，target/path picker / VS Code thread dropdown 的动态 byte-budget 分页改用 `cursor(start-index)`。
 - target picker 的会话标题只在显示时限长：下拉选项和切换进度最多 80 个字符，已选会话摘要最多 1000 个字符，含“名称过长，已截断”标记。完整语义原名、选项 `value` 与真实 thread 身份保持不变；分页继续按真实发送字节预算计算，避免单个长标题挤掉普通选项或确认按钮。
 - target picker 的 Target 页在打开时冻结完整选项读模型，工作区/会话选择与翻页只做内存草稿更新并原位替换，不在 callback 中重新读取 catalog、SQLite、Git 或目录；草稿使用已规范化的选项身份、冻结的默认选择和工作区 context，不在共用 admission 或 UI 投影中再次解析 host 路径/符号链接；owner、freshness、catalog provenance 仍实时校验。最终确认在真实 host 校验边界解析 API/表单传入的路径别名（包括 Windows 8.3 与符号链接），再读取实时选项与接管条件，旧目标不可继续确认。表单页面、owner/freshness 校验、回调 schema、确认/失败结果的原卡收口规则不变。
+- 目录、会话及历史等分页下拉控件铺满所在容器。工作区与会话选择卡的会话选项显示最近活动时间。当选中项仍在当前页时，下拉控件下方显示工作区完整路径或会话名及其工作目录。超长详情标记截断，详情和布局字段与选项共用卡片发送字节预算。
   - daemon 对 Target 页选择/翻页及其失效回调走 UI-only ingress episode：保留 lifecycle、owner、upgrade/turn-patch 门禁与 App 锁内顺序处理，返回同步 replacement；不构造无关 SurfaceSnapshot，不触发 group auto-resume，不执行全局 resume/profile/bot/room/context 持久化或 Git exclude 同步。已存在 surface 上的旧生命周期回调也不为错误提示额外执行 status/snapshot 和持久化。不增加 early ACK、后台动作队列或新的恢复生命周期。
 - 工作区/会话 picker 的 typed 导航动作优先保持自身 UI intent；随卡回传的 `catalog_family_id` 只用于来源/能力校验，不再被 workspace command binding 当作 `/list`、`/use` 或 `/useall` launcher 重放。失效 ID、过期或已结束 picker 的导航重试同样通过现有 owner/freshness 拒绝，不为拒绝结果重新解析 host 路径。
 - workspace/session family 的 selection / target picker callback 当前也会在有来源上下文时继续补写 `catalog_family_id` / `catalog_variant_id` / `catalog_backend`。这意味着 bare `/list` `/use` `/useall`、菜单按钮、selection refresh、target-picker 翻页/确认这些后续动作，都能继续把 family provenance 带回 gateway / orchestrator，而不是只剩 `ActionKind` / `field_name`。
@@ -698,6 +701,8 @@ MCP request 卡片当前新增的可视语义：
   - 它们通过 `control.Notice.DeliveryClass=global_runtime` 明确标记，不再只靠“刚好没传 `SourceMessageID`”这种隐式约定
   - projector 当前对所有 notice 都不会 reply 到任何 turn 源消息；`global runtime` 的特殊点只剩 dedupe / family 与独立系统车道
   - 当前这条车道覆盖真正脱离当前 owner-card / guidance-card 上下文的：surface resume failure、无 active guidance card 可复用的 VS Code resume failure / `open VS Code` prompt、`attached_instance_transport_degraded`、`daemon_shutting_down`、`gateway_apply_failed`
+  - 首次发生 `gateway_apply_failed` 时，daemon 在当前事件批次内尝试投递提示。提示自身投递失败时保留在队列中，下一批次可以继续投递。daemon 不重放原消息或命令，提示用户先查询当前状态。更新接口 `230001` 的明确非卡片原因（包括 `ext=` 扩展格式）标记为不可重试。
+  - 同一机器人身份下，同一会话的待投递通知串行发送；每次成功仅移除队首，发送期间追加的通知保留。旧机器人身份退役时丢弃旧队列，新身份独立投递。
   - 若 `VS Code` 兼容修复、`open VS Code` prompt、恢复成功/失败或 `not_attached_vscode` guidance 已经拥有当前 surface 的 active `vscode guidance card`，daemon 会先把 notice 改写成 patchable direct-command card 并回写同一张 guidance card；只有没有可复用 guidance card 的后台 runtime 路径才会落到这条独立车道
 - 这些真正的 global runtime 系统提示不会借用 final-card anchor 或 turn reply-chain；它们仍作为独立系统提示出现在主时间线
 - `/cron`、`/upgrade`、`/debug` 的 stamped 菜单入口与 stamped page callback，当前都会直接把下一张 page 或结果卡同位替回当前卡，不再先外跳 append 一张独立状态/输入卡。
@@ -1004,6 +1009,7 @@ MCP request 卡片当前新增的可视语义：
   - 锁定 `/debug` 根页只保留迁移到系统管理后的入口按钮、`/debug admin` 会显式拒绝并提示 `/admin web`、以及 `/admin web` 会先发 preparing notice 再异步回填外链结果
 - [internal/app/daemon/app_global_runtime_notice_test.go](../../internal/app/daemon/app_global_runtime_notice_test.go)
   - 锁定 `global runtime` 提示维持独立 delivery lane，并按 family + dedupe key 做短窗节流 / pending queue 去重
+  - 锁定投递失败提示同批尝试、持续故障下的有界保留、并发投递与身份退役隔离，以及真实非卡片错误分类
 - [internal/app/daemon/app_attention_ping_test.go](../../internal/app/daemon/app_attention_ping_test.go)
   - 锁定 request prompt / final reply / `turn_failed` / `提案计划` / targeted `global runtime` notice 的 attention annotation 归属规则、reply/append 跟随原事件位置的语义、request anchor 失败后不会错误消耗 dedupe 且重试仍可补发，以及 same-batch suppressed runtime notice 不会额外泄漏第二条消息
 - [internal/app/daemon/app_menu_handoff_test.go](../../internal/app/daemon/app_menu_handoff_test.go)
