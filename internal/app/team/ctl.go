@@ -63,13 +63,22 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 		}
 	}
 
-	if len(args) < 2 {
+	if len(args) < 1 {
 		return fmt.Errorf("missing subcommand\n\n%s", teamctlUsage())
 	}
-	group, action, rest := args[0], args[1], args[2:]
+	group := args[0]
+	action := ""
+	rest := args[1:]
+	if len(args) >= 2 && !strings.HasPrefix(args[1], "-") {
+		action = args[1]
+		rest = args[2:]
+	}
 	if group == "delegate" {
 		rest = args[1:]
 		action = ""
+	}
+	if handled, err := dispatchRaftCLI(ctx, group, action, rest, baseURL, token, stdin, stdout, stderr); handled {
+		return err
 	}
 
 	switch {
@@ -103,20 +112,26 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	fs := flag.NewFlagSet("teamctl msg send", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
-	to := fs.String("to", "", "group | thread | role:<id>")
+	to := fs.String("to", "", "#group | #group:<short> | #group:#<N> | role:<id> | group | thread")
+	targetAlias := fs.String("target", "", "Alias for --to")
 	threadID := fs.String("thread", "", "Thread root message ID")
 	text := fs.String("text", "", "Message text (reads stdin if omitted)")
+	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
+	discardDraft := fs.String("discard-draft", "", "Discard held draft ID")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	resolvedTo := firstNonEmptyTrimmed(*to, *targetAlias)
 	msgText := *text
-	if strings.TrimSpace(msgText) == "" {
+	if strings.TrimSpace(msgText) == "" && strings.TrimSpace(*sendDraft) == "" && strings.TrimSpace(*discardDraft) == "" {
 		msgText = readOptionalStdinText(stdin)
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
-		"to":        *to,
-		"thread_id": *threadID,
-		"text":      msgText,
+		"to":            resolvedTo,
+		"thread_id":     *threadID,
+		"text":          msgText,
+		"send_draft":    *sendDraft,
+		"discard_draft": *discardDraft,
 	}, stdout)
 }
 
@@ -127,8 +142,10 @@ func runDelegate(ctx context.Context, args []string, baseURL, token string, stdo
 	to := fs.String("to", "", "Target role ID")
 	title := fs.String("title", "", "Task title")
 	desc := fs.String("desc", "", "Task description")
+	reason := fs.String("reason", "", "Reason for delegating")
 	parent := fs.String("parent", "", "Parent task ID")
 	threadRoot := fs.String("thread-root", "", "Feishu thread root message ID")
+	source := fs.String("source", "", "Source message ID")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -136,8 +153,10 @@ func runDelegate(ctx context.Context, args []string, baseURL, token string, stdo
 		"to_role_id":         *to,
 		"title":              *title,
 		"description":        *desc,
+		"assignee_reason":    *reason,
 		"parent_task_id":     *parent,
 		"thread_root_msg_id": *threadRoot,
+		"source_msg_id":      *source,
 	}, stdout)
 }
 
@@ -146,13 +165,15 @@ func runTaskUpdate(ctx context.Context, args []string, baseURL, token string, st
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
 	id := fs.String("id", "", "Task ID")
+	taskRef := fs.String("task", "", "Task number (#3) or ID")
 	status := fs.String("status", "", "New task status")
 	summary := fs.String("summary", "", "Result summary")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/task/update", map[string]any{
-		"task_id":        *id,
+		"task_id":        firstNonEmptyTrimmed(*id, *taskRef),
+		"task":           firstNonEmptyTrimmed(*taskRef, *id),
 		"status":         *status,
 		"result_summary": *summary,
 	}, stdout)
@@ -360,9 +381,8 @@ func readOptionalStdinText(stdin io.Reader) string {
 
 func teamctlUsage() string {
 	return `Usage:
-  teamctl msg send --to group|thread|role:<id> [--thread <id>] --text <msg>
-  teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--parent <task_id>] [--thread-root <msg_id>]
-  teamctl task update [--id <task_id>] --status <status> [--summary <text>]
+` + raftTeamctlUsageLines() + `
+  teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--reason <why>] [--parent <task_id>] [--thread-root <msg_id>]
   teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify]
   teamctl decision ask [--task <id>] --question <text> [--option <choice>...]
   teamctl memory put --scope project|role|global [--scope-id <id>] --key <key> --content <text> [--source-msg <id>]

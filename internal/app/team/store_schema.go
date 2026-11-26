@@ -1,6 +1,6 @@
 package team
 
-// teamSchemaStatements defines the single SQLite database schema (strictly <= 10 tables).
+// teamSchemaStatements defines the single SQLite database schema (strictly <= 12 tables).
 var teamSchemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS roles (
 		id TEXT PRIMARY KEY,
@@ -135,9 +135,39 @@ var teamSchemaStatements = []string{
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	);`,
+	`CREATE TABLE IF NOT EXISTS messages (
+		seq INTEGER PRIMARY KEY,
+		id TEXT NOT NULL UNIQUE,
+		short_id TEXT NOT NULL,
+		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		target TEXT NOT NULL,
+		sender_type TEXT NOT NULL,
+		sender_id TEXT NOT NULL,
+		sender_name TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL DEFAULT 'chat',
+		body TEXT NOT NULL,
+		feishu_msg_id TEXT NOT NULL DEFAULT '',
+		source_msg_id TEXT NOT NULL DEFAULT '',
+		task_id TEXT NOT NULL DEFAULT '',
+		attachments_json TEXT NOT NULL DEFAULT '[]',
+		created_at TEXT NOT NULL
+	);`,
+	`CREATE TABLE IF NOT EXISTS read_cursors (
+		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		role_id TEXT NOT NULL,
+		target TEXT NOT NULL,
+		last_read_seq INTEGER NOT NULL DEFAULT 0,
+		last_read_msg_id TEXT NOT NULL DEFAULT '',
+		following INTEGER NOT NULL DEFAULT 1,
+		muted INTEGER NOT NULL DEFAULT 0,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (project_id, role_id, target)
+	);`,
 	`CREATE INDEX IF NOT EXISTS idx_inbox_pending ON inbox_messages(status, created_at, id);`,
 	`CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, next_retry_at, created_at);`,
 	`CREATE INDEX IF NOT EXISTS idx_runs_active ON agent_runs(project_id, role_id, status);`,
 	`CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, status, updated_at);`,
 	`CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope, scope_id, key, status);`,
+	`CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(project_id, target, seq);`,
+	`CREATE INDEX IF NOT EXISTS idx_messages_short ON messages(project_id, short_id);`,
 }

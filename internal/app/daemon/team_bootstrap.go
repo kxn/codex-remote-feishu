@@ -65,7 +65,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	tokens := team.NewTokenRegistry()
 	outboxSender := team.NewFeishuOutboxSender(a.gateway)
 	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
-		OnSent: team.NewDecisionCardSentHook(store),
+		OnSent: team.NewTeamOutboxSentHook(store),
 	})
 
 	var docDeliverer team.DocDeliverer

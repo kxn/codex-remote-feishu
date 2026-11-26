@@ -46,6 +46,69 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
+
+	taskMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "task_number", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "source_msg_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "workroom_card_msg_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "assignee_reason", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "revision", def: "INTEGER NOT NULL DEFAULT 1"},
+	}
+	for _, m := range taskMigrations {
+		if err := ensureColumnTx(ctx, tx, "tasks", m.col, m.def); err != nil {
+			return err
+		}
+	}
+	return backfillTaskNumbersTx(ctx, tx)
+}
+
+func backfillTaskNumbersTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, project_id FROM tasks
+		WHERE task_number <= 0
+		ORDER BY project_id ASC, created_at ASC, id ASC
+	`)
+	if err != nil {
+		return err
+	}
+	type taskRef struct {
+		id        string
+		projectID string
+	}
+	var missing []taskRef
+	for rows.Next() {
+		var r taskRef
+		if err := rows.Scan(&r.id, &r.projectID); err != nil {
+			rows.Close()
+			return err
+		}
+		missing = append(missing, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	maxByProject := map[string]int{}
+	for _, item := range missing {
+		nextNum, ok := maxByProject[item.projectID]
+		if !ok {
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COALESCE(MAX(task_number), 0) FROM tasks WHERE project_id = ?
+			`, item.projectID).Scan(&nextNum); err != nil {
+				return err
+			}
+		}
+		nextNum++
+		maxByProject[item.projectID] = nextNum
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET task_number = ? WHERE id = ?`, nextNum, item.id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

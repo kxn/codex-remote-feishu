@@ -293,26 +293,36 @@ func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task
 		if member.Status != MemberActive {
 			return ErrInactiveMember
 		}
+		taskNum, err := nextTaskNumberTx(ctx, tx, req.ProjectID)
+		if err != nil {
+			return err
+		}
 		task = Task{
 			ID:              NewID("task"),
+			TaskNumber:      taskNum,
 			ProjectID:       req.ProjectID,
 			ParentTaskID:    strings.TrimSpace(req.ParentTaskID),
 			Title:           req.Title,
 			Description:     strings.TrimSpace(req.Description),
 			OwnerRoleID:     req.OwnerRoleID,
+			AssigneeReason:  strings.TrimSpace(req.AssigneeReason),
+			SourceMsgID:     strings.TrimSpace(req.SourceMsgID),
 			ThreadRootMsgID: strings.TrimSpace(req.ThreadRootMsgID),
 			SpecVersion:     1,
+			Revision:        1,
 			Status:          TaskPending,
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO tasks (
-				id, project_id, parent_task_id, title, description, owner_role_id,
-				thread_root_msg_id, spec_version, status, result_summary, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
-		`, task.ID, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
-			task.ThreadRootMsgID, task.SpecVersion, string(task.Status), formatTime(now), formatTime(now)); err != nil {
+				id, task_number, project_id, parent_task_id, title, description, owner_role_id,
+				assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id,
+				spec_version, revision, status, result_summary, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?)
+		`, task.ID, task.TaskNumber, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
+			task.AssigneeReason, task.SourceMsgID, task.ThreadRootMsgID,
+			task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
 			return err
 		}
 		dedup := strings.TrimSpace(req.DedupKey)
@@ -355,26 +365,15 @@ func (s *Store) GetTask(ctx context.Context, taskID string) (Task, error) {
 }
 
 func getTaskTx(ctx context.Context, tx *sql.Tx, taskID string) (Task, error) {
-	var t Task
-	var status, c, u string
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, project_id, parent_task_id, title, description, owner_role_id,
-		       thread_root_msg_id, spec_version, status, result_summary, created_at, updated_at
+	row := tx.QueryRowContext(ctx, `
+		SELECT `+taskSelectColumns+`
 		FROM tasks WHERE id = ?
-	`, strings.TrimSpace(taskID)).Scan(
-		&t.ID, &t.ProjectID, &t.ParentTaskID, &t.Title, &t.Description, &t.OwnerRoleID,
-		&t.ThreadRootMsgID, &t.SpecVersion, &status, &t.ResultSummary, &c, &u,
-	)
+	`, strings.TrimSpace(taskID))
+	t, err := scanTaskRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
-	if err != nil {
-		return Task{}, err
-	}
-	t.Status = TaskStatus(status)
-	t.CreatedAt = parseTime(c)
-	t.UpdatedAt = parseTime(u)
-	return t, nil
+	return t, err
 }
 
 func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status TaskStatus, summary string) (Task, error) {

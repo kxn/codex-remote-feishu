@@ -11,6 +11,7 @@ type RunPromptOptions struct {
 	IncludeStandingInPrompt bool
 	Roster                  []RosterMemberInfo
 	TeamHomeDir             string
+	WorkroomMessages        []TeamMessage
 }
 
 func BuildRunPrompt(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage) (string, error) {
@@ -74,6 +75,12 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 		}
 		if desc := strings.TrimSpace(task.Description); desc != "" {
 			fmt.Fprintf(&b, "- 详细要求:\n%s\n", desc)
+		}
+		if len(opts.WorkroomMessages) > 0 {
+			fmt.Fprintf(&b, "\n### 任务工作间近期动态 (`#group:#%d`)\n", task.TaskNumber)
+			for _, m := range opts.WorkroomMessages {
+				fmt.Fprintf(&b, "%s\n", FormatMessageEnvelope(m))
+			}
 		}
 	}
 

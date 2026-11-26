@@ -181,13 +181,14 @@ func (s *Store) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequest) (
 		}
 		t.Description = req.Description
 		t.SpecVersion++
+		t.Revision++
 		t.Status = TaskPending
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE tasks
-			SET title = ?, description = ?, spec_version = ?, status = ?, updated_at = ?
+			SET title = ?, description = ?, spec_version = ?, revision = ?, status = ?, updated_at = ?
 			WHERE id = ?
-		`, t.Title, t.Description, t.SpecVersion, string(t.Status), formatTime(now), t.ID); err != nil {
+		`, t.Title, t.Description, t.SpecVersion, t.Revision, string(t.Status), formatTime(now), t.ID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `

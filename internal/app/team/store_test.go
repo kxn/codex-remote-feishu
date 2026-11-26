@@ -50,7 +50,7 @@ func seedTestProject(t *testing.T, store *Store) (Project, Role, Role) {
 	return proj, leader, eng
 }
 
-func TestSchemaTableCountAtMostTen(t *testing.T) {
+func TestSchemaTableCountAtMostTwelve(t *testing.T) {
 	store := openTestStore(t)
 	var count int
 	if err := store.DB().QueryRow(`
@@ -58,8 +58,8 @@ func TestSchemaTableCountAtMostTen(t *testing.T) {
 	`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 10 {
-		t.Fatalf("expected exactly 10 tables in team.db, got %d", count)
+	if count != 12 {
+		t.Fatalf("expected 12 tables in team.db (<=12 ceiling), got %d", count)
 	}
 	var journalMode string
 	if err := store.DB().QueryRow(`PRAGMA journal_mode;`).Scan(&journalMode); err != nil {

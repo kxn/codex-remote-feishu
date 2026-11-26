@@ -12,6 +12,7 @@ const (
 	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, question, options_json, card_msg_id, status, decision, decided_by, decided_at`
+	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, spec_version, revision, status, result_summary, created_at, updated_at`
 )
 
 func scanRoleRow(r rowScanner) (Role, error) {
@@ -72,11 +73,15 @@ func scanTaskRow(r rowScanner) (Task, error) {
 	var t Task
 	var status, createdAt, updatedAt string
 	err := r.Scan(
-		&t.ID, &t.ProjectID, &t.ParentTaskID, &t.Title, &t.Description, &t.OwnerRoleID,
-		&t.ThreadRootMsgID, &t.SpecVersion, &status, &t.ResultSummary, &createdAt, &updatedAt,
+		&t.ID, &t.TaskNumber, &t.ProjectID, &t.ParentTaskID, &t.Title, &t.Description, &t.OwnerRoleID,
+		&t.AssigneeReason, &t.SourceMsgID, &t.ThreadRootMsgID, &t.WorkroomCardMsgID, &t.SpecVersion, &t.Revision,
+		&status, &t.ResultSummary, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return Task{}, err
+	}
+	if t.Revision <= 0 {
+		t.Revision = 1
 	}
 	t.Status = TaskStatus(status)
 	t.CreatedAt = parseTime(createdAt)
@@ -276,11 +281,10 @@ func (s *Store) ListTasks(ctx context.Context, projectID string) ([]Task, error)
 	var out []Task
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, project_id, parent_task_id, title, description, owner_role_id,
-			       thread_root_msg_id, spec_version, status, result_summary, created_at, updated_at
+			SELECT `+taskSelectColumns+`
 			FROM tasks
 			WHERE project_id = ?
-			ORDER BY created_at ASC, id ASC
+			ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC
 		`, projectID)
 		if err != nil {
 			return err
@@ -307,8 +311,7 @@ func (s *Store) FindTaskByThreadRoot(ctx context.Context, projectID, threadRootM
 	var out Task
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, parent_task_id, title, description, owner_role_id,
-			       thread_root_msg_id, spec_version, status, result_summary, created_at, updated_at
+			SELECT `+taskSelectColumns+`
 			FROM tasks
 			WHERE project_id = ? AND thread_root_msg_id = ?
 			ORDER BY updated_at DESC, id ASC

@@ -78,6 +78,7 @@ type Coordinator struct {
 	outbox     *OutboxWorker
 	workspaces *WorkspaceManager
 	tokens     *TokenRegistry
+	ledger     *VisibleDeliveryLedger
 	runtime    CarrierRuntime
 	cfg        CoordinatorConfig
 
@@ -114,6 +115,7 @@ func NewCoordinator(
 		outbox:     outbox,
 		workspaces: workspaces,
 		tokens:     tokens,
+		ledger:     NewVisibleDeliveryLedger(cfg.Now),
 		runtime:    runtime,
 		cfg:        cfg,
 		activeRuns: map[string]*activeRunHandle{},
@@ -121,10 +123,11 @@ func NewCoordinator(
 	}
 }
 
-func (c *Coordinator) Store() *Store                 { return c.store }
-func (c *Coordinator) Outbox() *OutboxWorker         { return c.outbox }
-func (c *Coordinator) Workspaces() *WorkspaceManager { return c.workspaces }
-func (c *Coordinator) Tokens() *TokenRegistry        { return c.tokens }
+func (c *Coordinator) Store() *Store                  { return c.store }
+func (c *Coordinator) Outbox() *OutboxWorker          { return c.outbox }
+func (c *Coordinator) Workspaces() *WorkspaceManager  { return c.workspaces }
+func (c *Coordinator) Tokens() *TokenRegistry         { return c.tokens }
+func (c *Coordinator) Ledger() *VisibleDeliveryLedger { return c.ledger }
 
 func (c *Coordinator) SetToolBaseURL(url string) {
 	if c == nil {
@@ -306,12 +309,18 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	roster := c.buildProjectRoster(ctx, project.ID)
 	standingPrompt := BuildStandingPrompt(project, role, roster, teamHomeDir)
 	isFreshSession := strings.TrimSpace(member.NativeSessionID) == ""
+	if isFreshSession {
+		c.ledger.ResetSession(project.ID, role.ID)
+	}
+	workroomMsgs := c.collectWakeWorkroomMessages(ctx, project.ID, role, taskPtr)
+	c.recordWakeSourceSeen(ctx, project.ID, role.ID, msg, workroomMsgs)
 
 	prompt, err := BuildRunPromptWithOptions(ctx, c.store, project, role, taskPtr, msg, RunPromptOptions{
 		StandingPrompt:          standingPrompt,
 		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
 		Roster:                  roster,
 		TeamHomeDir:             teamHomeDir,
+		WorkroomMessages:        workroomMsgs,
 	})
 	if err != nil {
 		_ = c.store.FinishRun(ctx, run.ID, RunFailed, "", err.Error())
@@ -670,4 +679,37 @@ func (c *Coordinator) buildProjectRoster(ctx context.Context, projectID string) 
 		})
 	}
 	return out
+}
+
+func (c *Coordinator) collectWakeWorkroomMessages(ctx context.Context, projectID string, role Role, taskPtr *Task) []TeamMessage {
+	if c == nil || c.store == nil || taskPtr == nil || taskPtr.TaskNumber <= 0 || role.ReviewerIsolation {
+		return nil
+	}
+	workroomTarget := fmt.Sprintf("#group:#%d", taskPtr.TaskNumber)
+	msgs, err := c.store.ListMessages(ctx, ListMessagesQuery{
+		ProjectID: projectID,
+		Target:    workroomTarget,
+		Limit:     10,
+	})
+	if err != nil || len(msgs) == 0 {
+		return nil
+	}
+	return msgs
+}
+
+func (c *Coordinator) recordWakeSourceSeen(ctx context.Context, projectID, roleID string, msg InboxMessage, workroomMsgs []TeamMessage) {
+	if c == nil || c.store == nil || c.ledger == nil {
+		return
+	}
+	if msg.SourceMsgID != "" {
+		if m, err := c.store.GetMessageByRef(ctx, projectID, msg.SourceMsgID); err == nil {
+			c.ledger.RecordSeen(projectID, roleID, m.Target, m.Seq)
+			_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, m.Target, m.Seq, m.ShortID)
+		}
+	}
+	if len(workroomMsgs) > 0 {
+		last := workroomMsgs[len(workroomMsgs)-1]
+		c.ledger.RecordSeen(projectID, roleID, last.Target, last.Seq)
+		_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, last.Target, last.Seq, last.ShortID)
+	}
 }

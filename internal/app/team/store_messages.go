@@ -1,0 +1,796 @@
+package team
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+const messageSelectColumns = `seq, id, short_id, project_id, target, sender_type, sender_id, sender_name, kind, body, feishu_msg_id, source_msg_id, task_id, attachments_json, created_at`
+
+func scanMessageRow(r rowScanner) (TeamMessage, error) {
+	var m TeamMessage
+	var createdAt string
+	err := r.Scan(
+		&m.Seq, &m.ID, &m.ShortID, &m.ProjectID, &m.Target, &m.SenderType, &m.SenderID,
+		&m.SenderName, &m.Kind, &m.Body, &m.FeishuMsgID, &m.SourceMsgID, &m.TaskID,
+		&m.AttachmentsJSON, &createdAt,
+	)
+	if err != nil {
+		return TeamMessage{}, err
+	}
+	m.CreatedAt = parseTime(createdAt)
+	return m, nil
+}
+
+func nextTaskNumberTx(ctx context.Context, tx *sql.Tx, projectID string) (int, error) {
+	var maxNum int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(task_number), 0) FROM tasks WHERE project_id = ?
+	`, strings.TrimSpace(projectID)).Scan(&maxNum); err != nil {
+		return 0, err
+	}
+	return maxNum + 1, nil
+}
+
+func ParseTaskNumberRef(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "#group:")
+	s = strings.TrimPrefix(s, "task:")
+	s = strings.TrimPrefix(s, "#")
+	if s == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func (s *Store) GetTaskByRef(ctx context.Context, projectID, ref string) (Task, error) {
+	projectID = strings.TrimSpace(projectID)
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return Task{}, ErrInvalidArgument
+	}
+	var out Task
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = getTaskByRefTx(ctx, tx, projectID, ref)
+		return err
+	})
+	return out, err
+}
+
+func getTaskByRefTx(ctx context.Context, tx *sql.Tx, projectID, ref string) (Task, error) {
+	if num, ok := ParseTaskNumberRef(ref); ok && projectID != "" {
+		row := tx.QueryRowContext(ctx, `
+			SELECT `+taskSelectColumns+`
+			FROM tasks WHERE project_id = ? AND task_number = ?
+			LIMIT 1
+		`, projectID, num)
+		t, err := scanTaskRow(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Task{}, ErrNotFound
+		}
+		return t, err
+	}
+	t, err := getTaskTx(ctx, tx, ref)
+	if err != nil {
+		return Task{}, err
+	}
+	if projectID != "" && t.ProjectID != projectID {
+		return Task{}, ErrNotFound
+	}
+	return t, nil
+}
+
+func (s *Store) ListTasksFiltered(ctx context.Context, projectID, status, ownerRoleID string) ([]Task, error) {
+	projectID = strings.TrimSpace(projectID)
+	status = strings.TrimSpace(status)
+	ownerRoleID = strings.TrimSpace(ownerRoleID)
+	var out []Task
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		query := `SELECT ` + taskSelectColumns + ` FROM tasks WHERE project_id = ?`
+		args := []any{projectID}
+		if status != "" {
+			query += ` AND status = ?`
+			args = append(args, status)
+		}
+		if ownerRoleID != "" {
+			query += ` AND owner_role_id = ?`
+			args = append(args, ownerRoleID)
+		}
+		query += ` ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC`
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			t, scanErr := scanTaskRow(rows)
+			if scanErr != nil {
+				return scanErr
+			}
+			out = append(out, t)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *Store) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, *InboxMessage, error) {
+	req.ProjectID = strings.TrimSpace(req.ProjectID)
+	req.Title = strings.TrimSpace(req.Title)
+	req.OwnerRoleID = strings.TrimSpace(req.OwnerRoleID)
+	if req.ProjectID == "" || req.Title == "" {
+		return Task{}, nil, ErrInvalidArgument
+	}
+	now := s.nowUTC()
+	var task Task
+	var inbox *InboxMessage
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		project, err := getProjectTx(ctx, tx, req.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Status != ProjectActive {
+			return ErrInactiveProject
+		}
+		if req.OwnerRoleID != "" {
+			member, err := getProjectMemberTx(ctx, tx, req.ProjectID, req.OwnerRoleID)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					return ErrInactiveMember
+				}
+				return err
+			}
+			if member.Status != MemberActive {
+				return ErrInactiveMember
+			}
+		}
+		taskNum, err := nextTaskNumberTx(ctx, tx, req.ProjectID)
+		if err != nil {
+			return err
+		}
+		task = Task{
+			ID:              NewID("task"),
+			TaskNumber:      taskNum,
+			ProjectID:       req.ProjectID,
+			ParentTaskID:    strings.TrimSpace(req.ParentTaskID),
+			Title:           req.Title,
+			Description:     strings.TrimSpace(req.Description),
+			OwnerRoleID:     req.OwnerRoleID,
+			AssigneeReason:  strings.TrimSpace(req.AssigneeReason),
+			SourceMsgID:     strings.TrimSpace(req.SourceMsgID),
+			ThreadRootMsgID: strings.TrimSpace(req.ThreadRootMsgID),
+			SpecVersion:     1,
+			Revision:        1,
+			Status:          TaskPending,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO tasks (
+				id, task_number, project_id, parent_task_id, title, description, owner_role_id,
+				assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id,
+				spec_version, revision, status, result_summary, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?)
+		`, task.ID, task.TaskNumber, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
+			task.AssigneeReason, task.SourceMsgID, task.ThreadRootMsgID,
+			task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
+			return err
+		}
+		if req.OwnerRoleID != "" {
+			content := fmt.Sprintf("[新任务 #%d] %s", task.TaskNumber, task.Title)
+			if task.AssigneeReason != "" {
+				content += "\n指派原因：" + task.AssigneeReason
+			}
+			if task.Description != "" {
+				content += "\n\n" + task.Description
+			}
+			msg, inserted, err := insertInboxTx(ctx, tx, InboxMessage{
+				DedupKey:     "task_create:" + task.ID + ":v1",
+				ProjectID:    req.ProjectID,
+				TaskID:       task.ID,
+				TargetRoleID: req.OwnerRoleID,
+				FromActor:    strings.TrimSpace(req.FromActor),
+				SourceMsgID:  strings.TrimSpace(req.SourceMsgID),
+				Content:      content,
+			}, now)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				inbox = &msg
+			}
+		}
+		return nil
+	})
+	return task, inbox, err
+}
+
+func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID string) (Task, error) {
+	projectID = strings.TrimSpace(projectID)
+	callerRoleID = strings.TrimSpace(callerRoleID)
+	if projectID == "" || callerRoleID == "" {
+		return Task{}, ErrInvalidArgument
+	}
+	now := s.nowUTC()
+	var updated Task
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
+		if err != nil {
+			return err
+		}
+		if IsTerminalTaskStatus(t.Status) {
+			return fmt.Errorf("%w: cannot claim terminal task (%s)", ErrInvalidArgument, t.Status)
+		}
+		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID {
+			return fmt.Errorf("%w: task #%d already claimed by %s", ErrInvalidArgument, t.TaskNumber, t.OwnerRoleID)
+		}
+		member, err := getProjectMemberTx(ctx, tx, projectID, callerRoleID)
+		if err != nil || member.Status != MemberActive {
+			return ErrInactiveMember
+		}
+		t.OwnerRoleID = callerRoleID
+		t.Status = TaskRunning
+		t.Revision++
+		t.UpdatedAt = now
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET owner_role_id = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			return err
+		}
+		updated = t
+		return nil
+	})
+	return updated, err
+}
+
+func (s *Store) UnclaimTask(ctx context.Context, projectID, taskRef, callerRoleID string, allowLeaderOverride bool) (Task, error) {
+	projectID = strings.TrimSpace(projectID)
+	callerRoleID = strings.TrimSpace(callerRoleID)
+	if projectID == "" || callerRoleID == "" {
+		return Task{}, ErrInvalidArgument
+	}
+	now := s.nowUTC()
+	var updated Task
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
+		if err != nil {
+			return err
+		}
+		if IsTerminalTaskStatus(t.Status) {
+			return fmt.Errorf("%w: cannot unclaim terminal task (%s)", ErrInvalidArgument, t.Status)
+		}
+		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID && !allowLeaderOverride {
+			return fmt.Errorf("%w: task #%d is owned by %s", ErrForbidden, t.TaskNumber, t.OwnerRoleID)
+		}
+		t.OwnerRoleID = ""
+		t.AssigneeReason = ""
+		t.Status = TaskPending
+		t.Revision++
+		t.UpdatedAt = now
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET owner_role_id = '', assignee_reason = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			return err
+		}
+		updated = t
+		return nil
+	})
+	return updated, err
+}
+
+func (s *Store) AssignTask(ctx context.Context, projectID, taskRef, toRoleID, reason, fromRoleID string) (Task, *InboxMessage, error) {
+	projectID = strings.TrimSpace(projectID)
+	toRoleID = strings.TrimSpace(toRoleID)
+	reason = strings.TrimSpace(reason)
+	if projectID == "" || toRoleID == "" {
+		return Task{}, nil, ErrInvalidArgument
+	}
+	now := s.nowUTC()
+	var updated Task
+	var inbox *InboxMessage
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
+		if err != nil {
+			return err
+		}
+		if IsTerminalTaskStatus(t.Status) {
+			return fmt.Errorf("%w: cannot assign terminal task (%s)", ErrInvalidArgument, t.Status)
+		}
+		member, err := getProjectMemberTx(ctx, tx, projectID, toRoleID)
+		if err != nil || member.Status != MemberActive {
+			return ErrInactiveMember
+		}
+		t.OwnerRoleID = toRoleID
+		t.AssigneeReason = reason
+		if t.Status == TaskWaitingHuman {
+			t.Status = TaskPending
+		}
+		t.Revision++
+		t.UpdatedAt = now
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, t.AssigneeReason, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			return err
+		}
+		content := fmt.Sprintf("[任务交棒 #%d] %s", t.TaskNumber, t.Title)
+		if reason != "" {
+			content += "\n需要你处理：" + reason
+		}
+		if t.Description != "" {
+			content += "\n\n" + t.Description
+		}
+		msg, inserted, err := insertInboxTx(ctx, tx, InboxMessage{
+			DedupKey:     fmt.Sprintf("assign:%s:r%d:%s", t.ID, t.Revision, toRoleID),
+			ProjectID:    projectID,
+			TaskID:       t.ID,
+			TargetRoleID: toRoleID,
+			FromActor:    "role:" + strings.TrimSpace(fromRoleID),
+			Content:      content,
+		}, now)
+		if err != nil {
+			return err
+		}
+		if inserted {
+			inbox = &msg
+		}
+		updated = t
+		return nil
+	})
+	return updated, inbox, err
+}
+
+func (s *Store) AmendTask(ctx context.Context, projectID string, req AmendTaskRequest) (Task, []AgentRun, error) {
+	t, err := s.GetTaskByRef(ctx, projectID, req.TaskRef)
+	if err != nil {
+		return Task{}, nil, err
+	}
+	desc := strings.TrimSpace(req.Description)
+	if desc == "" {
+		desc = t.Description
+	}
+	if desc == "" && strings.TrimSpace(req.Title) == "" {
+		return Task{}, nil, ErrInvalidArgument
+	}
+	if desc == "" {
+		desc = strings.TrimSpace(req.Title)
+	}
+	return s.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
+		TaskID:      t.ID,
+		Title:       req.Title,
+		Description: desc,
+		FromActor:   req.FromActor,
+		SourceMsgID: req.SourceMsgID,
+	})
+}
+
+func (s *Store) UpdateTaskWorkroomCardMsgID(ctx context.Context, taskID, cardMsgID string) error {
+	taskID = strings.TrimSpace(taskID)
+	cardMsgID = strings.TrimSpace(cardMsgID)
+	if taskID == "" || cardMsgID == "" {
+		return ErrInvalidArgument
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET workroom_card_msg_id = ?, updated_at = ? WHERE id = ?
+		`, cardMsgID, formatTime(s.nowUTC()), taskID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) FindTaskByWorkroomCardMsgID(ctx context.Context, projectID, cardMsgID string) (Task, error) {
+	projectID = strings.TrimSpace(projectID)
+	cardMsgID = strings.TrimSpace(cardMsgID)
+	if projectID == "" || cardMsgID == "" {
+		return Task{}, ErrNotFound
+	}
+	var out Task
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx, `
+			SELECT `+taskSelectColumns+`
+			FROM tasks
+			WHERE project_id = ? AND workroom_card_msg_id = ?
+			LIMIT 1
+		`, projectID, cardMsgID)
+		t, err := scanTaskRow(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out = t
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) AppendMessage(ctx context.Context, m TeamMessage) (TeamMessage, bool, error) {
+	m.ProjectID = strings.TrimSpace(m.ProjectID)
+	m.Target = strings.TrimSpace(m.Target)
+	m.SenderType = strings.TrimSpace(m.SenderType)
+	m.SenderID = strings.TrimSpace(m.SenderID)
+	m.Kind = strings.TrimSpace(m.Kind)
+	m.Body = strings.TrimSpace(m.Body)
+	if m.ProjectID == "" || m.Target == "" || m.Body == "" {
+		return TeamMessage{}, false, ErrInvalidArgument
+	}
+	if m.ID == "" {
+		m.ID = NewID("msg")
+	}
+	if m.ShortID == "" {
+		m.ShortID = NewShortMsgID()
+	}
+	if m.Kind == "" {
+		m.Kind = "chat"
+	}
+	if m.AttachmentsJSON == "" {
+		m.AttachmentsJSON = "[]"
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = s.nowUTC()
+	}
+	var out TeamMessage
+	var inserted bool
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if m.FeishuMsgID != "" {
+			row := tx.QueryRowContext(ctx, `
+				SELECT `+messageSelectColumns+`
+				FROM messages WHERE project_id = ? AND feishu_msg_id = ?
+				LIMIT 1
+			`, m.ProjectID, m.FeishuMsgID)
+			existing, scanErr := scanMessageRow(row)
+			if scanErr == nil {
+				out = existing
+				inserted = false
+				return nil
+			}
+			if !errors.Is(scanErr, sql.ErrNoRows) {
+				return scanErr
+			}
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO messages (
+				id, short_id, project_id, target, sender_type, sender_id, sender_name,
+				kind, body, feishu_msg_id, source_msg_id, task_id, attachments_json, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, m.ID, m.ShortID, m.ProjectID, m.Target, m.SenderType, m.SenderID, m.SenderName,
+			m.Kind, m.Body, m.FeishuMsgID, m.SourceMsgID, m.TaskID, m.AttachmentsJSON, formatTime(m.CreatedAt))
+		if err != nil {
+			return err
+		}
+		seq, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		m.Seq = seq
+		out = m
+		inserted = true
+
+		if m.SenderType == "agent" && m.SenderID != "" {
+			if err := advanceReadCursorTx(ctx, tx, m.ProjectID, m.SenderID, m.Target, m.Seq, m.ShortID, formatTime(m.CreatedAt)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, inserted, err
+}
+
+func (s *Store) UpdateMessageFeishuID(ctx context.Context, msgID, feishuMsgID string) error {
+	msgID = strings.TrimSpace(msgID)
+	feishuMsgID = strings.TrimSpace(feishuMsgID)
+	if msgID == "" || feishuMsgID == "" {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE messages SET feishu_msg_id = ? WHERE id = ?
+		`, feishuMsgID, msgID)
+		return err
+	})
+}
+
+func (s *Store) GetMessageByRef(ctx context.Context, projectID, ref string) (TeamMessage, error) {
+	projectID = strings.TrimSpace(projectID)
+	ref = strings.TrimSpace(ref)
+	if projectID == "" || ref == "" {
+		return TeamMessage{}, ErrNotFound
+	}
+	var out TeamMessage
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx, `
+			SELECT `+messageSelectColumns+`
+			FROM messages
+			WHERE project_id = ? AND (short_id = ? OR feishu_msg_id = ? OR id = ?)
+			ORDER BY seq ASC LIMIT 1
+		`, projectID, ref, ref, ref)
+		m, err := scanMessageRow(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		out = m
+		return err
+	})
+	return out, err
+}
+
+type ListMessagesQuery struct {
+	ProjectID string
+	Target    string
+	AfterSeq  int64
+	AroundSeq int64
+	Limit     int
+	ChatOnly  bool
+}
+
+func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMessage, error) {
+	q.ProjectID = strings.TrimSpace(q.ProjectID)
+	q.Target = strings.TrimSpace(q.Target)
+	if q.Limit <= 0 || q.Limit > 200 {
+		q.Limit = 50
+	}
+	var out []TeamMessage
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if q.AroundSeq > 0 {
+			beforeRows, err := tx.QueryContext(ctx, `
+				SELECT `+messageSelectColumns+` FROM messages
+				WHERE project_id = ? AND (? = '' OR target = ?) AND seq <= ?
+				ORDER BY seq DESC LIMIT ?
+			`, q.ProjectID, q.Target, q.Target, q.AroundSeq, q.Limit/2+1)
+			if err != nil {
+				return err
+			}
+			var rev []TeamMessage
+			for beforeRows.Next() {
+				m, scanErr := scanMessageRow(beforeRows)
+				if scanErr != nil {
+					beforeRows.Close()
+					return scanErr
+				}
+				rev = append(rev, m)
+			}
+			beforeRows.Close()
+			for i := len(rev) - 1; i >= 0; i-- {
+				out = append(out, rev[i])
+			}
+			afterRows, err := tx.QueryContext(ctx, `
+				SELECT `+messageSelectColumns+` FROM messages
+				WHERE project_id = ? AND (? = '' OR target = ?) AND seq > ?
+				ORDER BY seq ASC LIMIT ?
+			`, q.ProjectID, q.Target, q.Target, q.AroundSeq, q.Limit/2)
+			if err != nil {
+				return err
+			}
+			defer afterRows.Close()
+			for afterRows.Next() {
+				m, scanErr := scanMessageRow(afterRows)
+				if scanErr != nil {
+					return scanErr
+				}
+				out = append(out, m)
+			}
+			return afterRows.Err()
+		}
+
+		sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND seq > ?`
+		args := []any{q.ProjectID, q.AfterSeq}
+		if q.Target != "" {
+			sqlStr += ` AND target = ?`
+			args = append(args, q.Target)
+		}
+		if q.ChatOnly {
+			sqlStr += ` AND kind != 'system'`
+		}
+		sqlStr += ` ORDER BY seq ASC LIMIT ?`
+		args = append(args, q.Limit)
+		rows, err := tx.QueryContext(ctx, sqlStr, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			m, scanErr := scanMessageRow(rows)
+			if scanErr != nil {
+				return scanErr
+			}
+			out = append(out, m)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *Store) SearchMessages(ctx context.Context, projectID, target, query string, limit int) ([]TeamMessage, error) {
+	projectID = strings.TrimSpace(projectID)
+	target = strings.TrimSpace(target)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, ErrInvalidArgument
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	like := "%" + strings.ToLower(query) + "%"
+	var out []TeamMessage
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND (LOWER(body) LIKE ? OR LOWER(sender_name) LIKE ? OR LOWER(short_id) LIKE ?)`
+		args := []any{projectID, like, like, like}
+		if target != "" {
+			sqlStr += ` AND target = ?`
+			args = append(args, target)
+		}
+		sqlStr += ` ORDER BY seq DESC LIMIT ?`
+		args = append(args, limit)
+		rows, err := tx.QueryContext(ctx, sqlStr, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			m, scanErr := scanMessageRow(rows)
+			if scanErr != nil {
+				return scanErr
+			}
+			out = append(out, m)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *Store) GetReadCursor(ctx context.Context, projectID, roleID, target string) (ReadCursor, error) {
+	var out ReadCursor
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var following, muted int
+		var u string
+		err := tx.QueryRowContext(ctx, `
+			SELECT project_id, role_id, target, last_read_seq, last_read_msg_id, following, muted, updated_at
+			FROM read_cursors WHERE project_id = ? AND role_id = ? AND target = ?
+		`, strings.TrimSpace(projectID), strings.TrimSpace(roleID), strings.TrimSpace(target)).Scan(
+			&out.ProjectID, &out.RoleID, &out.Target, &out.LastReadSeq, &out.LastReadMsgID, &following, &muted, &u,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			out = ReadCursor{
+				ProjectID: projectID,
+				RoleID:    roleID,
+				Target:    target,
+				Following: true,
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out.Following = following != 0
+		out.Muted = muted != 0
+		out.UpdatedAt = parseTime(u)
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) AdvanceReadCursor(ctx context.Context, projectID, roleID, target string, seq int64, msgID string) error {
+	nowStr := formatTime(s.nowUTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		return advanceReadCursorTx(ctx, tx, projectID, roleID, target, seq, msgID, nowStr)
+	})
+}
+
+func advanceReadCursorTx(ctx context.Context, tx *sql.Tx, projectID, roleID, target string, seq int64, msgID, nowStr string) error {
+	if projectID == "" || roleID == "" || target == "" || seq <= 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO read_cursors (project_id, role_id, target, last_read_seq, last_read_msg_id, following, muted, updated_at)
+		VALUES (?, ?, ?, ?, ?, 1, 0, ?)
+		ON CONFLICT(project_id, role_id, target) DO UPDATE SET
+			last_read_seq = MAX(read_cursors.last_read_seq, excluded.last_read_seq),
+			last_read_msg_id = CASE WHEN excluded.last_read_seq >= read_cursors.last_read_seq AND excluded.last_read_msg_id != '' THEN excluded.last_read_msg_id ELSE read_cursors.last_read_msg_id END,
+			updated_at = excluded.updated_at
+	`, projectID, roleID, target, seq, msgID, nowStr)
+	return err
+}
+
+func (s *Store) SetTargetFollowing(ctx context.Context, projectID, roleID, target string, following bool) error {
+	projectID = strings.TrimSpace(projectID)
+	roleID = strings.TrimSpace(roleID)
+	target = strings.TrimSpace(target)
+	if projectID == "" || roleID == "" || target == "" {
+		return ErrInvalidArgument
+	}
+	nowStr := formatTime(s.nowUTC())
+	fInt := boolToInt(following)
+	mInt := boolToInt(!following)
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO read_cursors (project_id, role_id, target, last_read_seq, last_read_msg_id, following, muted, updated_at)
+			VALUES (?, ?, ?, 0, '', ?, ?, ?)
+			ON CONFLICT(project_id, role_id, target) DO UPDATE SET
+				following = excluded.following,
+				muted = excluded.muted,
+				updated_at = excluded.updated_at
+		`, projectID, roleID, target, fInt, mInt, nowStr)
+		return err
+	})
+}
+
+func (s *Store) ListTargetFollowers(ctx context.Context, projectID, target string) ([]string, error) {
+	var out []string
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT pm.role_id
+			FROM project_members pm
+			LEFT JOIN read_cursors rc ON rc.project_id = pm.project_id AND rc.role_id = pm.role_id AND rc.target = ?
+			WHERE pm.project_id = ? AND pm.status = ?
+			  AND COALESCE(rc.following, 0) = 1 AND COALESCE(rc.muted, 0) = 0
+		`, strings.TrimSpace(target), strings.TrimSpace(projectID), string(MemberActive))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rid string
+			if err := rows.Scan(&rid); err != nil {
+				return err
+			}
+			out = append(out, rid)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *Store) ListUnreadSummaries(ctx context.Context, projectID, roleID string) ([]UnreadTargetSummary, error) {
+	projectID = strings.TrimSpace(projectID)
+	roleID = strings.TrimSpace(roleID)
+	var out []UnreadTargetSummary
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT m.target,
+			       COUNT(*) AS unread_count,
+			       SUM(CASE WHEN m.kind != 'system' THEN 1 ELSE 0 END) AS chat_count,
+			       SUM(CASE WHEN m.kind = 'system' THEN 1 ELSE 0 END) AS sys_count,
+			       MAX(m.seq) AS latest_seq,
+			       COALESCE(MAX(m.short_id), '') AS latest_short_id,
+			       COALESCE(MAX(rc.following), 1) AS following
+			FROM messages m
+			LEFT JOIN read_cursors rc ON rc.project_id = m.project_id AND rc.role_id = ? AND rc.target = m.target
+			WHERE m.project_id = ?
+			  AND m.seq > COALESCE(rc.last_read_seq, 0)
+			  AND NOT (m.sender_type = 'agent' AND m.sender_id = ?)
+			  AND COALESCE(rc.muted, 0) = 0
+			GROUP BY m.target
+			ORDER BY latest_seq DESC
+		`, roleID, projectID, roleID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var u UnreadTargetSummary
+			var fInt int
+			if err := rows.Scan(&u.Target, &u.UnreadCount, &u.ChatCount, &u.SystemCount, &u.LatestSeq, &u.LatestShortID, &fInt); err != nil {
+				return err
+			}
+			u.Following = fInt != 0
+			out = append(out, u)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

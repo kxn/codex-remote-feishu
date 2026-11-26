@@ -204,18 +204,62 @@ type ProjectMember struct {
 }
 
 type Task struct {
-	ID              string     `json:"id"`
-	ProjectID       string     `json:"projectId"`
-	ParentTaskID    string     `json:"parentTaskId,omitempty"`
-	Title           string     `json:"title"`
-	Description     string     `json:"description"`
-	OwnerRoleID     string     `json:"ownerRoleId"`
-	ThreadRootMsgID string     `json:"threadRootMsgId,omitempty"`
-	SpecVersion     int        `json:"specVersion"`
-	Status          TaskStatus `json:"status"`
-	ResultSummary   string     `json:"resultSummary,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	ID                string     `json:"id"`
+	TaskNumber        int        `json:"taskNumber,omitempty"`
+	ProjectID         string     `json:"projectId"`
+	ParentTaskID      string     `json:"parentTaskId,omitempty"`
+	Title             string     `json:"title"`
+	Description       string     `json:"description"`
+	OwnerRoleID       string     `json:"ownerRoleId"`
+	AssigneeReason    string     `json:"assigneeReason,omitempty"`
+	SourceMsgID       string     `json:"sourceMsgId,omitempty"`
+	ThreadRootMsgID   string     `json:"threadRootMsgId,omitempty"`
+	WorkroomCardMsgID string     `json:"workroomCardMsgId,omitempty"`
+	SpecVersion       int        `json:"specVersion"`
+	Revision          int        `json:"revision,omitempty"`
+	Status            TaskStatus `json:"status"`
+	ResultSummary     string     `json:"resultSummary,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+type TeamMessage struct {
+	Seq             int64     `json:"seq"`
+	ID              string    `json:"id"`
+	ShortID         string    `json:"shortId"`
+	ProjectID       string    `json:"projectId"`
+	Target          string    `json:"target"`
+	SenderType      string    `json:"senderType"`
+	SenderID        string    `json:"senderId"`
+	SenderName      string    `json:"senderName,omitempty"`
+	Kind            string    `json:"kind"`
+	Body            string    `json:"body"`
+	FeishuMsgID     string    `json:"feishuMsgId,omitempty"`
+	SourceMsgID     string    `json:"sourceMsgId,omitempty"`
+	TaskID          string    `json:"taskId,omitempty"`
+	AttachmentsJSON string    `json:"attachmentsJson,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
+type ReadCursor struct {
+	ProjectID     string    `json:"projectId"`
+	RoleID        string    `json:"roleId"`
+	Target        string    `json:"target"`
+	LastReadSeq   int64     `json:"lastReadSeq"`
+	LastReadMsgID string    `json:"lastReadMsgId,omitempty"`
+	Following     bool      `json:"following"`
+	Muted         bool      `json:"muted,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+type UnreadTargetSummary struct {
+	Target        string `json:"target"`
+	UnreadCount   int    `json:"unreadCount"`
+	ChatCount     int    `json:"chatCount"`
+	SystemCount   int    `json:"systemCount"`
+	LatestSeq     int64  `json:"latestSeq"`
+	LatestShortID string `json:"latestShortId,omitempty"`
+	Following     bool   `json:"following"`
 }
 
 type InboxMessage struct {
@@ -314,10 +358,31 @@ type DelegateTaskRequest struct {
 	Title           string `json:"title"`
 	Description     string `json:"description"`
 	OwnerRoleID     string `json:"ownerRoleId"`
+	AssigneeReason  string `json:"assigneeReason,omitempty"`
 	FromActor       string `json:"fromActor,omitempty"`
 	ThreadRootMsgID string `json:"threadRootMsgId,omitempty"`
 	SourceMsgID     string `json:"sourceMsgId,omitempty"`
 	DedupKey        string `json:"dedupKey,omitempty"`
+}
+
+type CreateTaskRequest struct {
+	ProjectID       string `json:"projectId"`
+	ParentTaskID    string `json:"parentTaskId,omitempty"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	OwnerRoleID     string `json:"ownerRoleId,omitempty"`
+	AssigneeReason  string `json:"assigneeReason,omitempty"`
+	FromActor       string `json:"fromActor,omitempty"`
+	ThreadRootMsgID string `json:"threadRootMsgId,omitempty"`
+	SourceMsgID     string `json:"sourceMsgId,omitempty"`
+}
+
+type AmendTaskRequest struct {
+	TaskRef     string `json:"taskRef"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	FromActor   string `json:"fromActor,omitempty"`
+	SourceMsgID string `json:"sourceMsgId,omitempty"`
 }
 
 type UpdateTaskSpecRequest struct {

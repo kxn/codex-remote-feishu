@@ -114,30 +114,58 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 
 	case OutboxKindCard:
 		var payload struct {
-			DecisionID string   `json:"decisionId"`
-			Question   string   `json:"question"`
-			Options    []string `json:"options"`
-			TaskID     string   `json:"taskId"`
-			RoleID     string   `json:"roleId"`
-			Title      string   `json:"title"`
-			Body       string   `json:"body"`
+			DecisionID     string   `json:"decisionId"`
+			DecisionKind   string   `json:"decisionKind"`
+			Preview        string   `json:"preview"`
+			Question       string   `json:"question"`
+			Options        []string `json:"options"`
+			TaskID         string   `json:"taskId"`
+			RoleID         string   `json:"roleId"`
+			WorkroomTaskID string   `json:"workroomTaskId"`
+			TaskNumber     int      `json:"taskNumber"`
+			Status         string   `json:"status"`
+			OwnerRoleID    string   `json:"ownerRoleId"`
+			OwnerName      string   `json:"ownerName"`
+			AssigneeReason string   `json:"assigneeReason"`
+			SpecVersion    int      `json:"specVersion"`
+			ResultSummary  string   `json:"resultSummary"`
+			Title          string   `json:"title"`
+			Body           string   `json:"body"`
 		}
 		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
 			return feishu.Operation{}, fmt.Errorf("decode card payload: %w", err)
 		}
 		var op feishu.Operation
-		if strings.TrimSpace(payload.DecisionID) != "" {
+		switch {
+		case strings.TrimSpace(payload.DecisionID) != "":
 			op = BuildDecisionCardOperation(DecisionCardSpec{
 				GatewayID:        item.GatewayID,
 				SurfaceSessionID: surfaceID,
 				ChatID:           item.ChatID,
 				DecisionID:       payload.DecisionID,
+				DecisionKind:     payload.DecisionKind,
+				Preview:          payload.Preview,
 				TaskID:           payload.TaskID,
 				RoleID:           payload.RoleID,
 				Question:         payload.Question,
 				Options:          payload.Options,
 			})
-		} else {
+		case strings.TrimSpace(payload.WorkroomTaskID) != "":
+			op = BuildTaskAnchorCardOperation(TaskAnchorCardSpec{
+				GatewayID:        item.GatewayID,
+				SurfaceSessionID: surfaceID,
+				ChatID:           item.ChatID,
+				TaskID:           payload.WorkroomTaskID,
+				TaskNumber:       payload.TaskNumber,
+				Title:            payload.Title,
+				Status:           payload.Status,
+				OwnerRoleID:      payload.OwnerRoleID,
+				OwnerName:        payload.OwnerName,
+				AssigneeReason:   payload.AssigneeReason,
+				SpecVersion:      payload.SpecVersion,
+				ResultSummary:    payload.ResultSummary,
+			}, false)
+		default:
 			title := strings.TrimSpace(payload.Title)
 			if title == "" {
 				title = "团队通知"
@@ -160,19 +188,45 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 
 	case OutboxKindUpdateCard:
 		var payload struct {
-			MessageID  string `json:"messageId"`
-			DecisionID string `json:"decisionId"`
-			Question   string `json:"question"`
-			Decision   string `json:"decision"`
-			DecidedBy  string `json:"decidedBy"`
-			TaskID     string `json:"taskId"`
-			RoleID     string `json:"roleId"`
+			MessageID      string `json:"messageId"`
+			DecisionID     string `json:"decisionId"`
+			Question       string `json:"question"`
+			Decision       string `json:"decision"`
+			DecidedBy      string `json:"decidedBy"`
+			TaskID         string `json:"taskId"`
+			RoleID         string `json:"roleId"`
+			WorkroomTaskID string `json:"workroomTaskId"`
+			TaskNumber     int    `json:"taskNumber"`
+			Title          string `json:"title"`
+			Status         string `json:"status"`
+			OwnerRoleID    string `json:"ownerRoleId"`
+			OwnerName      string `json:"ownerName"`
+			AssigneeReason string `json:"assigneeReason"`
+			SpecVersion    int    `json:"specVersion"`
+			ResultSummary  string `json:"resultSummary"`
 		}
 		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
 			return feishu.Operation{}, fmt.Errorf("decode update_card payload: %w", err)
 		}
 		if strings.TrimSpace(payload.MessageID) == "" {
 			return feishu.Operation{}, fmt.Errorf("missing messageId for update_card outbox %s", item.ID)
+		}
+		if strings.TrimSpace(payload.WorkroomTaskID) != "" {
+			return BuildTaskAnchorCardOperation(TaskAnchorCardSpec{
+				GatewayID:        item.GatewayID,
+				SurfaceSessionID: surfaceID,
+				ChatID:           item.ChatID,
+				MessageID:        payload.MessageID,
+				TaskID:           payload.WorkroomTaskID,
+				TaskNumber:       payload.TaskNumber,
+				Title:            payload.Title,
+				Status:           payload.Status,
+				OwnerRoleID:      payload.OwnerRoleID,
+				OwnerName:        payload.OwnerName,
+				AssigneeReason:   payload.AssigneeReason,
+				SpecVersion:      payload.SpecVersion,
+				ResultSummary:    payload.ResultSummary,
+			}, true), nil
 		}
 		op := BuildResolvedDecisionCardOperation(DecisionCardSpec{
 			GatewayID:        item.GatewayID,
@@ -251,6 +305,8 @@ type DecisionCardSpec struct {
 	ChatID           string
 	MessageID        string
 	DecisionID       string
+	DecisionKind     string
+	Preview          string
 	TaskID           string
 	RoleID           string
 	Question         string
@@ -274,10 +330,19 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		bodyLines = append(bodyLines, strings.Join(meta, "  |  "))
 	}
 	bodyLines = append(bodyLines, strings.TrimSpace(spec.Question))
+	if prev := strings.TrimSpace(spec.Preview); prev != "" {
+		bodyLines = append(bodyLines, "**待发送/执行内容预览（确认前零发送 `sent=0`）**：\n```text\n"+prev+"\n```")
+	}
 
 	options := spec.Options
 	if len(options) == 0 {
-		options = []string{"同意推进", "暂缓/需调整"}
+		if strings.TrimSpace(spec.DecisionKind) == "external_commit" {
+			options = []string{"确认执行", "取消"}
+		} else if strings.TrimSpace(spec.DecisionKind) == "artifact_review" {
+			options = []string{"验收通过", "提修改意见"}
+		} else {
+			options = []string{"同意推进", "暂缓/需调整"}
+		}
 	}
 	buttons := make([]map[string]any, 0, len(options))
 	for i, opt := range options {
@@ -309,6 +374,18 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 	if group := cardkit.ButtonGroupElement(buttons); len(group) > 0 {
 		elements = append(elements, group)
 	}
+	cardTitle := "需要确认决策"
+	cardSub := "点击按钮或直接回复本消息"
+	cardTheme := "approval"
+	switch strings.TrimSpace(spec.DecisionKind) {
+	case "external_commit":
+		cardTitle = "外部操作确认（确认前不会发送）"
+		cardSub = "请核对预览内容后点击确认执行或回复调整建议"
+		cardTheme = "warn"
+	case "artifact_review":
+		cardTitle = "交付物待验收"
+		cardSub = "点击「验收通过」或直接回复本卡片提出修改意见"
+	}
 	return feishu.Operation{
 		Kind:             feishu.OperationSendCard,
 		GatewayID:        spec.GatewayID,
@@ -316,10 +393,10 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		ReceiveID:        spec.ChatID,
 		ReceiveIDType:    "chat_id",
 		ChatID:           spec.ChatID,
-		CardTitle:        "需要确认决策",
-		CardSubtitle:     "点击按钮或直接回复本消息",
+		CardTitle:        cardTitle,
+		CardSubtitle:     cardSub,
 		CardBody:         strings.Join(bodyLines, "\n\n"),
-		CardThemeKey:     "approval",
+		CardThemeKey:     cardTheme,
 		CardElements:     elements,
 		CardUpdateMulti:  true,
 	}
@@ -358,23 +435,10 @@ func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, dec
 }
 
 // NewDecisionCardSentHook persists card_msg_id back into human_decisions once
-// the outbox worker has delivered the decision card to Feishu.
+// the outbox worker has delivered the decision card to Feishu (and composes
+// task workroom card ID + message ID persistence).
 func NewDecisionCardSentHook(store *Store) func(context.Context, OutboxItem, string) {
-	return func(ctx context.Context, item OutboxItem, externalMsgID string) {
-		if store == nil || item.MsgKind != OutboxKindCard || strings.TrimSpace(externalMsgID) == "" {
-			return
-		}
-		var payload struct {
-			DecisionID string `json:"decisionId"`
-		}
-		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
-			return
-		}
-		if strings.TrimSpace(payload.DecisionID) == "" {
-			return
-		}
-		_ = store.UpdateDecisionCardMsgID(ctx, payload.DecisionID, externalMsgID)
-	}
+	return NewTeamOutboxSentHook(store)
 }
 
 func ClassifyFeishuOutboxError(err error) bool {

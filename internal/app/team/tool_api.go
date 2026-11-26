@@ -61,6 +61,7 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	mux.HandleFunc("POST /api/team/v1/memory/revoke", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
 		handleMemoryRevoke(w, r, coord, caller)
 	}))
+	registerRaftToolRoutes(mux, withCaller, coord)
 	return mux
 }
 
@@ -110,88 +111,12 @@ func authenticateCaller(ctx context.Context, coord *Coordinator, authHeader stri
 }
 
 func handleMsgSend(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
-	var req struct {
-		To       string `json:"to"`
-		ThreadID string `json:"thread_id"`
-		Text     string `json:"text"`
-	}
+	var req msgSendPayload
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	req.To = strings.TrimSpace(req.To)
-	req.ThreadID = strings.TrimSpace(req.ThreadID)
-	req.Text = strings.TrimSpace(req.Text)
-	if req.To == "" || req.Text == "" {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "to and text are required")
-		return
-	}
-	if strings.HasPrefix(req.To, "role:") {
-		targetRoleID := strings.TrimSpace(strings.TrimPrefix(req.To, "role:"))
-		targetMember, err := coord.store.GetProjectMember(r.Context(), caller.Project.ID, targetRoleID)
-		if err != nil || targetMember.Status != MemberActive {
-			writeJSONError(w, http.StatusForbidden, "member_inactive", "target role is not an active project member")
-			return
-		}
-		msg, _, err := coord.store.EnqueueInbox(r.Context(), InboxMessage{
-			DedupKey:     "peer:" + caller.Auth.RunID + ":" + NewID("m"),
-			ProjectID:    caller.Project.ID,
-			TaskID:       caller.Auth.TaskID,
-			TargetRoleID: targetRoleID,
-			FromActor:    "role:" + caller.Role.ID,
-			Content:      req.Text,
-		})
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "enqueue_failed", err.Error())
-			return
-		}
-		coord.Wake()
-		writeJSONOK(w, map[string]any{"ok": true, "inboxId": msg.ID})
-		return
-	}
-	if req.To != "group" && req.To != "thread" {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "to must be group, thread, or role:<id>")
-		return
-	}
-	if caller.Auth.IsTemporaryHelper {
-		writeJSONError(w, http.StatusForbidden, "forbidden", "temporary helpers cannot post directly to group or thread")
-		return
-	}
-	if strings.TrimSpace(caller.Role.GatewayID) == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing_gateway", "role has no configured gatewayId")
-		return
-	}
-	threadID := ""
-	if req.To == "thread" {
-		threadID = req.ThreadID
-		if threadID == "" && caller.Task != nil {
-			threadID = caller.Task.ThreadRootMsgID
-		}
-		if threadID == "" {
-			writeJSONError(w, http.StatusBadRequest, "bad_request", "thread_id required when to=thread")
-			return
-		}
-	}
-	payloadBytes, _ := json.Marshal(map[string]any{
-		"text":   req.Text,
-		"roleId": caller.Role.ID,
-		"taskId": caller.Auth.TaskID,
-	})
-	item, err := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
-		GatewayID:   caller.Role.GatewayID,
-		ChatID:      caller.Project.ChatID,
-		ThreadID:    threadID,
-		MsgKind:     OutboxKindText,
-		PayloadJSON: string(payloadBytes),
-	})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "outbox_failed", err.Error())
-		return
-	}
-	if coord.outbox != nil {
-		coord.outbox.Wake()
-	}
-	writeJSONOK(w, map[string]any{"ok": true, "outboxId": item.ID})
+	handleMsgSendUnified(w, r, coord, caller, req)
 }
 
 func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
@@ -199,8 +124,10 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		ToRoleID        string `json:"to_role_id"`
 		Title           string `json:"title"`
 		Description     string `json:"description"`
+		AssigneeReason  string `json:"assignee_reason"`
 		ParentTaskID    string `json:"parent_task_id"`
 		ThreadRootMsgID string `json:"thread_root_msg_id"`
+		SourceMsgID     string `json:"source_msg_id"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -212,8 +139,10 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		Title:           req.Title,
 		Description:     req.Description,
 		OwnerRoleID:     req.ToRoleID,
+		AssigneeReason:  req.AssigneeReason,
 		FromActor:       "role:" + caller.Role.ID,
 		ThreadRootMsgID: req.ThreadRootMsgID,
+		SourceMsgID:     req.SourceMsgID,
 	})
 	if err != nil {
 		switch {
@@ -226,13 +155,20 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		}
 		return
 	}
+	enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, task)
 	coord.Wake()
-	writeJSONOK(w, map[string]any{"ok": true, "task": task, "inboxId": inbox.ID})
+	writeJSONOK(w, map[string]any{
+		"ok":      true,
+		"task":    task,
+		"inboxId": inbox.ID,
+		"target":  fmt.Sprintf("#group:#%d", task.TaskNumber),
+	})
 }
 
 func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
 	var req struct {
 		TaskID        string     `json:"task_id"`
+		Task          string     `json:"task"`
 		Status        TaskStatus `json:"status"`
 		ResultSummary string     `json:"result_summary"`
 	}
@@ -240,24 +176,44 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	taskID := strings.TrimSpace(req.TaskID)
-	if taskID == "" {
-		taskID = caller.Auth.TaskID
+	taskRef := strings.TrimSpace(req.TaskID)
+	if taskRef == "" {
+		taskRef = strings.TrimSpace(req.Task)
 	}
-	existing, err := coord.store.GetTask(r.Context(), taskID)
+	if taskRef == "" {
+		taskRef = caller.Auth.TaskID
+	}
+	existing, err := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, taskRef)
 	if err != nil || existing.ProjectID != caller.Project.ID {
 		writeJSONError(w, http.StatusNotFound, "not_found", "task not found in project")
 		return
 	}
-	updated, err := coord.store.UpdateTaskStatus(r.Context(), taskID, req.Status, req.ResultSummary)
+	updated, err := coord.store.UpdateTaskStatus(r.Context(), existing.ID, req.Status, req.ResultSummary)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	var workroomTarget string
+	var unseen *FreshnessResult
+	if updated.TaskNumber > 0 {
+		workroomTarget = fmt.Sprintf("#group:#%d", updated.TaskNumber)
+		_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
+			ProjectID:  caller.Project.ID,
+			Target:     workroomTarget,
+			SenderType: "system",
+			SenderID:   caller.Role.ID,
+			SenderName: caller.Role.Name,
+			Kind:       "system",
+			Body:       fmt.Sprintf("`%s` 将任务 #%d 状态更新为 `%s`。", caller.Role.ID, updated.TaskNumber, updated.Status),
+			TaskID:     updated.ID,
+		})
+		unseen = collectAttachUnseen(r.Context(), coord.store, coord.ledger, caller, workroomTarget, true)
+		enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, updated)
+	}
 	notifyTarget := resolveTaskCompletionNotifyRole(r.Context(), coord.store, caller, updated)
 	if notifyTarget != "" {
-		notifyContent := fmt.Sprintf("[子任务状态回报] 任务 `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
-			updated.ID, updated.Title, updated.Status, caller.Role.ID)
+		notifyContent := fmt.Sprintf("[子任务状态回报] 任务 #%d `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
+			updated.TaskNumber, updated.ID, updated.Title, updated.Status, caller.Role.ID)
 		if summary := strings.TrimSpace(updated.ResultSummary); summary != "" {
 			notifyContent += "\n结果摘要：\n" + summary
 		}
@@ -273,7 +229,14 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 			coord.Wake()
 		}
 	}
-	writeJSONOK(w, map[string]any{"ok": true, "task": updated})
+	resp := map[string]any{"ok": true, "task": updated}
+	if workroomTarget != "" {
+		resp["target"] = workroomTarget
+	}
+	if unseen != nil {
+		resp["freshness"] = unseen
+	}
+	writeJSONOK(w, resp)
 }
 
 func resolveTaskCompletionNotifyRole(ctx context.Context, store *Store, caller callerContext, updated Task) string {

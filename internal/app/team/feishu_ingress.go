@@ -534,13 +534,19 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 	}
 
 	targetRoleID, taskID, ok := g.resolveMessageTarget(ctx, project, action)
-	if !ok || strings.TrimSpace(targetRoleID) == "" {
-		return
-	}
 
 	msgID := strings.TrimSpace(action.MessageID)
 	if msgID == "" {
 		msgID = NewID("inmsg")
+	}
+	savedMsg, _ := recordInboundFeishuMessage(ctx, g.store, project, action, msgID, content, attachmentsJSON, taskID)
+	if !ok || strings.TrimSpace(targetRoleID) == "" {
+		return
+	}
+
+	inboxContent := content
+	if savedMsg.ID != "" {
+		inboxContent = FormatMessageEnvelope(savedMsg)
 	}
 	dedupKey := fmt.Sprintf("feishu:%s:%s:%s", chatID, msgID, targetRoleID)
 	_, inserted, err := g.store.EnqueueInbox(ctx, InboxMessage{
@@ -550,7 +556,7 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		TargetRoleID:    targetRoleID,
 		FromActor:       userActorLabel(action.ActorUserID),
 		SourceMsgID:     msgID,
-		Content:         content,
+		Content:         inboxContent,
 		AttachmentsJSON: attachmentsJSON,
 	})
 	if err != nil {
@@ -602,8 +608,15 @@ func (g *GroupIngress) tryResolveDecisionReply(ctx context.Context, project Proj
 }
 
 func (g *GroupIngress) resolveMessageTarget(ctx context.Context, project Project, action control.Action) (roleID string, taskID string, ok bool) {
-	// Check thread affinity first (even if explicitly @mentioning someone inside a task thread).
+	// Check workroom anchor card or source-thread affinity first.
 	for _, msgID := range candidateReplyMessageIDs(action) {
+		if task, err := g.store.FindTaskByWorkroomCardMsgID(ctx, project.ID, msgID); err == nil {
+			if !IsTerminalTaskStatus(task.Status) && task.Status != TaskWaitingHuman {
+				taskID = task.ID
+			}
+			roleID = task.OwnerRoleID
+			break
+		}
 		if task, err := g.store.FindTaskByThreadRoot(ctx, project.ID, msgID); err == nil {
 			if !IsTerminalTaskStatus(task.Status) && task.Status != TaskWaitingHuman {
 				taskID = task.ID

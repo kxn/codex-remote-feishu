@@ -451,6 +451,21 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 		case agentproto.EventRequestStarted:
 			r.handleCarrierRequestStarted(meta.ConnectionID, instanceID, ev)
 
+		case agentproto.EventItemCompleted:
+			if strings.EqualFold(strings.TrimSpace(ev.ItemKind), "contextCompaction") ||
+				strings.EqualFold(strings.TrimSpace(ev.ItemKind), "compaction") {
+				r.mu.Lock()
+				slot := r.slots[instanceID]
+				var projID, roleID string
+				if slot != nil {
+					projID, roleID = slot.projectID, slot.roleID
+				}
+				r.mu.Unlock()
+				if coord != nil && coord.Ledger() != nil && projID != "" && roleID != "" {
+					coord.Ledger().ResetSession(projID, roleID)
+				}
+			}
+
 		case agentproto.EventTurnCompleted:
 			status := mapCarrierTurnStatus(ev.Status, ev.ErrorMessage)
 			reason := strings.TrimSpace(ev.ErrorMessage)
