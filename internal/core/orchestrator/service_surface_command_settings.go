@@ -236,7 +236,6 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 			},
 		})
 	}
-	profileFallbackNote := ""
 	switch {
 	case state.IsVSCodeProductMode(target.ProductMode):
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
@@ -249,72 +248,52 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendClaude
-			resolved, fellBack := s.resolveValidClaudeProfileIDForModeSwitch(record.ClaudeProfileID)
-			if fellBack != "" {
-				record.ClaudeProfileID = resolved
-				profileFallbackNote = fmt.Sprintf("原 Claude 配置 %s 已不存在，已自动切回默认配置，可用 `/claudeprofile` 切换。", fellBack)
-			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			resolved, fellBack := s.resolveValidClaudeProfileIDForModeSwitch(local.ClaudeProfileID)
-			if fellBack != "" {
-				local.ClaudeProfileID = resolved
-				profileFallbackNote = fmt.Sprintf("原 Claude 配置 %s 已不存在，已自动切回默认配置，可用 `/claudeprofile` 切换。", fellBack)
-			}
-			s.setSurfaceDesiredContract(local, state.HeadlessClaudeSurfaceBackendContract(resolved))
+			s.setSurfaceDesiredContract(local, state.HeadlessClaudeSurfaceBackendContract(local.ClaudeProfileID))
 		})
 	case target.Backend == agentproto.BackendOpenCode:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendOpenCode
-			candidate := xutil.FirstNonEmpty(strings.TrimSpace(record.OpenCodeProfileID), strings.TrimSpace(surface.OpenCodeProfileID))
-			resolved, fellBack := s.resolveValidOpenCodeProfileIDForModeSwitch(candidate)
-			record.OpenCodeProfileID = resolved
-			if fellBack != "" {
-				record.OpenCodeAdmissionRef = nil
-				profileFallbackNote = fmt.Sprintf("原 OpenCode Profile %s 已不存在，已自动切回本机默认配置，可用 `/opencodeprofile` 切换。", fellBack)
+			if candidate := xutil.FirstNonEmpty(strings.TrimSpace(record.OpenCodeProfileID), strings.TrimSpace(surface.OpenCodeProfileID)); candidate != "" {
+				record.OpenCodeProfileID = state.NormalizeDesiredOpenCodeProfileID(candidate)
 			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			resolved, fellBack := s.resolveValidOpenCodeProfileIDForModeSwitch(local.OpenCodeProfileID)
-			if fellBack != "" {
-				local.OpenCodeProfileID = resolved
-				local.OpenCodeAdmissionRef = nil
-				profileFallbackNote = fmt.Sprintf("原 OpenCode Profile %s 已不存在，已自动切回本机默认配置，可用 `/opencodeprofile` 切换。", fellBack)
-			}
-			s.setSurfaceDesiredContract(local, state.HeadlessOpenCodeSurfaceBackendContract(resolved))
+			s.setSurfaceDesiredContract(local, state.HeadlessOpenCodeSurfaceBackendContract(local.OpenCodeProfileID))
 		})
 	default:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendCodex
-			resolved, fellBack := s.resolveValidCodexProfileIDForModeSwitch(record.CodexProfileID)
-			if fellBack != "" {
-				record.CodexProfileID = resolved
-				profileFallbackNote = fmt.Sprintf("原 Codex Profile %s 已不存在，已自动切回本机默认配置，可用 `/codexprofile` 切换。", fellBack)
-			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			resolved, fellBack := s.resolveValidCodexProfileIDForModeSwitch(local.CodexProfileID)
-			if fellBack != "" {
-				local.CodexProfileID = resolved
-				local.CodexAdmissionRef = nil
-				local.CodexConnectionContract = nil
-				local.CodexThreadPolicy = nil
-				profileFallbackNote = fmt.Sprintf("原 Codex Profile %s 已不存在，已自动切回本机默认配置，可用 `/codexprofile` 切换。", fellBack)
-			}
-			s.setSurfaceDesiredContract(local, state.HeadlessCodexSurfaceBackendContract(resolved))
+			s.setSurfaceDesiredContract(local, state.HeadlessCodexSurfaceBackendContract(local.CodexProfileID))
 		})
-	}
-	appendModeSwitchFallbackNote := func(base string) string {
-		if profileFallbackNote == "" {
-			return base
-		}
-		return base + "\n" + profileFallbackNote
 	}
 	if currentWorkspaceKey != "" && state.IsHeadlessProductMode(target.ProductMode) {
 		s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{WorkspaceKey: currentWorkspaceKey})
 	}
+	if state.IsHeadlessProductMode(target.ProductMode) {
+		if issue, valid := s.validateSurfaceProfileForBackend(surface, target.Backend); !valid {
+			repairEvents := s.profileRepairEvents(
+				surface,
+				issue,
+				fmt.Sprintf("已切换到 %s 模式，但", targetAlias),
+				"surface_mode_switched",
+				fmt.Sprintf("已切换到 %s 模式", targetAlias),
+			)
+			if commandCardOwnsInlineResult(action) {
+				return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+					Sealed:     true,
+					StatusKind: "warning",
+					StatusText: fmt.Sprintf("已切换到 %s 模式，但当前配置不可用，请按下方卡片或提示完成调整后再启动工作区。", targetAlias),
+				}, append(events, repairEvents...)...)
+			}
+			return append(events, repairEvents...)
+		}
+	}
 	if shouldContinueWorkspaceAfterNormalBackendSwitch(currentMode, currentBackend, target, currentWorkspaceKey) {
 		resumeEvents := s.continueWorkspaceAfterNormalBackendSwitch(surface, currentWorkspaceKey)
-		statusText := appendModeSwitchFallbackNote(fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias))
+		statusText := fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				Sealed:     true,
@@ -325,7 +304,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		events = append(events, notice(surface, "surface_mode_switched", statusText)...)
 		return append(events, resumeEvents...)
 	}
-	statusText := appendModeSwitchFallbackNote(fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias))
+	statusText := fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias)
 	if commandCardOwnsInlineResult(action) {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			Sealed:     true,
@@ -388,11 +367,19 @@ func (s *Service) handleClaudeProfileCommand(surface *state.SurfaceConsoleRecord
 			FormDefaultValue: state.NormalizeClaudeProfileID(parts[1]),
 		})
 	}
+	if !target.Available {
+		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+			StatusKind:       "error",
+			StatusText:       fmt.Sprintf("Claude 配置 %s 当前不可用：%s", s.claudeProfileDisplayName(target.ID), claudeProfileUnavailableReasonText(target)),
+			FormDefaultValue: strings.TrimSpace(target.ID),
+		})
+	}
 
 	currentProfileID := s.surfaceClaudeProfileID(surface)
 	currentWorkspaceKey := normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
+	hasDetachedWorkspaceToLaunch := currentWorkspaceKey != "" && surface.AttachedInstanceID == "" && surface.PendingHeadless == nil
 	targetLabel := s.claudeProfileDisplayName(target.ID)
-	if target.ID == currentProfileID {
+	if target.ID == currentProfileID && !hasDetachedWorkspaceToLaunch {
 		text := fmt.Sprintf("当前已在使用 Claude 配置：%s。", targetLabel)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{

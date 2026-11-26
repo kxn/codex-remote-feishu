@@ -387,7 +387,7 @@ func (a *App) handleManagedHeadlessLaunchFailure(command control.DaemonCommand, 
 		orchestrator.HeadlessRestoreLaunchFailureCode(err),
 		now,
 	)
-	return rewriteHeadlessRestoreFailureEvents(events, displayCode, emit)
+	return a.rewriteHeadlessRestoreFailureEventsLocked(command.SurfaceSessionID, events, displayCode, emit)
 }
 
 func headlessLaunchModeForBackend(backend agentproto.Backend) string {

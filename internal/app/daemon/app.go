@@ -27,6 +27,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 	"github.com/kxn/codex-remote-feishu/internal/core/renderer"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 	"github.com/kxn/codex-remote-feishu/internal/externalaccess"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
@@ -140,6 +141,9 @@ type App struct {
 	runCodexCapabilityPreflight   func(context.Context, codexprofile.CapabilityPreflightOptions) (codexprofile.CapabilityPreflightObservation, error)
 	runCodexOAuthProbe            func(context.Context, codexprofile.OAuthProbeOptions) (codexprofile.OAuthProbeObservation, error)
 	runCodexNativeConfigProbe     func(context.Context, codexprofile.NativeConfigProbeOptions) (codexprofile.NativeConfigObservation, error)
+	probeClaudeNative             func([]string) (bool, string)
+	probeCodexNative              func([]string, state.CodexNativeConnectionEvidence, []string, state.CodexOAuthProfileState, bool) (bool, string)
+	probeOpenCodeNative           func([]string) (bool, string)
 	stopProcess                   func(int, time.Duration) error
 	sendAgentCommand              func(string, agentproto.Command) error
 	ingress                       *ingressPump
@@ -232,6 +236,9 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		runCodexCapabilityPreflight: codexprofile.RunCapabilityPreflight,
 		runCodexOAuthProbe:          codexprofile.RunOAuthProbe,
 		runCodexNativeConfigProbe:   codexprofile.RunNativeConfigProbe,
+		probeClaudeNative:           probeClaudeNativeAvailability,
+		probeCodexNative:            probeCodexNativeAvailability,
+		probeOpenCodeNative:         probeOpenCodeNativeAvailability,
 		stopProcess:                 relayruntime.TerminateProcess,
 		ingress:                     newIngressPump(),
 		relayConnections:            map[string]*relayConnectionState{},

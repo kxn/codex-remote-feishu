@@ -336,6 +336,20 @@ func modelReasoningCatalogUnavailable(inst *state.InstanceRecord) bool {
 		len(inst.ModelCatalog.Entries) == 0
 }
 
+func modelCatalogIsComplete(inst *state.InstanceRecord) bool {
+	return !modelReasoningCatalogUnavailable(inst) &&
+		strings.TrimSpace(inst.ModelCatalog.NextCursor) == ""
+}
+
+func modelMissingFromCompleteCatalog(inst *state.InstanceRecord, model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" || !modelCatalogIsComplete(inst) {
+		return false
+	}
+	_, found := modelCatalogEntryForModel(inst, model)
+	return !found
+}
+
 func modelReasoningLookupStatusText(inst *state.InstanceRecord, model string) string {
 	if inst == nil {
 		return "当前还没有接管 Codex 实例；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"

@@ -52,7 +52,14 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	record.CodexProfileID = codexProfileID
 	record.ClaudeProfileID = claudeProfileID
 	record.OpenCodeProfileID = openCodeProfileID
-	record.PromptOverride = NormalizePromptOverrideForBackend(record.Backend, record.PromptOverride)
+	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
+	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
+	record.OpenCodePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
+	activeOverride := NormalizePromptOverrideForBackend(record.Backend, record.PromptOverride)
+	if BotBackendPromptOverride(record, record.Backend) == (ModelConfigRecord{}) && activeOverride != (ModelConfigRecord{}) {
+		SetBotBackendPromptOverride(&record, record.Backend, activeOverride)
+	}
+	record.PromptOverride = BotBackendPromptOverride(record, record.Backend)
 	record.PlanMode, record.PlanModeOverrideSet = NormalizePlanOverrideForBackend(record.Backend, record.PlanMode, record.PlanModeOverrideSet)
 	record.UpdatedBy = strings.TrimSpace(record.UpdatedBy)
 	if !record.UpdatedAt.IsZero() {
@@ -76,6 +83,36 @@ func NormalizeModelConfigRecord(record ModelConfigRecord) ModelConfigRecord {
 	record.ReasoningEffort = NormalizeReasoningEffort(record.ReasoningEffort)
 	record.AccessMode = agentproto.NormalizeAccessMode(record.AccessMode)
 	return record
+}
+
+func BotBackendPromptOverride(record BotCapabilitySettingsRecord, backend agentproto.Backend) ModelConfigRecord {
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendClaude:
+		return NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
+	case agentproto.BackendOpenCode:
+		return NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
+	default:
+		return NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
+	}
+}
+
+func SetBotBackendPromptOverride(record *BotCapabilitySettingsRecord, backend agentproto.Backend, override ModelConfigRecord) {
+	if record == nil {
+		return
+	}
+	normalizedBackend := agentproto.NormalizeBackend(backend)
+	normalizedOverride := NormalizePromptOverrideForBackend(normalizedBackend, override)
+	switch normalizedBackend {
+	case agentproto.BackendClaude:
+		record.ClaudePromptOverride = normalizedOverride
+	case agentproto.BackendOpenCode:
+		record.OpenCodePromptOverride = normalizedOverride
+	default:
+		record.CodexPromptOverride = normalizedOverride
+	}
+	if agentproto.NormalizeBackend(record.Backend) == normalizedBackend {
+		record.PromptOverride = normalizedOverride
+	}
 }
 
 func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {

@@ -76,12 +76,24 @@ func (s *Service) buildConfigCommandViewState(
 			view.Config.FormDefaultValue = s.surfaceCodexProfileID(surface)
 		}
 	case control.FeishuCommandClaudeProfile:
-		view.Config.FormOptions = s.claudeProfileCommandOptions()
+		view.Config.FormOptions = s.claudeProfileCommandOptionsForSelection(true)
+		if strings.TrimSpace(view.Config.StatusText) == "" {
+			if lines := s.unavailableClaudeProfileLines(); len(lines) != 0 {
+				view.Config.StatusKind = "info"
+				view.Config.StatusText = strings.Join(lines, "\n")
+			}
+		}
 		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
 			view.Config.FormDefaultValue = s.surfaceClaudeProfileID(surface)
 		}
 	case control.FeishuCommandOpenCodeProfile:
 		view.Config.FormOptions = s.openCodeProfileCommandOptions()
+		if strings.TrimSpace(view.Config.StatusText) == "" {
+			if lines := s.unavailableOpenCodeProfileLines(); len(lines) != 0 {
+				view.Config.StatusKind = "info"
+				view.Config.StatusText = strings.Join(lines, "\n")
+			}
+		}
 		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
 			view.Config.FormDefaultValue = s.surfaceOpenCodeProfileID(surface)
 		}
@@ -294,7 +306,7 @@ func (s *Service) codexProfileCommandOptions(includeUnavailable bool) []control.
 			Value: strings.TrimSpace(profile.ID),
 		})
 	}
-	if len(options) == 0 {
+	if len(options) == 0 && includeUnavailable && len(profiles) == 0 {
 		return []control.CommandCatalogFormFieldOption{{
 			Label: "本机默认",
 			Value: state.NativeCodexProfileID,
@@ -321,6 +333,8 @@ func (s *Service) unavailableCodexProfileLines() []string {
 
 func codexProfileUnavailableReasonText(profile state.CodexProfileSummary) string {
 	switch strings.TrimSpace(profile.StatusCode) {
+	case "codex_native_unconfigured":
+		return "未检测到本机 Codex 登录或配置文件（~/.codex/auth.json、config.toml 或 OPENAI_API_KEY）。请先在本机登录/配置 Codex，或切换到其它可用 Profile。"
 	case "oauth_missing", "missing":
 		return "未检测到 ChatGPT 登录，请在本机完成 Codex 登录后再使用。"
 	case "oauth_probe_unknown", "unknown":
@@ -345,8 +359,15 @@ func codexProfileUnavailableReasonText(profile state.CodexProfileSummary) string
 }
 
 func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFieldOption {
+	return s.claudeProfileCommandOptionsForSelection(true)
+}
+
+func (s *Service) claudeProfileCommandOptionsForSelection(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
 	profiles := s.ClaudeProfiles()
 	if len(profiles) == 0 {
+		if !includeUnavailable {
+			return nil
+		}
 		return []control.CommandCatalogFormFieldOption{{
 			Label: state.DefaultClaudeProfileName,
 			Value: state.DefaultClaudeProfileID,
@@ -354,6 +375,9 @@ func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFiel
 	}
 	labelCounts := map[string]int{}
 	for _, profile := range profiles {
+		if !profile.Available && !includeUnavailable {
+			continue
+		}
 		label := strings.TrimSpace(profile.Name)
 		if label == "" {
 			label = profile.ID
@@ -362,6 +386,9 @@ func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFiel
 	}
 	options := make([]control.CommandCatalogFormFieldOption, 0, len(profiles))
 	for _, profile := range profiles {
+		if !profile.Available && !includeUnavailable {
+			continue
+		}
 		label := strings.TrimSpace(profile.Name)
 		if label == "" {
 			label = profile.ID
@@ -369,12 +396,39 @@ func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFiel
 		if labelCounts[label] > 1 && !strings.EqualFold(label, strings.TrimSpace(profile.ID)) {
 			label += "（" + strings.TrimSpace(profile.ID) + "）"
 		}
+		if !profile.Available {
+			label += "（不可用）"
+		}
 		options = append(options, control.CommandCatalogFormFieldOption{
 			Label: label,
 			Value: strings.TrimSpace(profile.ID),
 		})
 	}
 	return options
+}
+
+func (s *Service) unavailableClaudeProfileLines() []string {
+	lines := make([]string, 0)
+	for _, profile := range s.ClaudeProfiles() {
+		if profile.Available {
+			continue
+		}
+		name := strings.TrimSpace(profile.Name)
+		if name == "" {
+			name = strings.TrimSpace(profile.ID)
+		}
+		lines = append(lines, name+"："+claudeProfileUnavailableReasonText(profile))
+	}
+	return lines
+}
+
+func claudeProfileUnavailableReasonText(profile state.ClaudeProfileRecord) string {
+	switch strings.TrimSpace(profile.StatusCode) {
+	case "claude_native_unconfigured":
+		return "未检测到本机 Claude 登录或环境变量/settings.json 凭据。请先在本机完成 Claude 登录或到 Web 管理页新建配置。"
+	default:
+		return "当前不可用，请到 Web 管理界面检查配置。"
+	}
 }
 
 func (s *Service) commandPageFromView(surface *state.SurfaceConsoleRecord, view control.FeishuCatalogView) control.FeishuPageView {

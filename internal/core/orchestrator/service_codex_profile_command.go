@@ -66,6 +66,7 @@ func (s *Service) handleCodexProfileCommand(surface *state.SurfaceConsoleRecord,
 
 	currentProfileID := s.surfaceCodexProfileID(surface)
 	currentWorkspaceKey := normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
+	hasDetachedWorkspaceToLaunch := currentWorkspaceKey != "" && surface.AttachedInstanceID == "" && surface.PendingHeadless == nil
 	targetLabel := codexProfileDisplayName(target)
 	_, targetFixedModel := fixedCodexAPIProfileModel(target)
 	applySelection := func() {
@@ -83,7 +84,7 @@ func (s *Service) handleCodexProfileCommand(surface *state.SurfaceConsoleRecord,
 			}
 		})
 	}
-	if target.ID == currentProfileID {
+	if target.ID == currentProfileID && !hasDetachedWorkspaceToLaunch {
 		applySelection()
 		text := fmt.Sprintf("当前已在使用 Codex Profile：%s。", targetLabel)
 		if commandCardOwnsInlineResult(action) {

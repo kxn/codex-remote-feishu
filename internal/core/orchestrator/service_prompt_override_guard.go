@@ -7,13 +7,16 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 type promptOverrideGuardResult struct {
+	Backend          agentproto.Backend
 	DroppedModel     bool
 	DroppedReasoning bool
 	Model            string
 	FixedModel       string
+	ReasoningModel   string
 	ReasoningEffort  string
 	SupportedEfforts []string
 }
@@ -40,8 +43,10 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			validation := s.checkModelReasoningSupport(inst, validationModel, override.ReasoningEffort)
 			if validation.Support != modelReasoningSupported {
 				guard := promptOverrideGuardResult{
+					Backend:          agentproto.BackendOpenCode,
 					DroppedReasoning: true,
 					Model:            strings.TrimSpace(validationModel),
+					ReasoningModel:   strings.TrimSpace(validationModel),
 					ReasoningEffort:  strings.TrimSpace(override.ReasoningEffort),
 					SupportedEfforts: append([]string(nil), validation.SupportedEfforts...),
 				}
@@ -53,7 +58,20 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 		return state.ModelConfigRecord{}, promptOverrideGuardResult{}
 	}
 	if agentproto.NormalizeBackend(backend) == agentproto.BackendClaude {
-		return override, promptOverrideGuardResult{}
+		if effort := strings.TrimSpace(override.ReasoningEffort); effort != "" {
+			normalized, ok := control.NormalizeReasoningEffortForBackend(agentproto.BackendClaude, effort)
+			if !ok {
+				override.ReasoningEffort = ""
+				return compactPromptOverride(override), promptOverrideGuardResult{
+					Backend:          agentproto.BackendClaude,
+					DroppedReasoning: true,
+					ReasoningEffort:  effort,
+					SupportedEfforts: []string{"low", "medium", "high", "max"},
+				}
+			}
+			override.ReasoningEffort = normalized
+		}
+		return compactPromptOverride(override), promptOverrideGuardResult{}
 	}
 	if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
 		if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
@@ -63,6 +81,7 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			override.ReasoningEffort = ""
 			if overrideModel != "" && !strings.EqualFold(overrideModel, fixedModel) {
 				return compactPromptOverride(override), promptOverrideGuardResult{
+					Backend:         agentproto.BackendCodex,
 					DroppedModel:    true,
 					Model:           overrideModel,
 					FixedModel:      fixedModel,
@@ -72,21 +91,27 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			return compactPromptOverride(override), promptOverrideGuardResult{}
 		}
 	}
-	if strings.TrimSpace(override.ReasoningEffort) == "" {
-		return override, promptOverrideGuardResult{}
+	guard := promptOverrideGuardResult{Backend: agentproto.BackendCodex}
+	if model := strings.TrimSpace(override.Model); model != "" && modelMissingFromCompleteCatalog(inst, model) {
+		guard.DroppedModel = true
+		guard.Model = model
+		override.Model = ""
 	}
-	validation := s.checkModelReasoningSupport(inst, override.Model, override.ReasoningEffort)
-	if validation.Support == modelReasoningUnsupported {
-		guard := promptOverrideGuardResult{
-			DroppedReasoning: true,
-			Model:            strings.TrimSpace(override.Model),
-			ReasoningEffort:  strings.TrimSpace(override.ReasoningEffort),
-			SupportedEfforts: append([]string(nil), validation.SupportedEfforts...),
+	if effort := strings.TrimSpace(override.ReasoningEffort); effort != "" {
+		effectiveModel := strings.TrimSpace(override.Model)
+		if effectiveModel == "" {
+			effectiveModel = s.threadObservedModel(inst, agentproto.NormalizePromptDispatchPlan(dispatchPlan).EffectiveExecutionThreadID())
 		}
-		override.ReasoningEffort = ""
-		return compactPromptOverride(override), guard
+		validation := s.checkModelReasoningSupport(inst, effectiveModel, effort)
+		if validation.Support == modelReasoningUnsupported {
+			guard.DroppedReasoning = true
+			guard.ReasoningModel = strings.TrimSpace(validation.Model)
+			guard.ReasoningEffort = effort
+			guard.SupportedEfforts = append([]string(nil), validation.SupportedEfforts...)
+			override.ReasoningEffort = ""
+		}
 	}
-	return compactPromptOverride(override), promptOverrideGuardResult{}
+	return compactPromptOverride(override), guard
 }
 
 func (s *Service) threadObservedModel(inst *state.InstanceRecord, threadID string) string {
@@ -106,47 +131,71 @@ func (s *Service) threadObservedModel(inst *state.InstanceRecord, threadID strin
 	return ""
 }
 
-func modelReasoningGuardNoticeEvent(surface *state.SurfaceConsoleRecord, guard promptOverrideGuardResult) eventcontract.Event {
-	model := strings.TrimSpace(guard.Model)
+func (s *Service) modelReasoningGuardNoticeEvent(surface *state.SurfaceConsoleRecord, guard promptOverrideGuardResult) eventcontract.Event {
+	model := strings.TrimSpace(xutil.FirstNonEmpty(guard.ReasoningModel, guard.Model))
 	effort := strings.TrimSpace(guard.ReasoningEffort)
 	text := "当前模型不支持已保存的推理强度覆盖，已改用模型默认思考强度。"
 	if model != "" && effort != "" {
 		text = "当前模型 " + model + " 不支持已保存的推理强度 " + effort + "，已改用模型默认思考强度。"
+	} else if effort != "" {
+		text = "当前不支持已保存的推理强度 " + effort + "，已改用模型默认思考强度。"
 	}
 	if len(guard.SupportedEfforts) != 0 {
 		text += " 当前模型支持：" + strings.Join(guard.SupportedEfforts, "、") + "。"
 	}
-	dedupKey := "prompt_override_guard:" + model + ":" + effort
-	return surfaceEventFromPayload(
-		surface,
-		eventcontract.NoticePayload{Notice: control.Notice{
-			Code:             "prompt_override_reasoning_dropped",
-			Text:             text,
-			DeliveryClass:    control.NoticeDeliveryClassGlobalRuntime,
-			DeliveryFamily:   control.NoticeDeliveryFamilyPromptOverrideGuard,
-			DeliveryDedupKey: dedupKey,
-		}},
-		eventcontract.EventMeta{},
-	)
+	notice := control.Notice{
+		Code:             "prompt_override_reasoning_dropped",
+		Text:             text,
+		DeliveryClass:    control.NoticeDeliveryClassGlobalRuntime,
+		DeliveryFamily:   control.NoticeDeliveryFamilyPromptOverrideGuard,
+		DeliveryDedupKey: "prompt_override_guard:" + string(guard.Backend) + ":" + model + ":" + effort,
+	}
+	if s != nil && s.surfaceCanWriteBotCapabilitySettings(surface) {
+		notice.ActionBackend = guard.Backend
+		notice.ActionButtons = []control.CommandCatalogButton{{
+			Label:       "调整推理强度",
+			Kind:        control.CommandCatalogButtonAction,
+			CommandID:   control.FeishuCommandReasoning,
+			CommandText: "/reasoning",
+			Style:       "primary",
+		}}
+	} else if surfaceFeishuRoomID(surface) != "" {
+		notice.Text += " 如需调整，请在和机器人的私聊中使用 `/reasoning`。"
+	}
+	return surfaceEventFromPayload(surface, eventcontract.NoticePayload{Notice: notice}, eventcontract.EventMeta{})
 }
 
-func modelOverrideGuardNoticeEvent(surface *state.SurfaceConsoleRecord, guard promptOverrideGuardResult) eventcontract.Event {
+func (s *Service) modelOverrideGuardNoticeEvent(surface *state.SurfaceConsoleRecord, guard promptOverrideGuardResult) eventcontract.Event {
 	model := strings.TrimSpace(guard.Model)
 	fixedModel := strings.TrimSpace(guard.FixedModel)
-	text := "当前 Codex Profile 使用固定模型，已忽略不匹配的模型覆盖。"
-	if model != "" && fixedModel != "" {
-		text = "当前 Codex Profile 使用固定模型 " + fixedModel + "，已忽略不匹配的模型覆盖 " + model + "。"
+	notice := control.Notice{
+		Code:             "prompt_override_model_dropped",
+		DeliveryClass:    control.NoticeDeliveryClassGlobalRuntime,
+		DeliveryFamily:   control.NoticeDeliveryFamilyPromptOverrideGuard,
+		DeliveryDedupKey: "prompt_override_model:" + string(guard.Backend) + ":" + model + ":" + fixedModel,
 	}
-	dedupKey := "prompt_override_model:" + model + ":" + fixedModel
-	return surfaceEventFromPayload(
-		surface,
-		eventcontract.NoticePayload{Notice: control.Notice{
-			Code:             "prompt_override_model_dropped",
-			Text:             text,
-			DeliveryClass:    control.NoticeDeliveryClassGlobalRuntime,
-			DeliveryFamily:   control.NoticeDeliveryFamilyPromptOverrideGuard,
-			DeliveryDedupKey: dedupKey,
-		}},
-		eventcontract.EventMeta{},
-	)
+	if fixedModel != "" {
+		notice.Text = "当前 Codex Profile 使用固定模型，已忽略不匹配的模型覆盖。"
+		if model != "" {
+			notice.Text = "当前 Codex Profile 使用固定模型 " + fixedModel + "，已忽略不匹配的模型覆盖 " + model + "。"
+		}
+	} else {
+		notice.Text = "当前可用模型列表已不包含已保存的模型覆盖，已自动切回默认模型。"
+		if model != "" {
+			notice.Text = "当前可用模型列表已不包含已保存的模型 " + model + "，已自动切回默认模型。"
+		}
+		if s != nil && s.surfaceCanWriteBotCapabilitySettings(surface) {
+			notice.ActionBackend = guard.Backend
+			notice.ActionButtons = []control.CommandCatalogButton{{
+				Label:       "重选模型",
+				Kind:        control.CommandCatalogButtonAction,
+				CommandID:   control.FeishuCommandModel,
+				CommandText: "/model",
+				Style:       "primary",
+			}}
+		} else if surfaceFeishuRoomID(surface) != "" {
+			notice.Text += " 如需重新指定，请在和机器人的私聊中使用 `/model`。"
+		}
+	}
+	return surfaceEventFromPayload(surface, eventcontract.NoticePayload{Notice: notice}, eventcontract.EventMeta{})
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -729,32 +730,56 @@ func TestModeCommandFallsBackStaleClaudeProfileToDefault(t *testing.T) {
 	})
 
 	record := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
-	if record.Backend != agentproto.BackendClaude || record.ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected stale claude profile to reset to default in bot record, got %#v", record)
+	if record.Backend != agentproto.BackendClaude || record.ClaudeProfileID != "mimo" {
+		t.Fatalf("expected stale claude profile preserved without silent fallback, got %#v", record)
 	}
 	surface := svc.root.Surfaces["feishu:codex-6:user:ou_user"]
-	if surface.ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected surface ClaudeProfileID fallback to default, got %q", surface.ClaudeProfileID)
+	if surface.ClaudeProfileID != "mimo" {
+		t.Fatalf("expected surface ClaudeProfileID preserved as mimo, got %q", surface.ClaudeProfileID)
 	}
-	if surface.PendingHeadless == nil || surface.PendingHeadless.ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected pending headless launch to use default claude profile, got %#v", surface.PendingHeadless)
+	if surface.ClaimedWorkspaceKey != "/data/dl/bigmodels" {
+		t.Fatalf("expected ClaimedWorkspaceKey preserved for repair recovery, got %q", surface.ClaimedWorkspaceKey)
 	}
-	var sawFallbackNotice, sawStartCommand bool
+	if surface.PendingHeadless != nil {
+		t.Fatalf("expected no headless launch while stale claude profile unrepaired, got %#v", surface.PendingHeadless)
+	}
+	var repairPage *control.FeishuPageView
 	for _, event := range events {
-		if event.Notice != nil && event.Notice.Code == "surface_mode_switched" {
-			if strings.Contains(event.Notice.Text, "mimo") && strings.Contains(event.Notice.Text, "/claudeprofile") {
-				sawFallbackNotice = true
-			}
-		}
 		if event.DaemonCommand != nil && event.DaemonCommand.Kind == control.DaemonCommandStartHeadless {
-			sawStartCommand = true
-			if event.DaemonCommand.ClaudeProfileID != state.DefaultClaudeProfileID {
-				t.Fatalf("expected start headless command ClaudeProfileID=default, got %q", event.DaemonCommand.ClaudeProfileID)
-			}
+			t.Fatalf("expected no start headless command with missing mimo profile, got %#v", event.DaemonCommand)
+		}
+		if event.Kind == eventcontract.KindPage && event.PageView != nil {
+			repairPage = event.PageView
 		}
 	}
-	if !sawFallbackNotice || !sawStartCommand {
-		t.Fatalf("expected fallback notice mentioning mimo + start headless command, got %#v", events)
+	if repairPage == nil || repairPage.CommandID != control.FeishuCommandClaudeProfile {
+		t.Fatalf("expected interactive claude profile repair PageView, got %#v", events)
+	}
+	if len(repairPage.Sections) == 0 || len(repairPage.Sections[0].Entries) == 0 || repairPage.Sections[0].Entries[0].Form == nil {
+		t.Fatalf("expected dropdown form in repair page, got %#v", repairPage)
+	}
+	options := repairPage.Sections[0].Entries[0].Form.Field.Options
+	if len(options) != 2 || options[0].Value != state.DefaultClaudeProfileID || options[1].Value != "deepseekv4-flash" {
+		t.Fatalf("expected only available claude options, got %#v", options)
+	}
+
+	// Selecting a valid profile from the repair card should immediately launch the preserved workspace.
+	selectEvents := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionClaudeProfileCommand,
+		SurfaceSessionID: "feishu:codex-6:user:ou_user",
+		GatewayID:        "codex-6",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/claudeprofile deepseekv4-flash",
+	})
+	var launchedValid bool
+	for _, event := range selectEvents {
+		if event.DaemonCommand != nil && event.DaemonCommand.Kind == control.DaemonCommandStartHeadless && event.DaemonCommand.ClaudeProfileID == "deepseekv4-flash" {
+			launchedValid = true
+		}
+	}
+	if !launchedValid {
+		t.Fatalf("expected selecting valid profile after repair to start headless on preserved workspace, got %#v", selectEvents)
 	}
 }
 
@@ -775,25 +800,25 @@ func TestModeCommandFallsBackStaleOpenCodeAndCodexProfilesToNativeDefault(t *tes
 
 	openCodeEvents := svc.ApplySurfaceAction(privateCapabilityAction(control.ActionModeCommand, "codex-6", "ou_user", "/mode opencode"))
 	record := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
-	if record.OpenCodeProfileID != state.DefaultOpenCodeProfileID || record.OpenCodeAdmissionRef != nil {
-		t.Fatalf("expected stale opencode profile & admission ref cleared to default, got %#v", record)
+	if record.OpenCodeProfileID != "op_deleted" || record.OpenCodeAdmissionRef == nil {
+		t.Fatalf("expected stale opencode profile & admission ref preserved without silent fallback, got %#v", record)
 	}
-	if got := svc.SurfaceOpenCodeProfileID("feishu:codex-6:user:ou_user"); got != state.DefaultOpenCodeProfileID {
-		t.Fatalf("surface opencode profile = %q, want %q", got, state.DefaultOpenCodeProfileID)
+	if got := svc.SurfaceOpenCodeProfileID("feishu:codex-6:user:ou_user"); got != "op_deleted" {
+		t.Fatalf("surface opencode profile = %q, want op_deleted", got)
 	}
-	if len(openCodeEvents) == 0 || openCodeEvents[0].Notice == nil || !strings.Contains(openCodeEvents[0].Notice.Text, "op_deleted") {
-		t.Fatalf("expected opencode fallback notice mentioning op_deleted, got %#v", openCodeEvents)
+	if len(openCodeEvents) == 0 || openCodeEvents[0].Kind != eventcontract.KindPage || openCodeEvents[0].PageView == nil || openCodeEvents[0].PageView.CommandID != control.FeishuCommandOpenCodeProfile {
+		t.Fatalf("expected opencode repair card mentioning op_deleted, got %#v", openCodeEvents)
 	}
 
 	codexEvents := svc.ApplySurfaceAction(privateCapabilityAction(control.ActionModeCommand, "codex-6", "ou_user", "/mode codex"))
 	record = svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
-	if record.CodexProfileID != state.NativeCodexProfileID {
-		t.Fatalf("expected stale codex profile fallback to %q, got %#v", state.NativeCodexProfileID, record)
+	if record.CodexProfileID != "cp_deleted" {
+		t.Fatalf("expected stale codex profile preserved as cp_deleted, got %#v", record)
 	}
-	if got := svc.SurfaceCodexProfileID("feishu:codex-6:user:ou_user"); got != state.NativeCodexProfileID {
-		t.Fatalf("surface codex profile = %q, want %q", got, state.NativeCodexProfileID)
+	if got := svc.SurfaceCodexProfileID("feishu:codex-6:user:ou_user"); got != "cp_deleted" {
+		t.Fatalf("surface codex profile = %q, want cp_deleted", got)
 	}
-	if len(codexEvents) == 0 || codexEvents[0].Notice == nil || !strings.Contains(codexEvents[0].Notice.Text, "cp_deleted") {
-		t.Fatalf("expected codex fallback notice mentioning cp_deleted, got %#v", codexEvents)
+	if len(codexEvents) == 0 || codexEvents[0].Kind != eventcontract.KindPage || codexEvents[0].PageView == nil || codexEvents[0].PageView.CommandID != control.FeishuCommandCodexProfile {
+		t.Fatalf("expected codex repair card mentioning cp_deleted, got %#v", codexEvents)
 	}
 }

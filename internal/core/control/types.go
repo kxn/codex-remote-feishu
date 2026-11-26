@@ -405,6 +405,8 @@ type Notice struct {
 	Text                  string
 	ThemeKey              string
 	Sections              []FeishuCardTextSection
+	ActionButtons         []CommandCatalogButton
+	ActionBackend         agentproto.Backend
 	DeliveryClass         NoticeDeliveryClass
 	DeliveryFamily        NoticeDeliveryFamily
 	DeliveryDedupKey      string

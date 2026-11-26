@@ -701,7 +701,7 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 		if eventAffectsSurfaceResumeState(event) {
 			syncSurfaceResumeState = true
 		}
-		if eventAffectsBotCapabilitySettingsState(event) {
+		if eventAffectsBotCapabilitySettingsState(event) || uiEventsDropPromptOverride(uiEvents) {
 			syncBotCapabilitySettingsState = true
 		}
 	}
@@ -711,6 +711,7 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 	}
 	if syncBotCapabilitySettingsState {
 		a.syncBotCapabilitySettingsStateLocked()
+		a.syncClaudeWorkspaceProfileStateLocked()
 	}
 }
 
@@ -776,7 +777,25 @@ func eventAffectsSurfaceResumeState(event agentproto.Event) bool {
 }
 
 func eventAffectsBotCapabilitySettingsState(event agentproto.Event) bool {
-	return event.Kind == agentproto.EventRequestResolved
+	switch event.Kind {
+	case agentproto.EventRequestResolved, agentproto.EventModelCatalogUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
+func uiEventsDropPromptOverride(events []eventcontract.Event) bool {
+	for _, event := range events {
+		if event.Notice == nil {
+			continue
+		}
+		switch strings.TrimSpace(event.Notice.Code) {
+		case "prompt_override_model_dropped", "prompt_override_reasoning_dropped":
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) onCommandAck(ctx context.Context, instanceID string, ack agentproto.CommandAck) {

@@ -360,6 +360,11 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 	a.adminConfigMu.Unlock()
 	a.mu.Lock()
 	a.syncClaudeProfilesCatalogLocked(updated)
+	if preferenceRenamed && a.service != nil && a.service.MigrateRenamedClaudeProfile(previousProfileID, current.ID) {
+		a.syncBotCapabilitySettingsStateLocked()
+		a.syncSurfaceResumeStateLocked(nil)
+		a.syncClaudeWorkspaceProfileStateLocked()
+	}
 	a.mu.Unlock()
 
 	preference, _ := preferenceStore.ClaudeCurrent(current.ID)
@@ -435,6 +440,7 @@ func (a *App) handleClaudeProfileDelete(w http.ResponseWriter, r *http.Request) 
 	if a.service != nil && a.service.ReconcileDeletedClaudeProfile(profileID) {
 		a.syncBotCapabilitySettingsStateLocked()
 		a.syncSurfaceResumeStateLocked(nil)
+		a.syncClaudeWorkspaceProfileStateLocked()
 	}
 	a.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)

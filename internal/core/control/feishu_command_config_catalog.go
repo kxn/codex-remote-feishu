@@ -38,6 +38,9 @@ func codexProfilePageViewFromCommandConfigView(view FeishuCatalogConfigView) Fei
 	if view.Sealed {
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
 	}
+	if len(view.FormOptions) == 0 {
+		return commandConfigPageView(def, view, bodySections, noticeSections, nil)
+	}
 	defaultValue := strings.TrimSpace(view.FormDefaultValue)
 	if !commandCatalogFormOptionExists(view.FormOptions, defaultValue) {
 		defaultValue = strings.TrimSpace(view.CurrentValue)
@@ -73,6 +76,9 @@ func claudeProfilePageViewFromCommandConfigView(view FeishuCatalogConfigView) Fe
 	if view.Sealed {
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
 	}
+	if len(view.FormOptions) == 0 {
+		return commandConfigPageView(def, view, bodySections, noticeSections, nil)
+	}
 	defaultValue := strings.TrimSpace(view.FormDefaultValue)
 	if !commandCatalogFormOptionExists(view.FormOptions, defaultValue) {
 		defaultValue = strings.TrimSpace(view.CurrentValue)
@@ -105,6 +111,9 @@ func openCodeProfilePageViewFromCommandConfigView(view FeishuCatalogConfigView) 
 	noticeSections := BuildFeishuCommandConfigNoticeSections(def, view)
 	if view.Sealed {
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
+	}
+	if len(view.FormOptions) == 0 {
+		return commandConfigPageView(def, view, bodySections, noticeSections, nil)
 	}
 	defaultValue := strings.TrimSpace(view.FormDefaultValue)
 	if !commandCatalogFormOptionExists(view.FormOptions, defaultValue) {

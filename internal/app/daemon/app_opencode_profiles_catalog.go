@@ -9,12 +9,28 @@ import (
 )
 
 func materializeOpenCodeProfileSummaries(cfg config.AppConfig) []state.OpenCodeProfileSummary {
+	return materializeOpenCodeProfileSummariesWithNativeAvailability(cfg, true, "")
+}
+
+func materializeOpenCodeProfileSummariesWithNativeAvailability(
+	cfg config.AppConfig,
+	nativeAvailable bool,
+	nativeStatusCode string,
+) []state.OpenCodeProfileSummary {
 	profiles := config.ListOpenCodeProfiles(cfg)
 	records := make([]state.OpenCodeProfileSummary, 0, len(profiles))
 	for _, profile := range profiles {
 		status := ""
 		available := true
-		if !profile.BuiltIn {
+		if profile.BuiltIn {
+			if !nativeAvailable {
+				available = false
+				status = strings.TrimSpace(nativeStatusCode)
+				if status == "" {
+					status = openCodeNativeUnconfiguredStatus
+				}
+			}
+		} else {
 			status = config.OpenCodeAPIProfileStatus(profile.OpenCodeAPIProfileSecretConfig)
 			available = status == ""
 		}
@@ -37,11 +53,19 @@ func materializeOpenCodeProfileSummaries(cfg config.AppConfig) []state.OpenCodeP
 	return records
 }
 
+func (a *App) probeOpenCodeNativeAvailabilityLocked() (bool, string) {
+	if a != nil && a.probeOpenCodeNative != nil {
+		return a.probeOpenCodeNative(a.headlessRuntime.BaseEnv)
+	}
+	return probeOpenCodeNativeAvailability(nil)
+}
+
 func (a *App) syncOpenCodeProfilesCatalogLocked(cfg config.AppConfig) {
 	if a == nil || a.service == nil {
 		return
 	}
-	a.service.MaterializeOpenCodeProfiles(materializeOpenCodeProfileSummaries(cfg))
+	nativeAvailable, nativeStatusCode := a.probeOpenCodeNativeAvailabilityLocked()
+	a.service.MaterializeOpenCodeProfiles(materializeOpenCodeProfileSummariesWithNativeAvailability(cfg, nativeAvailable, nativeStatusCode))
 }
 
 func (a *App) syncOpenCodeProfilesCatalogFromConfig() {

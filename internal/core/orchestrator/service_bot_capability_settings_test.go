@@ -171,14 +171,30 @@ func TestPrivateModeCommandSwitchesBotCapabilitySettingsToOpenCodeAndKeepsRuntim
 	if record.Backend != agentproto.BackendOpenCode {
 		t.Fatalf("bot backend = %q, want opencode", record.Backend)
 	}
-	if record.PromptOverride != (state.ModelConfigRecord{ReasoningEffort: "high", AccessMode: ""}) ||
-		record.PlanModeOverrideSet {
-		t.Fatalf("bot opencode settings should keep reasoning only; access/plan are session-scoped: %#v %s/%v", record.PromptOverride, record.PlanMode, record.PlanModeOverrideSet)
+	if record.CodexPromptOverride != (state.ModelConfigRecord{Model: "gpt-5.5", ReasoningEffort: "high"}) {
+		t.Fatalf("codex slot should retain prior codex model/reasoning, got %#v", record.CodexPromptOverride)
 	}
-	if surface.PromptOverride != (state.ModelConfigRecord{ReasoningEffort: "high", AccessMode: agentproto.AccessModeConfirm}) ||
+	if record.PromptOverride != (state.ModelConfigRecord{}) || record.OpenCodePromptOverride != (state.ModelConfigRecord{}) ||
+		record.PlanModeOverrideSet {
+		t.Fatalf("bot opencode settings should stay partitioned without carrying codex override; access/plan are session-scoped: %#v %s/%v", record.PromptOverride, record.PlanMode, record.PlanModeOverrideSet)
+	}
+	if surface.PromptOverride != (state.ModelConfigRecord{AccessMode: agentproto.AccessModeConfirm}) ||
 		surface.PlanMode != state.PlanModeSettingOn ||
 		!surface.PlanModeOverrideSet {
-		t.Fatalf("surface opencode projection should retain runtime reasoning/access and plan: %#v %s/%v", surface.PromptOverride, surface.PlanMode, surface.PlanModeOverrideSet)
+		t.Fatalf("surface opencode projection should retain session access/plan only: %#v %s/%v", surface.PromptOverride, surface.PlanMode, surface.PlanModeOverrideSet)
+	}
+
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: "feishu:app-1:user:ou_user",
+		GatewayID:        "app-1",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/mode codex",
+	})
+	restored := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("app-1")]
+	if restored.PromptOverride != (state.ModelConfigRecord{Model: "gpt-5.5", ReasoningEffort: "high"}) {
+		t.Fatalf("expected switching back to codex to restore CodexPromptOverride, got %#v", restored.PromptOverride)
 	}
 }
 

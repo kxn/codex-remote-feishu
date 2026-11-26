@@ -82,6 +82,9 @@ func (s *Service) enqueueQueueItemWithTarget(surface *state.SurfaceConsoleRecord
 	if blocked := s.blockFeishuRoomActiveDispatch(surface); blocked != nil {
 		return blocked
 	}
+	if blocked := s.headlessProfileDispatchGate(surface); len(blocked) != 0 {
+		return blocked
+	}
 	inst := s.root.Instances[surface.AttachedInstanceID]
 	dispatchPlan := agentproto.DefaultPromptDispatchPlanForExecutionThread(threadID)
 	if mode := agentproto.NormalizePromptExecutionMode(executionMode); mode != "" {
@@ -364,6 +367,17 @@ func (s *Service) dispatchNextWithOptions(surface *state.SurfaceConsoleRecord, o
 	if !s.reserveFeishuRoomActiveSlotForQueueItem(surface, item, "headless_prompt_dispatch") {
 		return notice(surface, "room_workspace_active", "当前群内已有机器人正在处理这个 workspace，请等待完成后再发送。")
 	}
+	if blocked := s.headlessProfileDispatchGate(surface); len(blocked) != 0 {
+		surface.QueuedQueueItemIDs = surface.QueuedQueueItemIDs[1:]
+		item.Status = state.QueueItemDiscarded
+		delete(surface.QueueItems, item.ID)
+		clearEvents := appendPendingInputTyping(s.pendingInputEvents(surface, control.PendingInputState{
+			QueueItemID: item.ID,
+			Status:      string(item.Status),
+			QueueOff:    true,
+		}, queueItemSourceMessageIDs(item)), item.SourceMessageID, true)
+		return append(clearEvents, blocked...)
+	}
 	if events, restarting := s.maybeRestartClaudeHeadlessForPrompt(surface, inst, item.FrozenOverride, queueItemFrozenCWD(item)); restarting {
 		return events
 	}
@@ -407,6 +421,9 @@ func (s *Service) promptSendCommandAndGuardEventsFromQueueItem(surface *state.Su
 	overrides, guard := s.sanitizePromptOverridesForDispatch(surface, dispatchPlan, item.FrozenOverride)
 	inst := s.root.Instances[surface.AttachedInstanceID]
 	backend := s.promptConfigBackend(inst, surface)
+	if guard.DroppedModel || guard.DroppedReasoning {
+		s.persistDroppedPromptOverrides(surface, backend, guard)
+	}
 	planModeOverride := frozenPlanModeOverrideValue(item.FrozenPlanMode)
 	if !state.BackendAcceptsFeishuPlanOverride(backend) {
 		planModeOverride = ""
@@ -433,10 +450,10 @@ func (s *Service) promptSendCommandAndGuardEventsFromQueueItem(surface *state.Su
 	}
 	guardEvents := []eventcontract.Event{}
 	if guard.DroppedModel {
-		guardEvents = append(guardEvents, modelOverrideGuardNoticeEvent(surface, guard))
+		guardEvents = append(guardEvents, s.modelOverrideGuardNoticeEvent(surface, guard))
 	}
 	if guard.DroppedReasoning {
-		guardEvents = append(guardEvents, modelReasoningGuardNoticeEvent(surface, guard))
+		guardEvents = append(guardEvents, s.modelReasoningGuardNoticeEvent(surface, guard))
 	}
 	return command, guardEvents
 }

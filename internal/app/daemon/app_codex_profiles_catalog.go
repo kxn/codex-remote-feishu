@@ -30,12 +30,23 @@ func (a *App) syncCodexProfilesCatalogFromConfig() {
 	a.syncCodexProfilesCatalogLocked(loaded.Config)
 }
 
+func (a *App) probeCodexNativeAvailabilityLocked() (bool, string) {
+	evidence, _, reservedEnvKeys, _ := a.effectiveCodexNativeConnectionLocked()
+	oauth, oauthPresent := a.codexOAuthProfileState.current()
+	if a != nil && a.probeCodexNative != nil {
+		return a.probeCodexNative(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
+	}
+	return probeCodexNativeAvailability(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
+}
+
 func (a *App) materializeCodexProfileSummariesLocked(cfg config.AppConfig) []state.CodexProfileSummary {
+	nativeAvailable, nativeStatusCode := a.probeCodexNativeAvailabilityLocked()
 	profiles := []state.CodexProfileSummary{{
 		ID:              state.NativeCodexProfileID,
 		Kind:            state.CodexProfileKindNative,
 		Name:            "本机默认",
-		Available:       true,
+		StatusCode:      strings.TrimSpace(nativeStatusCode),
+		Available:       nativeAvailable,
 		ContextEditable: true,
 	}}
 	if oauth, ok := a.codexOAuthProfileState.current(); ok {

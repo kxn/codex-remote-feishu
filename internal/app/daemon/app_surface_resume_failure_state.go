@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -110,4 +112,39 @@ func (a *App) recordSurfaceResumeFailureLocked(surfaceID, code string, now time.
 		return displayCode, true
 	}
 	return displayCode, false
+}
+
+func (a *App) rewriteHeadlessRestoreFailureEventsLocked(surfaceID string, events []eventcontract.Event, displayCode string, emit bool) []eventcontract.Event {
+	if !emit {
+		return nil
+	}
+	displayCode = strings.TrimSpace(displayCode)
+	if displayCode == "" {
+		return events
+	}
+	var repair []eventcontract.Event
+	if a != nil && a.service != nil {
+		repair = a.service.BuildAutoRestoreRepairEvents(surfaceID, displayCode)
+	}
+	rewritten := make([]eventcontract.Event, 0, len(events)+len(repair))
+	repairInserted := false
+	for _, event := range events {
+		if event.Kind == eventcontract.KindNotice && event.Notice != nil {
+			if len(repair) > 0 {
+				if !repairInserted {
+					rewritten = append(rewritten, repair...)
+					repairInserted = true
+				}
+				continue
+			}
+			if notice := orchestrator.NoticeForHeadlessRestoreFailure(displayCode); notice != nil {
+				event.Notice = notice
+			}
+		}
+		rewritten = append(rewritten, event)
+	}
+	if len(repair) > 0 && !repairInserted {
+		rewritten = append(rewritten, repair...)
+	}
+	return rewritten
 }

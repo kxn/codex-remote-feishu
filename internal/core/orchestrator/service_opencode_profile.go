@@ -73,7 +73,8 @@ func normalizeOpenCodeProfileSummary(value state.OpenCodeProfileSummary) state.O
 		value.Revision = maxUint64(value.Revision, 1)
 		value.Name = "本机默认"
 		value.BuiltIn = true
-		value.Available = true
+		value.StatusCode = strings.TrimSpace(value.StatusCode)
+		value.Available = value.StatusCode == ""
 		value.Editable = false
 		value.Deletable = false
 	} else {
@@ -110,23 +111,16 @@ func (s *Service) resolveOpenCodeProfileSelection(value string) (state.OpenCodeP
 	return state.OpenCodeProfileSummary{}, false
 }
 
-func (s *Service) resolveValidOpenCodeProfileIDForModeSwitch(profileID string) (string, string) {
-	normalized := state.NormalizeDesiredOpenCodeProfileID(profileID)
-	if s == nil || s.root == nil || len(s.root.OpenCodeProfiles) == 0 {
-		return normalized, ""
-	}
-	if normalized == "" || strings.EqualFold(normalized, state.DefaultOpenCodeProfileID) {
-		return state.DefaultOpenCodeProfileID, ""
-	}
-	if profile, ok := s.resolveOpenCodeProfileSelection(normalized); ok {
-		return profile.ID, ""
-	}
-	return state.DefaultOpenCodeProfileID, normalized
+func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFieldOption {
+	return s.openCodeProfileCommandOptionsForSelection(true)
 }
 
-func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFieldOption {
+func (s *Service) openCodeProfileCommandOptionsForSelection(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
 	profiles := s.OpenCodeProfiles()
 	if len(profiles) == 0 {
+		if !includeUnavailable {
+			return nil
+		}
 		return []control.CommandCatalogFormFieldOption{{
 			Label: "本机默认",
 			Value: state.DefaultOpenCodeProfileID,
@@ -134,6 +128,9 @@ func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFi
 	}
 	labelCounts := map[string]int{}
 	for _, profile := range profiles {
+		if !profile.Available && !includeUnavailable {
+			continue
+		}
 		label := strings.TrimSpace(profile.Name)
 		if label == "" {
 			label = profile.ID
@@ -142,6 +139,9 @@ func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFi
 	}
 	options := make([]control.CommandCatalogFormFieldOption, 0, len(profiles))
 	for _, profile := range profiles {
+		if !profile.Available && !includeUnavailable {
+			continue
+		}
 		label := strings.TrimSpace(profile.Name)
 		if label == "" {
 			label = profile.ID
@@ -158,6 +158,18 @@ func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFi
 		})
 	}
 	return options
+}
+
+func (s *Service) unavailableOpenCodeProfileLines() []string {
+	lines := make([]string, 0)
+	for _, profile := range s.OpenCodeProfiles() {
+		if profile.Available {
+			continue
+		}
+		name := openCodeProfileDisplayName(profile)
+		lines = append(lines, name+"："+openCodeProfileUnavailableReasonText(profile))
+	}
+	return lines
 }
 
 func (s *Service) handleOpenCodeProfileCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
@@ -202,8 +214,9 @@ func (s *Service) handleOpenCodeProfileCommand(surface *state.SurfaceConsoleReco
 
 	currentProfileID := s.surfaceOpenCodeProfileID(surface)
 	currentWorkspaceKey := normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
+	hasDetachedWorkspaceToLaunch := currentWorkspaceKey != "" && surface.AttachedInstanceID == "" && surface.PendingHeadless == nil
 	targetLabel := openCodeProfileDisplayName(target)
-	if target.ID == currentProfileID && openCodeAdmissionRefMatchesProfile(surface.OpenCodeAdmissionRef, target) {
+	if target.ID == currentProfileID && openCodeAdmissionRefMatchesProfile(surface.OpenCodeAdmissionRef, target) && !hasDetachedWorkspaceToLaunch {
 		text := fmt.Sprintf("当前已在使用 OpenCode Profile：%s。", targetLabel)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
@@ -351,6 +364,8 @@ func openCodeProfileDisplayName(profile state.OpenCodeProfileSummary) string {
 
 func openCodeProfileUnavailableReasonText(profile state.OpenCodeProfileSummary) string {
 	switch strings.TrimSpace(profile.StatusCode) {
+	case "opencode_native_unconfigured":
+		return "未检测到本机 OpenCode 登录或配置（环境变量、opencode.json / auth.json）。请先完成本机配置，或使用自定义 OpenCode Profile。"
 	case "profile_revision_unavailable":
 		return "当前保存的 Profile 版本已经不可用，请到 Web 管理界面刷新或重新保存。"
 	case "profile_definition_incomplete":

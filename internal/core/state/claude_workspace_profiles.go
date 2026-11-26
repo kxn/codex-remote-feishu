@@ -32,10 +32,26 @@ func ClaudeWorkspaceProfileSnapshotStorageKey(workspaceKey string, backend agent
 	return string(backend) + claudeWorkspaceProfileKeySeparator + NormalizeClaudeProfileID(profileID) + claudeWorkspaceProfileKeySeparator + workspaceKey
 }
 
+func ParseClaudeWorkspaceProfileSnapshotStorageKey(key string) (agentproto.Backend, string, string, bool) {
+	parts := strings.SplitN(key, claudeWorkspaceProfileKeySeparator, 3)
+	if len(parts) != 3 {
+		return "", "", "", false
+	}
+	backend := NormalizeHeadlessBackend(agentproto.Backend(parts[0]))
+	profileID := NormalizeClaudeProfileID(parts[1])
+	workspaceKey := ResolveWorkspaceKey(parts[2])
+	if backend == "" || profileID == "" || workspaceKey == "" {
+		return "", "", "", false
+	}
+	return backend, profileID, workspaceKey, true
+}
+
 type ClaudeProfileRecord struct {
 	ID              string
 	Name            string
 	ReasoningEffort string
+	StatusCode      string
+	Available       bool
 	BuiltIn         bool
 }
 
@@ -43,6 +59,8 @@ func NormalizeClaudeProfileRecord(value ClaudeProfileRecord) ClaudeProfileRecord
 	value.ID = NormalizeClaudeProfileID(value.ID)
 	value.Name = strings.TrimSpace(value.Name)
 	value.ReasoningEffort = NormalizeClaudeReasoningEffort(value.ReasoningEffort)
+	value.StatusCode = strings.TrimSpace(value.StatusCode)
+	value.Available = value.StatusCode == ""
 	if value.Name == "" {
 		if value.ID == DefaultClaudeProfileID {
 			value.Name = DefaultClaudeProfileName

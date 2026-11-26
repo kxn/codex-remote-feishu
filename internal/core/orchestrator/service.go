@@ -548,7 +548,8 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		return s.filterEventsForSurfaceVisibility(preface)
 	case agentproto.EventModelCatalogUpdated:
 		s.applyModelCatalogUpdated(inst, event)
-		return s.filterEventsForSurfaceVisibility(preface)
+		driftEvents := s.reconcileSurfacesOnModelCatalogUpdated(inst)
+		return s.filterEventsForSurfaceVisibility(append(preface, driftEvents...))
 	case agentproto.EventThreadDiscovered:
 		s.maybePromoteWorkspaceRoot(inst, event.CWD)
 		thread := s.ensureThread(inst, event.ThreadID)

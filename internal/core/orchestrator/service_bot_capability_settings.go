@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -96,8 +97,28 @@ func (s *Service) updateExistingBotCapabilitySettings(surface *state.SurfaceCons
 }
 
 func (s *Service) commitBotCapabilitySettingsMutation(surface *state.SurfaceConsoleRecord, key string, record state.BotCapabilitySettingsRecord, mutate func(*state.BotCapabilitySettingsRecord)) bool {
+	prevBackend := agentproto.NormalizeBackend(record.Backend)
+	prevPromptOverride := record.PromptOverride
+	prevSlot := state.BotBackendPromptOverride(record, prevBackend)
 	mutate(&record)
-	record.UpdatedBy = strings.TrimSpace(surface.ActorUserID)
+	nextBackend := agentproto.NormalizeBackend(record.Backend)
+	if nextBackend != prevBackend {
+		if state.BotBackendPromptOverride(record, prevBackend) == prevSlot {
+			state.SetBotBackendPromptOverride(&record, prevBackend, prevPromptOverride)
+		}
+		if record.PromptOverride == prevPromptOverride {
+			record.PromptOverride = state.BotBackendPromptOverride(record, nextBackend)
+		} else {
+			state.SetBotBackendPromptOverride(&record, nextBackend, record.PromptOverride)
+		}
+	} else if record.PromptOverride != prevPromptOverride {
+		state.SetBotBackendPromptOverride(&record, nextBackend, record.PromptOverride)
+	} else if nextSlot := state.BotBackendPromptOverride(record, nextBackend); nextSlot != prevSlot {
+		record.PromptOverride = nextSlot
+	}
+	if surface != nil {
+		record.UpdatedBy = strings.TrimSpace(surface.ActorUserID)
+	}
 	record.UpdatedAt = s.now()
 	record, ok := state.NormalizeBotCapabilitySettingsRecord(record)
 	if !ok || state.BotCapabilitySettingsKey(record.GatewayID) != key {

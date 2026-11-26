@@ -505,6 +505,13 @@ func TestDaemonAutoResumeMissingClaudeProfileDoesNotSpamAcrossTicks(t *testing.T
 	if gateway.operations[0].CardTitle != "恢复失败" {
 		t.Fatalf("expected single restore failure notice card, got %#v", gateway.operations[0])
 	}
+	rawRepair, err := json.Marshal(gateway.operations[0].CardElements)
+	if err != nil {
+		t.Fatalf("marshal repair CardElements: %v", err)
+	}
+	if !strings.Contains(string(rawRepair), "Claude 配置 mimo 已不存在") || !strings.Contains(string(rawRepair), "select_static") {
+		t.Fatalf("expected interactive DM repair card for missing mimo profile, got %s", string(rawRepair))
+	}
 	if launchCount != 0 {
 		t.Fatalf("expected 0 process launches, got %d", launchCount)
 	}
@@ -513,6 +520,85 @@ func TestDaemonAutoResumeMissingClaudeProfileDoesNotSpamAcrossTicks(t *testing.T
 	app.mu.Unlock()
 	if recovery == nil || recovery.TerminalFailureCode != "headless_restore_claude_profile_unavailable" {
 		t.Fatalf("expected terminal failure code headless_restore_claude_profile_unavailable, got %#v", recovery)
+	}
+}
+
+func TestDaemonGroupChatOnDemandLaunchWithMissingClaudeProfileEmitsReadOnlyNotice(t *testing.T) {
+	t.Parallel()
+
+	stateDir := t.TempDir()
+	workspaceDir := evalSymlinkForTest(t, t.TempDir())
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := config.WriteAppConfig(configPath, config.DefaultAppConfig()); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+	surfaceID := "feishu:Codex-6:chat:oc_room"
+
+	gateway := &recordingGateway{}
+	app := New(":0", ":0", gateway, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "/tmp/codex-remote",
+		ConfigPath: configPath,
+		BaseEnv:    []string{"PATH=/usr/bin"},
+		Paths: relayruntime.Paths{
+			LogsDir:  t.TempDir(),
+			StateDir: stateDir,
+		},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath:      configPath,
+		Services:        defaultFeishuServices(),
+		AdminListenHost: "127.0.0.1",
+		AdminListenPort: "9501",
+		AdminURL:        "http://localhost:9501/admin/",
+		SetupURL:        "http://localhost:9501/setup",
+	})
+	app.service.MaterializeClaudeProfiles(nil)
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:       "Codex-6",
+		ProductMode:     state.ProductModeNormal,
+		Backend:         agentproto.BackendClaude,
+		ClaudeProfileID: "mimo",
+	}})
+	app.service.MaterializeFeishuRoomState([]state.FeishuRoomStateRecord{{
+		RoomID:           "feishu:chat:oc_room",
+		ChatID:           "oc_room",
+		WorkspaceKey:     workspaceDir,
+		PrimaryGatewayID: "Codex-6",
+	}})
+	launchCount := 0
+	app.startHeadless = func(relayruntime.HeadlessLaunchOptions) (int, error) {
+		launchCount++
+		return 0, errors.New("should not launch with missing claude profile")
+	}
+
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: surfaceID,
+		GatewayID:        "Codex-6",
+		ChatID:           "oc_room",
+		ActorUserID:      "ou_user",
+		MessageID:        "msg-room-1",
+		Text:             "hello group",
+	})
+	if launchCount != 0 {
+		t.Fatalf("expected 0 process launches when group chat encounters missing claude profile, got %d", launchCount)
+	}
+	if len(gateway.operations) == 0 {
+		t.Fatalf("expected read-only notice card on group chat blocked dispatch")
+	}
+	var sawNotice bool
+	for _, op := range gateway.operations {
+		raw, _ := json.Marshal(op.CardElements)
+		if strings.Contains(string(raw), "select_static") {
+			t.Fatalf("group chat blocked dispatch must not render writable dropdown card: %s", string(raw))
+		}
+		if strings.Contains(op.CardBody, "私聊") && strings.Contains(op.CardBody, "/claudeprofile") && strings.Contains(op.CardBody, "mimo") {
+			sawNotice = true
+		}
+	}
+	if !sawNotice {
+		t.Fatalf("expected read-only DM guidance mentioning mimo and /claudeprofile in group chat, got %#v", gateway.operations)
 	}
 }
 

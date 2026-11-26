@@ -346,3 +346,35 @@ func TestLookupSurfaceBotCapabilitySettingsDistinguishesAbsentAndInvalid(t *test
 		t.Fatalf("cross-gateway effective source = %q, want invalid", effective.Source)
 	}
 }
+
+func TestBotCapabilitySettingsPartitionsPromptOverrideByBackend(t *testing.T) {
+	legacy, ok := NormalizeBotCapabilitySettingsRecord(BotCapabilitySettingsRecord{
+		GatewayID:      "app-1",
+		ProductMode:    ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		PromptOverride: ModelConfigRecord{Model: "gpt-5.4", ReasoningEffort: "high"},
+	})
+	if !ok {
+		t.Fatalf("expected legacy codex record to normalize")
+	}
+	if legacy.CodexPromptOverride != (ModelConfigRecord{Model: "gpt-5.4", ReasoningEffort: "high"}) {
+		t.Fatalf("expected legacy PromptOverride backfilled into CodexPromptOverride, got %#v", legacy.CodexPromptOverride)
+	}
+	if legacy.ClaudePromptOverride != (ModelConfigRecord{}) || legacy.OpenCodePromptOverride != (ModelConfigRecord{}) {
+		t.Fatalf("expected other backend slots empty, got claude=%#v opencode=%#v", legacy.ClaudePromptOverride, legacy.OpenCodePromptOverride)
+	}
+
+	SetBotBackendPromptOverride(&legacy, agentproto.BackendClaude, ModelConfigRecord{ReasoningEffort: "max", Model: "ignored-in-claude"})
+	legacy.Backend = agentproto.BackendClaude
+	normalizedClaude, ok := NormalizeBotCapabilitySettingsRecord(legacy)
+	if !ok {
+		t.Fatalf("expected claude record to normalize")
+	}
+	if normalizedClaude.ClaudePromptOverride != (ModelConfigRecord{Model: "ignored-in-claude", ReasoningEffort: "max"}) ||
+		normalizedClaude.PromptOverride != normalizedClaude.ClaudePromptOverride {
+		t.Fatalf("unexpected claude prompt slots: slot=%#v mirror=%#v", normalizedClaude.ClaudePromptOverride, normalizedClaude.PromptOverride)
+	}
+	if normalizedClaude.CodexPromptOverride != (ModelConfigRecord{Model: "gpt-5.4", ReasoningEffort: "high"}) {
+		t.Fatalf("codex slot drifted on claude switch: %#v", normalizedClaude.CodexPromptOverride)
+	}
+}

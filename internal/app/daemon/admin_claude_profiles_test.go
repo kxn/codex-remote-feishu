@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/botcapabilitysettings"
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/claudeworkspaceprofile"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -444,6 +445,10 @@ func TestAdminClaudeProfileDeleteReconcilesBotCapabilitySettings(t *testing.T) {
 		Backend:         agentproto.BackendOpenCode,
 		ClaudeProfileID: "mimo",
 	}})
+	snapshotKey := state.ClaudeWorkspaceProfileSnapshotStorageKey("/data/dl/ws", agentproto.BackendClaude, "mimo")
+	app.service.MaterializeClaudeWorkspaceProfileSnapshots(map[string]state.ClaudeWorkspaceProfileSnapshotRecord{
+		snapshotKey: {ReasoningEffort: "max", AccessMode: agentproto.AccessModeFullAccess},
+	})
 	app.service.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionStatus,
 		SurfaceSessionID: "feishu:Codex-6:user:ou_user",
@@ -452,6 +457,7 @@ func TestAdminClaudeProfileDeleteReconcilesBotCapabilitySettings(t *testing.T) {
 		ActorUserID:      "ou_user",
 	})
 	app.syncBotCapabilitySettingsStateLocked()
+	app.syncClaudeWorkspaceProfileStateLocked()
 	stateDir := app.headlessRuntime.Paths.StateDir
 	app.mu.Unlock()
 
@@ -463,12 +469,16 @@ func TestAdminClaudeProfileDeleteReconcilesBotCapabilitySettings(t *testing.T) {
 	app.mu.Lock()
 	surface := app.service.Surface("feishu:Codex-6:user:ou_user")
 	records := app.service.BotCapabilitySettings()
+	snapshots := app.service.ClaudeWorkspaceProfileSnapshots()
 	app.mu.Unlock()
-	if surface == nil || surface.ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected surface ClaudeProfileID reconciled to default, got %#v", surface)
+	if surface == nil || surface.ClaudeProfileID != "mimo" {
+		t.Fatalf("expected surface ClaudeProfileID preserved as mimo for interactive repair, got %#v", surface)
 	}
-	if len(records) != 1 || records[0].ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected bot capability settings reconciled to default, got %#v", records)
+	if len(records) != 1 || records[0].ClaudeProfileID != "mimo" {
+		t.Fatalf("expected bot capability settings to preserve stale mimo ID instead of silent fallback, got %#v", records)
+	}
+	if _, exists := snapshots[snapshotKey]; exists {
+		t.Fatalf("expected deleted profile snapshot removed, got %#v", snapshots)
 	}
 
 	reloaded, err := botcapabilitysettings.LoadStore(botcapabilitysettings.StatePath(stateDir))
@@ -476,7 +486,85 @@ func TestAdminClaudeProfileDeleteReconcilesBotCapabilitySettings(t *testing.T) {
 		t.Fatalf("reload bot capability settings: %v", err)
 	}
 	persisted, ok := reloaded.Get(state.BotCapabilitySettingsKey("Codex-6"))
-	if !ok || persisted.ClaudeProfileID != state.DefaultClaudeProfileID {
-		t.Fatalf("expected persisted bot capability settings ClaudeProfileID=default, got %#v ok=%v", persisted, ok)
+	if !ok || persisted.ClaudeProfileID != "mimo" {
+		t.Fatalf("expected persisted bot capability settings ClaudeProfileID=mimo, got %#v ok=%v", persisted, ok)
+	}
+	reloadedSnapshots, err := claudeworkspaceprofile.LoadStore(claudeworkspaceprofile.StatePath(stateDir))
+	if err != nil {
+		t.Fatalf("reload claude workspace profile snapshots: %v", err)
+	}
+	if _, exists := reloadedSnapshots.Get(snapshotKey); exists {
+		t.Fatalf("expected persisted deleted profile snapshot removed")
+	}
+}
+
+func TestAdminClaudeProfileRenameMigratesBotSettingsSurfaceAndSnapshots(t *testing.T) {
+	cfg := config.DefaultAppConfig()
+	cfg.Claude.Profiles = []config.ClaudeProfileConfig{{
+		ID:        "oldname",
+		Name:      "oldname",
+		AuthMode:  config.ClaudeAuthModeAuthToken,
+		BaseURL:   "https://proxy.internal/v1",
+		AuthToken: "token",
+		Model:     "mimo-model",
+	}}
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	if err := app.ensureCommittedProfileContextPreferences(cfg); err != nil {
+		t.Fatalf("ensureCommittedProfileContextPreferences: %v", err)
+	}
+	oldKey := state.ClaudeWorkspaceProfileSnapshotStorageKey("/data/dl/ws", agentproto.BackendClaude, "oldname")
+	newKey := state.ClaudeWorkspaceProfileSnapshotStorageKey("/data/dl/ws", agentproto.BackendClaude, "newname")
+	app.mu.Lock()
+	app.syncClaudeProfilesCatalogLocked(cfg)
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:       "Codex-6",
+		ProductMode:     state.ProductModeNormal,
+		Backend:         agentproto.BackendClaude,
+		ClaudeProfileID: "oldname",
+	}})
+	app.service.MaterializeClaudeWorkspaceProfileSnapshots(map[string]state.ClaudeWorkspaceProfileSnapshotRecord{
+		oldKey: {ReasoningEffort: "high", AccessMode: agentproto.AccessModeConfirm},
+	})
+	app.service.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionStatus,
+		SurfaceSessionID: "feishu:Codex-6:user:ou_user",
+		GatewayID:        "Codex-6",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+	})
+	app.syncBotCapabilitySettingsStateLocked()
+	app.syncClaudeWorkspaceProfileStateLocked()
+	stateDir := app.headlessRuntime.Paths.StateDir
+	app.mu.Unlock()
+
+	updateRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/claude/profiles/oldname", `{"name":"newname"}`)
+	if updateRec.Code != http.StatusOK {
+		t.Fatalf("rename update status = %d, want 200 body=%s", updateRec.Code, updateRec.Body.String())
+	}
+
+	app.mu.Lock()
+	surface := app.service.Surface("feishu:Codex-6:user:ou_user")
+	records := app.service.BotCapabilitySettings()
+	snapshots := app.service.ClaudeWorkspaceProfileSnapshots()
+	app.mu.Unlock()
+	if surface == nil || surface.ClaudeProfileID != "newname" {
+		t.Fatalf("expected surface ClaudeProfileID migrated to newname, got %#v", surface)
+	}
+	if len(records) != 1 || records[0].ClaudeProfileID != "newname" {
+		t.Fatalf("expected bot record migrated to newname, got %#v", records)
+	}
+	if _, oldExists := snapshots[oldKey]; oldExists {
+		t.Fatalf("expected old snapshot key removed, got %#v", snapshots)
+	}
+	if got := snapshots[newKey]; got != (state.ClaudeWorkspaceProfileSnapshotRecord{ReasoningEffort: "high", AccessMode: agentproto.AccessModeConfirm}) {
+		t.Fatalf("expected snapshot migrated to newname key, got %#v", got)
+	}
+
+	reloaded, err := botcapabilitysettings.LoadStore(botcapabilitysettings.StatePath(stateDir))
+	if err != nil {
+		t.Fatalf("reload bot capability settings: %v", err)
+	}
+	if persisted, ok := reloaded.Get(state.BotCapabilitySettingsKey("Codex-6")); !ok || persisted.ClaudeProfileID != "newname" {
+		t.Fatalf("expected persisted ClaudeProfileID=newname, got %#v ok=%v", persisted, ok)
 	}
 }

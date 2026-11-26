@@ -197,19 +197,22 @@ type ClaudeWorkspaceProfileSnapshotRecord struct {
 }
 
 type BotCapabilitySettingsRecord struct {
-	GatewayID             string
-	ProductMode           ProductMode
-	Backend               agentproto.Backend
-	CodexProfileID        string
-	LegacyCodexProviderID string `json:"CodexProviderID,omitempty"`
-	ClaudeProfileID       string
-	OpenCodeProfileID     string
-	OpenCodeAdmissionRef  *OpenCodeAdmissionRef
-	PromptOverride        ModelConfigRecord
-	PlanMode              PlanModeSetting
-	PlanModeOverrideSet   bool
-	UpdatedBy             string
-	UpdatedAt             time.Time
+	GatewayID              string
+	ProductMode            ProductMode
+	Backend                agentproto.Backend
+	CodexProfileID         string
+	LegacyCodexProviderID  string `json:"CodexProviderID,omitempty"`
+	ClaudeProfileID        string
+	OpenCodeProfileID      string
+	OpenCodeAdmissionRef   *OpenCodeAdmissionRef
+	PromptOverride         ModelConfigRecord
+	CodexPromptOverride    ModelConfigRecord
+	ClaudePromptOverride   ModelConfigRecord
+	OpenCodePromptOverride ModelConfigRecord
+	PlanMode               PlanModeSetting
+	PlanModeOverrideSet    bool
+	UpdatedBy              string
+	UpdatedAt              time.Time
 }
 
 type SurfaceCapabilitySettings struct {

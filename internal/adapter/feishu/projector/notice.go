@@ -9,7 +9,29 @@ import (
 )
 
 func ProjectNoticeContent(notice control.Notice) (string, []map[string]any) {
-	if elements := projectNoticeElements(notice); len(elements) != 0 {
+	return ProjectNoticeContentWithLifecycle(notice, "")
+}
+
+func ProjectNoticeContentWithLifecycle(notice control.Notice, daemonLifecycleID string) (string, []map[string]any) {
+	elements := projectNoticeElements(notice)
+	if len(notice.ActionButtons) == 0 {
+		if len(elements) != 0 {
+			return "", elements
+		}
+		return projectNoticeBody(notice), nil
+	}
+	if len(elements) == 0 {
+		if body := projectNoticeBody(notice); body != "" {
+			elements = []map[string]any{{
+				"tag":     "markdown",
+				"content": body,
+			}}
+		}
+	}
+	if buttons := pageButtons(notice.ActionButtons, notice.ActionBackend, daemonLifecycleID); len(buttons) != 0 {
+		elements = appendCardFooterButtonGroup(elements, buttons)
+	}
+	if len(elements) != 0 {
 		return "", elements
 	}
 	return projectNoticeBody(notice), nil

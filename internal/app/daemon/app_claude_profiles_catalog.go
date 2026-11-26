@@ -8,6 +8,15 @@ import (
 )
 
 func materializeClaudeProfileRecords(cfg config.AppConfig, systemDefaultReasoningEffort string) []state.ClaudeProfileRecord {
+	return materializeClaudeProfileRecordsWithNativeAvailability(cfg, systemDefaultReasoningEffort, true, "")
+}
+
+func materializeClaudeProfileRecordsWithNativeAvailability(
+	cfg config.AppConfig,
+	systemDefaultReasoningEffort string,
+	nativeAvailable bool,
+	nativeStatusCode string,
+) []state.ClaudeProfileRecord {
 	profiles := config.ListClaudeProfiles(cfg)
 	records := make([]state.ClaudeProfileRecord, 0, len(profiles))
 	systemDefaultReasoningEffort = state.NormalizeClaudeReasoningEffort(systemDefaultReasoningEffort)
@@ -16,21 +25,45 @@ func materializeClaudeProfileRecords(cfg config.AppConfig, systemDefaultReasonin
 		if reasoningEffort == "" {
 			reasoningEffort = systemDefaultReasoningEffort
 		}
+		statusCode := ""
+		available := true
+		if profile.BuiltIn && !nativeAvailable {
+			available = false
+			statusCode = strings.TrimSpace(nativeStatusCode)
+			if statusCode == "" {
+				statusCode = claudeNativeUnconfiguredStatus
+			}
+		}
 		records = append(records, state.NormalizeClaudeProfileRecord(state.ClaudeProfileRecord{
 			ID:              strings.TrimSpace(profile.ID),
 			Name:            strings.TrimSpace(profile.Name),
 			ReasoningEffort: reasoningEffort,
+			StatusCode:      statusCode,
+			Available:       available,
 			BuiltIn:         profile.BuiltIn,
 		}))
 	}
 	return records
 }
 
+func (a *App) probeClaudeNativeAvailabilityLocked() (bool, string) {
+	if a != nil && a.probeClaudeNative != nil {
+		return a.probeClaudeNative(a.headlessRuntime.BaseEnv)
+	}
+	return probeClaudeNativeAvailability(nil)
+}
+
 func (a *App) syncClaudeProfilesCatalogLocked(cfg config.AppConfig) {
 	if a == nil || a.service == nil {
 		return
 	}
-	a.service.MaterializeClaudeProfiles(materializeClaudeProfileRecords(cfg, claudeSystemReasoningEffortFromEnv(a.headlessRuntime.BaseEnv)))
+	nativeAvailable, nativeStatusCode := a.probeClaudeNativeAvailabilityLocked()
+	a.service.MaterializeClaudeProfiles(materializeClaudeProfileRecordsWithNativeAvailability(
+		cfg,
+		claudeSystemReasoningEffortFromEnv(a.headlessRuntime.BaseEnv),
+		nativeAvailable,
+		nativeStatusCode,
+	))
 }
 
 func claudeSystemReasoningEffortFromEnv(env []string) string {

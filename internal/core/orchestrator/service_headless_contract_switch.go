@@ -150,6 +150,11 @@ func (s *Service) executeResolvedWorkspaceContinuation(surface *state.SurfaceCon
 	if workspaceKey == "" {
 		return nil
 	}
+	if !continuation.AutoRestore {
+		if blocked := s.headlessProfileDispatchGate(surface); len(blocked) != 0 {
+			return blocked
+		}
+	}
 	options.PrepareNewThread = options.PrepareNewThread || continuation.Attempt.PrepareNewThread
 	switch resolution.Mode {
 	case contractResolutionAttachVisible, contractResolutionReuseManaged:

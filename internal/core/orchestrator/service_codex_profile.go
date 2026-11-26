@@ -110,7 +110,8 @@ func normalizeCodexProfileSummary(value state.CodexProfileSummary) state.CodexPr
 	case state.NativeCodexProfileID:
 		value.Kind = state.CodexProfileKindNative
 		value.Name = "本机默认"
-		value.Available = true
+		value.StatusCode = strings.TrimSpace(value.StatusCode)
+		value.Available = value.StatusCode == ""
 	case state.OAuthCodexProfileID:
 		value.Kind = state.CodexProfileKindOAuth
 		if value.Name == "" {
@@ -219,18 +220,4 @@ func (s *Service) setSurfaceCodexProfileID(surface *state.SurfaceConsoleRecord, 
 		return
 	}
 	surface.CodexProfileID = state.NormalizeDesiredCodexProfileID(profileID)
-}
-
-func (s *Service) resolveValidCodexProfileIDForModeSwitch(profileID string) (string, string) {
-	normalized := state.NormalizeDesiredCodexProfileID(profileID)
-	if s == nil || s.root == nil || len(s.root.CodexProfiles) == 0 {
-		return normalized, ""
-	}
-	if normalized == "" || strings.EqualFold(normalized, state.DefaultCodexProfileID) || strings.EqualFold(normalized, state.NativeCodexProfileID) {
-		return normalized, ""
-	}
-	if profile, ok := s.codexProfileSummaryByID(normalized); ok {
-		return profile.ID, ""
-	}
-	return state.NativeCodexProfileID, normalized
 }

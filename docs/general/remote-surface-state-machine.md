@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-26`
-> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；修复 headless workspace auto-resume 漏设 AutoRestore 导致的刷屏死循环，并补齐 /mode 切回失效 Profile 自动回退与 Claude Profile 删除清理。
+> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；实现 Codex/Claude/OpenCode 内置默认配置真实可用性探测、按 backend 分区的 Bot PromptOverride 槽位、Claude Profile 改名/删除同步、配置漂移统一对账与交互式修复卡片（含启动自动恢复、单聊/群聊只读边界）。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -795,6 +795,11 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    1. `/mode claude`、workspace attach、visible resume 与 fresh/preselected headless launch 都读取 effective bot contract，并把 profile 投影冻结到当前执行合同。
    2. bot record 的 Claude profile 为空时会规范化为内置 `default`；切到其它 backend 时仍保留这份非活动选择。
    3. daemon 重启时 `surface resume state` 里的 `ClaudeProfileID` 只用于 latent route materialize 的执行 hint；bot capability store 随后覆盖合法 Feishu surface 的能力投影，resume entry 不能反向写回或成为第二 owner。
+   4. `BotCapabilitySettingsRecord` 对 `PromptOverride` 维护按 backend 分区的持久槽位（`CodexPromptOverride` / `ClaudePromptOverride` / `OpenCodePromptOverride`），`PromptOverride` 仅作为当前激活 backend 的运行时镜像，避免在 `/mode` 切后端时互相覆写或串用不兼容模型/推理强度；会话级 `AccessMode` 与 `PlanMode` 仍留在 surface。
+   5. Claude/Codex/OpenCode 内置默认配置（`default` / `cp_native` / `op_default`）均按本机真实环境变量与配置文件存在性标记 `Available / StatusCode`；当选定 Profile 缺失或不可用，或 Codex 动态模型目录移除已保存模型 / 拒绝已保存推理强度时：
+      - 不再静默重置回 Built-in Default，禁止无可用配置时渲染空 `select_static` Form 或死循环重试；
+      - `/mode`、派发 preflight、`EventModelCatalogUpdated` 与启动 `BuildAutoRestoreRepairEvents` 共享统一配置漂移对账：模型/推理不兼容自动清掉失效覆盖并落盘，Profile/工作区失效在**单聊**下弹出带可用选项的交互式修复卡（0 可用时封卡并引导 Web `/admin/`），在**群聊**下严格只读并引导回私聊（工作区丢失仅群主机器人附带 `/list` 按钮）。
+   6. Claude Profile 改名（ID 变更）时同步迁移 `BotCapabilitySettingsRecord`、`Surfaces` 与 `workspace+profile` 快照；删除自定义 Profile 时仅清理其孤立工作区快照并保留失效 `ClaudeProfileID`，以触发上述交互式修复流。
 8. daemon 在 fresh/preselected headless launch 时，会只消费 orchestrator 已冻结下来的 headless launch contract：
    1. `PendingHeadless` 与 `DaemonCommandStartHeadless` 当前都会显式携带 `Backend / CodexProfileID / ClaudeProfileID / OpenCodeProfileID / OpenCodeAdmissionRef / OpenCodeRuntimeAccessMode`；若 frozen backend 是 `claude`，还会额外带 `ClaudeReasoningEffort`。`OpenCodeRuntimeAccessMode` 为空表示不写 OpenCode permission overlay，继承本机默认。
    2. daemon 不再在真正启动时回读 live surface backend；若 `headless.start` 命令本身缺少 frozen backend contract，会直接按启动失败收口，而不是再隐式借值。

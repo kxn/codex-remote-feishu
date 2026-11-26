@@ -123,7 +123,7 @@ func (p *Projector) projectEventBase(chatID string, event eventcontract.Event) [
 		if title == "" {
 			title = "系统提示"
 		}
-		body, elements := projectorpkg.ProjectNoticeContent(payload.Notice)
+		body, elements := projectorpkg.ProjectNoticeContentWithLifecycle(payload.Notice, xutil.FirstNonEmpty(event.DaemonLifecycleID, event.Meta.DaemonLifecycleID))
 		theme := noticeThemeKey(payload.Notice)
 		return []Operation{newEventCardOperation(chatID, event, eventCardOperationSpec{
 			Title:                 title,

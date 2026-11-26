@@ -77,7 +77,11 @@ func (a *App) ensureCodexNativeConnectionEvidence(ctx context.Context) {
 	a.codexNativeConnection.reservedProviderEnvKeys = append([]string{}, observation.ProviderEnvKeys...)
 	a.codexNativeConnection.failedAt = failedAt
 	close(done)
+	shouldSyncCatalog := a.service != nil && (strings.TrimSpace(a.headlessRuntime.ConfigPath) != "" || a.admin.loadConfig != nil)
 	a.mu.Unlock()
+	if shouldSyncCatalog {
+		a.syncCodexProfilesCatalogFromConfig()
+	}
 }
 
 func (a *App) maybeRetryCodexNativeProbeIfDue(ctx context.Context) {

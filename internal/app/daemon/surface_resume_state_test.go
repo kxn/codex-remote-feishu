@@ -1286,8 +1286,16 @@ func TestDaemonNormalResumeFailureEmitsNoticeAfterFirstRefresh(t *testing.T) {
 	if gateway.operations[0].CardTitle != "恢复失败" {
 		t.Fatalf("expected canonical restore failure title, got %#v", gateway.operations[0])
 	}
-	if !strings.Contains(gateway.operations[0].CardBody, "工作目录已经不存在") {
-		t.Fatalf("expected missing-workspace restore failure body, got %#v", gateway.operations[0])
+	rawElements, err := json.Marshal(gateway.operations[0].CardElements)
+	if err != nil {
+		t.Fatalf("marshal CardElements: %v", err)
+	}
+	elementsText := string(rawElements)
+	if !strings.Contains(gateway.operations[0].CardBody, "工作目录已经不存在") && !strings.Contains(elementsText, "工作目录已经不存在") {
+		t.Fatalf("expected missing-workspace restore failure body/elements, got %#v", gateway.operations[0])
+	}
+	if !strings.Contains(elementsText, "选择工作区") {
+		t.Fatalf("expected workspace picker action button on missing-workspace card, got %s", elementsText)
 	}
 	app.onTick(context.Background(), time.Date(2026, 5, 31, 7, 1, 0, 0, time.UTC))
 	if len(gateway.operations) != 1 {

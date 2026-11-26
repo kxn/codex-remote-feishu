@@ -703,7 +703,7 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 			updatedSurfaceIDs = append(updatedSurfaceIDs, surfaceID)
 		case orchestrator.SurfaceResumeStatusFailed:
 			displayCode, emit := a.recordSurfaceResumeFailureLocked(surfaceID, result.FailureCode, now)
-			restoreEvents = rewriteHeadlessRestoreFailureEvents(restoreEvents, displayCode, emit)
+			restoreEvents = a.rewriteHeadlessRestoreFailureEventsLocked(surfaceID, restoreEvents, displayCode, emit)
 			events = append(events, restoreEvents...)
 			if recovery.Entry.ResumeHeadless {
 				continue
@@ -865,26 +865,6 @@ func (a *App) clearSurfaceResumeAttemptProgressLocked(surfaceID string) {
 	recovery.LastFailureCode = ""
 }
 
-func rewriteHeadlessRestoreFailureEvents(events []eventcontract.Event, displayCode string, emit bool) []eventcontract.Event {
-	if !emit {
-		return nil
-	}
-	displayCode = strings.TrimSpace(displayCode)
-	if displayCode == "" {
-		return events
-	}
-	rewritten := make([]eventcontract.Event, 0, len(events))
-	for _, event := range events {
-		if event.Kind == eventcontract.KindNotice && event.Notice != nil {
-			if notice := orchestrator.NoticeForHeadlessRestoreFailure(displayCode); notice != nil {
-				event.Notice = notice
-			}
-		}
-		rewritten = append(rewritten, event)
-	}
-	return rewritten
-}
-
 func isHeadlessRestoreFailureNoticeCode(code string) bool {
 	switch strings.TrimSpace(code) {
 	case "headless_restore_thread_busy",
@@ -937,6 +917,10 @@ func (a *App) gateUngatedManagedHeadlessResumeOutcomeEventsLocked(events []event
 			}
 			displayCode, emit := a.recordSurfaceResumeFailureLocked(event.SurfaceSessionID, event.Notice.Code, now)
 			if !emit {
+				continue
+			}
+			if repair := a.service.BuildAutoRestoreRepairEvents(event.SurfaceSessionID, displayCode); len(repair) > 0 {
+				filtered = append(filtered, repair...)
 				continue
 			}
 			if notice := orchestrator.NoticeForHeadlessRestoreFailure(displayCode); notice != nil {

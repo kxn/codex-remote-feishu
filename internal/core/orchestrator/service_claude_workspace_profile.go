@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
@@ -101,36 +102,23 @@ func (s *Service) surfaceClaudeProfileID(surface *state.SurfaceConsoleRecord) st
 	return state.EffectiveSurfaceClaudeProfileID(s.surfaceDesiredContract(surface))
 }
 
-func (s *Service) resolveValidClaudeProfileIDForModeSwitch(profileID string) (string, string) {
-	profileID = state.NormalizeDesiredClaudeProfileID(profileID)
-	if s == nil || s.root == nil || len(s.root.ClaudeProfiles) == 0 {
-		return profileID, ""
-	}
-	if profileID == "" || profileID == state.DefaultClaudeProfileID {
-		return state.DefaultClaudeProfileID, ""
-	}
-	if _, ok := s.root.ClaudeProfiles[profileID]; ok {
-		return profileID, ""
-	}
-	return state.DefaultClaudeProfileID, profileID
-}
-
-// ReconcileDeletedClaudeProfile resets stale references to a deleted Claude profile
-// back to the built-in default profile across bot capability records and surfaces.
-func (s *Service) ReconcileDeletedClaudeProfile(profileID string) bool {
-	if s == nil || s.root == nil || strings.TrimSpace(profileID) == "" {
+// MigrateRenamedClaudeProfile migrates active references and workspace snapshots
+// when a custom Claude profile is renamed (which changes its normalized ID).
+func (s *Service) MigrateRenamedClaudeProfile(oldID, newID string) bool {
+	if s == nil || s.root == nil {
 		return false
 	}
-	target := state.NormalizeClaudeProfileID(profileID)
-	if target == "" || target == state.DefaultClaudeProfileID {
+	from := state.NormalizeClaudeProfileID(oldID)
+	to := state.NormalizeClaudeProfileID(newID)
+	if from == "" || to == "" || from == to || from == state.DefaultClaudeProfileID || to == state.DefaultClaudeProfileID {
 		return false
 	}
 	changed := false
 	for key, record := range s.root.BotCapabilitySettings {
-		if state.NormalizeDesiredClaudeProfileID(record.ClaudeProfileID) != target {
+		if state.NormalizeDesiredClaudeProfileID(record.ClaudeProfileID) != from {
 			continue
 		}
-		record.ClaudeProfileID = state.DefaultClaudeProfileID
+		record.ClaudeProfileID = to
 		record.UpdatedAt = s.now()
 		if normalized, ok := state.NormalizeBotCapabilitySettingsRecord(record); ok {
 			record = normalized
@@ -140,10 +128,65 @@ func (s *Service) ReconcileDeletedClaudeProfile(profileID string) bool {
 		changed = true
 	}
 	for _, surface := range s.root.Surfaces {
-		if surface == nil || state.NormalizeDesiredClaudeProfileID(surface.ClaudeProfileID) != target {
+		if surface == nil || state.NormalizeDesiredClaudeProfileID(surface.ClaudeProfileID) != from {
 			continue
 		}
-		surface.ClaudeProfileID = state.DefaultClaudeProfileID
+		surface.ClaudeProfileID = to
+		changed = true
+	}
+	if len(s.root.ClaudeWorkspaceProfileSnapshots) != 0 {
+		migrated := make([]struct {
+			oldKey string
+			newKey string
+			record state.ClaudeWorkspaceProfileSnapshotRecord
+		}, 0)
+		for oldKey, record := range s.root.ClaudeWorkspaceProfileSnapshots {
+			backend, profileID, workspaceKey, ok := state.ParseClaudeWorkspaceProfileSnapshotStorageKey(oldKey)
+			if !ok || backend != agentproto.BackendClaude || profileID != from {
+				continue
+			}
+			newKey := state.ClaudeWorkspaceProfileSnapshotStorageKey(workspaceKey, backend, to)
+			if newKey == "" || newKey == oldKey {
+				continue
+			}
+			migrated = append(migrated, struct {
+				oldKey string
+				newKey string
+				record state.ClaudeWorkspaceProfileSnapshotRecord
+			}{oldKey: oldKey, newKey: newKey, record: record})
+		}
+		for _, item := range migrated {
+			if _, exists := s.root.ClaudeWorkspaceProfileSnapshots[item.newKey]; !exists {
+				s.root.ClaudeWorkspaceProfileSnapshots[item.newKey] = item.record
+			}
+			delete(s.root.ClaudeWorkspaceProfileSnapshots, item.oldKey)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// ReconcileDeletedClaudeProfile removes orphaned snapshots of a deleted Claude profile
+// while preserving stale profile IDs on bot/surface records so interactive repair cards
+// prompt the user instead of silently falling back to the built-in default profile.
+func (s *Service) ReconcileDeletedClaudeProfile(profileID string) bool {
+	if s == nil || s.root == nil || strings.TrimSpace(profileID) == "" {
+		return false
+	}
+	target := state.NormalizeClaudeProfileID(profileID)
+	if target == "" || target == state.DefaultClaudeProfileID {
+		return false
+	}
+	if len(s.root.ClaudeWorkspaceProfileSnapshots) == 0 {
+		return false
+	}
+	changed := false
+	for key := range s.root.ClaudeWorkspaceProfileSnapshots {
+		backend, snapshotProfileID, _, ok := state.ParseClaudeWorkspaceProfileSnapshotStorageKey(key)
+		if !ok || backend != agentproto.BackendClaude || snapshotProfileID != target {
+			continue
+		}
+		delete(s.root.ClaudeWorkspaceProfileSnapshots, key)
 		changed = true
 	}
 	return changed
@@ -227,6 +270,16 @@ func (s *Service) restoreCurrentClaudeWorkspaceProfileSnapshot(surface *state.Su
 	}
 	override = compactPromptOverride(override)
 	reasoning := override.ReasoningEffort
+	invalidReasoningDropped := false
+	if strings.TrimSpace(reasoning) != "" {
+		normalized, ok := control.NormalizeReasoningEffortForBackend(agentproto.BackendClaude, reasoning)
+		if !ok {
+			reasoning = ""
+			invalidReasoningDropped = true
+		} else {
+			reasoning = normalized
+		}
+	}
 	accessMode := override.AccessMode
 	if !s.applySurfaceCapabilityLifecycleMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 		// reasoning 仍为机器人级；access/plan 为会话级，只写 surface。
@@ -239,5 +292,8 @@ func (s *Service) restoreCurrentClaudeWorkspaceProfileSnapshot(surface *state.Su
 	// access/plan 会话级：无论走 bot record 还是 local 分支，都直接落在 surface。
 	surface.PromptOverride.AccessMode = accessMode
 	clearSurfacePlanModeOverride(surface)
+	if invalidReasoningDropped {
+		s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
+	}
 	return nil
 }

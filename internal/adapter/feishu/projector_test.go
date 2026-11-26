@@ -1,11 +1,13 @@
 package feishu
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu/cardkit"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -1485,5 +1487,42 @@ func TestProjectUsageNoticePreservesAngleBracketsInInlineTags(t *testing.T) {
 		"<text_tag color='neutral'>a < b > c</text_tag>",
 	) {
 		t.Fatalf("unexpected usage notice body: %#v", ops[0].CardBody)
+	}
+}
+
+func TestProjectNoticeWithActionButtonsRendersFooterAndStampsLifecycleID(t *testing.T) {
+	projector := NewProjector()
+	ops := projector.ProjectEvent("chat-1", eventcontract.Event{
+		Kind:              eventcontract.KindNotice,
+		DaemonLifecycleID: "life-repair-1",
+		Notice: &control.Notice{
+			Code:          "prompt_override_model_dropped",
+			Title:         "系统提示",
+			Text:          "当前可用模型列表已不包含已保存的模型 gpt-stale，已自动切回默认模型。",
+			ActionBackend: agentproto.BackendCodex,
+			ActionButtons: []control.CommandCatalogButton{{
+				Label:       "重选模型",
+				Kind:        control.CommandCatalogButtonAction,
+				CommandID:   control.FeishuCommandModel,
+				CommandText: "/model",
+				Style:       "primary",
+			}},
+		},
+	})
+	if len(ops) != 1 || ops[0].Kind != OperationSendCard {
+		t.Fatalf("unexpected ops: %#v", ops)
+	}
+	raw, err := json.Marshal(ops[0].CardElements)
+	if err != nil {
+		t.Fatalf("marshal CardElements: %v", err)
+	}
+	text := string(raw)
+	if !containsAll(text,
+		"gpt-stale",
+		"重选模型",
+		string(control.ActionModelCommand),
+		"life-repair-1",
+	) {
+		t.Fatalf("expected markdown body + action button + daemonLifecycleID in CardElements, got %s", text)
 	}
 }
