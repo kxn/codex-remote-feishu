@@ -685,3 +685,115 @@ func TestClaudeModeFirstTurnBindingSurvivesLauncherMenuActions(t *testing.T) {
 		}
 	}
 }
+
+func TestModeCommandFallsBackStaleClaudeProfileToDefault(t *testing.T) {
+	now := time.Date(2026, 11, 26, 13, 30, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeClaudeProfiles([]state.ClaudeProfileRecord{{ID: "deepseekv4-flash", Name: "deepseekv4-flash"}})
+	svc.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:         "codex-6",
+		ProductMode:       state.ProductModeNormal,
+		Backend:           agentproto.BackendOpenCode,
+		ClaudeProfileID:   "mimo",
+		OpenCodeProfileID: state.DefaultOpenCodeProfileID,
+	}})
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:        "inst-opencode",
+		DisplayName:       "bigmodels",
+		WorkspaceRoot:     "/data/dl/bigmodels",
+		WorkspaceKey:      "/data/dl/bigmodels",
+		ShortName:         "bigmodels",
+		Backend:           agentproto.BackendOpenCode,
+		OpenCodeProfileID: state.DefaultOpenCodeProfileID,
+		Managed:           true,
+		Source:            "headless",
+		Online:            true,
+		Threads:           map[string]*state.ThreadRecord{},
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionAttachInstance,
+		SurfaceSessionID: "feishu:codex-6:user:ou_user",
+		GatewayID:        "codex-6",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		InstanceID:       "inst-opencode",
+	})
+
+	events := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: "feishu:codex-6:user:ou_user",
+		GatewayID:        "codex-6",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+		Text:             "/mode claude",
+	})
+
+	record := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
+	if record.Backend != agentproto.BackendClaude || record.ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected stale claude profile to reset to default in bot record, got %#v", record)
+	}
+	surface := svc.root.Surfaces["feishu:codex-6:user:ou_user"]
+	if surface.ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected surface ClaudeProfileID fallback to default, got %q", surface.ClaudeProfileID)
+	}
+	if surface.PendingHeadless == nil || surface.PendingHeadless.ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected pending headless launch to use default claude profile, got %#v", surface.PendingHeadless)
+	}
+	var sawFallbackNotice, sawStartCommand bool
+	for _, event := range events {
+		if event.Notice != nil && event.Notice.Code == "surface_mode_switched" {
+			if strings.Contains(event.Notice.Text, "mimo") && strings.Contains(event.Notice.Text, "/claudeprofile") {
+				sawFallbackNotice = true
+			}
+		}
+		if event.DaemonCommand != nil && event.DaemonCommand.Kind == control.DaemonCommandStartHeadless {
+			sawStartCommand = true
+			if event.DaemonCommand.ClaudeProfileID != state.DefaultClaudeProfileID {
+				t.Fatalf("expected start headless command ClaudeProfileID=default, got %q", event.DaemonCommand.ClaudeProfileID)
+			}
+		}
+	}
+	if !sawFallbackNotice || !sawStartCommand {
+		t.Fatalf("expected fallback notice mentioning mimo + start headless command, got %#v", events)
+	}
+}
+
+func TestModeCommandFallsBackStaleOpenCodeAndCodexProfilesToNativeDefault(t *testing.T) {
+	now := time.Date(2026, 11, 26, 13, 35, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	materializeTestCodexProfiles(svc, state.CodexProfileSummary{ID: "cp_active", Name: "Active"})
+	materializeTestOpenCodeProfiles(svc, state.OpenCodeProfileSummary{ID: "op_active", Revision: 2, Name: "Active OC"})
+	svc.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:            "codex-6",
+		ProductMode:          state.ProductModeNormal,
+		Backend:              agentproto.BackendClaude,
+		CodexProfileID:       "cp_deleted",
+		ClaudeProfileID:      state.DefaultClaudeProfileID,
+		OpenCodeProfileID:    "op_deleted",
+		OpenCodeAdmissionRef: &state.OpenCodeAdmissionRef{ProfileRef: state.OpenCodeProfileRef{ID: "op_deleted", Revision: 9}},
+	}})
+
+	openCodeEvents := svc.ApplySurfaceAction(privateCapabilityAction(control.ActionModeCommand, "codex-6", "ou_user", "/mode opencode"))
+	record := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
+	if record.OpenCodeProfileID != state.DefaultOpenCodeProfileID || record.OpenCodeAdmissionRef != nil {
+		t.Fatalf("expected stale opencode profile & admission ref cleared to default, got %#v", record)
+	}
+	if got := svc.SurfaceOpenCodeProfileID("feishu:codex-6:user:ou_user"); got != state.DefaultOpenCodeProfileID {
+		t.Fatalf("surface opencode profile = %q, want %q", got, state.DefaultOpenCodeProfileID)
+	}
+	if len(openCodeEvents) == 0 || openCodeEvents[0].Notice == nil || !strings.Contains(openCodeEvents[0].Notice.Text, "op_deleted") {
+		t.Fatalf("expected opencode fallback notice mentioning op_deleted, got %#v", openCodeEvents)
+	}
+
+	codexEvents := svc.ApplySurfaceAction(privateCapabilityAction(control.ActionModeCommand, "codex-6", "ou_user", "/mode codex"))
+	record = svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("codex-6")]
+	if record.CodexProfileID != state.NativeCodexProfileID {
+		t.Fatalf("expected stale codex profile fallback to %q, got %#v", state.NativeCodexProfileID, record)
+	}
+	if got := svc.SurfaceCodexProfileID("feishu:codex-6:user:ou_user"); got != state.NativeCodexProfileID {
+		t.Fatalf("surface codex profile = %q, want %q", got, state.NativeCodexProfileID)
+	}
+	if len(codexEvents) == 0 || codexEvents[0].Notice == nil || !strings.Contains(codexEvents[0].Notice.Text, "cp_deleted") {
+		t.Fatalf("expected codex fallback notice mentioning cp_deleted, got %#v", codexEvents)
+	}
+}

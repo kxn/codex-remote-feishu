@@ -110,6 +110,20 @@ func (s *Service) resolveOpenCodeProfileSelection(value string) (state.OpenCodeP
 	return state.OpenCodeProfileSummary{}, false
 }
 
+func (s *Service) resolveValidOpenCodeProfileIDForModeSwitch(profileID string) (string, string) {
+	normalized := state.NormalizeDesiredOpenCodeProfileID(profileID)
+	if s == nil || s.root == nil || len(s.root.OpenCodeProfiles) == 0 {
+		return normalized, ""
+	}
+	if normalized == "" || strings.EqualFold(normalized, state.DefaultOpenCodeProfileID) {
+		return state.DefaultOpenCodeProfileID, ""
+	}
+	if profile, ok := s.resolveOpenCodeProfileSelection(normalized); ok {
+		return profile.ID, ""
+	}
+	return state.DefaultOpenCodeProfileID, normalized
+}
+
 func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFieldOption {
 	profiles := s.OpenCodeProfiles()
 	if len(profiles) == 0 {

@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -637,21 +638,23 @@ func (s *Service) HandleHeadlessLaunchFailed(surfaceID, instanceID string, err e
 	}
 	if pending.Purpose == state.HeadlessLaunchPurposeWorkspaceRouteRestart {
 		s.finishWorkspaceRouteRestartPendingRoute(surface, pending)
-		notice := control.Notice{
-			Code:  "workspace_route_restart_failed",
-			Title: "当前工作区重启失败",
-			Text:  "当前工作区的运行环境暂时无法重新准备，请稍后重试。",
+		if !pending.AutoRestore {
+			notice := control.Notice{
+				Code:  "workspace_route_restart_failed",
+				Title: "当前工作区重启失败",
+				Text:  "当前工作区的运行环境暂时无法重新准备，请稍后重试。",
+			}
+			if problem := agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{}); problem.Code != "" && isCodexProfileLaunchFailureCode(problem.Code) {
+				notice.Code = problem.Code
+				notice.Text = NoticeForProblem(problem).Text
+			}
+			events := []eventcontract.Event{{
+				Kind:             eventcontract.KindNotice,
+				SurfaceSessionID: surface.SurfaceSessionID,
+				Notice:           &notice,
+			}}
+			return s.maybeFinalizePendingTargetPicker(surface, events, notice.Text)
 		}
-		if problem := agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{}); problem.Code != "" && isCodexProfileLaunchFailureCode(problem.Code) {
-			notice.Code = problem.Code
-			notice.Text = NoticeForProblem(problem).Text
-		}
-		events := []eventcontract.Event{{
-			Kind:             eventcontract.KindNotice,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			Notice:           &notice,
-		}}
-		return s.maybeFinalizePendingTargetPicker(surface, events, notice.Text)
 	}
 	if pending.AutoRestore {
 		notice := NoticeForHeadlessRestoreFailure(HeadlessRestoreLaunchFailureCode(err))
@@ -670,7 +673,7 @@ func (s *Service) HandleHeadlessLaunchFailed(surfaceID, instanceID string, err e
 		return s.maybeFinalizePendingTargetPicker(surface, events, notice.Text)
 	}
 	if pending.Purpose == state.HeadlessLaunchPurposeFreshWorkspace {
-		problem := agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
+		problem := headlessLaunchProblemFromError(err, agentproto.ErrorInfo{
 			Code:             "workspace_create_start_failed",
 			Layer:            "daemon",
 			Stage:            "headless_start",
@@ -692,7 +695,7 @@ func (s *Service) HandleHeadlessLaunchFailed(surfaceID, instanceID string, err e
 		}}
 		return s.maybeFinalizePendingTargetPicker(surface, events, notice.Text)
 	}
-	problem := agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
+	problem := headlessLaunchProblemFromError(err, agentproto.ErrorInfo{
 		Code:             "headless_start_failed",
 		Layer:            "daemon",
 		Stage:            "headless_start",
@@ -714,6 +717,20 @@ func (s *Service) HandleHeadlessLaunchFailed(surfaceID, instanceID string, err e
 		Notice:           &notice,
 	}}
 	return s.maybeFinalizePendingTargetPicker(surface, events, notice.Text)
+}
+
+func headlessLaunchProblemFromError(err error, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {
+	var info agentproto.ErrorInfo
+	if errors.As(err, &info) {
+		defaults.Retryable = false
+		return info.WithDefaults(defaults)
+	}
+	var infoPtr *agentproto.ErrorInfo
+	if errors.As(err, &infoPtr) && infoPtr != nil {
+		defaults.Retryable = false
+		return infoPtr.WithDefaults(defaults)
+	}
+	return agentproto.ErrorInfoFromError(err, defaults)
 }
 
 func isCodexProfileLaunchFailureCode(code string) bool {

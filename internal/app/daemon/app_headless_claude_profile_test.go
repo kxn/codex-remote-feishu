@@ -1,11 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/surfaceresume"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -367,6 +371,148 @@ func TestApplyClaudeHeadlessProfileEnvReturnsMissingProfileError(t *testing.T) {
 	_, _, err := app.applyClaudeHeadlessProfileEnv([]string{"PATH=/usr/bin"}, agentproto.BackendClaude, "missing-profile")
 	if err == nil || !strings.Contains(err.Error(), "missing-profile") {
 		t.Fatalf("expected missing profile error, got %v", err)
+	}
+	if !errors.Is(err, errClaudeProfileNotFound) {
+		t.Fatalf("expected missing profile error to match errClaudeProfileNotFound, got %v", err)
+	}
+}
+
+func TestStartManagedHeadlessMissingClaudeProfileIsNonRetryable(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := config.WriteAppConfig(configPath, config.DefaultAppConfig()); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+
+	app := New(":0", ":0", &recordingGateway{}, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "/tmp/codex-remote",
+		ConfigPath: configPath,
+		BaseEnv:    []string{"PATH=/usr/bin"},
+		Paths: relayruntime.Paths{
+			LogsDir:  t.TempDir(),
+			StateDir: t.TempDir(),
+		},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath:      configPath,
+		Services:        defaultFeishuServices(),
+		AdminListenHost: "127.0.0.1",
+		AdminListenPort: "9501",
+		AdminURL:        "http://localhost:9501/admin/",
+		SetupURL:        "http://localhost:9501/setup",
+	})
+	app.service.MaterializeSurfaceResume("surface-1", "", "chat-1", "user-1", "normal", agentproto.BackendClaude, "mimo", "", "")
+	app.service.Surface("surface-1").PendingHeadless = &state.HeadlessLaunchRecord{
+		InstanceID:      "inst-claude-mimo",
+		WorkspaceKey:    evalSymlinkForTest(t, t.TempDir()),
+		ThreadCWD:       evalSymlinkForTest(t, t.TempDir()),
+		Backend:         agentproto.BackendClaude,
+		ClaudeProfileID: "mimo",
+		Status:          state.HeadlessLaunchStarting,
+		Purpose:         state.HeadlessLaunchPurposeFreshWorkspace,
+	}
+
+	events := app.startManagedHeadless(control.DaemonCommand{
+		Kind:             control.DaemonCommandStartHeadless,
+		SurfaceSessionID: "surface-1",
+		InstanceID:       "inst-claude-mimo",
+		WorkspaceKey:     evalSymlinkForTest(t, t.TempDir()),
+		ThreadCWD:        evalSymlinkForTest(t, t.TempDir()),
+		Backend:          agentproto.BackendClaude,
+		ClaudeProfileID:  "mimo",
+	})
+	if len(events) != 1 || events[0].Notice == nil {
+		t.Fatalf("expected single notice event, got %#v", events)
+	}
+	if !strings.Contains(events[0].Notice.Text, "claude_profile_prepare_failed") {
+		t.Fatalf("expected notice text to include claude_profile_prepare_failed, got %q", events[0].Notice.Text)
+	}
+	if strings.Contains(events[0].Notice.Text, "可重试：是") {
+		t.Fatalf("expected non-retryable notice for missing claude profile, got %q", events[0].Notice.Text)
+	}
+}
+
+func TestDaemonAutoResumeMissingClaudeProfileDoesNotSpamAcrossTicks(t *testing.T) {
+	t.Parallel()
+
+	stateDir := t.TempDir()
+	workspaceDir := evalSymlinkForTest(t, t.TempDir())
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := config.WriteAppConfig(configPath, config.DefaultAppConfig()); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+	surfaceID := "feishu:Codex-6:user:ou_user"
+	putSurfaceResumeStateForTest(t, stateDir, surfaceresume.Entry{
+		SurfaceSessionID:   surfaceID,
+		GatewayID:          "Codex-6",
+		ChatID:             "ou_user",
+		ActorUserID:        "ou_user",
+		ProductMode:        "normal",
+		Backend:            "claude",
+		ClaudeProfileID:    "mimo",
+		ResumeWorkspaceKey: workspaceDir,
+		ResumeRouteMode:    "new_thread_ready",
+	})
+
+	gateway := &recordingGateway{}
+	app := New(":0", ":0", gateway, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "/tmp/codex-remote",
+		ConfigPath: configPath,
+		BaseEnv:    []string{"PATH=/usr/bin"},
+		Paths: relayruntime.Paths{
+			LogsDir:  t.TempDir(),
+			StateDir: stateDir,
+		},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath:      configPath,
+		Services:        defaultFeishuServices(),
+		AdminListenHost: "127.0.0.1",
+		AdminListenPort: "9501",
+		AdminURL:        "http://localhost:9501/admin/",
+		SetupURL:        "http://localhost:9501/setup",
+	})
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:       "Codex-6",
+		ProductMode:     state.ProductModeNormal,
+		Backend:         agentproto.BackendClaude,
+		ClaudeProfileID: "mimo",
+	}})
+	launchCount := 0
+	app.startHeadless = func(relayruntime.HeadlessLaunchOptions) (int, error) {
+		launchCount++
+		return 0, errors.New("should not launch with missing claude profile")
+	}
+
+	now := time.Date(2026, 11, 26, 13, 30, 0, 0, time.UTC)
+	app.onEvents(context.Background(), "inst-seed", []agentproto.Event{{Kind: agentproto.EventThreadsSnapshot}})
+	opsBeforeTicks := len(gateway.operations)
+	for _, op := range gateway.operations {
+		if strings.Contains(op.CardBody, "接入为可用工作区") {
+			t.Fatalf("expected auto-resume not to emit workspace_create_starting noise, got %#v", op)
+		}
+	}
+	if opsBeforeTicks > 1 {
+		t.Fatalf("expected at most 1 restore failure notice on initial failure, got %d ops=%#v", opsBeforeTicks, gateway.operations)
+	}
+	for i := 0; i < 5; i++ {
+		app.onTick(context.Background(), now.Add(time.Duration(i+1)*100*time.Millisecond))
+	}
+	if len(gateway.operations) != 1 {
+		t.Fatalf("expected exactly 1 failure notice across initial recovery + 5 ticks, got %d ops=%#v", len(gateway.operations), gateway.operations)
+	}
+	if gateway.operations[0].CardTitle != "恢复失败" {
+		t.Fatalf("expected single restore failure notice card, got %#v", gateway.operations[0])
+	}
+	if launchCount != 0 {
+		t.Fatalf("expected 0 process launches, got %d", launchCount)
+	}
+	app.mu.Lock()
+	recovery := app.surfaceResumeRuntime.recovery[surfaceID]
+	app.mu.Unlock()
+	if recovery == nil || recovery.TerminalFailureCode != "headless_restore_claude_profile_unavailable" {
+		t.Fatalf("expected terminal failure code headless_restore_claude_profile_unavailable, got %#v", recovery)
 	}
 }
 

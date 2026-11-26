@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -8,6 +9,20 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
+
+var errClaudeProfileNotFound = errors.New("claude profile not found")
+
+type claudeProfileNotFoundError struct {
+	profileID string
+}
+
+func (e claudeProfileNotFoundError) Error() string {
+	return fmt.Sprintf("claude profile %q not found", strings.TrimSpace(e.profileID))
+}
+
+func (e claudeProfileNotFoundError) Is(target error) bool {
+	return target == errClaudeProfileNotFound
+}
 
 func (a *App) applyClaudeHeadlessProfileEnv(baseEnv []string, backend agentproto.Backend, profileID string) ([]string, config.ClaudeRuntimeSettings, error) {
 	env := append([]string{}, baseEnv...)
@@ -21,7 +36,7 @@ func (a *App) applyClaudeHeadlessProfileEnv(baseEnv []string, backend agentproto
 	}
 	profile, ok := config.ResolveClaudeProfile(loaded.Config, profileID)
 	if !ok {
-		return nil, config.ClaudeRuntimeSettings{}, fmt.Errorf("claude profile %q not found", strings.TrimSpace(profileID))
+		return nil, config.ClaudeRuntimeSettings{}, claudeProfileNotFoundError{profileID: profileID}
 	}
 	preferenceStore, err := a.profileContextPreferenceStore()
 	if err != nil {

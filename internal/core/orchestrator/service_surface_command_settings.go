@@ -8,6 +8,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func clearAutoWhipRuntime(surface *state.SurfaceConsoleRecord) {
@@ -235,6 +236,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 			},
 		})
 	}
+	profileFallbackNote := ""
 	switch {
 	case state.IsVSCodeProductMode(target.ProductMode):
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
@@ -247,50 +249,91 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendClaude
+			resolved, fellBack := s.resolveValidClaudeProfileIDForModeSwitch(record.ClaudeProfileID)
+			if fellBack != "" {
+				record.ClaudeProfileID = resolved
+				profileFallbackNote = fmt.Sprintf("原 Claude 配置 %s 已不存在，已自动切回默认配置，可用 `/claudeprofile` 切换。", fellBack)
+			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			s.setSurfaceDesiredContract(local, state.HeadlessClaudeSurfaceBackendContract(local.ClaudeProfileID))
+			resolved, fellBack := s.resolveValidClaudeProfileIDForModeSwitch(local.ClaudeProfileID)
+			if fellBack != "" {
+				local.ClaudeProfileID = resolved
+				profileFallbackNote = fmt.Sprintf("原 Claude 配置 %s 已不存在，已自动切回默认配置，可用 `/claudeprofile` 切换。", fellBack)
+			}
+			s.setSurfaceDesiredContract(local, state.HeadlessClaudeSurfaceBackendContract(resolved))
 		})
 	case target.Backend == agentproto.BackendOpenCode:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendOpenCode
-			record.OpenCodeProfileID = surface.OpenCodeProfileID
+			candidate := xutil.FirstNonEmpty(strings.TrimSpace(record.OpenCodeProfileID), strings.TrimSpace(surface.OpenCodeProfileID))
+			resolved, fellBack := s.resolveValidOpenCodeProfileIDForModeSwitch(candidate)
+			record.OpenCodeProfileID = resolved
+			if fellBack != "" {
+				record.OpenCodeAdmissionRef = nil
+				profileFallbackNote = fmt.Sprintf("原 OpenCode Profile %s 已不存在，已自动切回本机默认配置，可用 `/opencodeprofile` 切换。", fellBack)
+			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			s.setSurfaceDesiredContract(local, state.HeadlessOpenCodeSurfaceBackendContract(local.OpenCodeProfileID))
+			resolved, fellBack := s.resolveValidOpenCodeProfileIDForModeSwitch(local.OpenCodeProfileID)
+			if fellBack != "" {
+				local.OpenCodeProfileID = resolved
+				local.OpenCodeAdmissionRef = nil
+				profileFallbackNote = fmt.Sprintf("原 OpenCode Profile %s 已不存在，已自动切回本机默认配置，可用 `/opencodeprofile` 切换。", fellBack)
+			}
+			s.setSurfaceDesiredContract(local, state.HeadlessOpenCodeSurfaceBackendContract(resolved))
 		})
 	default:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendCodex
+			resolved, fellBack := s.resolveValidCodexProfileIDForModeSwitch(record.CodexProfileID)
+			if fellBack != "" {
+				record.CodexProfileID = resolved
+				profileFallbackNote = fmt.Sprintf("原 Codex Profile %s 已不存在，已自动切回本机默认配置，可用 `/codexprofile` 切换。", fellBack)
+			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			s.setSurfaceDesiredContract(local, state.HeadlessCodexSurfaceBackendContract(local.CodexProfileID))
+			resolved, fellBack := s.resolveValidCodexProfileIDForModeSwitch(local.CodexProfileID)
+			if fellBack != "" {
+				local.CodexProfileID = resolved
+				local.CodexAdmissionRef = nil
+				local.CodexConnectionContract = nil
+				local.CodexThreadPolicy = nil
+				profileFallbackNote = fmt.Sprintf("原 Codex Profile %s 已不存在，已自动切回本机默认配置，可用 `/codexprofile` 切换。", fellBack)
+			}
+			s.setSurfaceDesiredContract(local, state.HeadlessCodexSurfaceBackendContract(resolved))
 		})
+	}
+	appendModeSwitchFallbackNote := func(base string) string {
+		if profileFallbackNote == "" {
+			return base
+		}
+		return base + "\n" + profileFallbackNote
 	}
 	if currentWorkspaceKey != "" && state.IsHeadlessProductMode(target.ProductMode) {
 		s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{WorkspaceKey: currentWorkspaceKey})
 	}
 	if shouldContinueWorkspaceAfterNormalBackendSwitch(currentMode, currentBackend, target, currentWorkspaceKey) {
 		resumeEvents := s.continueWorkspaceAfterNormalBackendSwitch(surface, currentWorkspaceKey)
+		statusText := appendModeSwitchFallbackNote(fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias))
 		if commandCardOwnsInlineResult(action) {
-			statusText := fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias)
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				Sealed:     true,
 				StatusKind: "success",
 				StatusText: statusText,
 			}, append([]eventcontract.Event{}, resumeEvents...)...)
 		}
-		events = append(events, notice(surface, "surface_mode_switched", fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias))...)
+		events = append(events, notice(surface, "surface_mode_switched", statusText)...)
 		return append(events, resumeEvents...)
 	}
+	statusText := appendModeSwitchFallbackNote(fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias))
 	if commandCardOwnsInlineResult(action) {
-		statusText := fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias)
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			Sealed:     true,
 			StatusKind: "success",
 			StatusText: statusText,
 		}, events...)
 	}
-	return append(events, notice(surface, "surface_mode_switched", fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias))...)
+	return append(events, notice(surface, "surface_mode_switched", statusText)...)
 }
 
 func shouldContinueWorkspaceAfterNormalBackendSwitch(currentMode state.ProductMode, currentBackend agentproto.Backend, target surfaceModeSelection, workspaceKey string) bool {

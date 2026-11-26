@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/botcapabilitysettings"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -416,5 +419,64 @@ func TestAdminClaudeProfileNameRequired(t *testing.T) {
 }`)
 	if emptyUpdateRec.Code != http.StatusBadRequest {
 		t.Fatalf("update empty name status = %d, want 400 body=%s", emptyUpdateRec.Code, emptyUpdateRec.Body.String())
+	}
+}
+
+func TestAdminClaudeProfileDeleteReconcilesBotCapabilitySettings(t *testing.T) {
+	cfg := config.DefaultAppConfig()
+	cfg.Claude.Profiles = []config.ClaudeProfileConfig{{
+		ID:        "mimo",
+		Name:      "mimo",
+		AuthMode:  config.ClaudeAuthModeAuthToken,
+		BaseURL:   "https://proxy.internal/v1",
+		AuthToken: "token",
+		Model:     "mimo-model",
+	}}
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	if err := app.ensureCommittedProfileContextPreferences(cfg); err != nil {
+		t.Fatalf("ensureCommittedProfileContextPreferences: %v", err)
+	}
+	app.mu.Lock()
+	app.syncClaudeProfilesCatalogLocked(cfg)
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:       "Codex-6",
+		ProductMode:     state.ProductModeNormal,
+		Backend:         agentproto.BackendOpenCode,
+		ClaudeProfileID: "mimo",
+	}})
+	app.service.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionStatus,
+		SurfaceSessionID: "feishu:Codex-6:user:ou_user",
+		GatewayID:        "Codex-6",
+		ChatID:           "ou_user",
+		ActorUserID:      "ou_user",
+	})
+	app.syncBotCapabilitySettingsStateLocked()
+	stateDir := app.headlessRuntime.Paths.StateDir
+	app.mu.Unlock()
+
+	deleteRec := performAdminRequest(t, app, http.MethodDelete, "/api/admin/claude/profiles/mimo", "")
+	if deleteRec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204 body=%s", deleteRec.Code, deleteRec.Body.String())
+	}
+
+	app.mu.Lock()
+	surface := app.service.Surface("feishu:Codex-6:user:ou_user")
+	records := app.service.BotCapabilitySettings()
+	app.mu.Unlock()
+	if surface == nil || surface.ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected surface ClaudeProfileID reconciled to default, got %#v", surface)
+	}
+	if len(records) != 1 || records[0].ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected bot capability settings reconciled to default, got %#v", records)
+	}
+
+	reloaded, err := botcapabilitysettings.LoadStore(botcapabilitysettings.StatePath(stateDir))
+	if err != nil {
+		t.Fatalf("reload bot capability settings: %v", err)
+	}
+	persisted, ok := reloaded.Get(state.BotCapabilitySettingsKey("Codex-6"))
+	if !ok || persisted.ClaudeProfileID != state.DefaultClaudeProfileID {
+		t.Fatalf("expected persisted bot capability settings ClaudeProfileID=default, got %#v ok=%v", persisted, ok)
 	}
 }

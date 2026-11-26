@@ -1280,14 +1280,18 @@ func TestDaemonNormalResumeFailureEmitsNoticeAfterFirstRefresh(t *testing.T) {
 	if snapshot == nil || snapshot.Attachment.InstanceID != "" {
 		t.Fatalf("expected failed resume surface to remain detached, got %#v", snapshot)
 	}
-	if len(gateway.operations) != 2 {
-		t.Fatalf("expected workspace prepare start + failure notices after first refresh, got %#v", gateway.operations)
+	if len(gateway.operations) != 1 {
+		t.Fatalf("expected single headless restore failure notice after first refresh, got %#v", gateway.operations)
 	}
-	if !strings.Contains(gateway.operations[0].CardBody, "接入为可用工作区") {
-		t.Fatalf("expected workspace prepare starting notice first, got %#v", gateway.operations[0])
+	if gateway.operations[0].CardTitle != "恢复失败" {
+		t.Fatalf("expected canonical restore failure title, got %#v", gateway.operations[0])
 	}
-	if gateway.operations[1].CardTitle != "工作区准备失败" {
-		t.Fatalf("expected workspace prepare failure notice second, got %#v", gateway.operations[1])
+	if !strings.Contains(gateway.operations[0].CardBody, "工作目录已经不存在") {
+		t.Fatalf("expected missing-workspace restore failure body, got %#v", gateway.operations[0])
+	}
+	app.onTick(context.Background(), time.Date(2026, 5, 31, 7, 1, 0, 0, time.UTC))
+	if len(gateway.operations) != 1 {
+		t.Fatalf("expected terminal resume failure not to spam on subsequent ticks, got %#v", gateway.operations)
 	}
 }
 

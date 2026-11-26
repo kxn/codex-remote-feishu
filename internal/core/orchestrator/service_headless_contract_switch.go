@@ -12,6 +12,7 @@ import (
 
 type headlessContractSwitchContinuation struct {
 	Attempt               SurfaceResumeAttempt
+	AutoRestore           bool
 	RestartManagedNow     bool
 	RestartInstanceID     string
 	WorkspaceRouteRestart bool
@@ -174,13 +175,17 @@ func (s *Service) startHeadlessForContractSwitchWithOverlayCleanup(surface *stat
 	if strings.TrimSpace(attempt.ThreadID) != "" {
 		view := s.headlessRestoreView(surface, attempt)
 		if view != nil {
-			return s.startHeadlessForResolvedThreadWithModeAndOverlayCleanup(surface, view, startHeadlessModeDefault, cleanup)
+			mode := startHeadlessModeDefault
+			if continuation.AutoRestore {
+				mode = startHeadlessModeHeadlessRestore
+			}
+			return s.startHeadlessForResolvedThreadWithModeAndOverlayCleanup(surface, view, mode, cleanup)
 		}
 	}
 	if continuation.WorkspaceRouteRestart {
-		return s.startWorkspaceRouteRestartHeadlessWithOverlayCleanup(surface, attempt, cleanup)
+		return s.startWorkspaceRouteRestartHeadlessWithAutoRestoreAndOverlayCleanup(surface, attempt, continuation.AutoRestore, cleanup)
 	}
-	return s.startFreshWorkspaceHeadlessWithOverlayCleanup(surface, attempt.WorkspaceKey, attempt.PrepareNewThread, cleanup)
+	return s.startFreshWorkspaceHeadlessWithAutoRestoreAndOverlayCleanup(surface, attempt.WorkspaceKey, attempt.PrepareNewThread, continuation.AutoRestore, cleanup)
 }
 
 func (s *Service) queueHeadlessContractRestart(events []eventcontract.Event, surface *state.SurfaceConsoleRecord, continuation headlessContractSwitchContinuation) []eventcontract.Event {

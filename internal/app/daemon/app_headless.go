@@ -211,7 +211,7 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 			Message:          "Claude 配置准备失败。",
 			SurfaceSessionID: command.SurfaceSessionID,
 			ThreadID:         command.ThreadID,
-			Retryable:        true,
+			Retryable:        !errors.Is(err, errClaudeProfileNotFound),
 		}), now)
 	}
 	if backend == agentproto.BackendClaude {

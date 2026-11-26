@@ -101,6 +101,54 @@ func (s *Service) surfaceClaudeProfileID(surface *state.SurfaceConsoleRecord) st
 	return state.EffectiveSurfaceClaudeProfileID(s.surfaceDesiredContract(surface))
 }
 
+func (s *Service) resolveValidClaudeProfileIDForModeSwitch(profileID string) (string, string) {
+	profileID = state.NormalizeDesiredClaudeProfileID(profileID)
+	if s == nil || s.root == nil || len(s.root.ClaudeProfiles) == 0 {
+		return profileID, ""
+	}
+	if profileID == "" || profileID == state.DefaultClaudeProfileID {
+		return state.DefaultClaudeProfileID, ""
+	}
+	if _, ok := s.root.ClaudeProfiles[profileID]; ok {
+		return profileID, ""
+	}
+	return state.DefaultClaudeProfileID, profileID
+}
+
+// ReconcileDeletedClaudeProfile resets stale references to a deleted Claude profile
+// back to the built-in default profile across bot capability records and surfaces.
+func (s *Service) ReconcileDeletedClaudeProfile(profileID string) bool {
+	if s == nil || s.root == nil || strings.TrimSpace(profileID) == "" {
+		return false
+	}
+	target := state.NormalizeClaudeProfileID(profileID)
+	if target == "" || target == state.DefaultClaudeProfileID {
+		return false
+	}
+	changed := false
+	for key, record := range s.root.BotCapabilitySettings {
+		if state.NormalizeDesiredClaudeProfileID(record.ClaudeProfileID) != target {
+			continue
+		}
+		record.ClaudeProfileID = state.DefaultClaudeProfileID
+		record.UpdatedAt = s.now()
+		if normalized, ok := state.NormalizeBotCapabilitySettingsRecord(record); ok {
+			record = normalized
+		}
+		s.root.BotCapabilitySettings[key] = record
+		s.projectBotCapabilitySettingsToGatewaySurfaces(nil, record)
+		changed = true
+	}
+	for _, surface := range s.root.Surfaces {
+		if surface == nil || state.NormalizeDesiredClaudeProfileID(surface.ClaudeProfileID) != target {
+			continue
+		}
+		surface.ClaudeProfileID = state.DefaultClaudeProfileID
+		changed = true
+	}
+	return changed
+}
+
 func (s *Service) setSurfaceClaudeProfileID(surface *state.SurfaceConsoleRecord, profileID string) {
 	if surface == nil {
 		return

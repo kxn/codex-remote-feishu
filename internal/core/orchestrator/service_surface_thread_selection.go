@@ -417,6 +417,7 @@ func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt Surface
 			}
 			workspacePrepareNewThread := prepareNewThread || threadID != ""
 			continuation := s.buildHeadlessWorkspaceContinuation(surface, workspaceKey, targetBackend, workspacePrepareNewThread)
+			continuation.AutoRestore = true
 			if attempt.ReserveRoomSlot {
 				if ok, events := s.reserveFeishuRoomGroupOnDemandSlot(surface); !ok {
 					return events, SurfaceResumeResult{Status: SurfaceResumeStatusFailed, FailureCode: "room_workspace_active"}
@@ -426,8 +427,11 @@ func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt Surface
 				ResumeNotice:     !prepareNewThread,
 				PrepareNewThread: workspacePrepareNewThread,
 			})
-			if attempt.ReserveRoomSlot && surface.PendingHeadless == nil {
-				s.releaseFeishuRoomActiveReservationByReason(surface, feishuRoomGroupOnDemandReservationReason)
+			if surface.PendingHeadless == nil {
+				if attempt.ReserveRoomSlot {
+					s.releaseFeishuRoomActiveReservationByReason(surface, feishuRoomGroupOnDemandReservationReason)
+				}
+				return events, SurfaceResumeResult{Status: SurfaceResumeStatusFailed, FailureCode: autoResumeBlockedFailureCode(events)}
 			}
 			return events, SurfaceResumeResult{Status: SurfaceResumeStatusStarting}
 		case contractResolutionUnavailable:
@@ -446,6 +450,20 @@ func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt Surface
 		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusWaiting}
 	}
 	return nil, SurfaceResumeResult{Status: SurfaceResumeStatusFailed, FailureCode: failureCode}
+}
+
+func autoResumeBlockedFailureCode(events []eventcontract.Event) string {
+	if code := surfaceResumeAttachFailureCode(events); code != "" {
+		return code
+	}
+	for _, event := range events {
+		if event.Notice != nil {
+			if code := strings.TrimSpace(event.Notice.Code); code != "" {
+				return code
+			}
+		}
+	}
+	return "headless_start_blocked"
 }
 
 func surfaceResumeAttachFailureCode(events []eventcontract.Event) string {
@@ -494,8 +512,11 @@ func (s *Service) tryAutoResumeManagedHeadlessTarget(surface *state.SurfaceConso
 			}
 		}
 		events := s.startHeadlessForResolvedThreadWithMode(surface, target.View, startHeadlessModeHeadlessRestore)
-		if attempt.ReserveRoomSlot && surface.PendingHeadless == nil {
-			s.releaseFeishuRoomActiveReservationByReason(surface, feishuRoomGroupOnDemandReservationReason)
+		if surface.PendingHeadless == nil {
+			if attempt.ReserveRoomSlot {
+				s.releaseFeishuRoomActiveReservationByReason(surface, feishuRoomGroupOnDemandReservationReason)
+			}
+			return events, SurfaceResumeResult{Status: SurfaceResumeStatusFailed, FailureCode: autoResumeBlockedFailureCode(events)}
 		}
 		return events, SurfaceResumeResult{Status: SurfaceResumeStatusStarting}
 	case threadAttachUnavailable:

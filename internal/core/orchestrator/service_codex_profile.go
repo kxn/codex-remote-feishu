@@ -220,3 +220,17 @@ func (s *Service) setSurfaceCodexProfileID(surface *state.SurfaceConsoleRecord, 
 	}
 	surface.CodexProfileID = state.NormalizeDesiredCodexProfileID(profileID)
 }
+
+func (s *Service) resolveValidCodexProfileIDForModeSwitch(profileID string) (string, string) {
+	normalized := state.NormalizeDesiredCodexProfileID(profileID)
+	if s == nil || s.root == nil || len(s.root.CodexProfiles) == 0 {
+		return normalized, ""
+	}
+	if normalized == "" || strings.EqualFold(normalized, state.DefaultCodexProfileID) || strings.EqualFold(normalized, state.NativeCodexProfileID) {
+		return normalized, ""
+	}
+	if profile, ok := s.codexProfileSummaryByID(normalized); ok {
+		return profile.ID, ""
+	}
+	return state.NativeCodexProfileID, normalized
+}

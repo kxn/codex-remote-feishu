@@ -96,6 +96,10 @@ func (s *Service) startFreshWorkspaceHeadlessWithOptions(surface *state.SurfaceC
 }
 
 func (s *Service) startFreshWorkspaceHeadlessWithOverlayCleanup(surface *state.SurfaceConsoleRecord, workspaceKey string, prepareNewThread bool, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
+	return s.startFreshWorkspaceHeadlessWithAutoRestoreAndOverlayCleanup(surface, workspaceKey, prepareNewThread, false, cleanup)
+}
+
+func (s *Service) startFreshWorkspaceHeadlessWithAutoRestoreAndOverlayCleanup(surface *state.SurfaceConsoleRecord, workspaceKey string, prepareNewThread, autoRestore bool, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
 	noticeText := fmt.Sprintf("正在把 `%s` 接入为可用工作区，完成后你就可以直接发送文本开启新会话。", normalizeWorkspaceClaimKey(workspaceKey))
 	if prepareNewThread {
 		noticeText = fmt.Sprintf("正在把 `%s` 接入为可用工作区，完成后会直接进入新会话待命。", normalizeWorkspaceClaimKey(workspaceKey))
@@ -103,6 +107,7 @@ func (s *Service) startFreshWorkspaceHeadlessWithOverlayCleanup(surface *state.S
 	return s.startWorkspaceHeadlessLaunchWithOverlayCleanup(surface, workspaceKey, workspaceHeadlessLaunchOptions{
 		Purpose:                  state.HeadlessLaunchPurposeFreshWorkspace,
 		PrepareNewThread:         prepareNewThread,
+		AutoRestore:              autoRestore,
 		ValidateRoomWorkspaceSet: true,
 		NoticeCode:               "workspace_create_starting",
 		NoticeTitle:              "正在接入工作区",
@@ -112,6 +117,10 @@ func (s *Service) startFreshWorkspaceHeadlessWithOverlayCleanup(surface *state.S
 }
 
 func (s *Service) startWorkspaceRouteRestartHeadlessWithOverlayCleanup(surface *state.SurfaceConsoleRecord, attempt SurfaceResumeAttempt, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
+	return s.startWorkspaceRouteRestartHeadlessWithAutoRestoreAndOverlayCleanup(surface, attempt, false, cleanup)
+}
+
+func (s *Service) startWorkspaceRouteRestartHeadlessWithAutoRestoreAndOverlayCleanup(surface *state.SurfaceConsoleRecord, attempt SurfaceResumeAttempt, autoRestore bool, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
 	workspaceKey := normalizeWorkspaceClaimKey(attempt.WorkspaceKey)
 	if workspaceKey == "" {
 		workspaceKey = state.ResolveHeadlessResumeWorkspaceKey("", attempt.ThreadCWD)
@@ -123,6 +132,7 @@ func (s *Service) startWorkspaceRouteRestartHeadlessWithOverlayCleanup(surface *
 	return s.startWorkspaceHeadlessLaunchWithOverlayCleanup(surface, workspaceKey, workspaceHeadlessLaunchOptions{
 		Purpose:                  state.HeadlessLaunchPurposeWorkspaceRouteRestart,
 		PrepareNewThread:         attempt.PrepareNewThread,
+		AutoRestore:              autoRestore,
 		ValidateRoomWorkspaceSet: false,
 		NoticeCode:               "workspace_route_restart_starting",
 		NoticeTitle:              "正在重新准备当前工作区",
@@ -134,6 +144,7 @@ func (s *Service) startWorkspaceRouteRestartHeadlessWithOverlayCleanup(surface *
 type workspaceHeadlessLaunchOptions struct {
 	Purpose                  state.HeadlessLaunchPurpose
 	PrepareNewThread         bool
+	AutoRestore              bool
 	ValidateRoomWorkspaceSet bool
 	NoticeCode               string
 	NoticeTitle              string
@@ -207,12 +218,13 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 		Status:                    state.HeadlessLaunchStarting,
 		Purpose:                   options.Purpose,
 		PrepareNewThread:          options.PrepareNewThread,
+		AutoRestore:               options.AutoRestore,
 	})
 	if options.ValidateRoomWorkspaceSet {
 		s.syncFeishuRoomWorkspaceBinding(surface, workspaceKey)
 	}
-	events = append(events,
-		eventcontract.Event{
+	if !options.AutoRestore {
+		events = append(events, eventcontract.Event{
 			Kind:             eventcontract.KindNotice,
 			SurfaceSessionID: surface.SurfaceSessionID,
 			Notice: &control.Notice{
@@ -220,7 +232,9 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 				Title: options.NoticeTitle,
 				Text:  options.NoticeText,
 			},
-		},
+		})
+	}
+	events = append(events,
 		eventcontract.Event{
 			Kind:             eventcontract.KindDaemonCommand,
 			SurfaceSessionID: surface.SurfaceSessionID,
@@ -231,6 +245,7 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 					InstanceID:       instanceID,
 					WorkspaceKey:     workspaceKey,
 					ThreadCWD:        workspaceKey,
+					AutoRestore:      options.AutoRestore,
 				}
 				s.applyHeadlessLaunchContract(command, launchContract)
 				return command

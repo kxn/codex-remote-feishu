@@ -432,6 +432,10 @@ func (a *App) handleClaudeProfileDelete(w http.ResponseWriter, r *http.Request) 
 	a.adminConfigMu.Unlock()
 	a.mu.Lock()
 	a.syncClaudeProfilesCatalogLocked(updated)
+	if a.service != nil && a.service.ReconcileDeletedClaudeProfile(profileID) {
+		a.syncBotCapabilitySettingsStateLocked()
+		a.syncSurfaceResumeStateLocked(nil)
+	}
 	a.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

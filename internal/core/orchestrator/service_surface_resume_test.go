@@ -60,17 +60,20 @@ func TestTryAutoResumeHeadlessSurfaceStartsFreshWorkspaceWhenTargetBackendMissin
 	if !strings.EqualFold(surface.ClaimedWorkspaceKey, "/data/dl/repo") {
 		t.Fatalf("expected workspace claim to persist across resume fallback, got %#v", surface)
 	}
-	if len(events) != 2 {
-		t.Fatalf("expected workspace starting notice + start headless command, got %#v", events)
+	if !surface.PendingHeadless.AutoRestore {
+		t.Fatalf("expected workspace-level auto-resume launch to carry AutoRestore=true, got %#v", surface.PendingHeadless)
 	}
-	if events[0].Notice == nil || events[0].Notice.Code != "workspace_create_starting" {
-		t.Fatalf("expected workspace_create_starting notice first, got %#v", events)
+	if len(events) != 1 {
+		t.Fatalf("expected silent auto-resume start headless command without workspace_create_starting noise, got %#v", events)
 	}
-	if events[1].DaemonCommand == nil || events[1].DaemonCommand.Kind != control.DaemonCommandStartHeadless {
-		t.Fatalf("expected start headless daemon command second, got %#v", events)
+	if events[0].DaemonCommand == nil || events[0].DaemonCommand.Kind != control.DaemonCommandStartHeadless {
+		t.Fatalf("expected start headless daemon command, got %#v", events)
 	}
-	if events[1].DaemonCommand.ClaudeProfileID != "devseek" {
-		t.Fatalf("expected start headless command to carry current claude profile, got %#v", events[1].DaemonCommand)
+	if !events[0].DaemonCommand.AutoRestore {
+		t.Fatalf("expected start headless daemon command to carry AutoRestore=true, got %#v", events[0].DaemonCommand)
+	}
+	if events[0].DaemonCommand.ClaudeProfileID != "devseek" {
+		t.Fatalf("expected start headless command to carry current claude profile, got %#v", events[0].DaemonCommand)
 	}
 }
 
@@ -107,14 +110,23 @@ func TestTryAutoResumeHeadlessSurfaceRestoresPreparedNewThreadRouteOnVisibleWork
 	if !strings.EqualFold(surface.PendingHeadless.ThreadCWD, "/data/dl/repo") || !surface.PendingHeadless.PrepareNewThread || !strings.EqualFold(surface.ClaimedWorkspaceKey, "/data/dl/repo") {
 		t.Fatalf("expected fresh-start resume path to preserve workspace intent in pending headless, got %#v", surface)
 	}
-	var sawWorkspaceStarting bool
+	if !surface.PendingHeadless.AutoRestore {
+		t.Fatalf("expected fresh-start resume pending headless to carry AutoRestore=true, got %#v", surface.PendingHeadless)
+	}
+	var sawStartHeadless bool
 	for _, event := range events {
 		if event.Notice != nil && event.Notice.Code == "workspace_create_starting" {
-			sawWorkspaceStarting = true
+			t.Fatalf("expected fresh-start auto-resume not to emit workspace_create_starting noise, got %#v", events)
+		}
+		if event.DaemonCommand != nil && event.DaemonCommand.Kind == control.DaemonCommandStartHeadless {
+			sawStartHeadless = true
+			if !event.DaemonCommand.AutoRestore {
+				t.Fatalf("expected start headless daemon command to carry AutoRestore=true, got %#v", event.DaemonCommand)
+			}
 		}
 	}
-	if !sawWorkspaceStarting {
-		t.Fatalf("expected fresh-start resume to emit workspace_create_starting, got %#v", events)
+	if !sawStartHeadless {
+		t.Fatalf("expected fresh-start resume to emit DaemonCommandStartHeadless, got %#v", events)
 	}
 }
 
@@ -138,8 +150,11 @@ func TestTryAutoResumeHeadlessSurfacePlainWorkspaceFallbackKeepsUnboundIntent(t 
 	if surface.PendingHeadless.PrepareNewThread {
 		t.Fatalf("expected plain workspace resume to keep unbound workspace intent, got %#v", surface.PendingHeadless)
 	}
-	if len(events) != 2 || events[1].DaemonCommand == nil || events[1].DaemonCommand.Kind != control.DaemonCommandStartHeadless {
-		t.Fatalf("expected workspace start notice + start headless command, got %#v", events)
+	if !surface.PendingHeadless.AutoRestore {
+		t.Fatalf("expected plain workspace auto-resume pending launch to carry AutoRestore=true, got %#v", surface.PendingHeadless)
+	}
+	if len(events) != 1 || events[0].DaemonCommand == nil || events[0].DaemonCommand.Kind != control.DaemonCommandStartHeadless || !events[0].DaemonCommand.AutoRestore {
+		t.Fatalf("expected silent auto-resume start headless command without workspace_create_starting noise, got %#v", events)
 	}
 }
 
@@ -461,5 +476,27 @@ func TestTryAutoResumeHeadlessSurfaceIgnoresPollutedThreadCopyOnUnrelatedInstanc
 	}
 	if !strings.EqualFold(surface.PendingHeadless.WorkspaceKey, "/data/dl/repo") {
 		t.Fatalf("expected pending launch workspace /data/dl/repo, got %#v", surface.PendingHeadless)
+	}
+}
+
+func TestTryAutoResumeHeadlessSurfaceBlockedWorkspaceReturnsFailedStatus(t *testing.T) {
+	now := time.Date(2026, 11, 26, 13, 40, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeSurfaceResume("surface-1", "app-1", "chat-1", "user-1", state.ProductModeNormal, agentproto.BackendClaude, state.DefaultClaudeProfileID, "", "")
+	svc.MaterializeSurfaceResume("surface-2", "app-2", "chat-2", "user-2", state.ProductModeNormal, agentproto.BackendClaude, state.DefaultClaudeProfileID, "", "")
+	if !svc.claimWorkspace(svc.root.Surfaces["surface-2"], "/data/dl/repo") {
+		t.Fatal("expected competing surface to claim workspace")
+	}
+
+	_, result := svc.TryAutoResumeHeadlessSurface("surface-1", SurfaceResumeAttempt{
+		WorkspaceKey:     "/data/dl/repo",
+		Backend:          agentproto.BackendClaude,
+		PrepareNewThread: true,
+	}, true)
+	if result.Status != SurfaceResumeStatusFailed {
+		t.Fatalf("expected blocked workspace auto-resume to return failed status instead of starting, got %#v", result)
+	}
+	if surface := svc.root.Surfaces["surface-1"]; surface.PendingHeadless != nil {
+		t.Fatalf("expected no pending headless launch on blocked auto-resume, got %#v", surface.PendingHeadless)
 	}
 }

@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-26`
-> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界。
+> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；修复 headless workspace auto-resume 漏设 AutoRestore 导致的刷屏死循环，并补齐 /mode 切回失效 Profile 自动回退与 Claude Profile 删除清理。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1647,11 +1647,10 @@ daemon startup 的 headless resume 额外规则：
 6. workspace attach / workspace prepare fallback 成功时：
    1. 若目标 route 是普通 workspace attach，则进入 `R1 AttachedUnbound` 并发一条 “已先回到工作区” notice
    2. 若目标 route 是 `new_thread_ready`，则直接进入 `R5 NewThreadReady`
-   3. 若需要先 fresh-start workspace，则会先发 `workspace_create_starting`；成功后再按上面两种 route 落位
-   4. 若当前 workspace 已确定但 runtime contract 需要重启，则会进入 `workspace_route_restart_starting`；成功后直接回到同 workspace 的 `R1 AttachedUnbound` 或 `R5 NewThreadReady`，失败/超时也保留 workspace claim，不把用户主路径引回 `/list`
+   3. 若需要先 fresh-start workspace 或重启 workspace contract，该后台自动恢复启动会携带 `AutoRestore=true`、静默跳过 `workspace_create_starting` / `workspace_route_restart_starting` 过程提示；若启动阻塞未生成 `PendingHeadless`，直接向 daemon 返回 `Failed`；成功后再按上面两种 route 落位
 7. 若首轮 refresh 已完成，但 visible/workspace 路径仍无法恢复：
    1. 若目标属于普通 non-headless resume 且连 workspace route 也不存在：保持 `R0 Detached`，发一条恢复失败提示，并进入 daemon 内存态 backoff
-   2. 若目标已经进入 fresh workspace prepare，但 launcher 失败或超时：保持 `R0 Detached`，发 `workspace_create_start_failed` / `workspace_create_start_timeout`
+   2. 若后台 auto-restore 的 workspace 启动失败或超时（`AutoRestore=true`）：保持 `R0 Detached`，通过 `HeadlessRestoreLaunchFailureCode` / `NoticeForHeadlessRestoreFailure` 与 daemon `recordSurfaceResumeFailureLocked` 进入终态终止或退避节流；缺少 Claude Profile 等确定性配置错误标记 `Retryable=false` 并只发一次恢复失败提示
    3. 若目标是 `ResumeHeadless=true` 的 concrete managed-headless thread restore：headless resume 会在同一条主链里继续 exact-thread continuation，并投影 headless-specific notice；不会再把这件事交给独立的第二 recovery 通道
 
 daemon startup 的 vscode resume 额外规则：
@@ -2034,6 +2033,8 @@ retained-offline overlay 额外规则：
 49. **群聊 on-demand / detached headless restore 在启动前仍可能被全局 `threads.snapshot` 拷贝到其它实例的同名 thread 误导，把恢复目标 workspace 解析成无关实例的工作区并误报 `workspace_busy` / `thread_busy`**：已修复。`mergedThreadViewForBackend` / `resolveSurfaceResumeVisibleInstance` 现在按线程真实 `CWD` 判断实例归属，忽略被快照合并改写 `WorkspaceKey` 的跨实例副本；旧实例离线后恢复会回落到 resume entry / persisted thread 的真实 workspace，再启动新的 managed headless，而不是在启动前被占用检查拦截。
 
 50. **OpenCode 切换 Profile 后仍 exact-thread 恢复旧 session，导致新实例只声明 Gemini provider/model 时，旧 DeepSeek session 在请求上游前报 `ProviderModelNotFoundError`**：已修复。Profile ID 或 revision 变化的当前 surface 与同 gateway sibling 收敛都保留 workspace、清空 continuation 的 `ThreadID` 并设置 `PrepareNewThread=true`；忙碌 sibling 的延迟收敛会从当前实例与目标 Profile/revision 的差异重新识别该语义。startup resume 先以当前 gateway bot capability 投影覆盖 resume entry 的 execution hint；若 fallback 到旧 entry 时发现 OpenCode Profile ID 或 admission revision 不一致，也会清空 instance/thread/title/cwd/headless，仅保留 workspace 并进入 `R5 NewThreadReady`，不会把旧 admission ref 写回当前 Profile。新实例连回后不会再把旧 session 的 provider/model 强塞进目标 overlay；单纯 `/access` runtime relaunch 不受影响，仍可恢复原 session。
+
+51. **已删除 Claude Profile 在切换 `/mode claude` 时被旧 bot record 继续携带，且后台 workspace auto-restore 漏设 `AutoRestore=true` 导致每个 tick 重复发送 `workspace_create_starting` 与 `claude_profile_prepare_failed` 卡**：已修复。`/mode codex|claude|opencode` 在目标 Profile catalog 已 materialize 的前提下会校验当前记忆的目标 Profile 是否仍存在，若已不存在则自动回退到 built-in 默认 Profile（`default` / `cp_native`）、清除过期的 OpenCode/Codex admission 引用并附带清晰切换提示；管理后台删除 Claude Profile 后会同步清理 bot capability settings 与 surfaces 上的失效 `ClaudeProfileID`。同时 `TryAutoResumeHeadlessSurface` 的 workspace continuation 路径统一传递 `AutoRestore=true`、静默跳过过程启动卡并确保启动受阻（`PendingHeadless == nil`）返回 `Failed`，缺少 Claude Profile 标记为 `Retryable=false` 并经 `recordSurfaceResumeFailureLocked` 进入 `headless_restore_claude_profile_unavailable` 终态门控，不再出现 tick 级刷屏。
 
 当前审计范围内，未再发现“attach/use 成功后用户没有任何可恢复下一步”的 bug-grade 状态。
 
