@@ -113,6 +113,30 @@ func TestHeadlessRestoreLaunchFailureTaxonomyCoversAllBackends(t *testing.T) {
 	if SurfaceResumeFailureSpecificity("headless_restore_start_timeout") != 1 || !IsHeadlessRestoreFailureNoticeCode("headless_restore_start_timeout") {
 		t.Fatal("headless_restore_start_timeout metadata mismatch")
 	}
+	for _, interactiveCode := range []string{
+		"workspace_busy",
+		"thread_busy",
+		"thread_not_found",
+		"thread_cwd_missing",
+		"profile_catalog_degraded",
+		"profile_selection_conflict",
+	} {
+		if IsHeadlessRestoreFailureNoticeCode(interactiveCode) {
+			t.Fatalf("IsHeadlessRestoreFailureNoticeCode(%q) = true, want false for non-restore notice code", interactiveCode)
+		}
+	}
+	for _, restoreCode := range []string{
+		"headless_restore_workspace_busy",
+		"headless_restore_thread_busy",
+		"headless_restore_thread_not_found",
+		"headless_restore_thread_cwd_missing",
+		"headless_restore_opencode_profile_unavailable",
+		"profile_secret_missing",
+	} {
+		if !IsHeadlessRestoreFailureNoticeCode(restoreCode) {
+			t.Fatalf("IsHeadlessRestoreFailureNoticeCode(%q) = false, want true", restoreCode)
+		}
+	}
 }
 
 func TestBuildAutoRestoreRepairEventsSupportsOpenCodeProfileFailure(t *testing.T) {

@@ -107,6 +107,7 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 	}
 	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
 		if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, session, ""); ok {
+			t.cacheModelCatalogEvent(catalogEvent)
 			events = append(events, catalogEvent)
 		}
 	}
@@ -239,6 +240,7 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 				result.Events = append(result.Events, settingsEvent)
 			}
 			if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, updated, ""); ok {
+				t.cacheModelCatalogEvent(catalogEvent)
 				result.Events = append(result.Events, catalogEvent)
 			}
 		}
@@ -850,6 +852,7 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 	}
 	if (t.isAntigravity() && len(session.ModelOptions) > 0) || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
 		if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, session, ""); ok {
+			t.cacheModelCatalogEvent(catalogEvent)
 			events = append(events, catalogEvent)
 		}
 	}
@@ -945,4 +948,11 @@ func (t *Translator) updateUsage(sessionID string, last agentproto.TokenUsageBre
 		ThreadID:   sessionID,
 		TokenUsage: agentproto.CloneThreadTokenUsage(usage),
 	}
+}
+
+func (t *Translator) cacheModelCatalogEvent(event agentproto.Event) {
+	if t == nil || !t.isAntigravity() || event.ModelCatalog == nil || len(event.ModelCatalog.Entries) == 0 {
+		return
+	}
+	t.lastModelCatalog = agentproto.CloneModelCatalogSnapshot(event.ModelCatalog)
 }

@@ -80,6 +80,31 @@ func TestAllowedWorkspacePathAndQueryLimit(t *testing.T) {
 	}
 }
 
+func TestOpenReadOnlySupportsRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "relative-catalog.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE items (id TEXT PRIMARY KEY); INSERT INTO items (id) VALUES ('rel-1')`); err != nil {
+		t.Fatalf("seed sqlite: %v", err)
+	}
+	_ = db.Close()
+
+	t.Chdir(dir)
+	var id string
+	err = ReadWithRetry("relative-catalog.db", "test", ReadOptions{}, func(roDB *sql.DB) error {
+		return roDB.QueryRow(`SELECT id FROM items LIMIT 1`).Scan(&id)
+	})
+	if err != nil {
+		t.Fatalf("ReadWithRetry(relative path): %v", err)
+	}
+	if id != "rel-1" {
+		t.Fatalf("id = %q, want rel-1", id)
+	}
+}
+
 func TestErrorClassifiers(t *testing.T) {
 	if IsBusyError(nil) || !IsBusyError(errors.New("database table is locked")) || IsBusyError(errors.New("other")) {
 		t.Fatal("unexpected IsBusyError classification")

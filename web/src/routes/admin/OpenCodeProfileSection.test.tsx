@@ -251,4 +251,44 @@ describe("OpenCodeProfileSection", () => {
       '"opencode-profile-definition:op_team:7"',
     );
   });
+
+  it("maps duplicate_opencode_profile_name 409 errors to localized copy", async () => {
+    const user = userEvent.setup();
+    const initialProfiles = [makeOpenCodeProfile()];
+    installMockFetch({
+      "/api/admin/opencode/profiles": {
+        status: 409,
+        body: {
+          error: {
+            code: "duplicate_opencode_profile_name",
+            message: "opencode profile name already exists",
+          },
+        },
+      },
+    });
+
+    function Harness() {
+      const [profiles, setProfiles] = useState(initialProfiles);
+      return (
+        <OpenCodeProfileSection
+          profiles={profiles}
+          loadError=""
+          setProfiles={setProfiles}
+          onReload={async () => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    await user.type(screen.getByLabelText(/名称/), "重复名称");
+    await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
+    await user.type(screen.getByLabelText(/API Key/), "secret");
+    await user.type(screen.getByLabelText("主模型"), "kimi-k2");
+    await user.click(screen.getByRole("button", { name: "保存配置" }));
+
+    expect(
+      await screen.findByText("保存没有完成：这个名称已经存在，请换一个名字。"),
+    ).toBeInTheDocument();
+  });
 });

@@ -50,6 +50,7 @@ type Translator struct {
 
 	serverCaps          serverCapabilities
 	initialModelApplied map[string]bool
+	lastModelCatalog    *agentproto.ModelCatalogSnapshot
 
 	currentSessionID string
 	sessions         map[string]sessionState

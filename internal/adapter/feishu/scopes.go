@@ -152,7 +152,11 @@ func (c *SetupClient) ListAppConfiguredScopes(ctx context.Context) ([]AppScopeSt
 
 func canFallbackToGrantedScopes(err error) bool {
 	var apiErr *APIError
-	return errors.As(err, &apiErr) && apiErr.Code == 99991672
+	if errors.As(err, &apiErr) && apiErr.Code == 99991672 {
+		return true
+	}
+	gap, ok := ExtractPermissionGap(err)
+	return ok && gap.ErrorCode == 99991672
 }
 
 func (c *SetupClient) listGrantedScopes(ctx context.Context) ([]AppScopeStatus, error) {

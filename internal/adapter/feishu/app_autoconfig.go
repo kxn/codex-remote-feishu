@@ -201,10 +201,6 @@ func (s *autoConfigService) buildPlan(snapshot autoConfigSnapshot) AutoConfigPla
 }
 
 func (s *autoConfigService) planFromReadError(err error) (AutoConfigPlan, bool) {
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr == nil {
-		return AutoConfigPlan{}, false
-	}
 	scopeRequirements := normalizeScopeRequirements(s.manifest)
 	plan := AutoConfigPlan{
 		Target: AutoConfigTargetState{
@@ -213,6 +209,14 @@ func (s *autoConfigService) planFromReadError(err error) (AutoConfigPlan, bool) 
 			Callbacks:         append([]feishuapp.CallbackRequirement(nil), s.manifest.Callbacks...),
 			Policy:            s.policy,
 		},
+	}
+	var blockedErr *PermissionBlockedError
+	if errors.As(err, &blockedErr) && blockedErr != nil {
+		return autoConfigReadPermissionPlan(plan, scopeRequirements), true
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return AutoConfigPlan{}, false
 	}
 	if autoConfigReadPermissionError(apiErr) {
 		return autoConfigReadPermissionPlan(plan, scopeRequirements), true

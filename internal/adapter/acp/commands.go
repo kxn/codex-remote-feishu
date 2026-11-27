@@ -238,20 +238,34 @@ func (t *Translator) translateThreadHistoryRead(command agentproto.Command) (Res
 
 func (t *Translator) translateModelList(command agentproto.Command) (Result, error) {
 	session := t.sessions[t.currentSessionID]
-	event, _ := modelCatalogEventForConfigOptions(t.dialect, session, command.CommandID)
-	if event.ModelCatalog == nil {
-		event = agentproto.Event{
-			Kind:      agentproto.EventModelCatalogUpdated,
-			CommandID: command.CommandID,
-			ModelCatalog: &agentproto.ModelCatalogSnapshot{
-				IncludeHidden: command.ModelList.IncludeHidden,
-				Unsupported:   true,
-				ErrorMessage:  fmt.Sprintf("%s 尚未返回可用模型配置。", t.dialectLabel()),
-				RefreshedAt:   time.Now().UTC(),
-			},
-		}
-	} else {
+	event, ok := modelCatalogEventForConfigOptions(t.dialect, session, command.CommandID)
+	if ok && event.ModelCatalog != nil {
+		t.cacheModelCatalogEvent(event)
 		event.ModelCatalog.IncludeHidden = command.ModelList.IncludeHidden
+		return Result{Events: []agentproto.Event{event}}, nil
+	}
+	if t.isAntigravity() {
+		if t.lastModelCatalog == nil {
+			return Result{}, nil
+		}
+		cached := agentproto.CloneModelCatalogSnapshot(t.lastModelCatalog)
+		cached.IncludeHidden = command.ModelList.IncludeHidden
+		cached.RefreshedAt = time.Now().UTC()
+		return Result{Events: []agentproto.Event{{
+			Kind:         agentproto.EventModelCatalogUpdated,
+			CommandID:    command.CommandID,
+			ModelCatalog: cached,
+		}}}, nil
+	}
+	event = agentproto.Event{
+		Kind:      agentproto.EventModelCatalogUpdated,
+		CommandID: command.CommandID,
+		ModelCatalog: &agentproto.ModelCatalogSnapshot{
+			IncludeHidden: command.ModelList.IncludeHidden,
+			Unsupported:   true,
+			ErrorMessage:  fmt.Sprintf("%s 尚未返回可用模型配置。", t.dialectLabel()),
+			RefreshedAt:   time.Now().UTC(),
+		},
 	}
 	return Result{Events: []agentproto.Event{event}}, nil
 }

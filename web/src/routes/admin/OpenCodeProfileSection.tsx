@@ -718,6 +718,12 @@ function describeOpenCodeProfileError(error: unknown): string {
         return "这个配置不能直接修改。";
       case "profile_in_use":
         return "这个配置仍在使用中，请先切换或结束相关会话。";
+      case "duplicate_opencode_profile_name":
+        return "这个名称已经存在，请换一个名字。";
+      case "opencode_profile_limit_reached":
+        return "OpenCode 配置数量已达上限，请先删除不需要的配置。";
+      case "profile_catalog_degraded":
+        return "当前 OpenCode 配置目录不可用，请检查配置状态后再试。";
       case "invalid_opencode_profile":
         return "请检查配置内容。";
       default:

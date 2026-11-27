@@ -170,7 +170,7 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
     } catch (error) {
       setDetailNotice({
         tone: "danger",
-        message: `删除没有完成：${formatError(error)}`,
+        message: `删除没有完成：${describeClaudeProfileError(error)}`,
       });
     } finally {
       setActionBusy("");

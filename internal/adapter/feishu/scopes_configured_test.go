@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/kxn/codex-remote-feishu/internal/feishuapp"
 )
 
 func TestListAppConfiguredScopesReadsConfigSideAndSkipsScopeList(t *testing.T) {
@@ -82,5 +84,52 @@ func TestListAppConfiguredScopesFallsBackToGrantedScopesWhenConfigSideIsUnavaila
 	}}
 	if !reflect.DeepEqual(scopes, want) {
 		t.Fatalf("scopes = %#v, want %#v", scopes, want)
+	}
+}
+
+func TestSetupClientReusePermissionBlockedFallbackAndPlan(t *testing.T) {
+	appID := "cli_reused_client_blocked"
+	var getCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","tenant_access_token":"tenant-token"}`))
+		case "/open-apis/application/v6/applications/" + appID:
+			getCalls++
+			_, _ = w.Write([]byte(`{"code":99991672,"msg":"no permission: application:application:self_manage"}`))
+		case "/open-apis/application/v6/scopes":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"scopes":[{"scope_name":"im:message.group_msg","scope_type":"tenant","grant_status":1}]}}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := NewSetupClient(SetupClientConfigFromLiveGatewayConfig(LiveGatewayConfig{
+		GatewayID: "main",
+		AppID:     appID,
+		AppSecret: "secret",
+		Domain:    server.URL,
+	}))
+	for i := 0; i < 2; i++ {
+		scopes, err := client.ListAppConfiguredScopes(context.Background())
+		if err != nil {
+			t.Fatalf("call %d ListAppConfiguredScopes: %v", i+1, err)
+		}
+		if len(scopes) != 1 || scopes[0].ScopeName != "im:message.group_msg" {
+			t.Fatalf("call %d scopes = %#v", i+1, scopes)
+		}
+	}
+	if getCalls != 1 {
+		t.Fatalf("expected second ListAppConfiguredScopes to hit PermissionBlockedError cache (getCalls=%d, want 1)", getCalls)
+	}
+
+	for i := 0; i < 2; i++ {
+		plan, err := client.PlanAppAutoConfig(context.Background(), feishuapp.DefaultManifest(), feishuapp.DefaultFixedPolicy())
+		if err != nil {
+			t.Fatalf("call %d PlanAppAutoConfig error = %v, want actionable permission plan", i+1, err)
+		}
+		assertAppManagementPermissionPlan(t, plan)
 	}
 }

@@ -45,6 +45,9 @@ func OpenReadOnly(dbPath string, busyTimeoutMS int) (*sql.DB, error) {
 		return nil, fmt.Errorf("missing sqlite path")
 	}
 	cleaned := filepath.Clean(dbPath)
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
 	path := filepath.ToSlash(cleaned)
 	if vol := filepath.VolumeName(cleaned); vol != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path

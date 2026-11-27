@@ -50,7 +50,10 @@ func materializeOpenCodeProfileSummariesWithNativeAvailability(
 }
 
 func (a *App) probeOpenCodeNativeAvailabilityLocked() (bool, string) {
-	if a != nil && a.probeOpenCodeNative != nil {
+	if a == nil {
+		return false, ""
+	}
+	if a.probeOpenCodeNative != nil {
 		return a.probeOpenCodeNative(a.headlessRuntime.BaseEnv)
 	}
 	return probeOpenCodeNativeAvailability(a.headlessRuntime.BaseEnv)

@@ -47,7 +47,10 @@ func materializeClaudeProfileRecordsWithNativeAvailability(
 }
 
 func (a *App) probeClaudeNativeAvailabilityLocked() (bool, string) {
-	if a != nil && a.probeClaudeNative != nil {
+	if a == nil {
+		return false, ""
+	}
+	if a.probeClaudeNative != nil {
 		return a.probeClaudeNative(a.headlessRuntime.BaseEnv)
 	}
 	return probeClaudeNativeAvailability(a.headlessRuntime.BaseEnv)

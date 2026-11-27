@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
 type antigravitySettingsResponse struct {
@@ -68,9 +69,10 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	}
 
 	a.adminConfigMu.Lock()
+	defer a.adminConfigMu.Unlock()
+
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
-		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "config_unavailable",
 			Message: "failed to load config",
@@ -92,7 +94,6 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	}
 	loaded.Config.Antigravity = updated
 	if err := config.WriteAppConfig(loaded.Path, loaded.Config); err != nil {
-		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "config_write_failed",
 			Message: "failed to save antigravity settings",
@@ -100,7 +101,6 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	a.adminConfigMu.Unlock()
 
 	if strings.TrimSpace(updated.BinaryPath) != prevBinary {
 		a.admin.antigravityModelsMu.Lock()
@@ -110,14 +110,24 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	if strings.TrimSpace(updated.StateDBPath) != prevStateDB {
 		a.refreshAntigravityPersistedCatalog(updated.StateDBPath, log.Printf)
 	}
+	baseEnv := a.effectiveHeadlessBaseEnv()
+	avail := resolveAntigravityAvailability(baseEnv, updated.BinaryPath)
 	a.mu.Lock()
-	a.syncAntigravityAvailabilityLocked(loaded.Config)
+	if a.service != nil {
+		a.service.SetAntigravityAvailability(avail)
+	}
 	a.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, a.buildAntigravitySettingsResponse(updated))
+	writeJSON(w, http.StatusOK, buildAntigravitySettingsResponseWithAvailability(updated, baseEnv, avail))
 }
 
 func (a *App) buildAntigravitySettingsResponse(settings config.AntigravitySettings) antigravitySettingsResponse {
+	baseEnv := a.effectiveHeadlessBaseEnv()
+	avail := resolveAntigravityAvailability(baseEnv, settings.BinaryPath)
+	return buildAntigravitySettingsResponseWithAvailability(settings, baseEnv, avail)
+}
+
+func buildAntigravitySettingsResponseWithAvailability(settings config.AntigravitySettings, baseEnv []string, avail state.AntigravityAvailability) antigravitySettingsResponse {
 	stored := config.AntigravitySettings{
 		BinaryPath:          strings.TrimSpace(settings.BinaryPath),
 		StateDBPath:         strings.TrimSpace(settings.StateDBPath),
@@ -127,20 +137,15 @@ func (a *App) buildAntigravitySettingsResponse(settings config.AntigravitySettin
 		stored.PromptInjectionMode = config.AntigravityPromptInjectionRuleFile
 	}
 
-	baseEnv := a.effectiveHeadlessBaseEnv()
-
 	envOverride := config.EnvAntigravityPromptInjectionMode(baseEnv)
 	effective := config.EffectiveAntigravityPromptInjectionMode(baseEnv, stored.PromptInjectionMode)
-	resolvedBinary, resolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, stored.BinaryPath)
 	resp := antigravitySettingsResponse{
 		Settings:                       stored,
 		EffectivePromptInjectionMode:   effective,
 		EnvOverridePromptInjectionMode: envOverride,
-		ResolvedBinary:                 strings.TrimSpace(resolvedBinary),
-		BinaryAvailable:                resolveErr == nil && strings.TrimSpace(resolvedBinary) != "",
-	}
-	if resolveErr != nil {
-		resp.BinaryError = resolveErr.Error()
+		ResolvedBinary:                 strings.TrimSpace(avail.BinaryPath),
+		BinaryAvailable:                avail.BinaryResolved,
+		BinaryError:                    strings.TrimSpace(avail.ErrorMessage),
 	}
 	return resp
 }

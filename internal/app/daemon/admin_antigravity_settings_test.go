@@ -235,3 +235,40 @@ VALUES ('agy-hot-1', 'Hot Sync Task', 'Hot preview', 1, '2026-11-27 08:00:00+00:
 		t.Fatalf("expected catalog hot-reloaded after PUT stateDbPath change, got %#v err=%v", threads, err)
 	}
 }
+
+func TestAdminAntigravitySettingsPutDoesNotHoldAppLockDuringBinaryProbe(t *testing.T) {
+	tmpDir := t.TempDir()
+	binDir := filepath.Join(tmpDir, "bin")
+	fakeAgy := filepath.Join(binDir, executableName("agy"))
+	writeExecutableFile(t, fakeAgy, "#!/bin/sh\nexit 0\n")
+
+	app, _ := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths:   relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
+		BaseEnv: []string{"PATH=" + filepath.Join(tmpDir, "empty-bin")},
+	})
+
+	restoreLookup := config.SetUserShellEnvLookupForTest(func(_ []string, key string) (string, error) {
+		if !app.mu.TryLock() {
+			t.Fatal("app.mu must NOT be held while resolving Antigravity binary via shell env")
+		}
+		app.mu.Unlock()
+		if key == "PATH" {
+			return binDir, nil
+		}
+		return "", nil
+	})
+	defer restoreLookup()
+
+	putRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/antigravity/settings", `{"binaryPath":""}`)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d body=%s", putRec.Code, putRec.Body.String())
+	}
+	var resp antigravitySettingsResponse
+	if err := json.NewDecoder(putRec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.BinaryAvailable || resp.ResolvedBinary != fakeAgy {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+}

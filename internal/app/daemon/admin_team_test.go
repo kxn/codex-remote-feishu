@@ -193,3 +193,40 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 		t.Fatalf("delete idle role status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAdminTeamRoleSaveNormalizesAntigravityAlias(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	configPath := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "config.json")
+	cfg := config.DefaultAppConfig()
+
+	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath: configPath,
+		LoadConfig: func() (config.LoadedAppConfig, error) {
+			return config.LoadedAppConfig{Path: configPath, Config: cfg}, nil
+		},
+	})
+	if _, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir}); err != nil {
+		t.Fatal(err)
+	}
+	defer app.closeTeamRuntime()
+
+	rec := doAdminTeamRequest(app, http.MethodPost, "/api/admin/team/roles", `{
+		"name": "Antigravity 工程师",
+		"backend": "agy",
+		"gatewayId": "gw-agy"
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create role status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp adminTeamRoleResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Role.Backend != "antigravity" {
+		t.Fatalf("saved role backend = %q, want antigravity", resp.Role.Backend)
+	}
+}

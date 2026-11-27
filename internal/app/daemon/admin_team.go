@@ -164,14 +164,15 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		})
 		return
 	}
-	backend := strings.ToLower(strings.TrimSpace(req.Backend))
-	if !isSupportedTeamRoleBackend(backend) {
+	parsedBackend, ok := normalizeTeamRoleBackend(req.Backend)
+	if !ok {
 		writeAPIError(w, http.StatusBadRequest, apiError{
 			Code:    "invalid_role_backend",
 			Message: "请选择受支持的对话后端（codex / claude / opencode / antigravity）。",
 		})
 		return
 	}
+	backend := string(parsedBackend)
 
 	ctx := r.Context()
 	var existing *team.Role
@@ -437,12 +438,11 @@ func (a *App) resolveTeamRoleBotIdentity(gatewayID string) (botAppID, botOpenID 
 	return botAppID, botOpenID
 }
 
-func isSupportedTeamRoleBackend(backend string) bool {
+func normalizeTeamRoleBackend(backend string) (agentproto.Backend, bool) {
 	if strings.TrimSpace(backend) == "" {
-		return false
+		return "", false
 	}
-	_, ok := agentproto.ParseBackend(agentproto.Backend(backend))
-	return ok
+	return agentproto.ParseBackend(agentproto.Backend(backend))
 }
 
 func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj team.Project) (adminTeamProjectSummary, error) {

@@ -256,14 +256,19 @@ var headlessRestoreFailureSpecs = []headlessRestoreFailureSpec{
 
 var (
 	headlessRestoreSpecsByCode       map[string]headlessRestoreFailureSpec
+	headlessRestoreNoticeCodes       map[string]bool
 	headlessRestoreLaunchCodeMapping map[string]string
 )
 
 func init() {
 	headlessRestoreSpecsByCode = make(map[string]headlessRestoreFailureSpec, len(headlessRestoreFailureSpecs)*2)
+	headlessRestoreNoticeCodes = make(map[string]bool, len(headlessRestoreFailureSpecs))
 	headlessRestoreLaunchCodeMapping = make(map[string]string, 32)
 	for _, spec := range headlessRestoreFailureSpecs {
 		headlessRestoreSpecsByCode[spec.Code] = spec
+		if spec.IsHeadlessRestoreNotice {
+			headlessRestoreNoticeCodes[spec.Code] = true
+		}
 		for _, alias := range spec.Aliases {
 			headlessRestoreSpecsByCode[alias] = spec
 		}
@@ -310,8 +315,7 @@ func HeadlessRestoreLaunchFailureCode(err error) string {
 }
 
 func IsHeadlessRestoreFailureNoticeCode(code string) bool {
-	spec, ok := lookupHeadlessRestoreFailureSpec(code)
-	return ok && spec.IsHeadlessRestoreNotice
+	return headlessRestoreNoticeCodes[strings.TrimSpace(code)]
 }
 
 func IsTerminalSurfaceResumeFailure(code string) bool {

@@ -670,3 +670,59 @@ func TestAntigravityRuleFileModeNeverSendsSystemPromptMeta(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityModelListSkipsBeforeSessionAndPreservesCacheAfterClose(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{})
+
+	// 1. Fresh instance before any session opens: must NOT emit Unsupported: true.
+	initialRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-models-initial",
+		Kind:      agentproto.CommandModelList,
+	})
+	if err != nil {
+		t.Fatalf("initial TranslateCommand(model.list): %v", err)
+	}
+	if len(initialRes.Events) != 0 {
+		t.Fatalf("expected no events before Antigravity session opens, got %#v", initialRes.Events)
+	}
+
+	// 2. Open session to populate cached catalog, then close session (clearing currentSessionID).
+	startRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-start",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newReq := decodeJSONFrame(t, startRes.OutboundToChild[0])
+	if _, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-close",
+		Kind:      agentproto.CommandSessionClose,
+		Target:    agentproto.Target{ThreadID: "agy-ses-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Subsequent CommandModelList after session close must reuse cached catalog cleanly.
+	afterRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-models-after-close",
+		Kind:      agentproto.CommandModelList,
+		ModelList: agentproto.ModelListCommand{IncludeHidden: true},
+	})
+	if err != nil {
+		t.Fatalf("after-close TranslateCommand(model.list): %v", err)
+	}
+	assertEventKinds(t, afterRes.Events, agentproto.EventModelCatalogUpdated)
+	cat := afterRes.Events[0].ModelCatalog
+	if cat == nil || cat.Unsupported || cat.ErrorMessage != "" || len(cat.Entries) == 0 || !cat.IncludeHidden {
+		t.Fatalf("expected preserved non-unsupported model catalog after session close, got %#v", cat)
+	}
+}

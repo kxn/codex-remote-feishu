@@ -416,4 +416,65 @@ describe("ClaudeProfileSection", () => {
       instruction: "你是一个乐于助人的助手。",
     });
   });
+
+  it("shows friendly message when deleting a Claude profile rejected as in use by team roles", async () => {
+    const user = userEvent.setup();
+    const initialProfiles = [
+      makeClaudeProfile(),
+      makeClaudeProfile({
+        id: "teamclaude",
+        name: "Team Claude",
+        authMode: "auth_token",
+        baseURL: "https://api.example.com",
+        hasAuthToken: true,
+        builtIn: false,
+        persisted: true,
+        readOnly: false,
+      }),
+    ];
+    installMockFetch({
+      "/api/admin/claude/profiles/teamclaude/references": {
+        body: {
+          profileID: "teamclaude",
+          references: [{ kind: "team_role", name: "后端", reason: "assigned to AI team role" }],
+        },
+      },
+      "/api/admin/claude/profiles/teamclaude": {
+        status: 409,
+        body: {
+          error: {
+            code: "claude_profile_in_use",
+            message: "claude profile is still referenced",
+            details: {
+              profileID: "teamclaude",
+              references: [{ kind: "team_role", name: "后端", reason: "assigned to AI team role" }],
+            },
+          },
+        },
+      },
+    });
+
+    function Harness() {
+      const [profiles, setProfiles] = useState(initialProfiles);
+      return (
+        <ClaudeProfileSection
+          profiles={profiles}
+          loadError=""
+          setProfiles={setProfiles}
+          onReload={async () => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: /Team Claude/ }));
+    await user.click(screen.getByRole("button", { name: "删除配置" }));
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+
+    expect(
+      await screen.findByText(
+        "删除没有完成：这个配置仍被 AI 团队角色使用，请先切换相关角色的模型配置。",
+      ),
+    ).toBeInTheDocument();
+  });
 });
