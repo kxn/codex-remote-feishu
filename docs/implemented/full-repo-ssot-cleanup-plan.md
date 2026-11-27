@@ -1,8 +1,8 @@
 # 全仓 SSOT 一致性、代码重复、废弃清理与测试提速审计方案
 
-> Type: `inprogress`
+> Type: `implemented`
 > Updated: `2026-11-27`
-> Summary: 全仓范围（`cmd/`、`internal/`、`web/`）SSOT 一致性问题、高价值重复实现、废弃/半死代码与测试性能瓶颈审计结论及六阶段落地路线。
+> Summary: 全仓范围（`cmd/`、`internal/`、`web/`）SSOT 一致性修复、跨层与业务去重、废弃代码清理与测试提速六阶段实施记录与实测验收报告。
 
 ---
 
@@ -153,5 +153,28 @@
 | **Phase 2：高危 SSOT 与 Bug 修复** | `[x]` 已完成 | Antigravity 默认 `AccessMode` 一致性 & `"plan"` 保留、`handleAntigravitySettingsPut` 热同步 & `/mode` 修复卡选项、`ModelCatalog`/`TurnSteer`/`PromptPrediction` 能力 SSOT、群聊裸 `/workspace` 路由、DM 只读命令注册表（补 `/opencodeprofile`）、Team `ModelProfile` 默认值与 `crash_breaker` 错误码、Claude/OpenCode 探测传 `BaseEnv`、`app_ui.go` SA4011 & `app_codex_oauth_probe.go` SA4004、`CLAP->APPLAUSE`/`websearch`/ACP 方言泄漏/Web 过期引用标签与 4 后端文案 | 相关包 `go test -race -count=1` 全绿；`go test -count=1 ./...` & Web 单测全绿；`pre-commit.sh` 通过 | `afdf3405` |
 | **Phase 3：跨层基础抽象抽离** | `[x]` 已完成 | `internal/envutil` + `config.RestoreChildProxyEnv`（全 4 后端回环 `NO_PROXY`）、`netutil.IsLoopbackHost`、`launcher/role.go` ACP 模式与 effort 归一；`adapter/acp/catalog_parse.go` 统一 Antigravity 目录与 prompt injection 归一；`internal/sqlitecatalog` 统一三套只读 SQLite；5 合 1 `SSOT-H2` headless 恢复失败码表（补全 OpenCode/Antigravity/Codex catalog 错误码）；`config/binary_resolve.go` + `daemon/admin_runtime_requirements` 共用 `BaseEnv` 与检查 helper | `go test -race` 覆盖全部受影响包 + `go test -count=1 ./...` 全绿；`pre-commit.sh` 通过 | `09e88df8` |
 | **Phase 4：业务层与前端去重** | `[x]` 已完成 | Orchestrator（`service_runtime_access`、`service_headless_preflight`、`service_profile_catalog_common`、`service_config_drift`）；Wrapper（`spawnBootstrappedChildSession` + `resolveACPBinary`）；Daemon（`headless_env`、`catalogForBackend`、`retireSlotLocked`、`admin_profiles_common` 含 3 后端 Team 角色引用扫描与 409 修复）；Team（`resolveDraftRequest`/`enforceWriteHold`、`releaseTaskOwner`、`store.go` 泛型查询、`outboxCardPayload`）；Feishu `checkSDKResp` + `drivePreviewAPIError`、`agentproto.BuildTodoPlanSnapshot`、`install`（`buildInstallTargetEndpoints` + `pollUntilServiceStopped`）、Web（`ProfileEditorShared`、`feishuAutoConfig` 5 项新标签 + `noticeFromAutoConfigView`、移除 `TeamSection` 过时 `fallbackArchetypes`） | 相关包 `-race` + 全仓 `go test -count=1 ./...` & `cd web && npm test -- --run` 全绿；全文件 `<= 1000` 行；`pre-commit.sh` 通过 | `bd843fdd` |
-| **Phase 5：安全移除废弃代码** | `[x]` 已完成 | 删除 `bitable_api.go`、`desktopsession/{runtime,client}.go`、退役 VS Code 接管/设置/半死 `IntegrationMode`、`app_test_cards.go`、`project_wiki_space_get.go`、`LocalKind`、`staticcheck U1000/SA4006/SA1012/SA2001`（`team`/`acp`/`daemon`/`install`/`codexmanaged`/`codexcatalog`/`editor`/`orchestrator` 等 82→0 清理）、前端 `ui.tsx` 仅留 `BrandLockup`/`Toast`、废 CSS 类与废 `vscode` 类型/测试 mock | `staticcheck ./...` 0 警告；`go test -count=1 ./...` & Web 单测打包全绿；`pre-commit.sh` 通过 | 待回填 |
-| **Phase 6：文档定稿与全仓终验** | `[ ]` 待执行 | 同步 `remote-surface-state-machine.md`、`antigravity-acp-backend-design.md`，将本文档迁至 `docs/implemented/` 并回填前后测速对比与最终 commit 列表；重建 `adminui/dist`；Windows 交叉编译验证 | 全仓 `staticcheck`、`go test -count=1 ./...`、核心包 `-race`、Web test/build、Windows build、`pre-commit.sh` 全绿 | `-` |
+| **Phase 5：安全移除废弃代码** | `[x]` 已完成 | 删除 `bitable_api.go`、`desktopsession/{runtime,client}.go`、退役 VS Code 接管/设置/半死 `IntegrationMode`、`app_test_cards.go`、`project_wiki_space_get.go`、`LocalKind`、`staticcheck U1000/SA4006/SA1012/SA2001`（`team`/`acp`/`daemon`/`install`/`codexmanaged`/`codexcatalog`/`editor`/`orchestrator` 等 83→0 清理）、前端 `ui.tsx` 仅留 `BrandLockup`/`Toast`、废 CSS 类与废 `vscode` 类型/测试 mock | `staticcheck ./...` 零警告；`go test -count=1 ./...` & Web 单测打包全绿；`pre-commit.sh` 通过 | `f19262f6` |
+| **Phase 6：文档定稿与全仓终验** | `[x]` 已完成 | 同步 [remote-surface-state-machine.md](../general/remote-surface-state-machine.md)、[antigravity-acp-backend-design.md](./antigravity-acp-backend-design.md) 与 [docs/README.md](../README.md)，本文档迁入 `docs/implemented/` 并记录实测对比；`make web-build` 重建 `adminui/dist`；Windows 交叉编译与全仓 `-race` 终验 | 全仓 `staticcheck`、`go test -count=1 ./...`、核心包 `-race`、Web test/build、Windows build、`pre-commit.sh` 全绿 | 本提交 |
+
+---
+
+## 5. 前后对比与终验指标实测
+
+- **静态分析（`staticcheck ./...`）**：由基线 **83 条**（含 `SA4011`、`SA4004`、`SA4006`、`SA1012`、`SA2001`、`U1000`）清零至 **0 条**（Phase 5 实测通过）。
+- **测试耗时前后对比**（基线 `ff1c2cde` vs Phase 5 实测）：
+  - `internal/app/wrapper`：**48.579s → 4.599s**
+  - `internal/app/daemon`：**12.345s → 5.710s**
+  - `internal/app/team`：**6.812s → 1.217s**
+  - `internal/adapter/feishu`：**5.115s → 3.860s**
+  - `internal/app/install`：**2.563s → 0.708s**
+  - `internal/runtime`：**1.44s → 0.363s**
+  - `internal/externalaccess`：**1.29s → 0.214s**
+  - `web/src`（Vitest）：**5.92s → 3.40s**（13 files / 80 tests 全绿，production bundle CSS 18.23 kB / JS 309.32 kB）
+- **六阶段本地 Commit 序列（`feat/clean-private-and-teams`，`LOCAL-ONLY` 未推送）**：
+  1. `537843b3` — Phase 0 方案落盘
+  2. `b67db4bf` — Phase 1 测试提速与冗余清理
+  3. `afdf3405` — Phase 2 高危 SSOT 与 Bug 修复
+  4. `09e88df8` — Phase 3 跨层基础抽象抽离
+  5. `bd843fdd` — Phase 4 业务层与前端去重
+  6. `f19262f6` — Phase 5 废弃代码与前端旧样式清理
+  7. 本提交 — Phase 6 文档定稿、`adminui/dist` 重建与全仓终验

@@ -679,7 +679,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 1. 准入资格（`surfaceEligibleForPromptSuggestion`）：
    1. 仅支持单聊且 `online` 的 `codex` / `claude` 实例，显式排除 `team-*`、OpenCode、活跃/待派发队列 turn、review session、active plan proposal、request capture、blocking pending request 与 `Abandoning` 状态；
-   2. 仅在正常完成（`EventTurnCompleted` 正常终态且非 compact/interrupted/failed）时激活。Codex（`Capabilities.PromptPrediction=true`）发非 turn 命令 `thread.prediction.request`，Claude 等待原生被动 `thread.prompt_suggestion`。
+   2. 仅在正常完成（`EventTurnCompleted` 正常终态且非 compact/interrupted/failed）时激活。Codex（`Capabilities.PromptPrediction=true`，能力默认值与合并统一归口 `agentproto.DefaultCapabilitiesForBackend` / `EffectiveCapabilitiesForBackend`，同步涵盖 `ModelCatalog` 与 `TurnSteer`）发非 turn 命令 `thread.prediction.request`，Claude 等待原生被动 `thread.prompt_suggestion`。
 2. 乱序同步与锚点绑定：
    1. `RecordPromptSuggestionAnchor`（来自 daemon 投递 final reply 拆分卡的最后一张卡 `MessageID`）与 `applyPromptSuggestionEvent` 相互容忍任意到达顺序；只有同时具备有效 `MessageID` 与非空规范化文本时才投影 `KindPromptSuggestionUpdated`。
 3. 提交、编辑切换与失效清理：
@@ -798,7 +798,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    4. `BotCapabilitySettingsRecord` 对 `PromptOverride` 维护按 backend 分区的持久槽位（`CodexPromptOverride` / `ClaudePromptOverride` / `OpenCodePromptOverride`），`PromptOverride` 仅作为当前激活 backend 的运行时镜像，避免在 `/mode` 切后端时互相覆写或串用不兼容模型/推理强度；会话级 `AccessMode` 与 `PlanMode` 仍留在 surface。
    5. Claude/Codex/OpenCode 内置默认配置（`default` / `cp_native` / `op_default`）均按本机真实环境变量与配置文件存在性标记 `Available / StatusCode`；当选定 Profile 缺失或不可用，或 Codex 动态模型目录移除已保存模型 / 拒绝已保存推理强度时：
       - 不再静默重置回 Built-in Default，禁止无可用配置时渲染空 `select_static` Form 或死循环重试；
-      - `/mode`、派发 preflight、`EventModelCatalogUpdated` 与启动 `BuildAutoRestoreRepairEvents` 共享统一配置漂移对账：模型/推理不兼容自动清掉失效覆盖并落盘，Profile/工作区失效在**单聊**下弹出带可用选项的交互式修复卡（0 可用时封卡并引导 Web `/admin/`），在**群聊**下严格只读并引导回私聊（工作区丢失仅群主机器人附带 `/list` 按钮）。
+      - `/mode`、派发 preflight、`EventModelCatalogUpdated` 与启动 `BuildAutoRestoreRepairEvents` 共享统一配置漂移对账：模型/推理不兼容自动清掉失效覆盖并落盘，Profile/工作区失效在**单聊**下弹出带可用选项的交互式修复卡（0 可用时封卡并引导 Web `/admin/`；但 `isModeRepair` 即通过 `/mode` 修复切换运行模式时保留非空模式候选项 `Sealed=false`，不被无 Profile 选项覆盖封卡），在**群聊**下严格只读并引导回私聊（工作区丢失仅群主机器人附带 `/list` 按钮）。
    6. Claude Profile 改名（ID 变更）时同步迁移 `BotCapabilitySettingsRecord`、`Surfaces` 与 `workspace+profile` 快照；删除自定义 Profile 时仅清理其孤立工作区快照并保留失效 `ClaudeProfileID`，以触发上述交互式修复流。
 8. daemon 在 fresh/preselected headless launch 时，会只消费 orchestrator 已冻结下来的 headless launch contract：
    1. `PendingHeadless` 与 `DaemonCommandStartHeadless` 当前都会显式携带 `Backend / CodexProfileID / ClaudeProfileID / OpenCodeProfileID / OpenCodeAdmissionRef / OpenCodeRuntimeAccessMode`；若 frozen backend 是 `claude`，还会额外带 `ClaudeReasoningEffort`。`OpenCodeRuntimeAccessMode` 为空表示不写 OpenCode permission overlay，继承本机默认。
@@ -858,9 +858,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 1. command display profile 开放 `/stop`、`/compact`（`passthrough`）、`/steerall`、`/new`（approximation）、`/status`、`/model`、`/reasoning`、`/access`（含 `full` / `auto` / `accept-edits` / `auto_edit` / `confirm` / `clear`）、`/plan`、`/verbose`、`/review`（approximation）、`workspace` 命令族、`/history`、`/sendfile`、`/mode` 等。
 2. 离线目录仅通过 `antigravitystate` 以 strict SQLite `mode=ro` 读取宿主机 `conversation_summaries.db` 索引，不触发冷启动 `agy` 进程；运行时通过 `agy acp --process-per-session --disable-telemetry` 启动，`--dangerously-skip-permissions` 仅在 `full_access` 或 AI Team carrier 时附加。提示词/团队角色守则注入默认采用 `rule_file`（`--add-dir` 加载隔离目录 `AGENTS.md`，客户端零 `_meta` 发送），可选在 `config.json` / Web Admin **对话后端 → Antigravity** / `CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE` 中切换为 `system_prompt_append`。
-3. `/access` 在 `confirm` / `accept_edits`（含 `auto_edit` / `auto-edit` 别名）/ `auto` / `plan` 间切换时通过 ACP `session/set_config_option(mode)` 零重启动态生效；仅在切换 `full_access`（涉及 `--dangerously-skip-permissions` 启动参数）时触发 `prompt_dispatch_restart` / workspace rebuild。Codex/Claude `/access` 与 `NormalizePromptOverrideForBackend` 会继续拒绝并剥离 `AccessModeAuto`。
+3. `/access` 初始有效模式统一由 `state.DefaultEffectiveAccessModeForBackend(backend)` 收敛：`Codex`/`Claude` 未显式设置时默认 `full_access`，`OpenCode`/`Antigravity` 默认 `""`（跟随本机/runtime 默认 `confirm`）。Antigravity 在 `confirm` / `accept_edits`（含 `auto_edit` / `auto-edit` 别名）/ `auto` / `plan` 间切换时通过 ACP `session/set_config_option(mode)` 零重启动态生效；仅在切换 `full_access`（涉及 `--dangerously-skip-permissions` 启动参数）时触发 `prompt_dispatch_restart` / workspace rebuild。Codex/Claude `/access` 与 `NormalizePromptOverrideForBackend` 会继续拒绝并剥离 `AccessModeAuto`。
 4. `[什么？]`（`fork_ephemeral`）因 `agy acp` 不支持 `session/fork` 会明确拒绝并建议改用 `[耸肩摊手]`（`start_ephemeral`）；`/review` 使用 `ReviewExecutorAntigravityACPNew` 并在结束时发送 `session/close`。当会话处于 `full_access` 时，`/review` 队列项仅在本次审阅内冻结 `AccessModeConfirm` 并触发安全的非 skip-permissions 重启，不改写用户持久化的 `PromptOverride.AccessMode`。
-5. 配置漂移检测依赖 daemon 启动/迁移探测并同步 `Root.AntigravityAvailability`；当 `Checked && !BinaryResolved` 时，`checkSurfaceProfileDrift` 返回指向 `/mode` 与 Web 管理页面的不可用修复卡片。
+5. 配置漂移检测依赖 daemon 启动/迁移探测及 Web 设置保存热同步后的 `Root.AntigravityAvailability`；当 `Checked && !BinaryResolved` 时，`checkSurfaceProfileDrift` 经 `/mode` 修复通道生成可选其它运行模式的修复卡片（`Sealed=false`）并附带 Web 管理页面指引。
 
 ### 4.1.3 `vscode` `/list` 先选 instance，并显式投影“当前实例”
 
@@ -1739,7 +1739,7 @@ daemon startup 的 vscode resume 额外规则：
 11. headless launch 失败或超时时：
    1. 清掉 pending
    2. 保持 `R0 Detached`
-   3. 若失败码是可重试的 `headless_restore_start_failed` / `headless_restore_start_timeout`，只记录 backoff 并静默等待下一轮自动恢复
+   3. 若失败码是可重试的 `headless_restore_start_failed` / `headless_restore_start_timeout`（所有失败码语义、终态判定、特异性优先级与修复提示统一由 `orchestrator/headless_restore_failures.go` 的声明式表驱动，同时覆盖 `opencode_profile_prepare_failed`、`antigravity_binary_not_found` 等 4 后端错误并供 `daemon` 共享复用），只记录 backoff 并静默等待下一轮自动恢复
    4. 若失败码是确定性的 provider/profile/runtime/workspace/cwd 类错误，发一次恢复失败提示并停止本轮可运行恢复
 12. headless launch 成功且实例连回后，如果 auto-restore exact-thread 接管失败：
    1. 清掉 pending
@@ -2050,6 +2050,8 @@ retained-offline overlay 额外规则：
 50. **OpenCode 切换 Profile 后仍 exact-thread 恢复旧 session，导致新实例只声明 Gemini provider/model 时，旧 DeepSeek session 在请求上游前报 `ProviderModelNotFoundError`**：已修复。Profile ID 或 revision 变化的当前 surface 与同 gateway sibling 收敛都保留 workspace、清空 continuation 的 `ThreadID` 并设置 `PrepareNewThread=true`；忙碌 sibling 的延迟收敛会从当前实例与目标 Profile/revision 的差异重新识别该语义。startup resume 先以当前 gateway bot capability 投影覆盖 resume entry 的 execution hint；若 fallback 到旧 entry 时发现 OpenCode Profile ID 或 admission revision 不一致，也会清空 instance/thread/title/cwd/headless，仅保留 workspace 并进入 `R5 NewThreadReady`，不会把旧 admission ref 写回当前 Profile。新实例连回后不会再把旧 session 的 provider/model 强塞进目标 overlay；单纯 `/access` runtime relaunch 不受影响，仍可恢复原 session。
 
 51. **已删除 Claude Profile 在切换 `/mode claude` 时被旧 bot record 继续携带，且后台 workspace auto-restore 漏设 `AutoRestore=true` 导致每个 tick 重复发送 `workspace_create_starting` 与 `claude_profile_prepare_failed` 卡**：已修复。`/mode codex|claude|opencode` 在目标 Profile catalog 已 materialize 的前提下会校验当前记忆的目标 Profile 是否仍存在，若已不存在则自动回退到 built-in 默认 Profile（`default` / `cp_native`）、清除过期的 OpenCode/Codex admission 引用并附带清晰切换提示；管理后台删除 Claude Profile 后会同步清理 bot capability settings 与 surfaces 上的失效 `ClaudeProfileID`。同时 `TryAutoResumeHeadlessSurface` 的 workspace continuation 路径统一传递 `AutoRestore=true`、静默跳过过程启动卡并确保启动受阻（`PendingHeadless == nil`）返回 `Failed`，缺少 Claude Profile 标记为 `Retryable=false` 并经 `recordSurfaceResumeFailureLocked` 进入 `headless_restore_claude_profile_unavailable` 终态门控，不再出现 tick 级刷屏。
+
+52. **多点散落的默认权限、能力、headless 失败码、群聊 DM 配置白名单及废弃 `LocalKind` 请求分叉**：已收口。当前 `state.DefaultEffectiveAccessModeForBackend`、`agentproto.DefaultCapabilitiesForBackend`/`EffectiveCapabilitiesForBackend`、`orchestrator/headless_restore_failures.go`（5 合 1 恢复失败表）与 `control/feishu_command_display_profiles.go`（DM-only 命令家族含 `/opencodeprofile`）已各自形成单点事实源；`/mode` 不可用修复卡保留可选模式开关而非错误封卡；并已删除无任何构造路径的 `RequestPromptRecord.LocalKind` 与 `respondLocalRequest` 死分叉（仍保留仍在使用的 `LocalMeta` 本地上下文标签）。
 
 当前审计范围内，未再发现“attach/use 成功后用户没有任何可恢复下一步”的 bug-grade 状态。
 

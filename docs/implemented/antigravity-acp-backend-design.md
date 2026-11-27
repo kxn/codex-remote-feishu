@@ -256,7 +256,7 @@ const (
    - `mode` 选项：`category == "mode"` 或 `id == "mode"` → 记录真实 `configId`（`"mode"`）与候选模式。
 2. **精确构建每模型的思考强度支持列表（驱动 `ModelCatalog` 与 Drift 检查）**：
    - 仅靠 `configOptions[thought_level]` 只能看到“当前选定模型”的可用档位，而 `session/new` / `session/resume` / `session/load` 同时返回了全量 `models.availableModels` 组合条目（如 `gemini-4-neon-xhigh`、`claude-opus-5-5-high`、`gemini-pro-orchestrator-neon`）。
-   - 解析器将 `configOptions[model].options` 的基础模型前缀与 `models.availableModels` 匹配，自动归并出每个基础模型实际支持的 `SupportedReasoningEfforts`：
+   - 解析器通过共享函数 `acp.ParseAntigravitySessionCatalog`（[catalog_parse.go](../../internal/adapter/acp/catalog_parse.go)）统一将 `configOptions[model].options` 的基础模型前缀与 `models.availableModels` 匹配，同时解析默认模型/推理/mode 与支持 mode 列表，供 ACP 翻译层与 `GET /api/admin/antigravity/models` 探测共用；自动归并出每个基础模型实际支持的 `SupportedReasoningEfforts`：
      - 例：`gemini-4-neon` → `[low, medium, high, xhigh]`（默认归属按 `currentModelId` 或 `high`/`medium`）
      - 例：`claude-opus-5-5` → `[low, medium, high]`
      - 例：`gemini-pro-orchestrator-neon` → `[]`（无独立思考强度，切到该模型时可被 Drift 守卫准确识别）
@@ -309,14 +309,14 @@ const (
 
 - 新增 `internal/app/wrapper/app_child_session_antigravity.go`，并在 [backend_runtime.go](../../internal/app/wrapper/backend_runtime.go) 注册 `antigravityBackendRuntime`。
 - 严格遵循 `internal/execlaunch.CommandContext` 启动子进程，禁止裸 `exec.Command`。
-- CLI 启动参数构建：
+- CLI 基础启动参数由共享辅助 `acp.AntigravityBaseACPArgs()` 提供，并与运行期可选项组合：
   ```text
   agy acp --process-per-session --disable-telemetry [--add-dir <ruleDir>] [--dangerously-skip-permissions]
   ```
   - 仅在 `rule_file` 模式下且 `CODEX_REMOTE_ANTIGRAVITY_RULE_DIR` 非空时追加 `--add-dir <ruleDir>`（并去重避免重复参数）；`system_prompt_append` 模式下不追加 `--add-dir`。
   - 当单聊生效权限为 `full_access` 或运行时为 AI 团队（`team-*`）时附加 `--dangerously-skip-permissions`；其余情况保持标准权限检查并通过 ACP `session/request_permission` 上报飞书审批卡。
 - 环境变量处理：
-  - 过滤宿主外部代理后附加 `a.config.ChildProxyEnv`，并确保 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`（防止本地 MCP 与 `teamctl` 回环请求误走代理）。
+  - 通过共享 `config.RestoreChildProxyEnv(baseEnv, a.config.ChildProxyEnv)`（[proxyenv.go](../../internal/config/proxyenv.go)）过滤宿主外部代理、恢复配置的 `ChildProxyEnv`，并确保 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`（防止本地 MCP 与 `teamctl` 回环请求误走代理）。
 - 飞书 HTTP MCP 注入：
   - 将 [app_child_mcp.go](../../internal/app/wrapper/app_child_mcp.go) 中 `openCodeFeishuMCPServers()` 抽为通用 ACP helper `feishuACPMCPServers()`，复用于 OpenCode 与 Antigravity，自动携带 `?caller_instance_id=<id>` 与 `Authorization: Bearer <token>`。
 - 视觉辅助工具规则（[tool_vision.go](../../internal/app/daemon/tool_vision.go)）：
@@ -370,7 +370,7 @@ const (
 ### 6.5 Web Admin 环境检测与设置面板
 
 - [admin_runtime_requirements.go](../../internal/app/daemon/admin_runtime_requirements.go) 新增 `antigravity_binary` 检测项与 `ResolvedAntigravityBinary` 返回字段：未安装或未登录不阻塞服务整体启动，若启用 Antigravity 角色或单聊切换前可在 Web 状态页直接看到二进制定位结果。
-- 新增 `GET/PUT /api/admin/antigravity/settings`（[admin_antigravity_settings.go](../../internal/app/daemon/admin_antigravity_settings.go)）与 Web 管理台 **对话后端 → Antigravity** 选项卡（[AntigravitySettingsSection.tsx](../../web/src/routes/admin/AntigravitySettingsSection.tsx)、[AdminRoute.tsx](../../web/src/routes/AdminRoute.tsx)）：支持可视化查看 `agy` 可用状态、环境变量覆盖提示以及全局切换 `promptInjectionMode`（`rule_file` / `system_prompt_append`）。
+- 新增 `GET/PUT /api/admin/antigravity/settings`（[admin_antigravity_settings.go](../../internal/app/daemon/admin_antigravity_settings.go)）与 Web 管理台 **对话后端 → Antigravity** 选项卡（[AntigravitySettingsSection.tsx](../../web/src/routes/admin/AntigravitySettingsSection.tsx)、[AdminRoute.tsx](../../web/src/routes/AdminRoute.tsx)）：支持可视化查看 `agy` 可用状态、环境变量覆盖提示以及全局切换 `promptInjectionMode`（`rule_file` / `system_prompt_append`）；`PUT` 保存时会按需清掉模型缓存（`BinaryPath` 变更）、热刷新 `antigravitystate` 离线目录（`StateDBPath` 变更），并同步更新 `Root.AntigravityAvailability` 运行时状态。
 
 ---
 
@@ -383,7 +383,7 @@ const (
 - [admin_team.go](../../internal/app/daemon/admin_team.go)：`isSupportedTeamRoleBackend` 加入 `"antigravity"`（拒绝提示文案更新为 `codex / claude / opencode / antigravity`）。
 - [TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx) & [types.ts](../../web/src/lib/types.ts)：
   - `backendOptions` 新增 `{ value: "antigravity", label: "Antigravity (agy)" }`。
-  - 新增只读管理接口 `GET /api/admin/antigravity/models`（[admin_antigravity_models.go](../../internal/app/daemon/admin_antigravity_models.go)）：daemon 侧复用 `a.headlessRuntime.BaseEnv`（保留代理环境并合并回环 `NO_PROXY`），通过 `internal/execlaunch.CommandContext` 启动短生命周期 `agy acp --process-per-session --disable-telemetry` 完成 `initialize -> session/new -> session/close` 探测模型与各自支持的 `thought_level`（无思考模型 `efforts` 置空，缺失 `models.availableModels` 时回退 `configOptions[model]`，结果内存缓存 60 秒；命令不可用时返回静默空列表与提示信息，不报错阻塞 UI）。
+  - 新增只读管理接口 `GET /api/admin/antigravity/models`（[admin_antigravity_models.go](../../internal/app/daemon/admin_antigravity_models.go)）：daemon 侧复用 `a.headlessRuntime.BaseEnv`（保留代理环境并合并回环 `NO_PROXY`），通过 `internal/execlaunch.CommandContext` 启动短生命周期 `agy`（参数由 `acp.AntigravityBaseACPArgs()` 提供）完成 `initialize -> session/new -> session/close`，并经 `acp.ParseAntigravitySessionCatalog` 探测模型与各自支持的 `thought_level`（无思考模型 `efforts` 置空，缺失 `models.availableModels` 时回退 `configOptions[model]`，结果内存缓存 60 秒；命令不可用时返回静默空列表与提示信息，不报错阻塞 UI）。
   - 选择 `antigravity` 后端时，角色编辑表单中的模型栏显示：默认选项 `跟随本机 agy 默认`（空/`default`） + `GET /api/admin/antigravity/models` 拉取的账号模型列表（并支持手动输入合法模型 ID）。
 
 ### 7.2 角色级模型指定与 Fail-Fast 语义
