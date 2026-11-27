@@ -23,11 +23,21 @@ const antigravityReadOnlyReviewSystemPrompt = "STRICT READ-ONLY CODE REVIEW MODE
 
 // TranslatorOptions configures dialect and launch-time defaults on an ACP Translator.
 type TranslatorOptions struct {
-	Dialect            Dialect
-	AppendSystemPrompt string
-	InitialModel       string
-	InitialEffort      string
-	InitialMode        string
+	Dialect             Dialect
+	PromptInjectionMode string
+	AppendSystemPrompt  string
+	InitialModel        string
+	InitialEffort       string
+	InitialMode         string
+}
+
+func normalizeTranslatorPromptInjectionMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "system_prompt_append", "system-prompt-append", "append", "meta":
+		return "system_prompt_append"
+	default:
+		return "rule_file"
+	}
 }
 
 type serverCapabilities struct {
@@ -125,8 +135,12 @@ func mapAny(root map[string]any, keys ...string) (map[string]any, bool) {
 	return nil, false
 }
 
+func (t *Translator) allowsSystemPromptAppend() bool {
+	return t != nil && t.isAntigravity() && t.promptInjectionMode == "system_prompt_append"
+}
+
 func (t *Translator) effectiveAppendSystemPrompt(purpose agentproto.PromptPurpose) string {
-	if !t.isAntigravity() {
+	if !t.allowsSystemPromptAppend() {
 		return ""
 	}
 	if t.serverCaps.Initialized && !t.serverCaps.SystemPromptAppend {

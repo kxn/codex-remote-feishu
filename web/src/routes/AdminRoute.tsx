@@ -8,6 +8,8 @@ import {
   sendJSON,
 } from "../lib/api";
 import type {
+  AntigravityPromptInjectionMode,
+  AntigravitySettingsResponse,
   AutostartDetectResponse,
   BootstrapState,
   ClaudeProfilesResponse,
@@ -51,6 +53,7 @@ import {
 } from "./shared/feishuAutoConfig";
 import { AutoConfigRequirementList } from "./shared/AutoConfigRequirementList";
 import { runAdminStorageCleanup } from "./shared/adminStorage";
+import { AntigravitySettingsSection } from "./admin/AntigravitySettingsSection";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
@@ -76,7 +79,7 @@ type NewRobotForm = {
 };
 
 type AdminAreaID = "overview" | "bots" | "team" | "backends" | "system";
-type BackendTabID = "claude" | "codex" | "opencode" | "vision";
+type BackendTabID = "claude" | "codex" | "opencode" | "antigravity" | "vision";
 type OverviewTodoItem = {
   id: string;
   text: string;
@@ -117,6 +120,11 @@ export function AdminRoute() {
   const [claudeProfilesError, setClaudeProfilesError] = useState("");
   const [openCodeProfiles, setOpenCodeProfiles] = useState<OpenCodeProfileSummary[]>([]);
   const [openCodeProfilesError, setOpenCodeProfilesError] = useState("");
+  const [antigravitySettings, setAntigravitySettings] =
+    useState<AntigravitySettingsResponse | null>(null);
+  const [antigravitySettingsLoading, setAntigravitySettingsLoading] = useState(false);
+  const [antigravitySettingsError, setAntigravitySettingsError] = useState("");
+  const [antigravitySettingsSaving, setAntigravitySettingsSaving] = useState(false);
   const [visionAssist, setVisionAssist] = useState<VisionAssistResponse | null>(null);
   const [visionAssistError, setVisionAssistError] = useState("");
   const [visionAssistSaving, setVisionAssistSaving] = useState(false);
@@ -1301,6 +1309,18 @@ export function AdminRoute() {
             OpenCode
           </button>
           <button
+            className={backendTab === "antigravity" ? "on" : ""}
+            type="button"
+            onClick={() => {
+              setBackendTab("antigravity");
+              if (!antigravitySettings && !antigravitySettingsLoading) {
+                void loadAntigravitySettings();
+              }
+            }}
+          >
+            Antigravity
+          </button>
+          <button
             className={backendTab === "vision" ? "on" : ""}
             type="button"
             onClick={() => {
@@ -1340,11 +1360,54 @@ export function AdminRoute() {
               await loadAdminPage({ preferredRobotID: selectedRobotID });
             }}
           />
+        ) : backendTab === "antigravity" ? (
+          <AntigravitySettingsSection
+            loadError={antigravitySettingsError}
+            loading={antigravitySettingsLoading}
+            saving={antigravitySettingsSaving}
+            settings={antigravitySettings}
+            onReload={() => void loadAntigravitySettings()}
+            onSave={(mode) => void saveAntigravitySettings(mode)}
+          />
         ) : (
           renderVisionAssistArea()
         )}
       </>
     );
+  }
+
+  async function loadAntigravitySettings() {
+    setAntigravitySettingsLoading(true);
+    try {
+      const data = await requestJSON<AntigravitySettingsResponse>(
+        "/api/admin/antigravity/settings",
+        { method: "GET" },
+      );
+      setAntigravitySettings(data);
+      setAntigravitySettingsError("");
+    } catch (error) {
+      setAntigravitySettingsError(formatError(error));
+    } finally {
+      setAntigravitySettingsLoading(false);
+    }
+  }
+
+  async function saveAntigravitySettings(mode: AntigravityPromptInjectionMode) {
+    setAntigravitySettingsSaving(true);
+    try {
+      const saved = await sendJSON<AntigravitySettingsResponse>(
+        "/api/admin/antigravity/settings",
+        "PUT",
+        { promptInjectionMode: mode },
+      );
+      setAntigravitySettings(saved);
+      setAntigravitySettingsError("");
+      setDetailNotice({ tone: "good", message: "Antigravity 设置已保存。" });
+    } catch (error) {
+      setAntigravitySettingsError(formatError(error));
+    } finally {
+      setAntigravitySettingsSaving(false);
+    }
   }
 
   async function loadVisionAssist() {

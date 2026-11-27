@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
@@ -15,14 +16,20 @@ type antigravityBackendRuntime struct {
 }
 
 func newAntigravityBackendRuntime(cfg Config) *antigravityBackendRuntime {
+	promptMode := config.EffectiveAntigravityPromptInjectionMode(nil, cfg.AntigravityPromptInjectionMode)
+	appendPrompt := ""
+	if promptMode == config.AntigravityPromptInjectionAppend {
+		appendPrompt = strings.TrimSpace(cfg.AntigravityAppendPrompt)
+	}
 	return &antigravityBackendRuntime{
 		opencodeBackendRuntime: &opencodeBackendRuntime{
 			translator: acpadapter.NewTranslatorWithOptions(cfg.InstanceID, cfg.WorkspaceRoot, acpadapter.TranslatorOptions{
-				Dialect:            acpadapter.DialectAntigravity,
-				AppendSystemPrompt: strings.TrimSpace(cfg.AntigravityAppendPrompt),
-				InitialModel:       strings.TrimSpace(cfg.AntigravityModel),
-				InitialEffort:      strings.TrimSpace(cfg.AntigravityEffort),
-				InitialMode:        antigravityInitialACPMode(cfg.AntigravityRuntimeAccessMode),
+				Dialect:             acpadapter.DialectAntigravity,
+				PromptInjectionMode: promptMode,
+				AppendSystemPrompt:  appendPrompt,
+				InitialModel:        strings.TrimSpace(cfg.AntigravityModel),
+				InitialEffort:       strings.TrimSpace(cfg.AntigravityEffort),
+				InitialMode:         antigravityInitialACPMode(cfg.AntigravityRuntimeAccessMode),
 			}),
 		},
 	}

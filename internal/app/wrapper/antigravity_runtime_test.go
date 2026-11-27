@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
@@ -39,6 +40,38 @@ func TestNewBackendRuntimeBuildsAntigravityWithTranslatorOptions(t *testing.T) {
 	if agyRt.Backend() != agentproto.BackendAntigravity {
 		t.Fatalf("Backend() = %q", agyRt.Backend())
 	}
+	if _, err := agyRt.translator.BuildInitializeFrame(); err != nil {
+		t.Fatalf("BuildInitializeFrame: %v", err)
+	}
+	defaultPromptRes, err := agyRt.translator.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-rule-default",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+	})
+	if err != nil {
+		t.Fatalf("default rule_file TranslateCommand: %v", err)
+	}
+	if strings.Contains(string(defaultPromptRes.OutboundToChild[0]), "systemPrompt") {
+		t.Fatalf("default rule_file wrapper runtime must not emit systemPrompt metadata: %s", string(defaultPromptRes.OutboundToChild[0]))
+	}
+	rtAppend := newBackendRuntime(Config{
+		Backend:                        agentproto.BackendAntigravity,
+		InstanceID:                     "inst-agy-2",
+		WorkspaceRoot:                  wsDir,
+		AntigravityPromptInjectionMode: config.AntigravityPromptInjectionAppend,
+		AntigravityAppendPrompt:        "follow team protocol",
+	}).(*antigravityBackendRuntime)
+	appendRes, err := rtAppend.translator.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-append",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+	})
+	if err != nil {
+		t.Fatalf("append TranslateCommand: %v", err)
+	}
+	if !strings.Contains(string(appendRes.OutboundToChild[0]), "follow team protocol") {
+		t.Fatalf("append runtime missing systemPrompt append: %s", string(appendRes.OutboundToChild[0]))
+	}
 	caps := agyRt.Capabilities()
 	if !caps.TurnSteer || !caps.ModelCatalog || !caps.SessionCatalog {
 		t.Fatalf("unexpected antigravity capabilities: %#v", caps)
@@ -56,16 +89,22 @@ func TestNewBackendRuntimeBuildsAntigravityWithTranslatorOptions(t *testing.T) {
 }
 
 func TestAntigravityChildArgsAndLoopbackNoProxy(t *testing.T) {
-	confirmArgs := antigravityChildArgs([]string{"antigravity-acp", "--dangerously-skip-permissions", "--verbose"}, agentproto.AccessModeConfirm)
+	confirmArgs := antigravityChildArgs([]string{"antigravity-acp", "--dangerously-skip-permissions", "--verbose"}, agentproto.AccessModeConfirm, "")
 	wantConfirm := []string{"acp", "--process-per-session", "--disable-telemetry", "--verbose"}
 	if !slices.Equal(confirmArgs, wantConfirm) {
 		t.Fatalf("confirm args = %#v, want %#v", confirmArgs, wantConfirm)
 	}
 
-	fullArgs := antigravityChildArgs([]string{"--cd=/tmp/work", "antigravity-acp", "acp"}, agentproto.AccessModeFullAccess)
-	wantFull := []string{"acp", "--process-per-session", "--disable-telemetry", "--dangerously-skip-permissions"}
+	fullArgs := antigravityChildArgs([]string{"--cd=/tmp/work", "antigravity-acp", "acp"}, agentproto.AccessModeFullAccess, "/tmp/agy-rules")
+	wantFull := []string{"acp", "--process-per-session", "--disable-telemetry", "--dangerously-skip-permissions", "--add-dir", "/tmp/agy-rules"}
 	if !slices.Equal(fullArgs, wantFull) {
 		t.Fatalf("full args = %#v, want %#v", fullArgs, wantFull)
+	}
+
+	dedupArgs := antigravityChildArgs([]string{"antigravity-acp", "--add-dir", "/tmp/agy-rules"}, agentproto.AccessModeConfirm, "/tmp/agy-rules")
+	wantDedup := []string{"acp", "--process-per-session", "--disable-telemetry", "--add-dir", "/tmp/agy-rules"}
+	if !slices.Equal(dedupArgs, wantDedup) {
+		t.Fatalf("dedup args = %#v, want %#v", dedupArgs, wantDedup)
 	}
 
 	t.Setenv("HTTPS_PROXY", "http://host-proxy.invalid:8080")
@@ -74,12 +113,26 @@ func TestAntigravityChildArgsAndLoopbackNoProxy(t *testing.T) {
 		config: Config{
 			Args:                         []string{"antigravity-acp"},
 			AntigravityRuntimeAccessMode: agentproto.AccessModeAuto,
+			AntigravityRuleDir:           "/tmp/agy-rules",
 			ChildProxyEnv:                []string{"HTTPS_PROXY=http://child-proxy.invalid:8443"},
 		},
 	}
 	args, env := app.buildAntigravityChildLaunch()
-	if !slices.Equal(args, []string{"acp", "--process-per-session", "--disable-telemetry"}) {
-		t.Fatalf("buildAntigravityChildLaunch args = %#v", args)
+	if !slices.Equal(args, []string{"acp", "--process-per-session", "--disable-telemetry", "--add-dir", "/tmp/agy-rules"}) {
+		t.Fatalf("rule_file default buildAntigravityChildLaunch args = %#v", args)
+	}
+
+	appAppend := &App{
+		config: Config{
+			Args:                           []string{"antigravity-acp"},
+			AntigravityRuntimeAccessMode:   agentproto.AccessModeAuto,
+			AntigravityPromptInjectionMode: config.AntigravityPromptInjectionAppend,
+			AntigravityRuleDir:             "/tmp/agy-rules",
+		},
+	}
+	appendArgs, _ := appAppend.buildAntigravityChildLaunch()
+	if !slices.Equal(appendArgs, []string{"acp", "--process-per-session", "--disable-telemetry"}) {
+		t.Fatalf("system_prompt_append buildAntigravityChildLaunch must omit --add-dir, got %#v", appendArgs)
 	}
 	var gotProxy, gotNoProxy, gotLowerNoProxy string
 	for _, kv := range env {

@@ -172,6 +172,11 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 		if accessMode := state.NormalizeAntigravityRuntimeAccessMode(command.AntigravityRuntimeAccessMode); accessMode != "" {
 			env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, accessMode)
 		}
+		promptMode := a.effectiveAntigravityPromptInjectionModeLocked(env)
+		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
+		if promptMode != config.AntigravityPromptInjectionAppend {
+			env = removeEnvKey(env, config.AntigravityAppendSystemPromptEnv)
+		}
 	}
 	launchArgs := append([]string{}, cfg.LaunchArgs...)
 	env, launchArgs, codexProjection, err := a.applyCodexHeadlessProfileConfigLocked(env, launchArgs, backend, command.CodexProfileID, command.CodexAdmissionRef)

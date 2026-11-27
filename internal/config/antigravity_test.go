@@ -111,4 +111,48 @@ func TestAppConfigNormalizesAntigravityBinaryPath(t *testing.T) {
 	if loaded.Config.Antigravity.StateDBPath != "/var/lib/agy/conversation_summaries.db" {
 		t.Fatalf("Antigravity.StateDBPath = %q, want trimmed path", loaded.Config.Antigravity.StateDBPath)
 	}
+
+	cfg.Antigravity.PromptInjectionMode = " SYSTEM-PROMPT-APPEND "
+	if err := WriteAppConfig(cfgPath, cfg); err != nil {
+		t.Fatalf("WriteAppConfig (append): %v", err)
+	}
+	loadedAppend, err := LoadAppConfigAtPath(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath (append): %v", err)
+	}
+	if loadedAppend.Config.Antigravity.PromptInjectionMode != AntigravityPromptInjectionAppend {
+		t.Fatalf("Antigravity.PromptInjectionMode = %q, want %q", loadedAppend.Config.Antigravity.PromptInjectionMode, AntigravityPromptInjectionAppend)
+	}
+}
+
+func TestAntigravityPromptInjectionModePrecedenceAndAliases(t *testing.T) {
+	if got := EffectiveAntigravityPromptInjectionMode(nil, ""); got != AntigravityPromptInjectionRuleFile {
+		t.Fatalf("default mode = %q, want %q", got, AntigravityPromptInjectionRuleFile)
+	}
+	if got := EffectiveAntigravityPromptInjectionMode([]string{AntigravityPromptInjectionModeEnv + "=unknown"}, ""); got != AntigravityPromptInjectionRuleFile {
+		t.Fatalf("invalid env fallback = %q, want %q", got, AntigravityPromptInjectionRuleFile)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"rule_file", AntigravityPromptInjectionRuleFile},
+		{"rule-file", AntigravityPromptInjectionRuleFile},
+		{"rules", AntigravityPromptInjectionRuleFile},
+		{"system_prompt_append", AntigravityPromptInjectionAppend},
+		{"append", AntigravityPromptInjectionAppend},
+		{"meta", AntigravityPromptInjectionAppend},
+		{"bogus", ""},
+	} {
+		if got := NormalizeAntigravityPromptInjectionMode(tc.raw); got != tc.want {
+			t.Fatalf("Normalize(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	envOverride := []string{AntigravityPromptInjectionModeEnv + "=rule-file"}
+	if got := EffectiveAntigravityPromptInjectionMode(envOverride, AntigravityPromptInjectionAppend); got != AntigravityPromptInjectionRuleFile {
+		t.Fatalf("env override lost to config: got %q", got)
+	}
+	if got := EffectiveAntigravityPromptInjectionMode(nil, "append"); got != AntigravityPromptInjectionAppend {
+		t.Fatalf("config alias = %q, want %q", got, AntigravityPromptInjectionAppend)
+	}
 }

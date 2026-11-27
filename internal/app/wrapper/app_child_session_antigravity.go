@@ -28,14 +28,18 @@ func (a *App) launchAntigravityChildSession(ctx context.Context, rawLogger *debu
 }
 
 func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
-	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode)
+	ruleDir := ""
+	if config.EffectiveAntigravityPromptInjectionMode(nil, a.config.AntigravityPromptInjectionMode) == config.AntigravityPromptInjectionRuleFile {
+		ruleDir = strings.TrimSpace(a.config.AntigravityRuleDir)
+	}
+	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode, ruleDir)
 	env := config.FilterEnvWithoutProxy(append([]string{}, os.Environ()...))
 	env = append(env, a.config.ChildProxyEnv...)
 	env = config.EnsureLoopbackNoProxy(env)
 	return args, env
 }
 
-func antigravityChildArgs(wrapperArgs []string, accessMode string) []string {
+func antigravityChildArgs(wrapperArgs []string, accessMode, ruleDir string) []string {
 	var extra []string
 	if match, ok := appserverargs.Find(wrapperArgs); ok && match.Mode == appserverargs.ModeAntigravity {
 		extra = wrapperArgs[match.Index+1:]
@@ -60,7 +64,23 @@ func antigravityChildArgs(wrapperArgs []string, accessMode string) []string {
 			args = append(args, arg)
 		}
 	}
+	if ruleDir = strings.TrimSpace(ruleDir); ruleDir != "" && !argsContainAddDir(args, ruleDir) {
+		args = append(args, "--add-dir", ruleDir)
+	}
 	return args
+}
+
+func argsContainAddDir(args []string, dir string) bool {
+	for i := 0; i < len(args); i++ {
+		trimmed := strings.TrimSpace(args[i])
+		if trimmed == "--add-dir" && i+1 < len(args) && strings.TrimSpace(args[i+1]) == dir {
+			return true
+		}
+		if strings.TrimPrefix(trimmed, "--add-dir=") != trimmed && strings.TrimSpace(strings.TrimPrefix(trimmed, "--add-dir=")) == dir {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) resolveAntigravityBinary(env []string) (string, error) {

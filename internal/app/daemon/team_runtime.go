@@ -23,28 +23,29 @@ import (
 const defaultTeamCarrierLaunchTimeout = 20 * time.Second
 
 type teamCarrierSlot struct {
-	runID             string
-	projectID         string
-	roleID            string
-	instanceID        string
-	carrierInstanceID string
-	backend           agentproto.Backend
-	modelProfile      string
-	worktreePath      string
-	sessionID         string
-	turnID            string
-	standingPrompt    string
-	tokenFilePath     string
-	pid               int
-	connID            uint64
-	codexResumePolicy *agentproto.CodexResumePolicy
-	helloCh           chan struct{}
-	helloOnce         sync.Once
-	idleTimer         *time.Timer
-	idle              bool
-	finished          bool
-	stopping          bool
-	assistantBuf      strings.Builder
+	runID               string
+	projectID           string
+	roleID              string
+	instanceID          string
+	carrierInstanceID   string
+	backend             agentproto.Backend
+	modelProfile        string
+	worktreePath        string
+	sessionID           string
+	turnID              string
+	standingPrompt      string
+	promptInjectionMode string
+	tokenFilePath       string
+	pid                 int
+	connID              uint64
+	codexResumePolicy   *agentproto.CodexResumePolicy
+	helloCh             chan struct{}
+	helloOnce           sync.Once
+	idleTimer           *time.Timer
+	idle                bool
+	finished            bool
+	stopping            bool
+	assistantBuf        strings.Builder
 }
 
 // TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
@@ -268,8 +269,28 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 			launchArgs = projectedArgs
 		}
 	case agentproto.BackendAntigravity:
+		promptMode := r.app.effectiveAntigravityPromptInjectionMode(env)
+		r.mu.Lock()
+		slot.promptInjectionMode = promptMode
+		r.mu.Unlock()
 		env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, agentproto.AccessModeFullAccess)
-		env = mergeTeamAppendSystemPrompt(env, config.AntigravityAppendSystemPromptEnv, req.StandingPrompt)
+		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
+		if promptMode == config.AntigravityPromptInjectionAppend {
+			env = removeEnvKey(env, config.AntigravityRuleDirEnv)
+			env = mergeTeamAppendSystemPrompt(env, config.AntigravityAppendSystemPromptEnv, req.StandingPrompt)
+		} else {
+			env = removeEnvKey(env, config.AntigravityAppendSystemPromptEnv)
+			ruleDir, err := syncAntigravityTeamRuleFile(antigravityTeamRuleDir(cfg.Paths.StateDir, req), req.StandingPrompt)
+			if err != nil {
+				cleanupSlot()
+				return 0, fmt.Errorf("prepare antigravity team rule file: %w", err)
+			}
+			if ruleDir != "" {
+				env = config.UpsertEnvValue(env, config.AntigravityRuleDirEnv, ruleDir)
+			} else {
+				env = removeEnvKey(env, config.AntigravityRuleDirEnv)
+			}
+		}
 		if model := strings.TrimSpace(req.ModelProfile); model != "" && !strings.EqualFold(model, "default") {
 			env = config.UpsertEnvValue(env, config.AntigravityModelEnv, model)
 		}

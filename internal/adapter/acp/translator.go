@@ -38,14 +38,15 @@ type ResolvedCommandResponse struct {
 
 type Translator struct {
 	adapterkit.TranslatorBase
-	dialect            Dialect
-	instanceID         string
-	workspaceRoot      string
-	mcpServers         []MCPServer
-	appendSystemPrompt string
-	initialModel       string
-	initialEffort      string
-	initialMode        string
+	dialect             Dialect
+	instanceID          string
+	workspaceRoot       string
+	mcpServers          []MCPServer
+	promptInjectionMode string
+	appendSystemPrompt  string
+	initialModel        string
+	initialEffort       string
+	initialMode         string
 
 	serverCaps          serverCapabilities
 	initialModelApplied map[string]bool
@@ -190,6 +191,7 @@ func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorO
 		dialect:             normalizeDialect(opts.Dialect),
 		instanceID:          strings.TrimSpace(instanceID),
 		workspaceRoot:       pathcanon.Native(workspaceRoot),
+		promptInjectionMode: normalizeTranslatorPromptInjectionMode(opts.PromptInjectionMode),
 		appendSystemPrompt:  strings.TrimSpace(opts.AppendSystemPrompt),
 		initialModel:        strings.TrimSpace(opts.InitialModel),
 		initialEffort:       strings.TrimSpace(opts.InitialEffort),

@@ -440,6 +440,7 @@ func (cfg AppConfig) normalized() AppConfig {
 	cfg.OpenCode.Profiles = NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles)
 	cfg.Antigravity.BinaryPath = strings.TrimSpace(cfg.Antigravity.BinaryPath)
 	cfg.Antigravity.StateDBPath = strings.TrimSpace(cfg.Antigravity.StateDBPath)
+	cfg.Antigravity.PromptInjectionMode = NormalizeAntigravityPromptInjectionMode(cfg.Antigravity.PromptInjectionMode)
 
 	if cfg.Debug.Pprof != nil {
 		normalized := cfg.Debug.Pprof.normalized()

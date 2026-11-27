@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-11-27`
-> Summary: 已完成 Antigravity CLI (`agy acp`) 在单聊与 AI 团队协作场景下的全量接入，涵盖真机实测协议、只读 SQLite 离线会话目录、原生系统提示词追加、团队角色级模型指定、只读 `/review` 及动态权限/模型/推理控制。
+> Summary: 已完成 Antigravity CLI (`agy acp`) 在单聊与 AI 团队协作场景下的全量接入，涵盖真机实测协议、只读 SQLite 离线会话目录、双模式系统规则/提示词注入（默认官方 `--add-dir` + 隔离 `AGENTS.md`、可选 `_meta.antigravity.systemPrompt.append`）、团队角色级模型指定、只读 `/review` 及动态权限/模型/推理控制。
 
 ---
 
@@ -12,7 +12,7 @@
 
 本方案确立四项核心边界：
 
-1. **协议零 Hack**：运行时通信严格基于 ACP v1 标准接口与 `agy acp` 官方公开参数/扩展字段（包含实测验证的 `_meta.antigravity.systemPrompt.append`），复用并泛化现有 [ACP 适配器](../../internal/adapter/acp/translator.go)，不复制第二套 ACP 协议栈。
+1. **协议零 Hack**：运行时通信严格基于 ACP 标准接口与 `agy acp` 官方公开参数（默认使用官方公开 `--add-dir <isolatedRuleDir>` + `AGENTS.md` 规则文件目录；`system_prompt_append` 模式作为全局可选开关按需启用 `_meta.antigravity.systemPrompt.append`），复用并泛化现有 [ACP 适配器](../../internal/adapter/acp/translator.go)，不复制第二套 ACP 协议栈。
 2. **单聊仅内置 `default` 登录态**：Antigravity 主要面向 Google OAuth 账号体系（兼容 `GEMINI_API_KEY` / ADC 环境变量），单聊不新增多 profile CRUD、数据库表或 `/agyprofile` 命令，直接复用宿主机已登录的 `agy`（或 `agy acp --login`）凭据；同时通过 `configOptions` 原生支持账号内动态 `/model` 与 `/reasoning` 切换。
 3. **AI 团队角色按需单独指定模型**：AI 团队同一群内可能存在统筹、开发、验收等多个职责各异的同事角色，因此复用现有 `team.Role.ModelProfile` 字段允许角色可选指定一个 `agy` 模型（如 `gemini-4-neon`、`claude-opus-5-5-high`），留空或 `"default"` 时跟随宿主机默认。
 4. **可控只读离线会话目录**：在不逆向修改私有状态、不为了拉取历史列表而冷启动运行实例的前提下，通过独立包 `internal/antigravitystate` 以 SQLite **严格只读模式（`mode=ro`）** 查询本地 `~/.gemini/antigravity-cli/conversation_summaries.db`，秒级支撑未连接实例时的最近工作区与历史会话展示，并做好 schema 变更优雅降级。
@@ -50,21 +50,24 @@
   3. `id: "mode"`, `category: "mode"`, `type: "select"`：`default` / `accept-edits` / `auto` / `plan`。
 - 实测 `session/set_config_option` 修改 `model`、`thought_level`、`mode` 均立即返回成功，且在 `session/resume` 时自动保持上次设定。
 
-### 2.3 原生系统提示词追加 `_meta.antigravity.systemPrompt.append`
+### 2.3 双模式规则与系统提示词注入（默认 `--add-dir` 规则文件 / 可选 `_meta`）
 
-- 实测在 `session/new` 和 `session/resume` 的 `params` 中传入：
-  ```json
-  {
-    "_meta": {
-      "antigravity": {
-        "systemPrompt": {
-          "append": "..."
+- **官方规则文件模式（默认：`rule_file`）**：
+  - 官方文档明确记录 `agy acp --add-dir <dir>` 与工作区/目录级 `AGENTS.md` 规则加载，且宿主机真机实测验证：`--add-dir <isolatedRuleDir>` 会同时加载工作区 `AGENTS.md` 与隔离规则目录 `AGENTS.md`，保留全部默认读写与命令工具，不改写工作区 Git 目录或 `~/.gemini/`，且修改规则目录 `AGENTS.md` 后在同会话下一轮即时热加载；单文件官方建议上限为 24,000 bytes（24KB）。
+- **ACP 系统提示词追加模式（可选开关：`system_prompt_append`）**：
+  - 若用户在全局配置或 Web 管理台显式开启 `system_prompt_append`，可在 `session/new` 和 `session/resume` 的 `params` 中传入：
+    ```json
+    {
+      "_meta": {
+        "antigravity": {
+          "systemPrompt": {
+            "append": "..."
+          }
         }
       }
     }
-  }
-  ```
-- 验证结果：模型在新建会话首轮及 `session/resume` 更新追加规则后的下一轮均严格生效，无需退化到用户首轮 prompt 或改写工作区文件。
+    ```
+  - 默认 `rule_file` 模式下，客户端 fail-closed，**完全不发送**上述 `_meta.antigravity.systemPrompt.append` 扩展字段。
 
 ### 2.4 飞书 Streamable HTTP MCP 实测直通
 
@@ -130,10 +133,12 @@
   - `AntigravitySettings` 结构体挂在 `AppConfig.Antigravity`：
     ```go
     type AntigravitySettings struct {
-        BinaryPath  string `json:"binaryPath,omitempty"`
-        StateDBPath string `json:"stateDbPath,omitempty"`
+        BinaryPath          string `json:"binaryPath,omitempty"`
+        StateDBPath         string `json:"stateDbPath,omitempty"`
+        PromptInjectionMode string `json:"promptInjectionMode,omitempty"` // "rule_file" (默认) | "system_prompt_append"
     }
     ```
+  - 提示词注入模式解析：`EffectiveAntigravityPromptInjectionMode(env, configured)` 遵循 `CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE` > `antigravity.promptInjectionMode` > 默认 `rule_file`。
   - 二进制解析函数 `ResolveAntigravityBinary(env []string, configuredBinary string) (string, error)`，优先级：
     1. `CODEX_REMOTE_ANTIGRAVITY_BINARY` → `AGY_BIN` → `ANTIGRAVITY_BIN`
     2. `antigravity.binaryPath`
@@ -144,6 +149,8 @@
     - `AntigravityBinaryEnv = "AGY_BIN"`
     - `AntigravityAltBinaryEnv = "ANTIGRAVITY_BIN"`
     - `AntigravityStateDBEnv = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"`
+    - `AntigravityPromptInjectionModeEnv = "CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE"`
+    - `AntigravityRuleDirEnv = "CODEX_REMOTE_ANTIGRAVITY_RULE_DIR"`
     - `AntigravityAppendSystemPromptEnv = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"`
     - `AntigravityModelEnv = "CODEX_REMOTE_ANTIGRAVITY_MODEL"`
     - `AntigravityEffortEnv = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"`
@@ -235,12 +242,11 @@ const (
   - `supportsLoadSession`、`supportsResume`、`supportsList`、`supportsClose`、`supportsFork`
   - `supportsHTTPMCP`、`supportsSystemPromptAppend`（检查 `result.agentCapabilities._meta.antigravity.systemPrompt.append`）
 
-### 5.2 `_meta.antigravity.systemPrompt.append` 注入
+### 5.2 `_meta.antigravity.systemPrompt.append` 门禁与双模式隔离
 
-- 新增辅助方法构造 `session/new` 与 `session/resume` 请求参数：
-  - 默认系统追加来自 `Translator.appendSystemPrompt`；
-  - 对单次只读 `/review` 会话（`command.Target.Purpose == agentproto.PromptPurposeReview`），允许在本次 `session/new` 上下文中额外附加严格只读审阅守则，不影响后续普通会话或原会话恢复。
-  - 仅当 `supportsSystemPromptAppend == true`（或在 `DialectAntigravity` 下握手已声明支持）且文本非空时写入 `params._meta.antigravity.systemPrompt.append`。
+- `TranslatorOptions` 接收 `PromptInjectionMode`（未设置或未知值时 fail-closed 归一为 `rule_file`）：
+  - 当 `PromptInjectionMode == "rule_file"`（默认）时：`allowsSystemPromptAppend()` 恒返回 `false`，`session/new`、`session/resume` 以及只读 `/review` **均不发送任何 `_meta` 字段**，彻底避免在默认路径发送未公开系统提示词扩展参数；
+  - 仅当全局配置或环境变量显式启用 `"system_prompt_append"`、且服务端在 `initialize` 能力中声明支持时，才构造 `params._meta.antigravity.systemPrompt.append`（涵盖长期 `AppendSystemPrompt` 与单次只读 `/review` 审阅只读约束，互不污染）。
 
 ### 5.3 `configOptions` 与 `models.availableModels` 统一解析
 
@@ -305,8 +311,9 @@ const (
 - 严格遵循 `internal/execlaunch.CommandContext` 启动子进程，禁止裸 `exec.Command`。
 - CLI 启动参数构建：
   ```text
-  agy acp --process-per-session --disable-telemetry [--dangerously-skip-permissions]
+  agy acp --process-per-session --disable-telemetry [--add-dir <ruleDir>] [--dangerously-skip-permissions]
   ```
+  - 仅在 `rule_file` 模式下且 `CODEX_REMOTE_ANTIGRAVITY_RULE_DIR` 非空时追加 `--add-dir <ruleDir>`（并去重避免重复参数）；`system_prompt_append` 模式下不追加 `--add-dir`。
   - 当单聊生效权限为 `full_access` 或运行时为 AI 团队（`team-*`）时附加 `--dangerously-skip-permissions`；其余情况保持标准权限检查并通过 ACP `session/request_permission` 上报飞书审批卡。
 - 环境变量处理：
   - 过滤宿主外部代理后附加 `a.config.ChildProxyEnv`，并确保 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`（防止本地 MCP 与 `teamctl` 回环请求误走代理）。
@@ -335,10 +342,10 @@ const (
    - [internal/core/state/types.go](../../internal/core/state/types.go) 新增 `ReviewExecutorAntigravityACPNew ReviewExecutorKind = "antigravity_acp_new"`。
    - [service_review_uncommitted.go](../../internal/core/orchestrator/service_review_uncommitted.go) 在 `startReview` 中：对 `BackendAntigravity`，调用 `buildReviewTargetContext` 准备 diff/commit 上下文，按 `PromptExecutionModeStartEphemeral` + `PromptPurposeReview` 派发（不依赖 `ParentThreadID` fork）。
    - [service_queue.go](../../internal/core/orchestrator/service_queue.go)：对 `PromptPurposeReview` 强制冻结 `FrozenPlanMode = on`；若当前会话或运行中实例处于 `full_access`（`--dangerously-skip-permissions`），在审阅队列表项上临时将 `FrozenOverride.AccessMode` 降权为 `AccessModeConfirm` 触发无 skip-permissions 的安全重启执行审阅，而不改写用户持久化的 `PromptOverride.AccessMode`；若该重启失败/中断，由 [service_recovery_core.go](../../internal/core/orchestrator/service_recovery_core.go) 自动清理 `Pending` 状态的 `ReviewSession`。
-2. **三重原生 ACP 只读隔离**：
-   - **第一重（系统约束）**：仅在本次审阅 `session/new` 的 `_meta.antigravity.systemPrompt.append` 追加只读审阅约束（禁止修改文件、禁止运行带副作用命令、按严重级别输出文件行号结论与测试缺口）。
-   - **第二重（原生模式切换）**：`session/new` 返回后，ACP 适配器自动调用 `session/set_config_option(mode="plan")`，由 Antigravity 服务端原生切入规划只读模式。
-   - **第三重（客户端硬闸门）**：复用 [observe.go](../../internal/adapter/acp/observe.go#L714) `reviewSessionReadOnly(sessionID)`，拦截并拒绝任何 `fs/write_text_file` 及写入/执行类权限请求。
+2. **多防线原生 ACP 只读隔离**：
+   - **只读审阅语义与模式**：[service_review_uncommitted.go](../../internal/core/orchestrator/service_review_uncommitted.go) 在 `buildReviewTargetContext` 生成的审阅提示词中明确要求只读审查，同时 `session/new` 返回后由 ACP 适配器自动发送 `session/set_config_option(mode="plan")`，由 Antigravity 服务端原生切入规划只读模式；
+   - **可选系统追加**：仅在用户显式启用 `system_prompt_append` 模式时，额外通过本次 `session/new` 的 `_meta.antigravity.systemPrompt.append` 注入只读审阅约束（默认 `rule_file` 模式下零 `_meta`）；
+   - **客户端硬闸门**：复用 [observe.go](../../internal/adapter/acp/observe.go#L714) `reviewSessionReadOnly(sessionID)`，拦截并拒绝任何 `fs/write_text_file` 及写入/执行类权限请求。
 3. **生命周期回收**：
    - 审阅卡片上的“继续追问”继续路由到 `ReviewThreadID`（`ResumeExisting` + `PromptPurposeReview`，保持 `mode="plan"`）；
    - 点击“退出审阅”或按意见改代码切换回主会话后，向该审阅 `sessionId` 发 `session/close` 回收独立 worker 进程，父主会话完全零污染。
@@ -360,9 +367,10 @@ const (
   - `[什么？]`（`fork_ephemeral`，在 `service_detour.go` 对不支持 fork 的后端给出明确提示，建议改用 `[耸肩摊手]`）
   - `PromptSuggestion`（ACP 无下一步建议能力，自动不展示，与 OpenCode 一致）
 
-### 6.5 Web Admin 环境检测
+### 6.5 Web Admin 环境检测与设置面板
 
 - [admin_runtime_requirements.go](../../internal/app/daemon/admin_runtime_requirements.go) 新增 `antigravity_binary` 检测项与 `ResolvedAntigravityBinary` 返回字段：未安装或未登录不阻塞服务整体启动，若启用 Antigravity 角色或单聊切换前可在 Web 状态页直接看到二进制定位结果。
+- 新增 `GET/PUT /api/admin/antigravity/settings`（[admin_antigravity_settings.go](../../internal/app/daemon/admin_antigravity_settings.go)）与 Web 管理台 **对话后端 → Antigravity** 选项卡（[AntigravitySettingsSection.tsx](../../web/src/routes/admin/AntigravitySettingsSection.tsx)、[AdminRoute.tsx](../../web/src/routes/AdminRoute.tsx)）：支持可视化查看 `agy` 可用状态、环境变量覆盖提示以及全局切换 `promptInjectionMode`（`rule_file` / `system_prompt_append`）。
 
 ---
 
@@ -389,15 +397,17 @@ const (
        - 若匹配到基础模型 ID（如 `gemini-4-neon`、`gemini-pro-orchestrator-neon`），仅下发 `session/set_config_option(model)`；
        - **严格 Fail-Fast**：若配置的模型 ID（或组合 suffix 变体）在当前账号 `availableModels` / `configOptions[model]` 中不存在，立即停止启动并上抛带 `antigravity_model_unavailable` 结构化错误码（`Retryable: false`，列出可用模型范围），经 [team_runtime.go](../../internal/app/daemon/team_runtime.go) `formatCarrierErrorReason` 保留错误码传给 [crash_breaker.go](../../internal/app/team/crash_breaker.go)，在首次失败即触发熔断（涵盖 `antigravity_model_unavailable`、`antigravity_invalid_model`、`antigravity_auth_required`、`antigravity_binary_not_found`），**绝不静默降级或盲目重试**。
 
-### 7.3 常驻守则（`StandingPrompt`）原生注入与热刷新
+### 7.3 常驻守则（`StandingPrompt`）双模式注入与热刷新
 
-- 与 OpenCode（只能混入首轮 user prompt）不同，Antigravity 享有一等系统级指令通道：
-  - [team_runtime.go](../../internal/app/daemon/team_runtime.go) 在 `Launch` 新增 `case agentproto.BackendAntigravity:`，将 `req.StandingPrompt` 写入环境变量 `CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT`；
-  - Wrapper 经 `_meta.antigravity.systemPrompt.append` 在 `session/new` 和 `session/resume` 时直接注入给 Antigravity Server；
-  - [coordinator.go](../../internal/app/team/coordinator.go#L414) 的 `IncludeStandingInPrompt` 保持 `backend == agentproto.BackendOpenCode && isFreshSession`，不污染 Antigravity 首轮用户消息；
-  - 当同事花名册/守则更新触发 `StandingPromptRefresh` 时：
-    - Warm pool 因 `slot.standingPrompt != req.StandingPrompt` 自动回收重建新进程；
-    - 已有会话复用场景在 `session/resume` 时自动携带最新 `appendSystemPrompt`，实现系统规则无损热更新。
+- 与 OpenCode（只能混入首轮 user prompt）不同，Antigravity 同时支持两种独立的系统级守则注入方式（全局默认 `rule_file`，可随时切换至 `system_prompt_append`，均不污染首轮用户消息；[coordinator.go](../../internal/app/team/coordinator.go#L414) 的 `IncludeStandingInPrompt` 仍仅保留给 `BackendOpenCode`）：
+  1. **官方规则文件模式（默认：`rule_file`）**：
+     - [team_antigravity_rules.go](../../internal/app/daemon/team_antigravity_rules.go) 与 [team_runtime.go](../../internal/app/daemon/team_runtime.go) 将 `req.StandingPrompt` 原子写入成员隔离目录 `<TeamHomeDir>/antigravity-rules/AGENTS.md`（无 `TeamHomeDir` 时落到 `<StateDir>/team-antigravity-rules/<project>/<role>/AGENTS.md`），绝不写入成员 Git worktree 或 `~/.gemini/`；若规则超过 24,000 bytes 官方软上限则打印告警，若清空则自动删除旧 `AGENTS.md`；
+     - Daemon 将路径写入 `CODEX_REMOTE_ANTIGRAVITY_RULE_DIR`（并剥离 `CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT`），Wrapper 通过公开参数 `agy acp ... --add-dir <ruleDir>` 加载，ACP 适配器**零 `_meta` 发送**。
+  2. **ACP 系统提示词追加模式（可选：`system_prompt_append`）**：
+     - 当全局配置或环境变量切为 `system_prompt_append` 时，Daemon 写入 `CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT` 并剥离 `CODEX_REMOTE_ANTIGRAVITY_RULE_DIR`，Wrapper 与 ACP 适配器不传 `--add-dir`，改为通过 `_meta.antigravity.systemPrompt.append` 随 `session/new` / `session/resume` 发送。
+- **热刷新与 Warm Pool 隔离**：
+  - 当同事花名册/守则更新触发 `StandingPromptRefresh` 时，Warm Pool 因 `slot.standingPrompt != req.StandingPrompt` 自动淘汰旧进程，同步覆盖更新 `antigravity-rules/AGENTS.md`；
+  - 当管理员通过配置或 Web 管理台切换注入模式时，[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go) 的 `tryAcquireWarmSlot` 会校验 `slot.promptInjectionMode`，立即淘汰与当前全局模式不一致的 Warm Slot 并用新模式重建进程。
 
 ### 7.4 全自动执行、CLI 工具与生命周期全打通
 
@@ -442,9 +452,9 @@ const (
 
 ### Phase 4：AI 团队协作与 Web 管理端
 1. [internal/app/team/stalled_live.go](../../internal/app/team/stalled_live.go)：`SupportsLiveTurnSteer` 接入 `BackendAntigravity`。
-2. [internal/app/daemon/team_runtime.go](../../internal/app/daemon/team_runtime.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go)：Launch 注入 `StandingPrompt` / `ModelProfile`、Warm Pool TTL。
-3. [internal/app/daemon/admin_team.go](../../internal/app/daemon/admin_team.go) & 新增 `GET /api/admin/antigravity/models`。
-4. [web/src/routes/admin/TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)、[web/src/lib/types.ts](../../web/src/lib/types.ts)（+ 对应前端测试与重新打包 `internal/app/daemon/adminui/dist`）。
+2. [internal/app/daemon/team_runtime.go](../../internal/app/daemon/team_runtime.go)、[team_antigravity_rules.go](../../internal/app/daemon/team_antigravity_rules.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go)：双模式 `StandingPrompt` 注入、`ModelProfile`、`promptInjectionMode` Warm Pool 校验与 TTL。
+3. [internal/app/daemon/admin_team.go](../../internal/app/daemon/admin_team.go)、[admin_antigravity_models.go](../../internal/app/daemon/admin_antigravity_models.go) & [admin_antigravity_settings.go](../../internal/app/daemon/admin_antigravity_settings.go)（`GET /api/admin/antigravity/models`、`GET/PUT /api/admin/antigravity/settings`）。
+4. [web/src/routes/admin/TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)、[web/src/routes/admin/AntigravitySettingsSection.tsx](../../web/src/routes/admin/AntigravitySettingsSection.tsx)、[web/src/routes/AdminRoute.tsx](../../web/src/routes/AdminRoute.tsx)、[web/src/lib/types.ts](../../web/src/lib/types.ts)（+ 对应前端测试与重新打包 `internal/app/daemon/adminui/dist`）。
 
 ### Phase 5：规范同步、门禁与真机验收
 1. 同步 [remote-surface-state-machine.md](../general/remote-surface-state-machine.md) 及状态机 guardrail 核查；将本设计文档在全部实现合并后迁入 `docs/implemented/`。
@@ -473,8 +483,8 @@ const (
    - `ReviewExecutorAntigravityACPNew` 创建只读临时审阅会话、追问与退出 `session/close`；
    - 指定无效模型 Fail-Fast、`agy` 缺失与 `-32000` 引导提示。
 4. **`internal/app/daemon`（Team Parity） & Web 前端**：
-   - Team 启动参数、环境变量注入（`TEAMCTL_*`、`APPEND_SYSTEM_PROMPT`、`MODEL`）、Warm Pool 复用与 `standingPrompt` 变更淘汰、Steer 路由、`usage_update` 触发 RFC 070 回收、`DetectSendIntentCommand` 识别 `teamctl msg send`；
-   - `GET /api/admin/antigravity/models` 鉴权、缓存与异常降级；`TeamSection.test.tsx` 覆盖模型选择与编辑提交。
+   - Team 启动参数、环境变量注入（`TEAMCTL_*`、`RULE_DIR` / `APPEND_SYSTEM_PROMPT`、`PROMPT_INJECTION_MODE`、`MODEL`）、隔离目录 `AGENTS.md` 物化与清理、Warm Pool 复用及 `standingPrompt`/`promptInjectionMode` 变更淘汰、Steer 路由、`usage_update` 触发 RFC 070 回收、`DetectSendIntentCommand` 识别 `teamctl msg send`；
+   - `GET /api/admin/antigravity/models`、`GET/PUT /api/admin/antigravity/settings` 鉴权、部分更新字段保留、缓存与异常降级；`TeamSection.test.tsx`、`AntigravitySettingsSection.test.tsx`、`AdminRoute.test.tsx` 覆盖模型选择与注入模式切换保存。
 
 ### 9.2 真机端到端验收清单（本机 `agy 1.5.18`）
 

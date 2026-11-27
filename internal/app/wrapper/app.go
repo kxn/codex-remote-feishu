@@ -51,37 +51,39 @@ type Config struct {
 	Args            []string
 	ConfigPath      string
 
-	InstanceID                   string
-	DisplayName                  string
-	WorkspaceRoot                string
-	WorkspaceKey                 string
-	ShortName                    string
-	Backend                      agentproto.Backend
-	CodexProfileID               string
-	ClaudeProfileID              string
-	ClaudeReasoningEffort        string
-	OpenCodeProfileID            string
-	OpenCodeRuntimeAccessMode    string
-	AntigravityRuntimeAccessMode string
-	AntigravityModel             string
-	AntigravityEffort            string
-	AntigravityAppendPrompt      string
-	ResumeThreadID               string
-	Source                       string
-	Managed                      bool
-	Lifetime                     string
-	ParentPID                    int
-	Version                      string
-	Branch                       string
-	BuildFingerprint             string
-	BinaryPath                   string
-	ChildProxyEnv                []string
-	DaemonBinaryPath             string
-	DaemonUseSystemProxy         bool
-	RuntimePaths                 relayruntime.Paths
-	DebugRelayFlow               bool
-	DebugRelayRaw                bool
-	RawLogPath                   string
+	InstanceID                     string
+	DisplayName                    string
+	WorkspaceRoot                  string
+	WorkspaceKey                   string
+	ShortName                      string
+	Backend                        agentproto.Backend
+	CodexProfileID                 string
+	ClaudeProfileID                string
+	ClaudeReasoningEffort          string
+	OpenCodeProfileID              string
+	OpenCodeRuntimeAccessMode      string
+	AntigravityRuntimeAccessMode   string
+	AntigravityModel               string
+	AntigravityEffort              string
+	AntigravityPromptInjectionMode string
+	AntigravityAppendPrompt        string
+	AntigravityRuleDir             string
+	ResumeThreadID                 string
+	Source                         string
+	Managed                        bool
+	Lifetime                       string
+	ParentPID                      int
+	Version                        string
+	Branch                         string
+	BuildFingerprint               string
+	BinaryPath                     string
+	ChildProxyEnv                  []string
+	DaemonBinaryPath               string
+	DaemonUseSystemProxy           bool
+	RuntimePaths                   relayruntime.Paths
+	DebugRelayFlow                 bool
+	DebugRelayRaw                  bool
+	RawLogPath                     string
 }
 
 func LoadConfig(args []string, version, branch string) (Config, error) {
@@ -147,43 +149,50 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 	if parsed, ok := agentproto.ParseBackend(backend); ok {
 		backend = parsed
 	}
+	configPath := xutil.FirstNonEmpty(services.ConfigPath, loaded.ConfigPath, paths.ConfigFile)
+	configuredAntigravityPromptMode := ""
+	if appCfg, appCfgErr := config.LoadAppConfigAtPath(configPath); appCfgErr == nil {
+		configuredAntigravityPromptMode = appCfg.Config.Antigravity.PromptInjectionMode
+	}
 	return Config{
-		RelayServerURL:               loaded.RelayServerURL,
-		CodexRealBinary:              loaded.CodexRealBinary,
-		NameMode:                     loaded.NameMode,
-		Args:                         args,
-		ConfigPath:                   xutil.FirstNonEmpty(services.ConfigPath, loaded.ConfigPath, paths.ConfigFile),
-		InstanceID:                   instanceID,
-		DisplayName:                  displayName,
-		WorkspaceRoot:                workspaceRoot,
-		WorkspaceKey:                 state.ResolveWorkspaceKey(workspaceRoot),
-		ShortName:                    shortName,
-		Backend:                      backend,
-		CodexProfileID:               state.NormalizeCodexProfileID(os.Getenv(config.CodexRuntimeProfileIDEnv)),
-		ClaudeProfileID:              state.NormalizeClaudeProfileID(os.Getenv(config.ClaudeRuntimeProfileIDEnv)),
-		ClaudeReasoningEffort:        state.NormalizeReasoningEffort(os.Getenv(config.ClaudeEffortLevelEnv)),
-		OpenCodeProfileID:            state.NormalizeOpenCodeProfileID(os.Getenv(config.OpenCodeRuntimeProfileIDEnv)),
-		OpenCodeRuntimeAccessMode:    state.NormalizeOpenCodeRuntimeAccessMode(os.Getenv(config.OpenCodeRuntimeAccessModeEnv)),
-		AntigravityRuntimeAccessMode: state.NormalizeAntigravityRuntimeAccessMode(os.Getenv(config.AntigravityRuntimeAccessModeEnv)),
-		AntigravityModel:             strings.TrimSpace(os.Getenv(config.AntigravityModelEnv)),
-		AntigravityEffort:            strings.TrimSpace(os.Getenv(config.AntigravityEffortEnv)),
-		AntigravityAppendPrompt:      strings.TrimSpace(os.Getenv(config.AntigravityAppendSystemPromptEnv)),
-		ResumeThreadID:               strings.TrimSpace(os.Getenv(config.ResumeThreadIDEnv)),
-		Source:                       source,
-		Managed:                      managed,
-		Lifetime:                     string(lifetime),
-		ParentPID:                    parentPID,
-		Version:                      xutil.FirstNonEmpty(strings.TrimSpace(version), "dev"),
-		Branch:                       xutil.FirstNonEmpty(strings.TrimSpace(branch), "dev"),
-		BuildFingerprint:             binaryIdentity.BuildFingerprint,
-		BinaryPath:                   binaryIdentity.BinaryPath,
-		ChildProxyEnv:                config.CaptureAndClearProxyEnv(),
-		DaemonBinaryPath:             binaryIdentity.BinaryPath,
-		DaemonUseSystemProxy:         services.FeishuUseSystemProxy,
-		RuntimePaths:                 paths,
-		DebugRelayFlow:               loaded.DebugRelayFlow || services.DebugRelayFlow,
-		DebugRelayRaw:                loaded.DebugRelayRaw || services.DebugRelayRaw,
-		RawLogPath:                   relayruntime.WrapperRawLogFile(paths.LogsDir, os.Getpid()),
+		RelayServerURL:                 loaded.RelayServerURL,
+		CodexRealBinary:                loaded.CodexRealBinary,
+		NameMode:                       loaded.NameMode,
+		Args:                           args,
+		ConfigPath:                     configPath,
+		InstanceID:                     instanceID,
+		DisplayName:                    displayName,
+		WorkspaceRoot:                  workspaceRoot,
+		WorkspaceKey:                   state.ResolveWorkspaceKey(workspaceRoot),
+		ShortName:                      shortName,
+		Backend:                        backend,
+		CodexProfileID:                 state.NormalizeCodexProfileID(os.Getenv(config.CodexRuntimeProfileIDEnv)),
+		ClaudeProfileID:                state.NormalizeClaudeProfileID(os.Getenv(config.ClaudeRuntimeProfileIDEnv)),
+		ClaudeReasoningEffort:          state.NormalizeReasoningEffort(os.Getenv(config.ClaudeEffortLevelEnv)),
+		OpenCodeProfileID:              state.NormalizeOpenCodeProfileID(os.Getenv(config.OpenCodeRuntimeProfileIDEnv)),
+		OpenCodeRuntimeAccessMode:      state.NormalizeOpenCodeRuntimeAccessMode(os.Getenv(config.OpenCodeRuntimeAccessModeEnv)),
+		AntigravityRuntimeAccessMode:   state.NormalizeAntigravityRuntimeAccessMode(os.Getenv(config.AntigravityRuntimeAccessModeEnv)),
+		AntigravityModel:               strings.TrimSpace(os.Getenv(config.AntigravityModelEnv)),
+		AntigravityEffort:              strings.TrimSpace(os.Getenv(config.AntigravityEffortEnv)),
+		AntigravityPromptInjectionMode: config.EffectiveAntigravityPromptInjectionMode(os.Environ(), configuredAntigravityPromptMode),
+		AntigravityAppendPrompt:        strings.TrimSpace(os.Getenv(config.AntigravityAppendSystemPromptEnv)),
+		AntigravityRuleDir:             strings.TrimSpace(os.Getenv(config.AntigravityRuleDirEnv)),
+		ResumeThreadID:                 strings.TrimSpace(os.Getenv(config.ResumeThreadIDEnv)),
+		Source:                         source,
+		Managed:                        managed,
+		Lifetime:                       string(lifetime),
+		ParentPID:                      parentPID,
+		Version:                        xutil.FirstNonEmpty(strings.TrimSpace(version), "dev"),
+		Branch:                         xutil.FirstNonEmpty(strings.TrimSpace(branch), "dev"),
+		BuildFingerprint:               binaryIdentity.BuildFingerprint,
+		BinaryPath:                     binaryIdentity.BinaryPath,
+		ChildProxyEnv:                  config.CaptureAndClearProxyEnv(),
+		DaemonBinaryPath:               binaryIdentity.BinaryPath,
+		DaemonUseSystemProxy:           services.FeishuUseSystemProxy,
+		RuntimePaths:                   paths,
+		DebugRelayFlow:                 loaded.DebugRelayFlow || services.DebugRelayFlow,
+		DebugRelayRaw:                  loaded.DebugRelayRaw || services.DebugRelayRaw,
+		RawLogPath:                     relayruntime.WrapperRawLogFile(paths.LogsDir, os.Getpid()),
 	}, nil
 }
 

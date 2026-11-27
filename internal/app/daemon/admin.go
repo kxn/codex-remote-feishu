@@ -238,6 +238,8 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/opencode/profiles/{id}", a.requireAdmin(a.handleOpenCodeProfileDelete))
 	mux.HandleFunc("GET /api/admin/opencode/profiles/{id}/references", a.requireAdmin(a.handleOpenCodeProfileReferences))
 	mux.HandleFunc("GET /api/admin/antigravity/models", a.requireAdmin(a.handleAntigravityModelsList))
+	mux.HandleFunc("GET /api/admin/antigravity/settings", a.requireAdmin(a.handleAntigravitySettingsGet))
+	mux.HandleFunc("PUT /api/admin/antigravity/settings", a.requireAdmin(a.handleAntigravitySettingsPut))
 	mux.HandleFunc("GET /api/admin/vision-assist", a.requireAdmin(a.handleVisionAssistGet))
 	mux.HandleFunc("PUT /api/admin/vision-assist", a.requireAdmin(a.handleVisionAssistPut))
 	mux.HandleFunc("GET /api/admin/external-access/status", a.requireAdmin(a.handleAdminExternalAccessStatus))

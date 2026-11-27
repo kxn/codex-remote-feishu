@@ -714,6 +714,23 @@ export interface VisionAssistResponse {
   settings: VisionAssistSettings;
 }
 
+export type AntigravityPromptInjectionMode = "rule_file" | "system_prompt_append";
+
+export interface AntigravitySettings {
+  binaryPath?: string;
+  stateDbPath?: string;
+  promptInjectionMode?: AntigravityPromptInjectionMode;
+}
+
+export interface AntigravitySettingsResponse {
+  settings: AntigravitySettings;
+  effectivePromptInjectionMode: AntigravityPromptInjectionMode;
+  envOverridePromptInjectionMode?: AntigravityPromptInjectionMode;
+  resolvedBinary?: string;
+  binaryAvailable: boolean;
+  binaryError?: string;
+}
+
 export interface TeamArchetypePreset {
   id: string;
   name: string;

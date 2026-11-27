@@ -1314,4 +1314,65 @@ describe("AdminRoute", () => {
     expect(screen.getByRole("button", { name: /TechLead/ })).toBeInTheDocument();
     expect(calls.some((call) => call.path === "/api/admin/team/overview")).toBe(true);
   });
+
+  it("opens Antigravity backend settings tab lazily and saves prompt injection mode", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    const { calls } = installMockFetch(
+      makeSingleRobotAdminRoutes(makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" }), {
+        "/api/admin/antigravity/settings": (call: MockFetchCall) => {
+          if (call.method === "PUT") {
+            const parsed = JSON.parse(String(call.init?.body)) as {
+              promptInjectionMode?: string;
+            };
+            return {
+              body: {
+                settings: { promptInjectionMode: parsed.promptInjectionMode },
+                effectivePromptInjectionMode: parsed.promptInjectionMode,
+                resolvedBinary: "/usr/local/bin/agy",
+                binaryAvailable: true,
+              },
+            };
+          }
+          return {
+            body: {
+              settings: { promptInjectionMode: "rule_file" },
+              effectivePromptInjectionMode: "rule_file",
+              resolvedBinary: "/usr/local/bin/agy",
+              binaryAvailable: true,
+            },
+          };
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "对话后端");
+    expect(await screen.findByRole("heading", { name: "Claude" })).toBeInTheDocument();
+    expect(
+      calls.some((call) => call.path === "/api/admin/antigravity/settings"),
+    ).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Antigravity" }));
+    expect(
+      await screen.findByRole("heading", { name: "Antigravity (agy)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("本机 agy 可用")).toBeInTheDocument();
+
+    const select = screen.getByLabelText("角色守则注入方式") as HTMLSelectElement;
+    expect(select.value).toBe("rule_file");
+
+    await user.selectOptions(select, "system_prompt_append");
+    await user.click(screen.getByRole("button", { name: "保存设置" }));
+
+    expect(await screen.findByText("Antigravity 设置已保存。")).toBeInTheDocument();
+    const putCall = calls.find(
+      (call) =>
+        call.method === "PUT" && call.path === "/api/admin/antigravity/settings",
+    );
+    expect(putCall).toBeDefined();
+    expect(JSON.parse(String(putCall?.init?.body))).toEqual({
+      promptInjectionMode: "system_prompt_append",
+    });
+  });
 });

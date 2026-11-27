@@ -8,19 +8,60 @@ import (
 )
 
 const (
-	AntigravityConfiguredBinaryEnv   = "CODEX_REMOTE_ANTIGRAVITY_BINARY"
-	AntigravityBinaryEnv             = "AGY_BIN"
-	AntigravityAltBinaryEnv          = "ANTIGRAVITY_BIN"
-	AntigravityStateDBEnv            = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"
-	AntigravityAppendSystemPromptEnv = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"
-	AntigravityModelEnv              = "CODEX_REMOTE_ANTIGRAVITY_MODEL"
-	AntigravityEffortEnv             = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"
-	AntigravityRuntimeAccessModeEnv  = "CODEX_REMOTE_ANTIGRAVITY_RUNTIME_ACCESS_MODE"
+	AntigravityConfiguredBinaryEnv    = "CODEX_REMOTE_ANTIGRAVITY_BINARY"
+	AntigravityBinaryEnv              = "AGY_BIN"
+	AntigravityAltBinaryEnv           = "ANTIGRAVITY_BIN"
+	AntigravityStateDBEnv             = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"
+	AntigravityAppendSystemPromptEnv  = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"
+	AntigravityRuleDirEnv             = "CODEX_REMOTE_ANTIGRAVITY_RULE_DIR"
+	AntigravityPromptInjectionModeEnv = "CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE"
+	AntigravityModelEnv               = "CODEX_REMOTE_ANTIGRAVITY_MODEL"
+	AntigravityEffortEnv              = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"
+	AntigravityRuntimeAccessModeEnv   = "CODEX_REMOTE_ANTIGRAVITY_RUNTIME_ACCESS_MODE"
+
+	AntigravityPromptInjectionRuleFile = "rule_file"
+	AntigravityPromptInjectionAppend   = "system_prompt_append"
 )
 
 type AntigravitySettings struct {
-	BinaryPath  string `json:"binaryPath,omitempty"`
-	StateDBPath string `json:"stateDbPath,omitempty"`
+	BinaryPath          string `json:"binaryPath,omitempty"`
+	StateDBPath         string `json:"stateDbPath,omitempty"`
+	PromptInjectionMode string `json:"promptInjectionMode,omitempty"`
+}
+
+// NormalizeAntigravityPromptInjectionMode normalizes Antigravity role/system
+// prompt injection modes, returning "" for unrecognized or empty inputs.
+func NormalizeAntigravityPromptInjectionMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case AntigravityPromptInjectionRuleFile, "rule-file", "rulefile", "rules", "file":
+		return AntigravityPromptInjectionRuleFile
+	case AntigravityPromptInjectionAppend, "system-prompt-append", "append", "meta":
+		return AntigravityPromptInjectionAppend
+	default:
+		return ""
+	}
+}
+
+// EnvAntigravityPromptInjectionMode returns the normalized prompt injection
+// mode configured in env, or "" if unset or invalid.
+func EnvAntigravityPromptInjectionMode(env []string) string {
+	val, ok := lookupEnvValue(env, AntigravityPromptInjectionModeEnv)
+	if !ok {
+		return ""
+	}
+	return NormalizeAntigravityPromptInjectionMode(val)
+}
+
+// EffectiveAntigravityPromptInjectionMode resolves the active Antigravity
+// prompt injection mode with precedence: env > config > rule_file (default).
+func EffectiveAntigravityPromptInjectionMode(env []string, configured string) string {
+	if fromEnv := EnvAntigravityPromptInjectionMode(env); fromEnv != "" {
+		return fromEnv
+	}
+	if fromCfg := NormalizeAntigravityPromptInjectionMode(configured); fromCfg != "" {
+		return fromCfg
+	}
+	return AntigravityPromptInjectionRuleFile
 }
 
 // ResolveAntigravityBinary resolves the `agy` executable for daemon-owned

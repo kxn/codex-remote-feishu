@@ -71,6 +71,10 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 	key := warmRoleKey(req.ProjectID, req.RoleID)
 	tokenFilePath := strings.TrimSpace(req.TokenFilePath)
 	reqSession := strings.TrimSpace(req.SessionID)
+	wantPromptMode := ""
+	if backend == agentproto.BackendAntigravity && r.app != nil {
+		wantPromptMode = r.app.effectiveAntigravityPromptInjectionMode(r.app.headlessRuntime.BaseEnv)
+	}
 
 	r.mu.Lock()
 	if r.idleSlots == nil {
@@ -96,6 +100,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.modelProfile == req.ModelProfile &&
 		slot.worktreePath == req.WorktreePath &&
 		slot.standingPrompt == req.StandingPrompt &&
+		(backend != agentproto.BackendAntigravity || slot.promptInjectionMode == wantPromptMode) &&
 		(reqSession == "" || slot.sessionID == reqSession) &&
 		slot.connID != 0 &&
 		!slot.stopping

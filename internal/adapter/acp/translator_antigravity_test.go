@@ -142,8 +142,9 @@ func initAntigravityTranslator(t *testing.T, opts TranslatorOptions) *Translator
 
 func TestAntigravityHandshakeModelCatalogSystemPromptAndConfigOptions(t *testing.T) {
 	tr := initAntigravityTranslator(t, TranslatorOptions{
-		AppendSystemPrompt: "# Standing Rule\nUse teamctl.",
-		InitialModel:       "claude-opus-5-5-medium",
+		PromptInjectionMode: "system_prompt_append",
+		AppendSystemPrompt:  "# Standing Rule\nUse teamctl.",
+		InitialModel:        "claude-opus-5-5-medium",
 	})
 
 	startRes, err := tr.TranslateCommand(agentproto.Command{
@@ -436,8 +437,11 @@ func TestAntigravitySteerRefCountUsageRawInputCWDFilterCompactCloseAndErrors(t *
 		t.Fatalf("expected fork unsupported error, got %v", forkErr)
 	}
 
-	// Review session injects read-only append & sets mode=plan.
-	revRes, err := tr.TranslateCommand(agentproto.Command{
+	// Review session injects read-only append when system_prompt_append is enabled & sets mode=plan.
+	trAppendReview := initAntigravityTranslator(t, TranslatorOptions{
+		PromptInjectionMode: "system_prompt_append",
+	})
+	revRes, err := trAppendReview.TranslateCommand(agentproto.Command{
 		CommandID: "cmd-rev",
 		Kind:      agentproto.CommandPromptSend,
 		Target:    agentproto.Target{ExecutionMode: agentproto.PromptExecutionModeStartEphemeral, Purpose: agentproto.PromptPurposeReview},
@@ -597,5 +601,72 @@ func TestAntigravityMinimalEffortAndLiveConfigOptionUpdate(t *testing.T) {
 	}
 	if len(currentEfforts) != 2 || currentEfforts[0] != "minimal" || currentEfforts[1] != "medium" {
 		t.Fatalf("live updated gemini-4-neon efforts = %v, want [minimal medium]", currentEfforts)
+	}
+}
+
+func TestAntigravityRuleFileModeNeverSendsSystemPromptMeta(t *testing.T) {
+	for _, mode := range []string{"", "rule_file"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			tr := initAntigravityTranslator(t, TranslatorOptions{
+				PromptInjectionMode: mode,
+				AppendSystemPrompt:  "# Should Never Leak Via _meta",
+			})
+
+			newRes, err := tr.TranslateCommand(agentproto.Command{
+				CommandID: "cmd-new",
+				Kind:      agentproto.CommandPromptSend,
+				Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+			})
+			if err != nil {
+				t.Fatalf("session/new: %v", err)
+			}
+			newFrame := decodeJSONFrame(t, newRes.OutboundToChild[0])
+			if _, hasMeta := asMap(t, newFrame["params"])["_meta"]; hasMeta {
+				t.Fatalf("rule_file session/new must not emit _meta, got %#v", newFrame["params"])
+			}
+
+			resumeRes, err := tr.TranslateCommand(agentproto.Command{
+				CommandID: "cmd-resume",
+				Kind:      agentproto.CommandPromptSend,
+				Target:    agentproto.Target{ExecutionMode: agentproto.PromptExecutionModeResumeExisting, ThreadID: "agy-ses-existing"},
+				Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "continue"}}},
+			})
+			if err != nil {
+				t.Fatalf("session/resume: %v", err)
+			}
+			resumeFrame := decodeJSONFrame(t, resumeRes.OutboundToChild[0])
+			if resumeFrame["method"] != "session/resume" {
+				t.Fatalf("expected session/resume, got %#v", resumeFrame)
+			}
+			if _, hasMeta := asMap(t, resumeFrame["params"])["_meta"]; hasMeta {
+				t.Fatalf("rule_file session/resume must not emit _meta, got %#v", resumeFrame["params"])
+			}
+
+			revRes, err := tr.TranslateCommand(agentproto.Command{
+				CommandID: "cmd-rev",
+				Kind:      agentproto.CommandPromptSend,
+				Target:    agentproto.Target{ExecutionMode: agentproto.PromptExecutionModeStartEphemeral, Purpose: agentproto.PromptPurposeReview},
+				Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "review"}}},
+			})
+			if err != nil {
+				t.Fatalf("review: %v", err)
+			}
+			revFrame := decodeJSONFrame(t, revRes.OutboundToChild[0])
+			if _, hasMeta := asMap(t, revFrame["params"])["_meta"]; hasMeta {
+				t.Fatalf("rule_file review session/new must not emit _meta, got %#v", revFrame["params"])
+			}
+			readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      revFrame["id"],
+				"result":  antigravityRealSessionNewPayload(),
+			}))
+			if err != nil {
+				t.Fatalf("ObserveServer(review): %v", err)
+			}
+			modeFrame := decodeJSONFrame(t, readyRes.OutboundToChild[0])
+			if modeFrame["method"] != "session/set_config_option" || asMap(t, modeFrame["params"])["configId"] != "mode" || asMap(t, modeFrame["params"])["value"] != "plan" {
+				t.Fatalf("expected review mode=plan without _meta, got %#v", modeFrame)
+			}
+		})
 	}
 }
