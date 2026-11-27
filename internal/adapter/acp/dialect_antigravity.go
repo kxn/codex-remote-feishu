@@ -492,19 +492,20 @@ func antigravityACPModeForCommand(session sessionState, command agentproto.Comma
 }
 
 func antigravityACPModeForAccess(accessMode string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(accessMode)) {
-	case "":
-		return "", false
+	switch agentproto.NormalizeAccessMode(accessMode) {
 	case agentproto.AccessModeFullAccess:
 		// Full access is enforced by `--dangerously-skip-permissions`; reset mode out of `plan` if needed.
 		return "default", true
-	case "auto":
+	case agentproto.AccessModeAuto:
 		return "auto", true
-	case agentproto.AccessModeAcceptEdits, "accept-edits":
+	case agentproto.AccessModeAcceptEdits:
 		return "accept-edits", true
-	case agentproto.AccessModeConfirm, "default":
+	case agentproto.AccessModeConfirm:
 		return "default", true
 	default:
+		if strings.EqualFold(strings.TrimSpace(accessMode), "default") {
+			return "default", true
+		}
 		return "", false
 	}
 }

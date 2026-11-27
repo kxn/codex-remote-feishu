@@ -22,12 +22,12 @@ type promptOverrideGuardResult struct {
 }
 
 func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConsoleRecord, dispatchPlan agentproto.PromptDispatchPlan, override state.ModelConfigRecord) (state.ModelConfigRecord, promptOverrideGuardResult) {
-	override = compactPromptOverride(override)
 	if surface == nil {
-		return override, promptOverrideGuardResult{}
+		return compactPromptOverride(override), promptOverrideGuardResult{}
 	}
 	inst := s.root.Instances[surface.AttachedInstanceID]
 	backend := s.promptConfigBackend(inst, surface)
+	override = compactPromptOverrideForBackend(backend, override)
 	if !state.BackendAcceptsFeishuPromptOverrides(backend) {
 		if agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode {
 			normalized := state.NormalizePromptOverrideForBackend(backend, override)
@@ -96,7 +96,7 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			normalized, ok := control.NormalizeReasoningEffortForBackend(agentproto.BackendAntigravity, effort)
 			if !ok {
 				override.ReasoningEffort = ""
-				return compactPromptOverride(override), promptOverrideGuardResult{
+				return compactPromptOverrideForBackend(backend, override), promptOverrideGuardResult{
 					Backend:          agentproto.BackendAntigravity,
 					DroppedReasoning: true,
 					ReasoningEffort:  effort,
@@ -126,7 +126,7 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			override.ReasoningEffort = ""
 		}
 	}
-	return compactPromptOverride(override), guard
+	return compactPromptOverrideForBackend(backend, override), guard
 }
 
 func (s *Service) threadObservedModel(inst *state.InstanceRecord, threadID string) string {

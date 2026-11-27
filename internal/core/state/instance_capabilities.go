@@ -24,7 +24,5 @@ func InstanceSupportsThreadsRefresh(inst *InstanceRecord) bool {
 }
 
 func InstanceSupportsModelCatalog(inst *InstanceRecord) bool {
-	return inst != nil &&
-		EffectiveInstanceBackend(inst) == agentproto.BackendCodex &&
-		EffectiveInstanceCapabilities(inst).ModelCatalog
+	return inst != nil && EffectiveInstanceCapabilities(inst).ModelCatalog
 }

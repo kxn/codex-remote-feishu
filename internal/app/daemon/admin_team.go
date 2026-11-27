@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type adminTeamProjectSummary struct {
@@ -437,12 +438,11 @@ func (a *App) resolveTeamRoleBotIdentity(gatewayID string) (botAppID, botOpenID 
 }
 
 func isSupportedTeamRoleBackend(backend string) bool {
-	switch backend {
-	case "codex", "claude", "opencode", "antigravity":
-		return true
-	default:
+	if strings.TrimSpace(backend) == "" {
 		return false
 	}
+	_, ok := agentproto.ParseBackend(agentproto.Backend(backend))
+	return ok
 }
 
 func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj team.Project) (adminTeamProjectSummary, error) {

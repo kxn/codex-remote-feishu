@@ -89,7 +89,8 @@ func (g *GroupIngress) HandleGroupAction(ctx context.Context, action control.Act
 		control.ActionStop,
 		control.ActionStatus,
 		control.ActionShowCommandHelp,
-		control.ActionPrimaryCommand:
+		control.ActionPrimaryCommand,
+		control.ActionWorkspaceRoot:
 		if strings.TrimSpace(action.ChatID) == "" {
 			return nil
 		}
@@ -332,6 +333,12 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 		return "status", "", true
 	case control.ActionShowCommandHelp:
 		return "help", "", true
+	case control.ActionWorkspaceRoot:
+		arg := stripCommandPrefix(action.Text, "/workspace")
+		if arg == "" {
+			arg = strings.TrimSpace(action.LocalPath)
+		}
+		return "workspace", arg, true
 	case control.ActionTextMessage:
 		trimmed := stripLeadingMentionLabels(action.Text)
 		if trimmed == "" {

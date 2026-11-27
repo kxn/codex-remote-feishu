@@ -40,14 +40,9 @@ type LiveStallVerdict struct {
 }
 
 // SupportsLiveTurnSteer returns true for backends that accept live mid-turn
-// CommandTurnSteer injection (Codex, Claude & Antigravity); OpenCode returns turn_steer_not_supported.
+// CommandTurnSteer injection according to agentproto's capability SSOT.
 func SupportsLiveTurnSteer(backend agentproto.Backend) bool {
-	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendCodex, agentproto.BackendClaude, agentproto.BackendAntigravity:
-		return true
-	default:
-		return false
-	}
+	return agentproto.DefaultCapabilitiesForBackend(backend).TurnSteer
 }
 
 // EvaluateLiveStalledRun implements Raft's pure stalledWithWork verdict:

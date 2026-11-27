@@ -534,14 +534,15 @@ func TestTeamNativeMediaSendImageFileAndDM(t *testing.T) {
 	// 1. Combined relative --image + absolute --file + --text to #group
 	runTeamCLITest(t, srv.URL, tok, "msg", "send", "--to", "#group", "--image", "./shot.png", "--file", filePath, "--text", "请查收截图与报告")
 	waitForCondition(t, 2*time.Second, "image and file delivered", func() bool {
-		return len(gw.snapshotImages()) == 1 && len(gw.snapshotOps()) >= 1 && len(gw.files) == 1
+		return len(gw.snapshotImages()) == 1 && len(gw.snapshotOps()) >= 1 && len(gw.snapshotFiles()) == 1
 	})
 	imgs := gw.snapshotImages()
 	if imgs[0].Path != imgPath || imgs[0].ChatID != proj.ChatID || imgs[0].GatewayID != lead.GatewayID {
 		t.Fatalf("unexpected IMImageSendRequest: %+v", imgs[0])
 	}
-	if gw.files[0].Path != filePath || gw.files[0].ChatID != proj.ChatID {
-		t.Fatalf("unexpected IMFileSendRequest: %+v", gw.files[0])
+	files := gw.snapshotFiles()
+	if len(files) != 1 || files[0].Path != filePath || files[0].ChatID != proj.ChatID {
+		t.Fatalf("unexpected IMFileSendRequest: %+v", files)
 	}
 
 	// 2. Image-only send without --text updates TeamMessage.FeishuMsgID and stores default body.

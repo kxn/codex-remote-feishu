@@ -189,7 +189,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|vscode（`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|vscode（`agy`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -197,7 +197,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if !ok {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|vscode（`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|vscode（`agy`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}

@@ -146,11 +146,11 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 	pending, ok := t.pendingPermissions[requestID]
 	if !ok {
 		return Result{}, agentproto.ErrorInfo{
-			Code:             "opencode_request_not_found",
+			Code:             t.dialectErrorCode("request_not_found"),
 			Layer:            "wrapper",
 			Stage:            "translate_command",
 			Operation:        string(command.Kind),
-			Message:          "OpenCode runtime 找不到要响应的 request。",
+			Message:          fmt.Sprintf("%s runtime 找不到要响应的 request。", t.dialectLabel()),
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
 			ThreadID:         command.Target.ThreadID,
@@ -217,7 +217,7 @@ func (t *Translator) translateThreadHistoryRead(command agentproto.Command) (Res
 	if sessionID == "" {
 		return Result{}, fmt.Errorf("thread.history.read requires thread id")
 	}
-	t.historyHydrations[sessionID] = newHistoryHydration(command, t.commandCWD(command))
+	t.historyHydrations[sessionID] = newHistoryHydration(t.dialectPrefix(), command, t.commandCWD(command))
 	requestID := t.NextRequest("session-load")
 	t.pendingRPC[requestID] = pendingRPC{Kind: "session/load", Command: command}
 	frame, err := marshalLine(map[string]any{

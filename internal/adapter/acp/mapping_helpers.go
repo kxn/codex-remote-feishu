@@ -257,16 +257,17 @@ func opencodeExplorationDisplayable(exploration *agentproto.ExplorationActions) 
 	return true
 }
 
-func opencodeToolFallbackMetadata(metadata map[string]any) map[string]any {
+func acpToolFallbackMetadata(label string, metadata map[string]any) map[string]any {
+	label = xutil.FirstNonEmpty(label, "OpenCode")
 	out := xutil.CloneMap(metadata)
 	if out == nil {
 		out = map[string]any{}
 	}
-	tool := xutil.FirstNonEmpty(xutil.MetadataString(out, "opencodeToolName"), xutil.MetadataString(out, "tool"), "OpenCode")
+	tool := xutil.FirstNonEmpty(xutil.MetadataString(out, "opencodeToolName"), xutil.MetadataString(out, "tool"), label)
 	out["tool"] = tool
 	out["semanticKind"] = "generic_tool"
 	out["suppressFinalText"] = false
-	out["text"] = "OpenCode tool call"
+	out["text"] = label + " tool call"
 	if rawInput, _ := out["rawInput"].(map[string]any); len(rawInput) == 0 {
 		delete(out, "rawInput")
 	}
@@ -276,11 +277,12 @@ func opencodeToolFallbackMetadata(metadata map[string]any) map[string]any {
 	return out
 }
 
-func opencodeToolEventName(metadata map[string]any) string {
+func acpToolEventName(label string, metadata map[string]any) string {
+	label = xutil.FirstNonEmpty(label, "OpenCode")
 	return xutil.FirstNonEmpty(
 		xutil.MetadataString(metadata, "opencodeToolName"),
 		xutil.MetadataString(metadata, "tool"),
-		"OpenCode tool",
+		label+" tool",
 	)
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -97,7 +98,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.tokenFilePath != "" &&
 		slot.tokenFilePath == tokenFilePath &&
 		slot.backend == backend &&
-		slot.modelProfile == req.ModelProfile &&
+		state.NormalizeBackendProfileID(backend, slot.modelProfile) == state.NormalizeBackendProfileID(backend, req.ModelProfile) &&
 		slot.worktreePath == req.WorktreePath &&
 		slot.standingPrompt == req.StandingPrompt &&
 		(backend != agentproto.BackendAntigravity || slot.promptInjectionMode == wantPromptMode) &&
@@ -303,7 +304,7 @@ func isTrackableToolItemKind(kind string) bool {
 		return true
 	}
 	switch normalizeItemKind(kind) {
-	case "filechange", "delegatedtask":
+	case "filechange", "delegatedtask", "websearch":
 		return true
 	default:
 		return false

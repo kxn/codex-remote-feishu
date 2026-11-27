@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -79,6 +80,7 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	prevBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
+	prevStateDB := strings.TrimSpace(loaded.Config.Antigravity.StateDBPath)
 	updated := loaded.Config.Antigravity
 	if nextMode != nil {
 		updated.PromptInjectionMode = *nextMode
@@ -106,6 +108,12 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 		a.admin.antigravityModelsCache = nil
 		a.admin.antigravityModelsMu.Unlock()
 	}
+	if strings.TrimSpace(updated.StateDBPath) != prevStateDB {
+		a.refreshAntigravityPersistedCatalog(updated.StateDBPath, log.Printf)
+	}
+	a.mu.Lock()
+	a.syncAntigravityAvailabilityLocked(loaded.Config)
+	a.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, a.buildAntigravitySettingsResponse(updated))
 }

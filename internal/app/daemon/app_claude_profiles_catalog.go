@@ -50,7 +50,7 @@ func (a *App) probeClaudeNativeAvailabilityLocked() (bool, string) {
 	if a != nil && a.probeClaudeNative != nil {
 		return a.probeClaudeNative(a.headlessRuntime.BaseEnv)
 	}
-	return probeClaudeNativeAvailability(nil)
+	return probeClaudeNativeAvailability(a.headlessRuntime.BaseEnv)
 }
 
 func (a *App) syncClaudeProfilesCatalogLocked(cfg config.AppConfig) {

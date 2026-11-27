@@ -129,19 +129,29 @@ func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {
 	}
 }
 
+func DefaultEffectiveAccessModeForBackend(backend agentproto.Backend) string {
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendOpenCode, agentproto.BackendAntigravity:
+		return ""
+	default:
+		return agentproto.AccessModeFullAccess
+	}
+}
+
 func NormalizePromptOverrideForBackend(backend agentproto.Backend, record ModelConfigRecord) ModelConfigRecord {
+	rawAccessMode := record.AccessMode
 	record = NormalizeModelConfigRecord(record)
 	switch agentproto.NormalizeBackend(backend) {
 	case agentproto.BackendOpenCode:
 		return ModelConfigRecord{
 			ReasoningEffort: NormalizeOpenCodeReasoningEffort(record.ReasoningEffort),
-			AccessMode:      NormalizeOpenCodeRuntimeAccessMode(record.AccessMode),
+			AccessMode:      NormalizeOpenCodeRuntimeAccessMode(rawAccessMode),
 		}
 	case agentproto.BackendAntigravity:
 		return ModelConfigRecord{
 			Model:           strings.TrimSpace(record.Model),
 			ReasoningEffort: NormalizeAntigravityReasoningEffort(record.ReasoningEffort),
-			AccessMode:      NormalizeAntigravityRuntimeAccessMode(record.AccessMode),
+			AccessMode:      NormalizeAntigravityRuntimeAccessMode(rawAccessMode),
 		}
 	case agentproto.BackendClaude:
 		record.ReasoningEffort = NormalizeClaudeReasoningEffort(record.ReasoningEffort)

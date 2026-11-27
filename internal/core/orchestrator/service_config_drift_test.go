@@ -391,3 +391,57 @@ func TestAutoRestoreWorkspaceMissingRepairBoundaries(t *testing.T) {
 		t.Fatalf("expected non-primary group bot to get read-only notice without buttons, got %#v", otherEvents)
 	}
 }
+
+func TestAntigravityDefaultPromptConfigEmptyAccessModeAndPlanPreserved(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeSurface("surface-agy", "app-agy", "chat-agy", "user-agy")
+	surface := svc.root.Surfaces["surface-agy"]
+	surface.ProductMode = state.ProductModeNormal
+	surface.Backend = agentproto.BackendAntigravity
+
+	resDefault := svc.resolvePromptConfig(nil, surface, "", "", state.ModelConfigRecord{})
+	if resDefault.EffectiveAccessMode != "" {
+		t.Fatalf("Antigravity default EffectiveAccessMode = %q, want empty (confirm/default)", resDefault.EffectiveAccessMode)
+	}
+
+	resPlan := svc.resolvePromptConfig(nil, surface, "", "", state.ModelConfigRecord{AccessMode: "plan"})
+	if resPlan.EffectiveAccessMode != "plan" {
+		t.Fatalf("Antigravity plan EffectiveAccessMode = %q, want plan", resPlan.EffectiveAccessMode)
+	}
+}
+
+func TestAntigravityModeRepairCardRemainsInteractive(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 5, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.SetAntigravityAvailability(state.AntigravityAvailability{
+		Checked:        true,
+		BinaryResolved: false,
+		ErrorMessage:   "antigravity (agy) executable not found",
+	})
+	svc.MaterializeSurface("feishu:app-agy:user:ou_user", "app-agy", "ou_user", "ou_user")
+	surface := svc.root.Surfaces["feishu:app-agy:user:ou_user"]
+
+	issue, valid := svc.validateSurfaceProfileForBackend(surface, agentproto.BackendAntigravity)
+	if valid || issue.CommandID != control.FeishuCommandMode {
+		t.Fatalf("validateSurfaceProfileForBackend = (%#v, %v), want invalid mode issue", issue, valid)
+	}
+	events := svc.profileRepairEvents(surface, issue, "", "antigravity_unavailable", "需要切换模式")
+	if len(events) != 1 || events[0].PageView == nil {
+		t.Fatalf("expected interactive PageView repair card, got %#v", events)
+	}
+	page := events[0].PageView
+	var modeButtons int
+	for _, section := range page.Sections {
+		for _, entry := range section.Entries {
+			for _, btn := range entry.Buttons {
+				if strings.HasPrefix(btn.CommandText, "/mode ") {
+					modeButtons++
+				}
+			}
+		}
+	}
+	if page.Sealed || !page.Interactive || modeButtons < 4 {
+		t.Fatalf("expected /mode repair card to remain interactive with switch buttons, got sealed=%v interactive=%v modeButtons=%d sections=%#v", page.Sealed, page.Interactive, modeButtons, page.Sections)
+	}
+}

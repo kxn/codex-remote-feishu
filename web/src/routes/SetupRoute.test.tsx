@@ -733,7 +733,7 @@ describe("SetupRoute", () => {
               id: "runtime_requirements",
               title: "环境检查",
               status: "blocked",
-              summary: "当前机器还不满足基础运行条件，请先保证 Claude 或 Codex 至少一个可用。",
+              summary: "当前机器还不满足基础运行条件，请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。",
               blocking: true,
               allowedActions: ["retry"],
             }),
@@ -753,7 +753,7 @@ describe("SetupRoute", () => {
 
     expect(await screen.findByText("当前需要处理")).toBeInTheDocument();
     expect(screen.getByText("对话后端")).toBeInTheDocument();
-    expect(screen.getByText("请先保证 Claude 或 Codex 至少一个可用。")).toBeInTheDocument();
+    expect(screen.getByText("请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。")).toBeInTheDocument();
     expect(screen.queryByText("Codex 可执行文件")).not.toBeInTheDocument();
     expect(screen.queryByText("当前服务环境下无法解析 Codex 可执行文件。")).not.toBeInTheDocument();
   });

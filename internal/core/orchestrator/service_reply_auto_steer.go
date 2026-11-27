@@ -36,8 +36,8 @@ func (s *Service) maybeAutoSteerReply(surface *state.SurfaceConsoleRecord, actio
 	if !ok {
 		return nil
 	}
-	if state.EffectiveInstanceBackend(inst) == agentproto.BackendOpenCode {
-		return notice(surface, "opencode_steer_not_supported", opencodeSteerUnsupportedNoticeText)
+	if !state.EffectiveInstanceCapabilities(inst).TurnSteer {
+		return s.turnSteerUnsupportedNotice(surface, inst)
 	}
 
 	fullInputs := append([]agentproto.Input(nil), action.Inputs...)
@@ -158,4 +158,11 @@ func (s *Service) activeReplySteerTarget(surface *state.SurfaceConsoleRecord, re
 		return nil, "", "", false
 	}
 	return inst, activeThreadID, activeTurnID, true
+}
+
+func (s *Service) turnSteerUnsupportedNotice(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) []eventcontract.Event {
+	if state.EffectiveInstanceBackend(inst) == agentproto.BackendOpenCode {
+		return notice(surface, "opencode_steer_not_supported", opencodeSteerUnsupportedNoticeText)
+	}
+	return notice(surface, "turn_steer_not_supported", "当前实例暂不支持把补充输入并入正在运行的轮次。")
 }

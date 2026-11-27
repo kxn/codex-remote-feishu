@@ -62,34 +62,32 @@ func (a *App) requestCodexOAuthProbe(ctx context.Context, forceAuthGeneration bo
 }
 
 func (a *App) ensureCodexOAuthProfileForLaunchLocked(ctx context.Context) error {
-	for {
-		if a.codexOAuthProfileState.probeInFlight {
-			done := a.codexOAuthProfileState.probeDone
-			a.mu.Unlock()
-			if done == nil {
-				a.mu.Lock()
-				return &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
-			}
-			select {
-			case <-ctx.Done():
-				a.mu.Lock()
-				return &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
-			case <-done:
-				a.mu.Lock()
-				return nil
-			}
-		}
-		task, ok := a.beginCodexOAuthProbeLocked(false)
-		if !ok {
+	if a.codexOAuthProfileState.probeInFlight {
+		done := a.codexOAuthProfileState.probeDone
+		a.mu.Unlock()
+		if done == nil {
+			a.mu.Lock()
 			return &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
 		}
-		a.mu.Unlock()
-		probeCtx, cancel := context.WithTimeout(ctx, codexOAuthProbeTimeout)
-		err := a.runCodexOAuthProbeTask(probeCtx, task)
-		cancel()
-		a.mu.Lock()
-		return err
+		select {
+		case <-ctx.Done():
+			a.mu.Lock()
+			return &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
+		case <-done:
+			a.mu.Lock()
+			return nil
+		}
 	}
+	task, ok := a.beginCodexOAuthProbeLocked(false)
+	if !ok {
+		return &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
+	}
+	a.mu.Unlock()
+	probeCtx, cancel := context.WithTimeout(ctx, codexOAuthProbeTimeout)
+	err := a.runCodexOAuthProbeTask(probeCtx, task)
+	cancel()
+	a.mu.Lock()
+	return err
 }
 
 type codexOAuthProbeTask struct {

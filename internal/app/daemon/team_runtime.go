@@ -15,6 +15,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
+	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -106,9 +107,9 @@ func (r *TeamCarrierRuntime) effectiveRelayURL() string {
 		r.app.listenMu.Unlock()
 		if ln != nil {
 			if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
-				return fmt.Sprintf("ws://127.0.0.1:%d/ws/agent", tcpAddr.Port)
+				return fmt.Sprintf("ws://127.0.0.1:%d%s", tcpAddr.Port, relayurl.AgentPath)
 			}
-			return "ws://" + ln.Addr().String() + "/ws/agent"
+			return "ws://" + ln.Addr().String() + relayurl.AgentPath
 		}
 	}
 	return ""
@@ -219,11 +220,11 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 	launchArgs := append([]string{}, cfg.LaunchArgs...)
 	switch backend {
 	case agentproto.BackendCodex:
-		profileID := state.NormalizeCodexProfileID(req.ModelProfile)
+		profileID := state.NormalizeBackendProfileID(backend, req.ModelProfile)
 		env = config.UpsertEnvValue(env, config.CodexRuntimeProfileIDEnv, profileID)
 		projectedEnv, projectedArgs, projection, projErr := r.app.applyCodexHeadlessProfileConfigWithProjection(env, launchArgs, backend, profileID)
 		if projErr != nil {
-			if strings.TrimSpace(req.ModelProfile) != "" {
+			if !state.IsDefaultBackendProfileID(backend, req.ModelProfile) {
 				cleanupSlot()
 				return 0, fmt.Errorf("prepare codex team profile %q: %w", profileID, projErr)
 			}
@@ -235,11 +236,11 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 			slot.codexResumePolicy = buildTeamCodexResumePolicy(projection, req.StandingPrompt)
 		}
 	case agentproto.BackendClaude:
-		profileID := state.NormalizeClaudeProfileID(req.ModelProfile)
+		profileID := state.NormalizeBackendProfileID(backend, req.ModelProfile)
 		env = config.UpsertEnvValue(env, config.ClaudeRuntimeProfileIDEnv, profileID)
 		projectedEnv, settings, projErr := r.app.applyClaudeHeadlessProfileEnv(env, backend, profileID)
 		if projErr != nil {
-			if strings.TrimSpace(req.ModelProfile) != "" {
+			if !state.IsDefaultBackendProfileID(backend, req.ModelProfile) {
 				cleanupSlot()
 				return 0, fmt.Errorf("prepare claude team profile %q: %w", profileID, projErr)
 			}
@@ -255,11 +256,11 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		env = config.UpsertEnvValue(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
 		env = mergeTeamClaudeAppendSystemPrompt(env, req.StandingPrompt)
 	case agentproto.BackendOpenCode:
-		profileID := state.NormalizeOpenCodeProfileID(req.ModelProfile)
+		profileID := state.NormalizeBackendProfileID(backend, req.ModelProfile)
 		env = config.UpsertEnvValue(env, config.OpenCodeRuntimeProfileIDEnv, profileID)
 		projectedEnv, projectedArgs, projErr := r.app.applyOpenCodeHeadlessProfileConfig(env, launchArgs, backend, instanceID, profileID, workDir)
 		if projErr != nil {
-			if strings.TrimSpace(req.ModelProfile) != "" {
+			if !state.IsDefaultBackendProfileID(backend, req.ModelProfile) {
 				cleanupSlot()
 				return 0, fmt.Errorf("prepare opencode team profile %q: %w", profileID, projErr)
 			}

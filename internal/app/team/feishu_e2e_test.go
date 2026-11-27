@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
@@ -60,6 +61,12 @@ func (f *fakeMultiBotFeishuGateway) snapshotOps() []feishu.Operation {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]feishu.Operation(nil), f.ops...)
+}
+
+func (f *fakeMultiBotFeishuGateway) snapshotFiles() []feishu.IMFileSendRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]feishu.IMFileSendRequest(nil), f.files...)
 }
 
 type scriptableCarrierRuntime struct {
@@ -637,5 +644,78 @@ func TestNewFeishuOutboxSenderClassifies230429AsRetryable(t *testing.T) {
 	})
 	if err == nil || retryable {
 		t.Fatalf("non-retryable error: retryable=%v err=%v, want retryable=false", retryable, err)
+	}
+}
+
+func TestGroupIngressHandlesActionWorkspaceRootAndFatalBootErrors(t *testing.T) {
+	store := openTestStore(t)
+	gw := &fakeMultiBotFeishuGateway{}
+	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{PollInterval: 5 * time.Millisecond})
+	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), nil, CoordinatorConfig{
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  20 * time.Millisecond,
+	})
+	ingress := NewGroupIngress(coord)
+	ctx := context.Background()
+	if _, err := store.UpsertRole(ctx, Role{
+		ID:        "leader",
+		Name:      "Leader",
+		IsLeader:  true,
+		GatewayID: "gw-leader",
+		BotOpenID: "ou_leader",
+		Backend:   "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := store.CreateProject(ctx, Project{
+		Name:         "WorkspaceRootProj",
+		ChatID:       "oc_ws_root",
+		LeaderRoleID: "leader",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := t.TempDir()
+
+	// Bare /workspace ActionWorkspaceRoot must reply with current workspace usage instead of dropping.
+	ingress.HandleGroupAction(ctx, control.Action{
+		Kind:             control.ActionWorkspaceRoot,
+		GatewayID:        "gw-leader",
+		SurfaceSessionID: "feishu:gw-leader:chat:oc_ws_root",
+		ChatID:           "oc_ws_root",
+		ActorUserID:      "ou_human",
+		MessageID:        "om_ws_bare",
+		Text:             "/workspace",
+	})
+	// Explicit path via ActionWorkspaceRoot updates project workspace.
+	ingress.HandleGroupAction(ctx, control.Action{
+		Kind:             control.ActionWorkspaceRoot,
+		GatewayID:        "gw-leader",
+		SurfaceSessionID: "feishu:gw-leader:chat:oc_ws_root",
+		ChatID:           "oc_ws_root",
+		ActorUserID:      "ou_human",
+		MessageID:        "om_ws_set",
+		Text:             "/workspace " + targetDir,
+	})
+	if _, err := outbox.DrainOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.GetProject(ctx, proj.ID)
+	if err != nil || updated.WorkspaceRoot != targetDir {
+		t.Fatalf("expected ActionWorkspaceRoot to update WorkspaceRoot=%q, got %#v err=%v", targetDir, updated, err)
+	}
+	var sawBareNotice bool
+	for _, op := range gw.snapshotOps() {
+		if strings.Contains(op.Text, "当前工作区") {
+			sawBareNotice = true
+			break
+		}
+	}
+	if !sawBareNotice {
+		t.Fatalf("expected bare ActionWorkspaceRoot notice in outbox, got ops=%+v", gw.snapshotOps())
+	}
+
+	if !IsFatalBootError(agentproto.ErrCodeOpenCodeAuthRequired) || !IsFatalBootError("claude executable not found") {
+		t.Fatal("expected IsFatalBootError to match OpenCode error codes and executable-not-found messages")
 	}
 }

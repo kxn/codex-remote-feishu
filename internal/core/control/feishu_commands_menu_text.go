@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/upgradecontract"
 )
 
@@ -37,12 +38,13 @@ func normalizeReasoningMenuArgument(value string) (string, bool) {
 
 func normalizeAccessMenuArgument(value string) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(value))
-	switch mode {
-	case "full", "auto", "accept-edits", "accept_edits", "auto-edit", "auto_edit", "confirm", "clear":
-		return mode, true
-	default:
-		return "", false
+	if mode == "clear" {
+		return "clear", true
 	}
+	if agentproto.NormalizeAccessMode(mode) != "" {
+		return mode, true
+	}
+	return "", false
 }
 
 func normalizeModeMenuArgument(value string) (string, bool) {

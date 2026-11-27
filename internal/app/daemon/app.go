@@ -169,6 +169,7 @@ type App struct {
 
 	adminAuth                  *adminauth.Manager
 	admin                      adminRuntimeState
+	persistedCatalog           *daemonPersistedThreadCatalog
 	externalAccess             *externalaccess.Service
 	externalAccessRuntime      ExternalAccessRuntimeConfig
 	externalAccessShutdownWait chan struct{}

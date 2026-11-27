@@ -512,3 +512,23 @@ func buttonLabels(entry CommandCatalogEntry) []string {
 	}
 	return out
 }
+
+func TestOpenCodeProfileHiddenAndReadOnlyInGroupMenu(t *testing.T) {
+	ctx := CatalogContext{
+		ProductMode:                   "normal",
+		Backend:                       agentproto.BackendOpenCode,
+		SurfaceScopeKind:              string(CatalogSurfaceScopeKindChat),
+		BotCapabilitySettingsReadOnly: true,
+	}
+	if _, visible := ResolveFeishuCommandDisplayFamily(FeishuCommandOpenCodeProfile, true, ctx); visible {
+		t.Fatal("expected /opencodeprofile hidden in group chat menu")
+	}
+	profile := ResolveFeishuCommandDisplayProfileForContext(ctx)
+	family := profile.Families[FeishuCommandOpenCodeProfile]
+	if family.DispatchAllowed || family.SupportKind != FeishuCommandSupportReject {
+		t.Fatalf("expected /opencodeprofile rejected & read-only in group chat, got %#v", family)
+	}
+	if !IsBotCapabilitySettingsAction(ActionOpenCodeProfileCommand) {
+		t.Fatal("expected IsBotCapabilitySettingsAction(ActionOpenCodeProfileCommand) == true")
+	}
+}

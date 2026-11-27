@@ -1,12 +1,15 @@
 package daemon
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
@@ -141,5 +144,94 @@ func TestAdminAntigravitySettingsRejectsInvalidModeAndReportsEnvOverride(t *test
 	}
 	if resp.BinaryAvailable || resp.BinaryError == "" {
 		t.Fatalf("expected binary unavailable with error, got %#v", resp)
+	}
+}
+
+func TestAdminAntigravitySettingsPutHotSyncsAvailabilityAndCatalog(t *testing.T) {
+	tmpDir := t.TempDir()
+	fakeAgy := filepath.Join(tmpDir, "bin", "agy")
+	writeExecutableFile(t, fakeAgy, "#!/bin/sh\nexit 0\n")
+
+	dbPath := filepath.Join(tmpDir, "agy_hot.vscdb")
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open test sqlite: %v", err)
+	}
+	workspace := filepath.ToSlash(filepath.Join(tmpDir, "agy-hot-ws"))
+	if _, err := db.Exec(`
+CREATE TABLE conversation_summaries (
+	conversation_id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT "",
+	preview TEXT NOT NULL DEFAULT "",
+	step_count INTEGER NOT NULL DEFAULT 0,
+	last_modified_time DATETIME NOT NULL,
+	workspace_uris TEXT NOT NULL,
+	parent_conversation_id TEXT NOT NULL DEFAULT "",
+	nesting_depth INTEGER NOT NULL DEFAULT 0,
+	killed NUMERIC NOT NULL DEFAULT false,
+	app_data_dir TEXT NOT NULL DEFAULT ""
+);
+INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, killed, app_data_dir)
+VALUES ('agy-hot-1', 'Hot Sync Task', 'Hot preview', 1, '2026-11-27 08:00:00+00:00', ?, '', 0, 0, 'antigravity-cli');
+`, `["file://`+workspace+`"]`); err != nil {
+		_ = db.Close()
+		t.Fatalf("create antigravity schema: %v", err)
+	}
+	_ = db.Close()
+
+	app, _ := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths:   relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
+		BaseEnv: []string{"PATH=" + filepath.Join(tmpDir, "empty-bin")},
+	})
+	catalog, err := newDaemonPersistedThreadCatalog(filepath.Join(tmpDir, "missing.vscdb"), func(string, ...any) {})
+	if err != nil {
+		t.Fatalf("newDaemonPersistedThreadCatalog: %v", err)
+	}
+	app.SetPersistedThreadCatalog(catalog)
+
+	app.mu.Lock()
+	app.syncAntigravityAvailabilityLocked(config.DefaultAppConfig())
+	eventsBefore := app.service.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		GatewayID:        "feishu-1",
+		SurfaceSessionID: "feishu:feishu-1:user:ou_hot",
+		ChatID:           "ou_hot",
+		ActorUserID:      "ou_hot",
+		Text:             "/mode antigravity",
+	})
+	app.mu.Unlock()
+	if len(eventsBefore) == 0 || eventsBefore[0].PageView == nil {
+		t.Fatalf("expected repair PageView before PUT when binary unresolved, got %#v", eventsBefore)
+	}
+
+	body, err := json.Marshal(map[string]string{
+		"binaryPath":  fakeAgy,
+		"stateDbPath": dbPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/antigravity/settings", string(body))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	app.mu.Lock()
+	eventsAfter := app.service.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		GatewayID:        "feishu-1",
+		SurfaceSessionID: "feishu:feishu-1:user:ou_hot",
+		ChatID:           "ou_hot",
+		ActorUserID:      "ou_hot",
+		Text:             "/mode antigravity",
+	})
+	app.mu.Unlock()
+	if len(eventsAfter) == 0 || eventsAfter[0].Notice == nil || eventsAfter[0].Notice.Code != "surface_mode_current" {
+		t.Fatalf("expected clean surface_mode_current notice after PUT hot-synced availability, got %#v", eventsAfter)
+	}
+	threads, err := catalog.RecentThreadsForBackend(agentproto.BackendAntigravity, 10)
+	if err != nil || len(threads) != 1 || threads[0].ThreadID != "agy-hot-1" {
+		t.Fatalf("expected catalog hot-reloaded after PUT stateDbPath change, got %#v err=%v", threads, err)
 	}
 }

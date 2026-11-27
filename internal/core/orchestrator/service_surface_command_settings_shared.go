@@ -41,12 +41,12 @@ func (s *Service) applyPromptOverrideChange(surface *state.SurfaceConsoleRecord,
 	s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 		override := record.PromptOverride
 		mutate(&override)
-		record.PromptOverride = state.NormalizePromptOverrideForBackend(record.Backend, compactPromptOverride(override))
+		record.PromptOverride = state.NormalizePromptOverrideForBackend(record.Backend, compactPromptOverrideForBackend(record.Backend, override))
 	}, func(local *state.SurfaceConsoleRecord) {
 		override := local.PromptOverride
 		mutate(&override)
 		backend := agentproto.NormalizeBackend(state.SurfaceDesiredBackendContract(local).Backend)
-		local.PromptOverride = state.NormalizePromptOverrideForBackend(backend, compactPromptOverride(override))
+		local.PromptOverride = state.NormalizePromptOverrideForBackend(backend, compactPromptOverrideForBackend(backend, override))
 	})
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
 	summary := s.resolveNextPromptSummary(inst, surface, "", "", state.ModelConfigRecord{})

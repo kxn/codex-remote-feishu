@@ -57,7 +57,7 @@ func (a *App) probeOpenCodeNativeAvailabilityLocked() (bool, string) {
 	if a != nil && a.probeOpenCodeNative != nil {
 		return a.probeOpenCodeNative(a.headlessRuntime.BaseEnv)
 	}
-	return probeOpenCodeNativeAvailability(nil)
+	return probeOpenCodeNativeAvailability(a.headlessRuntime.BaseEnv)
 }
 
 func (a *App) syncOpenCodeProfilesCatalogLocked(cfg config.AppConfig) {

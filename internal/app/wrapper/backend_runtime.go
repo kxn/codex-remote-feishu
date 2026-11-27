@@ -275,8 +275,11 @@ func (r *codexBackendRuntime) Backend() agentproto.Backend {
 }
 
 func (r *codexBackendRuntime) Capabilities() agentproto.Capabilities {
+	// Legacy undeclared Codex instances omit both flags in DefaultCapabilitiesForBackend;
+	// current wrappers declare ModelCatalog and PromptPrediction explicitly.
 	capabilities := agentproto.DefaultCapabilitiesForBackend(agentproto.BackendCodex)
 	capabilities.ModelCatalog = true
+	capabilities.PromptPrediction = true
 	return capabilities
 }
 

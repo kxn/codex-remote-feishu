@@ -200,12 +200,30 @@ func TestOnHelloDispatchesModelCatalogRefreshOnlyWhenCapabilityDeclared(t *testi
 			Source:        "headless",
 		},
 		CapabilitiesDeclared: true,
+		Capabilities:         agentproto.Capabilities{},
+	})
+	if len(commands) != 0 {
+		t.Fatalf("expected claude without model catalog capability not to dispatch model list, got %#v", commands)
+	}
+
+	commands = nil
+	app.onHello(context.Background(), agentproto.Hello{
+		Instance: agentproto.InstanceHello{
+			InstanceID:    "inst-agy",
+			DisplayName:   "workspace",
+			WorkspaceRoot: "/tmp/workspace",
+			WorkspaceKey:  "/tmp/workspace",
+			ShortName:     "workspace",
+			Backend:       agentproto.BackendAntigravity,
+			Source:        "headless",
+		},
+		CapabilitiesDeclared: true,
 		Capabilities: agentproto.Capabilities{
 			ModelCatalog: true,
 		},
 	})
-	if len(commands) != 0 {
-		t.Fatalf("expected claude model catalog capability to be ignored, got %#v", commands)
+	if len(commands) != 1 || commands[0].Kind != agentproto.CommandModelList {
+		t.Fatalf("expected antigravity with ModelCatalog=true to dispatch model.list, got %#v", commands)
 	}
 }
 

@@ -286,15 +286,5 @@ func (s *Service) rejectBotCapabilityMutationInReadOnlySurface(surface *state.Su
 }
 
 func isBotCapabilitySettingsAction(kind control.ActionKind) bool {
-	switch kind {
-	case control.ActionModeCommand,
-		control.ActionCodexProfileCommand,
-		control.ActionClaudeProfileCommand,
-		control.ActionOpenCodeProfileCommand,
-		control.ActionModelCommand,
-		control.ActionReasoningCommand:
-		return true
-	default:
-		return false
-	}
+	return control.IsBotCapabilitySettingsAction(kind)
 }

@@ -413,15 +413,40 @@ func commandSupportHiddenReject(familyID string, kind FeishuCommandSupportKind, 
 	}
 }
 
+// BotCapabilitySettingsCommandIDs lists every DM-only capability-setting
+// command family blocked in Feishu group chats and shown read-only in group menus.
+var BotCapabilitySettingsCommandIDs = []string{
+	FeishuCommandMode,
+	FeishuCommandCodexProfile,
+	FeishuCommandClaudeProfile,
+	FeishuCommandOpenCodeProfile,
+	FeishuCommandModel,
+	FeishuCommandReasoning,
+}
+
+// IsBotCapabilitySettingsAction reports whether action mutates or opens a
+// DM-only bot capability setting command.
+func IsBotCapabilitySettingsAction(kind ActionKind) bool {
+	switch kind {
+	case ActionModeCommand,
+		ActionCodexProfileCommand,
+		ActionClaudeProfileCommand,
+		ActionOpenCodeProfileCommand,
+		ActionModelCommand,
+		ActionReasoningCommand:
+		return true
+	default:
+		return false
+	}
+}
+
 func botCapabilitySettingsReadOnlyFamilies() []FeishuCommandDisplayFamilyProfile {
 	const note = "此设置请在和机器人的私聊中修改。"
-	return []FeishuCommandDisplayFamilyProfile{
-		commandSupportHiddenReject(FeishuCommandMode, FeishuCommandSupportReject, note),
-		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, note),
-		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, note),
-		commandSupportHiddenReject(FeishuCommandModel, FeishuCommandSupportReject, note),
-		commandSupportHiddenReject(FeishuCommandReasoning, FeishuCommandSupportReject, note),
+	families := make([]FeishuCommandDisplayFamilyProfile, 0, len(BotCapabilitySettingsCommandIDs))
+	for _, familyID := range BotCapabilitySettingsCommandIDs {
+		families = append(families, commandSupportHiddenReject(familyID, FeishuCommandSupportReject, note))
 	}
+	return families
 }
 
 func newFeishuCommandDisplayProfile(visibleMode string, defaultDispatchAllowed bool, families ...FeishuCommandDisplayFamilyProfile) FeishuCommandDisplayProfile {

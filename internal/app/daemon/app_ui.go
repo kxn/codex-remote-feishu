@@ -81,7 +81,7 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			)
 			if instanceID == "" {
 				log.Printf("ui command skipped: surface=%s kind=%s err=no attached instance", event.SurfaceSessionID, event.Command.Kind)
-				if isPromptPredictionCommand(event.Command.Kind) {
+				if orchestrator.NonTurnAgentCommand(event.Command.Kind) {
 					continue
 				}
 				rollback := a.service.HandleCommandDispatchFailure(event.SurfaceSessionID, event.Command.CommandID, agentproto.ErrorInfo{
@@ -106,7 +106,7 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			a.mu.Lock()
 			if err != nil {
 				log.Printf("relay send command failed: instance=%s kind=%s err=%v", instanceID, event.Command.Kind, err)
-				if isPromptPredictionCommand(event.Command.Kind) {
+				if orchestrator.NonTurnAgentCommand(event.Command.Kind) {
 					continue
 				}
 				rollback := a.service.HandleCommandDispatchFailure(event.SurfaceSessionID, event.Command.CommandID, agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
@@ -351,6 +351,7 @@ func (a *App) enrichTemporarySessionEventLocked(event eventcontract.Event) event
 
 func (a *App) recordUIEventDelivery(event eventcontract.Event, operations []feishu.Operation) {
 	if payload, ok := requestPayloadFromEvent(event); ok {
+	deliveryLoop:
 		for _, operation := range operations {
 			switch operation.Kind {
 			case feishu.OperationSendCard, feishu.OperationUpdateCard:
@@ -364,7 +365,7 @@ func (a *App) recordUIEventDelivery(event eventcontract.Event, operations []feis
 					MessageID:        messageID,
 					DeliveredAt:      time.Now(),
 				})
-				break
+				break deliveryLoop
 			}
 		}
 	}

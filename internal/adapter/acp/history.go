@@ -8,14 +8,26 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
-func newHistoryHydration(command agentproto.Command, cwd string) *historyHydrationState {
+func newHistoryHydration(prefix string, command agentproto.Command, cwd string) *historyHydrationState {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		prefix = "opencode"
+	}
 	return &historyHydrationState{
+		Prefix:    prefix,
 		CommandID: command.CommandID,
 		ThreadID:  strings.TrimSpace(command.Target.ThreadID),
 		CWD:       strings.TrimSpace(cwd),
 		current:   -1,
 		itemByKey: map[string]historyItemRef{},
 	}
+}
+
+func (h *historyHydrationState) idPrefix() string {
+	if h != nil && strings.TrimSpace(h.Prefix) != "" {
+		return h.Prefix
+	}
+	return "opencode"
 }
 
 func (h *historyHydrationState) observeUpdate(update map[string]any) {
@@ -53,7 +65,7 @@ func (h *historyHydrationState) observeHistoryText(update map[string]any, kind s
 	}
 	key := kind + "\x00" + messageID
 	ref := h.ensureHistoryItem(turnIndex, key, agentproto.ThreadHistoryItemRecord{
-		ItemID: "opencode-history-" + kind + "-" + sanitizeID(messageID),
+		ItemID: h.idPrefix() + "-history-" + kind + "-" + sanitizeID(messageID),
 		Kind:   kind,
 		Status: "completed",
 	})
@@ -70,7 +82,7 @@ func (h *historyHydrationState) observeHistoryToolCall(update map[string]any) {
 		turnIndex = h.addTurn(toolID)
 	}
 	ref := h.ensureHistoryItem(turnIndex, "tool\x00"+toolID, agentproto.ThreadHistoryItemRecord{
-		ItemID: "opencode-history-tool-" + sanitizeID(toolID),
+		ItemID: h.idPrefix() + "-history-tool-" + sanitizeID(toolID),
 		Kind:   toolItemKind(update),
 		Status: xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["status"]), "pending"),
 	})
@@ -105,7 +117,7 @@ func (h *historyHydrationState) observeHistoryToolCallUpdate(update map[string]a
 		turnIndex = h.addTurn(toolID)
 	}
 	ref := h.ensureHistoryItem(turnIndex, "tool\x00"+toolID, agentproto.ThreadHistoryItemRecord{
-		ItemID: "opencode-history-tool-" + sanitizeID(toolID),
+		ItemID: h.idPrefix() + "-history-tool-" + sanitizeID(toolID),
 		Kind:   toolItemKind(update),
 		Status: xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["status"]), "in_progress"),
 	})
@@ -139,7 +151,7 @@ func opencodeHistoryToolContentVisible(kind string) bool {
 }
 
 func (h *historyHydrationState) addTurn(seed string) int {
-	turnID := "opencode-history-turn-" + sanitizeID(seed)
+	turnID := h.idPrefix() + "-history-turn-" + sanitizeID(seed)
 	h.Turns = append(h.Turns, agentproto.ThreadHistoryTurnRecord{
 		TurnID: turnID,
 		Status: "completed",

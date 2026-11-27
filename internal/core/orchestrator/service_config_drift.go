@@ -248,7 +248,12 @@ func (s *Service) profileRepairEvents(surface *state.SurfaceConsoleRecord, issue
 		issue.SlashCommand = meta.SlashCommand
 		issue.BackendLabel = meta.BackendLabel
 	}
-	availableOptions := s.availableProfileOptionsForBackend(issue.Backend)
+	isModeRepair := issue.CommandID == control.FeishuCommandMode
+	var availableOptions []control.CommandCatalogFormFieldOption
+	if !isModeRepair {
+		availableOptions = s.availableProfileOptionsForBackend(issue.Backend)
+	}
+	hasRepairOptions := isModeRepair || len(availableOptions) > 0
 	reasonLine := strings.TrimSpace(leadText) + strings.TrimSpace(issue.Reason)
 	if noticeCode == "" {
 		noticeCode = "profile_repair_required"
@@ -258,7 +263,7 @@ func (s *Service) profileRepairEvents(surface *state.SurfaceConsoleRecord, issue
 	}
 	if surfaceFeishuRoomID(surface) != "" {
 		guide := fmt.Sprintf("请在和机器人的私聊中使用 `%s` 重新选择可用配置。", issue.SlashCommand)
-		if len(availableOptions) == 0 {
+		if !hasRepairOptions {
 			guide = fmt.Sprintf("当前没有可用的 %s 配置。请先在 Web 管理页面（`/admin/`）或本机 CLI 完成配置后再重试。", issue.BackendLabel)
 		}
 		text := reasonLine
@@ -288,19 +293,25 @@ func (s *Service) profileRepairEvents(surface *state.SurfaceConsoleRecord, issue
 		view.Config.CatalogFamilyID,
 		control.CatalogContext{ProductMode: string(state.ProductModeNormal), Backend: issue.Backend},
 	)
-	view.Config.FormOptions = availableOptions
-	view.Config.FormDefaultValue = ""
-	if strings.TrimSpace(issue.ProfileID) != "" {
-		view.Config.CurrentValue = issue.ProfileID
-	}
-	if len(availableOptions) == 0 {
-		view.Config.Sealed = true
-		view.Config.StatusKind = "error"
-		view.Config.StatusText = fmt.Sprintf("%s\n当前没有可用的 %s 配置。请到 Web 管理页面（`/admin/`）或本机 CLI 完成配置后再试。", reasonLine, issue.BackendLabel)
-	} else {
+	if isModeRepair {
 		view.Config.Sealed = false
 		view.Config.StatusKind = "warning"
-		view.Config.StatusText = fmt.Sprintf("%s\n请在下方下拉列表中直接选择可用配置。", reasonLine)
+		view.Config.StatusText = fmt.Sprintf("%s\n请在下方下拉列表中选择其他运行模式，或在 Web 管理页面（`/admin/`）完成配置后重试。", reasonLine)
+	} else {
+		view.Config.FormOptions = availableOptions
+		view.Config.FormDefaultValue = ""
+		if strings.TrimSpace(issue.ProfileID) != "" {
+			view.Config.CurrentValue = issue.ProfileID
+		}
+		if len(availableOptions) == 0 {
+			view.Config.Sealed = true
+			view.Config.StatusKind = "error"
+			view.Config.StatusText = fmt.Sprintf("%s\n当前没有可用的 %s 配置。请到 Web 管理页面（`/admin/`）或本机 CLI 完成配置后再试。", reasonLine, issue.BackendLabel)
+		} else {
+			view.Config.Sealed = false
+			view.Config.StatusKind = "warning"
+			view.Config.StatusText = fmt.Sprintf("%s\n请在下方下拉列表中直接选择可用配置。", reasonLine)
+		}
 	}
 	page := control.NormalizeFeishuPageView(s.commandPageFromView(surface, view))
 	if strings.TrimSpace(noticeTitle) != "" {
@@ -363,14 +374,14 @@ func (s *Service) persistDroppedPromptOverrides(surface *state.SurfaceConsoleRec
 		}
 		override := record.PromptOverride
 		mutateOverride(&override)
-		record.PromptOverride = state.NormalizePromptOverrideForBackend(targetBackend, compactPromptOverride(override))
+		record.PromptOverride = state.NormalizePromptOverrideForBackend(targetBackend, compactPromptOverrideForBackend(targetBackend, override))
 	}, func(local *state.SurfaceConsoleRecord) {
 		if agentproto.NormalizeBackend(s.surfaceBackend(local)) != targetBackend {
 			return
 		}
 		override := local.PromptOverride
 		mutateOverride(&override)
-		local.PromptOverride = state.NormalizePromptOverrideForBackend(targetBackend, compactPromptOverride(override))
+		local.PromptOverride = state.NormalizePromptOverrideForBackend(targetBackend, compactPromptOverrideForBackend(targetBackend, override))
 	})
 	if changed && targetBackend == agentproto.BackendClaude {
 		s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
@@ -484,7 +495,7 @@ func (s *Service) BuildAutoRestoreRepairEvents(surfaceID, failureCode string) []
 		return nil
 	}
 	backend := s.surfaceBackend(surface)
-	if backend == "" || profileBackend == agentproto.BackendClaude {
+	if profileBackend != "" {
 		backend = profileBackend
 	}
 	issue, valid := s.validateSurfaceProfileForBackend(surface, backend)

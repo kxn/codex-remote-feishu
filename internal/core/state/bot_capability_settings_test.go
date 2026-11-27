@@ -411,3 +411,46 @@ func TestNormalizePromptOverrideForBackendAntigravityAndAutoStripping(t *testing
 		t.Fatalf("claude must strip AccessModeAuto, got %#v", claude)
 	}
 }
+
+func TestPhase2BackendDefaultsModelCatalogAndProfileIDNormalization(t *testing.T) {
+	if got := DefaultEffectiveAccessModeForBackend(agentproto.BackendAntigravity); got != "" {
+		t.Fatalf("DefaultEffectiveAccessModeForBackend(antigravity) = %q, want empty", got)
+	}
+	if got := DefaultEffectiveAccessModeForBackend(agentproto.BackendOpenCode); got != "" {
+		t.Fatalf("DefaultEffectiveAccessModeForBackend(opencode) = %q, want empty", got)
+	}
+	if got := DefaultEffectiveAccessModeForBackend(agentproto.BackendCodex); got != agentproto.AccessModeFullAccess {
+		t.Fatalf("DefaultEffectiveAccessModeForBackend(codex) = %q, want %q", got, agentproto.AccessModeFullAccess)
+	}
+
+	agyPlan := NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, ModelConfigRecord{
+		AccessMode: "PLAN",
+	})
+	if agyPlan.AccessMode != "plan" {
+		t.Fatalf("NormalizePromptOverrideForBackend must preserve Antigravity plan mode, got %#v", agyPlan)
+	}
+
+	if !InstanceSupportsModelCatalog(&InstanceRecord{Backend: agentproto.BackendAntigravity}) {
+		t.Fatal("expected Antigravity instance to support ModelCatalog via EffectiveInstanceCapabilities")
+	}
+	if InstanceSupportsModelCatalog(&InstanceRecord{Backend: agentproto.BackendCodex}) {
+		t.Fatal("expected legacy undeclared Codex instance without ModelCatalog flag not to report ModelCatalog")
+	}
+	if !InstanceSupportsModelCatalog(&InstanceRecord{
+		Backend:              agentproto.BackendCodex,
+		CapabilitiesDeclared: true,
+		Capabilities:         agentproto.Capabilities{ModelCatalog: true},
+	}) {
+		t.Fatal("expected modern Codex instance declaring ModelCatalog=true to report ModelCatalog")
+	}
+
+	if got := NormalizeOpenCodeProfileID("default"); got != DefaultOpenCodeProfileID {
+		t.Fatalf("NormalizeOpenCodeProfileID(default) = %q, want %q", got, DefaultOpenCodeProfileID)
+	}
+	if !IsDefaultBackendProfileID(agentproto.BackendOpenCode, "default") || !IsDefaultBackendProfileID(agentproto.BackendCodex, "default") || !IsDefaultBackendProfileID(agentproto.BackendAntigravity, "default") {
+		t.Fatal("expected IsDefaultBackendProfileID to recognize default aliases across backends")
+	}
+	if !IsTeamSurfaceID("team:proj-1") || !IsTeamSurfaceID("team-inst-1") || IsTeamSurfaceID("feishu:app:user:u1") {
+		t.Fatal("unexpected IsTeamSurfaceID classification")
+	}
+}

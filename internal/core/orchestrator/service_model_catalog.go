@@ -370,7 +370,7 @@ func modelMissingFromCompleteCatalog(inst *state.InstanceRecord, model string) b
 }
 
 func modelReasoningLookupStatusText(inst *state.InstanceRecord, backend agentproto.Backend, model string) string {
-	if agentproto.NormalizeBackend(backend) == "" && inst != nil {
+	if strings.TrimSpace(string(backend)) == "" && inst != nil {
 		backend = state.EffectiveInstanceBackend(inst)
 	}
 	displayName := agentproto.BackendDisplayName(backend)

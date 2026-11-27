@@ -167,6 +167,7 @@ type itemState struct {
 }
 
 type historyHydrationState struct {
+	Prefix    string
 	CommandID string
 	ThreadID  string
 	CWD       string

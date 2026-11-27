@@ -572,7 +572,7 @@ func (t *Translator) observeToolCallUpdate(sessionID string, update map[string]a
 			return nil
 		}
 		eventItemKind = "dynamic_tool_call"
-		eventMetadata = opencodeToolFallbackMetadata(eventMetadata)
+		eventMetadata = acpToolFallbackMetadata(t.dialectLabel(), eventMetadata)
 		eventExploration = &agentproto.ExplorationActions{}
 	}
 	events := make([]agentproto.Event, 0, 2)
@@ -586,7 +586,7 @@ func (t *Translator) observeToolCallUpdate(sessionID string, update map[string]a
 			TurnID:      turn.TurnID,
 			ItemID:      item.ItemID,
 			ItemKind:    eventItemKind,
-			Name:        opencodeToolEventName(eventMetadata),
+			Name:        acpToolEventName(t.dialectLabel(), eventMetadata),
 			Status:      opencodeToolStartStatus(update, "in_progress"),
 			Exploration: eventExploration,
 			Metadata:    xutil.CloneMap(eventMetadata),

@@ -133,7 +133,7 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	if catalog, err := newDaemonPersistedThreadCatalog(loadedConfig.Config.Antigravity.StateDBPath, log.Printf); err != nil {
 		log.Printf("persisted thread catalog disabled: %v", err)
 	} else if catalog != nil {
-		app.service.SetPersistedThreadCatalog(catalog)
+		app.SetPersistedThreadCatalog(catalog)
 	}
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath:           loadedConfig.Path,

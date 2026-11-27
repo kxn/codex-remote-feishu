@@ -409,7 +409,7 @@ func NormalizeDesiredClaudeProfileID(profileID string) string {
 
 func NormalizeOpenCodeProfileID(profileID string) string {
 	profileID = strings.TrimSpace(profileID)
-	if profileID == "" {
+	if profileID == "" || strings.EqualFold(profileID, "default") {
 		return DefaultOpenCodeProfileID
 	}
 	return profileID
@@ -421,6 +421,40 @@ func NormalizeDesiredOpenCodeProfileID(profileID string) string {
 		return ""
 	}
 	return NormalizeOpenCodeProfileID(profileID)
+}
+
+func NormalizeAntigravityProfileID(profileID string) string {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" || strings.EqualFold(profileID, "default") {
+		return "default"
+	}
+	return profileID
+}
+
+func NormalizeBackendProfileID(backend agentproto.Backend, profileID string) string {
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendClaude:
+		return NormalizeClaudeProfileID(profileID)
+	case agentproto.BackendOpenCode:
+		return NormalizeOpenCodeProfileID(profileID)
+	case agentproto.BackendAntigravity:
+		return NormalizeAntigravityProfileID(profileID)
+	default:
+		return NormalizeCodexProfileID(profileID)
+	}
+}
+
+func IsDefaultBackendProfileID(backend agentproto.Backend, profileID string) bool {
+	if strings.TrimSpace(profileID) == "" {
+		return true
+	}
+	normalizedBackend := agentproto.NormalizeBackend(backend)
+	return NormalizeBackendProfileID(normalizedBackend, profileID) == NormalizeBackendProfileID(normalizedBackend, "")
+}
+
+func IsTeamSurfaceID(surfaceID string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(surfaceID))
+	return strings.HasPrefix(trimmed, "team:") || strings.HasPrefix(trimmed, "team-")
 }
 
 // SurfaceModeAlias projects the stored runtime shape + backend pair back to the

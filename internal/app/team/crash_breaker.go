@@ -2,9 +2,10 @@ package team
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type CrashBreakerConfig struct {
@@ -56,29 +57,7 @@ func NewWakeCrashLoopBreaker(cfg CrashBreakerConfig) *WakeCrashLoopBreaker {
 }
 
 func IsFatalBootError(errText string) bool {
-	lower := strings.ToLower(strings.TrimSpace(errText))
-	if lower == "" {
-		return false
-	}
-	for _, needle := range []string{
-		"prepare codex team profile",
-		"prepare claude team profile",
-		"prepare opencode team profile",
-		"prepare antigravity team",
-		"claude binary not found",
-		"codex binary not found",
-		"opencode binary not found",
-		"antigravity (agy) executable not found",
-		"antigravity_binary_not_found",
-		"antigravity_model_unavailable",
-		"antigravity_invalid_model",
-		"antigravity_auth_required",
-	} {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
+	return agentproto.IsFatalBootErrorText(errText)
 }
 
 func (b *WakeCrashLoopBreaker) stateLocked(projectID, roleID string) *crashRoleState {

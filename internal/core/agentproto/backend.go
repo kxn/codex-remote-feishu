@@ -84,13 +84,14 @@ func DefaultCapabilitiesForBackend(backend Backend) Capabilities {
 			RequiresCWDForResume: true,
 		}
 	default:
+		// Legacy undeclared Codex wrappers predate ModelCatalog and PromptPrediction;
+		// current wrappers declare both via CapabilitiesDeclared=true.
 		return Capabilities{
 			ThreadsRefresh:     true,
 			TurnSteer:          true,
 			ThreadShellCommand: true,
 			RequestRespond:     true,
 			ResumeByThreadID:   true,
-			PromptPrediction:   true,
 			VSCodeMode:         true,
 		}
 	}

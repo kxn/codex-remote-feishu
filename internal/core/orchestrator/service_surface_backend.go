@@ -146,7 +146,14 @@ func (s *Service) surfaceOpenCodeProfileID(surface *state.SurfaceConsoleRecord) 
 
 func (s *Service) surfaceWorkspaceDefaultsBackend(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) agentproto.Backend {
 	if surface != nil {
-		return state.EffectiveSurfaceBackend(surface, inst)
+		effective := state.EffectiveSurfaceCapabilitySettings(s.root, surface)
+		if !state.IsHeadlessProductMode(effective.Contract.ProductMode) {
+			return agentproto.BackendCodex
+		}
+		if inst != nil {
+			return state.NormalizeSurfaceBackend(effective.Contract.ProductMode, state.EffectiveInstanceBackend(inst))
+		}
+		return s.surfaceBackend(surface)
 	}
 	if inst != nil {
 		return state.EffectiveInstanceBackend(inst)

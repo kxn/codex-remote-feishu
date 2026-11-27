@@ -167,7 +167,7 @@ func NormalizeReactionEmoji(raw string) string {
 	case "thinking":
 		return "THINKING"
 	case "clap", "applause":
-		return "CLAP"
+		return "APPLAUSE"
 	default:
 		return trimmed
 	}

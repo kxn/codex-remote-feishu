@@ -1372,14 +1372,23 @@ function buildEnvironmentActionItems(
     });
   }
 
-  if (
-    hasFail("binary_loop") ||
-    (hasFail("real_codex_binary") && hasFail("claude_binary"))
-  ) {
+  const backendCheckIds = [
+    "real_codex_binary",
+    "claude_binary",
+    "opencode_binary",
+    "antigravity_binary",
+  ];
+  const presentBackendCheckIds = backendCheckIds.filter((id) =>
+    runtimeRequirements.checks.some((check) => check.id === id),
+  );
+  const allPresentBackendsFailed =
+    presentBackendCheckIds.length > 0 &&
+    presentBackendCheckIds.every((id) => hasFail(id));
+  if (hasFail("binary_loop") || allPresentBackendsFailed) {
     items.push({
       id: "available_backend",
       title: "对话后端",
-      summary: "请先保证 Claude 或 Codex 至少一个可用。",
+      summary: "请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。",
     });
   }
 

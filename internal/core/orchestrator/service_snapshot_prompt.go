@@ -118,12 +118,27 @@ func modelConfigRecordEmpty(value state.ModelConfigRecord) bool {
 		strings.TrimSpace(value.AccessMode) == ""
 }
 
-func compactModelConfig(value state.ModelConfigRecord) state.ModelConfigRecord {
-	value.AccessMode = agentproto.NormalizeAccessMode(value.AccessMode)
+func normalizeAccessModeForBackend(backend agentproto.Backend, value string) string {
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+		return state.NormalizeAntigravityRuntimeAccessMode(value)
+	}
+	return agentproto.NormalizeAccessMode(value)
+}
+
+func compactModelConfigForBackend(backend agentproto.Backend, value state.ModelConfigRecord) state.ModelConfigRecord {
+	value.AccessMode = normalizeAccessModeForBackend(backend, value.AccessMode)
 	if modelConfigRecordEmpty(value) {
 		return state.ModelConfigRecord{}
 	}
 	return value
+}
+
+func compactPromptOverrideForBackend(backend agentproto.Backend, value state.ModelConfigRecord) state.ModelConfigRecord {
+	return compactModelConfigForBackend(backend, value)
+}
+
+func compactModelConfig(value state.ModelConfigRecord) state.ModelConfigRecord {
+	return compactModelConfigForBackend(agentproto.BackendCodex, value)
 }
 
 func compactPromptOverride(value state.ModelConfigRecord) state.ModelConfigRecord {
@@ -138,7 +153,7 @@ func (s *Service) resolveFrozenPromptOverride(inst *state.InstanceRecord, surfac
 			if promptOverrideIsEmpty(override) && surface != nil {
 				override = settings.PromptOverride
 			}
-			return state.NormalizePromptOverrideForBackend(backend, compactPromptOverride(override))
+			return state.NormalizePromptOverrideForBackend(backend, compactPromptOverrideForBackend(backend, override))
 		}
 		return state.ModelConfigRecord{}
 	}
@@ -146,11 +161,11 @@ func (s *Service) resolveFrozenPromptOverride(inst *state.InstanceRecord, surfac
 		if promptOverrideIsEmpty(override) && surface != nil {
 			override = settings.PromptOverride
 		}
-		return state.NormalizePromptOverrideForBackend(backend, compactPromptOverride(override))
+		return state.NormalizePromptOverrideForBackend(backend, compactPromptOverrideForBackend(backend, override))
 	}
-	requestedOverride := compactPromptOverride(override)
+	requestedOverride := compactPromptOverrideForBackend(backend, override)
 	if promptOverrideIsEmpty(requestedOverride) && surface != nil {
-		requestedOverride = compactPromptOverride(settings.PromptOverride)
+		requestedOverride = compactPromptOverrideForBackend(backend, settings.PromptOverride)
 	}
 	resolution := s.resolvePromptConfig(inst, surface, threadID, cwd, override)
 	return state.NormalizePromptOverrideForBackend(backend, state.ModelConfigRecord{
@@ -195,7 +210,7 @@ func (s *Service) resolvePromptConfig(inst *state.InstanceRecord, surface *state
 	if surface != nil && promptOverrideIsEmpty(override) {
 		override = settings.PromptOverride
 	}
-	override = state.NormalizePromptOverrideForBackend(backend, compactPromptOverride(override))
+	override = state.NormalizePromptOverrideForBackend(backend, compactPromptOverrideForBackend(backend, override))
 	baseModel, baseEffort, baseAccess := s.resolveBasePromptConfig(inst, surface, threadID, cwd)
 	if agentproto.NormalizeBackend(backend) == agentproto.BackendClaude {
 		override.Model = ""
@@ -241,14 +256,16 @@ func (s *Service) resolvePromptConfig(inst *state.InstanceRecord, surface *state
 	effectiveAccessModeSource := ""
 	effectiveAccessMode := ""
 	if state.BackendAcceptsFeishuPromptOverrides(backend) {
-		effectiveAccessModeSource = "surface_default"
-		effectiveAccessMode = agentproto.AccessModeFullAccess
+		if defaultAccess := state.DefaultEffectiveAccessModeForBackend(backend); defaultAccess != "" {
+			effectiveAccessModeSource = "surface_default"
+			effectiveAccessMode = defaultAccess
+		}
 	}
-	if agentproto.NormalizeAccessMode(override.AccessMode) != "" {
-		effectiveAccessMode = override.AccessMode
+	if normalized := normalizeAccessModeForBackend(backend, override.AccessMode); normalized != "" {
+		effectiveAccessMode = normalized
 		effectiveAccessModeSource = "surface_override"
-	} else if agentproto.NormalizeAccessMode(baseAccess.Value) != "" {
-		effectiveAccessMode = baseAccess.Value
+	} else if normalized := normalizeAccessModeForBackend(backend, baseAccess.Value); normalized != "" {
+		effectiveAccessMode = normalized
 		effectiveAccessModeSource = baseAccess.Source
 	}
 	return promptConfigResolution{
@@ -370,7 +387,7 @@ func (s *Service) resolveWorkspaceDefaults(inst *state.InstanceRecord, surface *
 		return state.ModelConfigRecord{}, false
 	}
 	defaults, ok := s.root.WorkspaceDefaults[defaultsKey]
-	defaults = compactModelConfig(defaults)
+	defaults = compactModelConfigForBackend(contract.Backend, defaults)
 	if ok && !modelConfigRecordEmpty(defaults) {
 		return defaults, true
 	}
@@ -387,9 +404,9 @@ func (s *Service) updateWorkspaceDefaults(workspaceKey string, contract state.In
 	if s.root.WorkspaceDefaults == nil {
 		s.root.WorkspaceDefaults = map[string]state.ModelConfigRecord{}
 	}
-	current := compactModelConfig(s.root.WorkspaceDefaults[defaultsKey])
+	current := compactModelConfigForBackend(contract.Backend, s.root.WorkspaceDefaults[defaultsKey])
 	apply(&current)
-	current = compactModelConfig(current)
+	current = compactModelConfigForBackend(contract.Backend, current)
 	if modelConfigRecordEmpty(current) {
 		delete(s.root.WorkspaceDefaults, defaultsKey)
 		return

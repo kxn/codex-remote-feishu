@@ -811,12 +811,22 @@ function safeReferenceLabel(reference: CodexProfileReference): string {
 function referenceKindLabel(value?: string): string {
   switch (value?.trim()) {
     case "active_instance":
+    case "surface_desired":
+    case "surface_actual":
     case "session":
     case "thread":
       return "会话";
+    case "pending_headless":
+      return "待启动";
+    case "queue_item":
+    case "active_queue_item":
     case "queued_request":
     case "queue":
       return "队列";
+    case "bot_default":
+      return "机器人";
+    case "team_role":
+      return "AI 团队角色";
     case "workspace":
       return "工作区";
     default:

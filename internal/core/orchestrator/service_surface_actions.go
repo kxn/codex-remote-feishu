@@ -362,7 +362,7 @@ func (s *Service) stageImage(surface *state.SurfaceConsoleRecord, action control
 	}
 	if inst != nil {
 		if autoSteer := s.maybeAutoSteerReply(surface, action); autoSteer != nil {
-			return append(s.maybeSealPlanProposalForInput(surface), autoSteer...)
+			return append(append(s.maybeSealPlanProposalForInput(surface), s.clearPromptSuggestion(surface, true)...), autoSteer...)
 		}
 		if blocked := s.maybePrepareImplicitNewThreadFromUnboundImage(surface, inst); blocked != nil {
 			return blocked
@@ -515,8 +515,8 @@ func (s *Service) handleReactionCreated(surface *state.SurfaceConsoleRecord, act
 		if !queueItemHasSourceMessage(candidate.Item, targetMessageID) {
 			continue
 		}
-		if state.EffectiveInstanceBackend(inst) == agentproto.BackendOpenCode {
-			return notice(surface, "opencode_steer_not_supported", opencodeSteerUnsupportedNoticeText)
+		if !state.EffectiveInstanceCapabilities(inst).TurnSteer {
+			return s.turnSteerUnsupportedNotice(surface, inst)
 		}
 		return s.dispatchSteerCandidates(surface, inst, activeThreadID, activeTurnID, []steerCandidate{candidate}, targetMessageID, "")
 	}

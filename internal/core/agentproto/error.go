@@ -156,3 +156,76 @@ func firstNonEmptyErrorString(values ...string) string {
 	}
 	return ""
 }
+
+const (
+	ErrCodeAntigravityBinaryNotFound   = "antigravity_binary_not_found"
+	ErrCodeAntigravityModelUnavailable = "antigravity_model_unavailable"
+	ErrCodeAntigravityInvalidModel     = "antigravity_invalid_model"
+	ErrCodeAntigravityAuthRequired     = "antigravity_auth_required"
+
+	ErrCodeOpenCodeBinaryNotFound = "opencode_binary_not_found"
+	ErrCodeOpenCodeInvalidModel   = "opencode_invalid_model"
+	ErrCodeOpenCodeAuthRequired   = "opencode_auth_required"
+
+	ErrCodeClaudeBinaryNotFound = "claude_binary_not_found"
+	ErrCodeCodexBinaryNotFound  = "codex_binary_not_found"
+)
+
+// IsFatalBootErrorCode reports whether a structured error code indicates a
+// deterministic startup/boot configuration or credential failure that should
+// immediately trip crash-loop breakers without blind retries.
+func IsFatalBootErrorCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case ErrCodeAntigravityBinaryNotFound,
+		ErrCodeAntigravityModelUnavailable,
+		ErrCodeAntigravityInvalidModel,
+		ErrCodeAntigravityAuthRequired,
+		ErrCodeOpenCodeBinaryNotFound,
+		ErrCodeOpenCodeInvalidModel,
+		ErrCodeOpenCodeAuthRequired,
+		ErrCodeClaudeBinaryNotFound,
+		ErrCodeCodexBinaryNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsFatalBootErrorText reports whether an error text or structured error code
+// represents a deterministic boot failure across backends.
+func IsFatalBootErrorText(errText string) bool {
+	lower := strings.ToLower(strings.TrimSpace(errText))
+	if lower == "" {
+		return false
+	}
+	if IsFatalBootErrorCode(lower) {
+		return true
+	}
+	for _, needle := range []string{
+		"prepare codex team profile",
+		"prepare claude team profile",
+		"prepare opencode team profile",
+		"prepare antigravity team",
+		"claude binary not found",
+		"claude executable not found",
+		"codex binary not found",
+		"codex executable not found",
+		"opencode binary not found",
+		"opencode executable not found",
+		"antigravity (agy) executable not found",
+		ErrCodeAntigravityBinaryNotFound,
+		ErrCodeAntigravityModelUnavailable,
+		ErrCodeAntigravityInvalidModel,
+		ErrCodeAntigravityAuthRequired,
+		ErrCodeOpenCodeBinaryNotFound,
+		ErrCodeOpenCodeInvalidModel,
+		ErrCodeOpenCodeAuthRequired,
+		ErrCodeClaudeBinaryNotFound,
+		ErrCodeCodexBinaryNotFound,
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}

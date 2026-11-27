@@ -12,8 +12,7 @@ import (
 )
 
 func isTeamPromptSuggestionScope(surfaceID, instanceID string) bool {
-	return strings.HasPrefix(strings.TrimSpace(surfaceID), "team-") ||
-		strings.HasPrefix(strings.TrimSpace(instanceID), "team-")
+	return state.IsTeamSurfaceID(surfaceID) || state.IsTeamSurfaceID(instanceID)
 }
 
 func promptSuggestionBackendSupported(inst *state.InstanceRecord) bool {
@@ -84,7 +83,7 @@ func (s *Service) maybeRequestPromptSuggestionAfterTurn(surface *state.SurfaceCo
 	if !s.surfaceEligibleForPromptSuggestion(surface, inst, threadID) {
 		return nil
 	}
-	if state.EffectiveInstanceBackend(inst) != agentproto.BackendCodex || !inst.Capabilities.PromptPrediction {
+	if state.EffectiveInstanceBackend(inst) != agentproto.BackendCodex || !state.EffectiveInstanceCapabilities(inst).PromptPrediction {
 		return nil
 	}
 
@@ -306,7 +305,7 @@ func (s *Service) clearPromptSuggestion(surface *state.SurfaceConsoleRecord, emi
 	}
 	if emitCancel && strings.TrimSpace(rec.PendingCodexTurn) != "" && strings.TrimSpace(rec.ThreadID) != "" {
 		inst := s.root.Instances[strings.TrimSpace(xutil.FirstNonEmpty(rec.InstanceID, surface.AttachedInstanceID))]
-		if inst != nil && inst.Online && state.EffectiveInstanceBackend(inst) == agentproto.BackendCodex && inst.Capabilities.PromptPrediction {
+		if inst != nil && inst.Online && state.EffectiveInstanceBackend(inst) == agentproto.BackendCodex && state.EffectiveInstanceCapabilities(inst).PromptPrediction {
 			events = append(events, eventcontract.Event{
 				Kind:             eventcontract.KindAgentCommand,
 				SurfaceSessionID: surface.SurfaceSessionID,

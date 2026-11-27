@@ -14,6 +14,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -181,7 +182,8 @@ func (e *ClaudeForkSideAskExecutor) buildForkEnv(modelProfile string) ([]string,
 		env = os.Environ()
 	}
 	if e.app != nil {
-		if projected, _, err := e.app.applyClaudeHeadlessProfileEnv(env, agentproto.BackendClaude, strings.TrimSpace(modelProfile)); err == nil {
+		normalizedProfile := state.NormalizeBackendProfileID(agentproto.BackendClaude, modelProfile)
+		if projected, _, err := e.app.applyClaudeHeadlessProfileEnv(env, agentproto.BackendClaude, normalizedProfile); err == nil {
 			env = projected
 		}
 	}
