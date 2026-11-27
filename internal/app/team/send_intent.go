@@ -4,11 +4,15 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 )
 
-const sendIntentEmojiType = "OneSecond"
+const (
+	sendIntentEmojiType = "OneSecond"
+	pickupEmojiType     = "LOOKS"
+)
 
 type ReactionClient interface {
 	Apply(ctx context.Context, operations []feishu.Operation) error
@@ -21,6 +25,12 @@ type activeReaction struct {
 	emojiType string
 }
 
+type pendingReaction struct {
+	rec     activeReaction
+	applied bool
+	removed bool
+}
+
 // SendIntentTracker detects when a running carrier invokes an outbound message
 // command (`teamctl msg send` / `teamctl task reply`) and toggles a lightweight
 // Feishu message reaction on the triggering user message while composing/sending.
@@ -28,12 +38,14 @@ type SendIntentTracker struct {
 	client ReactionClient
 	mu     sync.Mutex
 	active map[string]activeReaction
+	pickup map[string]*pendingReaction
 }
 
 func NewSendIntentTracker(client ReactionClient) *SendIntentTracker {
 	return &SendIntentTracker{
 		client: client,
 		active: map[string]activeReaction{},
+		pickup: map[string]*pendingReaction{},
 	}
 }
 
@@ -75,6 +87,88 @@ func DetectSendIntentCommand(text string) (target string, ok bool) {
 	return "", true
 }
 
+// MarkPickedUp adds an immediate 👀 (LOOKS) reaction as soon as a human
+// message is picked up by a carrier run, avoiding multi-second silence.
+func (t *SendIntentTracker) MarkPickedUp(ctx context.Context, runID, gatewayID, chatID, messageID string) {
+	runID = strings.TrimSpace(runID)
+	entry, client, ok := t.preparePickup(runID, gatewayID, chatID, messageID)
+	if !ok {
+		return
+	}
+	t.executePickup(ctx, client, runID, entry)
+}
+
+// MarkPickedUpAsync reserves the pickup entry synchronously so concurrent
+// ClearTyping never leaves a dangling LOOKS reaction, then calls Feishu async.
+func (t *SendIntentTracker) MarkPickedUpAsync(runID, gatewayID, chatID, messageID string) {
+	runID = strings.TrimSpace(runID)
+	entry, client, ok := t.preparePickup(runID, gatewayID, chatID, messageID)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		t.executePickup(ctx, client, runID, entry)
+	}()
+}
+
+func (t *SendIntentTracker) preparePickup(runID, gatewayID, chatID, messageID string) (*pendingReaction, ReactionClient, bool) {
+	if t == nil {
+		return nil, nil, false
+	}
+	gatewayID = strings.TrimSpace(gatewayID)
+	chatID = strings.TrimSpace(chatID)
+	messageID = strings.TrimSpace(messageID)
+	if runID == "" || gatewayID == "" || chatID == "" || !strings.HasPrefix(messageID, "om_") {
+		return nil, nil, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client == nil {
+		return nil, nil, false
+	}
+	if t.pickup == nil {
+		t.pickup = map[string]*pendingReaction{}
+	}
+	if _, exists := t.pickup[runID]; exists {
+		return nil, nil, false
+	}
+	entry := &pendingReaction{
+		rec: activeReaction{
+			gatewayID: gatewayID,
+			chatID:    chatID,
+			messageID: messageID,
+			emojiType: pickupEmojiType,
+		},
+	}
+	t.pickup[runID] = entry
+	return entry, t.client, true
+}
+
+func (t *SendIntentTracker) executePickup(ctx context.Context, client ReactionClient, runID string, entry *pendingReaction) {
+	err := t.applyReactionOp(ctx, client, feishu.OperationAddReaction, entry.rec)
+	t.mu.Lock()
+	if err != nil {
+		if t.pickup[runID] == entry {
+			delete(t.pickup, runID)
+		}
+		t.mu.Unlock()
+		return
+	}
+	entry.applied = true
+	shouldRemove := entry.removed
+	if shouldRemove && t.pickup[runID] == entry {
+		delete(t.pickup, runID)
+	}
+	t.mu.Unlock()
+	if shouldRemove {
+		rmCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = t.applyReactionOp(rmCtx, client, feishu.OperationRemoveReaction, entry.rec)
+	}
+}
+
 func (t *SendIntentTracker) MarkTyping(ctx context.Context, runID, gatewayID, chatID, messageID string) {
 	if t == nil {
 		return
@@ -105,39 +199,47 @@ func (t *SendIntentTracker) MarkTyping(ctx context.Context, runID, gatewayID, ch
 	t.active[runID] = rec
 	t.mu.Unlock()
 
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	_ = client.Apply(ctx, []feishu.Operation{{
-		Kind:             feishu.OperationAddReaction,
-		GatewayID:        rec.gatewayID,
-		SurfaceSessionID: groupSurfaceSessionID(rec.gatewayID, rec.chatID),
-		ChatID:           rec.chatID,
-		MessageID:        rec.messageID,
-		EmojiType:        rec.emojiType,
-	}})
+	_ = t.applyReactionOp(ctx, client, feishu.OperationAddReaction, rec)
 }
 
 func (t *SendIntentTracker) ClearTyping(ctx context.Context, runID string) {
-	if t == nil || strings.TrimSpace(runID) == "" {
+	runID = strings.TrimSpace(runID)
+	if t == nil || runID == "" {
 		return
 	}
 	t.mu.Lock()
 	client := t.client
-	rec, exists := t.active[strings.TrimSpace(runID)]
-	if exists {
-		delete(t.active, strings.TrimSpace(runID))
+	var toRemove []activeReaction
+	if rec, exists := t.active[runID]; exists {
+		delete(t.active, runID)
+		toRemove = append(toRemove, rec)
+	}
+	if entry := t.pickup[runID]; entry != nil {
+		entry.removed = true
+		if entry.applied {
+			delete(t.pickup, runID)
+			toRemove = append(toRemove, entry.rec)
+		}
 	}
 	t.mu.Unlock()
 
-	if !exists || client == nil {
+	if len(toRemove) == 0 || client == nil {
 		return
+	}
+	for _, rec := range toRemove {
+		_ = t.applyReactionOp(ctx, client, feishu.OperationRemoveReaction, rec)
+	}
+}
+
+func (t *SendIntentTracker) applyReactionOp(ctx context.Context, client ReactionClient, kind feishu.OperationKind, rec activeReaction) error {
+	if client == nil {
+		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_ = client.Apply(ctx, []feishu.Operation{{
-		Kind:             feishu.OperationRemoveReaction,
+	return client.Apply(ctx, []feishu.Operation{{
+		Kind:             kind,
 		GatewayID:        rec.gatewayID,
 		SurfaceSessionID: groupSurfaceSessionID(rec.gatewayID, rec.chatID),
 		ChatID:           rec.chatID,

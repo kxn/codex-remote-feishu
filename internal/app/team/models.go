@@ -166,18 +166,22 @@ type Role struct {
 }
 
 type Project struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	ChatID            string        `json:"chatId"`
-	LeaderRoleID      string        `json:"leaderRoleId"`
-	WorkspaceRoot     string        `json:"workspaceRoot"`
-	RepoOrigin        string        `json:"repoOrigin"`
-	ParticipationMode string        `json:"participationMode"`
-	DocHomeToken      string        `json:"docHomeToken"`
-	WikiSpaceID       string        `json:"wikiSpaceId"`
-	Status            ProjectStatus `json:"status"`
-	CreatedAt         time.Time     `json:"createdAt"`
-	UpdatedAt         time.Time     `json:"updatedAt"`
+	ID                  string        `json:"id"`
+	Name                string        `json:"name"`
+	ChatID              string        `json:"chatId"`
+	LeaderRoleID        string        `json:"leaderRoleId"`
+	WorkspaceRoot       string        `json:"workspaceRoot"`
+	RepoOrigin          string        `json:"repoOrigin"`
+	ParticipationMode   string        `json:"participationMode"`
+	DocHomeToken        string        `json:"docHomeToken"`
+	WikiSpaceID         string        `json:"wikiSpaceId"`
+	StatusCardMsgID     string        `json:"statusCardMsgId,omitempty"`
+	StatusCardCreatedAt time.Time     `json:"statusCardCreatedAt,omitempty"`
+	DocTabID            string        `json:"docTabId,omitempty"`
+	OwnerOpenID         string        `json:"ownerOpenId,omitempty"`
+	Status              ProjectStatus `json:"status"`
+	CreatedAt           time.Time     `json:"createdAt"`
+	UpdatedAt           time.Time     `json:"updatedAt"`
 }
 
 type ProjectMember struct {
@@ -315,9 +319,11 @@ type HumanDecision struct {
 	TaskID            string         `json:"taskId,omitempty"`
 	RequestedByRoleID string         `json:"requestedByRoleId"`
 	DecisionKind      string         `json:"decisionKind,omitempty"`
+	Context           string         `json:"context,omitempty"`
 	Question          string         `json:"question"`
 	OptionsJSON       string         `json:"optionsJson"`
 	CardMsgID         string         `json:"cardMsgId,omitempty"`
+	TargetUserOpenID  string         `json:"targetUserOpenId,omitempty"`
 	Status            DecisionStatus `json:"status"`
 	Decision          string         `json:"decision,omitempty"`
 	DecidedBy         string         `json:"decidedBy,omitempty"`

@@ -158,6 +158,12 @@ func DefaultManifest() Manifest {
 				DegradeMessage: "机器人无法维护群标签页，可以从群里的项目导航卡打开项目。",
 			},
 			{
+				Scope:          "im:chat.top_notice:write_only",
+				ScopeType:      "tenant",
+				Feature:        "project_navigation",
+				DegradeMessage: "负责人无法把项目实时状态卡置顶到群顶部，仍可在群内直接查看状态卡。",
+			},
+			{
 				Scope:     "im:message.p2p_msg:readonly",
 				ScopeType: "tenant",
 				Feature:   "p2p_chat",

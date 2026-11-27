@@ -67,6 +67,7 @@ type msgSendPayload struct {
 	ImagePath    string `json:"image"`
 	SendDraft    string `json:"send_draft"`
 	DiscardDraft string `json:"discard_draft"`
+	MentionOwner bool   `json:"mention_owner"`
 }
 
 func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext, req msgSendPayload) {
@@ -178,13 +179,19 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 	}
 	var outboxIDs []string
 	if req.Text != "" {
-		payloadBytes, _ := json.Marshal(map[string]any{
+		payloadMap := map[string]any{
 			"text":      req.Text,
 			"roleId":    caller.Role.ID,
 			"taskId":    taskID,
 			"target":    ref.Canonical,
 			"teamMsgId": savedMsg.ID,
-		})
+		}
+		if req.MentionOwner {
+			if ownerOpenID := validFeishuOpenID(caller.Project.OwnerOpenID); ownerOpenID != "" {
+				payloadMap["mentionOpenId"] = ownerOpenID
+			}
+		}
+		payloadBytes, _ := json.Marshal(payloadMap)
 		item, outErr := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,

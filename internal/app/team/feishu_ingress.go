@@ -77,6 +77,8 @@ func (g *GroupIngress) HandleGroupAction(ctx context.Context, action control.Act
 	switch action.Kind {
 	case control.ActionTeamDecision:
 		return g.handleDecisionAction(ctx, action)
+	case control.ActionTeamStatusControl:
+		return g.handleStatusControlAction(ctx, action)
 	case control.ActionFeishuBotAddedToGroup:
 		g.handleBotAdded(ctx, action)
 		return nil
@@ -288,9 +290,12 @@ func (g *GroupIngress) handleDecisionAction(ctx context.Context, action control.
 	}
 	chatID := strings.TrimSpace(action.ChatID)
 	gwID := strings.TrimSpace(action.GatewayID)
-	if chatID == "" && dec.ProjectID != "" {
+	if dec.ProjectID != "" {
 		if proj, err := g.store.GetProject(ctx, dec.ProjectID); err == nil {
-			chatID = proj.ChatID
+			if chatID == "" {
+				chatID = proj.ChatID
+			}
+			rememberHumanOwner(ctx, g.store, &proj, action.ActorUserID)
 		}
 	}
 	if gwID == "" && dec.RequestedByRoleID != "" {
@@ -414,6 +419,7 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 		}
 		return
 	}
+	rememberHumanOwner(ctx, g.store, &project, action.ActorUserID)
 	replyGW := strings.TrimSpace(action.GatewayID)
 	if replyGW == "" {
 		replyGW = strings.TrimSpace(leader.GatewayID)
@@ -572,6 +578,7 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		}
 		return
 	}
+	rememberHumanOwner(ctx, g.store, &project, action.ActorUserID)
 
 	content, attachmentsJSON, ok := extractInboundContent(action)
 	if !ok {

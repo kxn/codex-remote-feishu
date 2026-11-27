@@ -121,6 +121,7 @@ type outboxCardPayload struct {
 	MessageID      string   `json:"messageId,omitempty"`
 	DecisionID     string   `json:"decisionId,omitempty"`
 	DecisionKind   string   `json:"decisionKind,omitempty"`
+	Context        string   `json:"context,omitempty"`
 	Preview        string   `json:"preview,omitempty"`
 	ArtifactID     string   `json:"artifactId,omitempty"`
 	ArtifactKind   string   `json:"kind,omitempty"`
@@ -134,6 +135,8 @@ type outboxCardPayload struct {
 	DecidedBy      string   `json:"decidedBy,omitempty"`
 	TaskID         string   `json:"taskId,omitempty"`
 	RoleID         string   `json:"roleId,omitempty"`
+	RoleName       string   `json:"roleName,omitempty"`
+	MentionOpenID  string   `json:"mentionOpenId,omitempty"`
 	WorkroomTaskID string   `json:"workroomTaskId,omitempty"`
 	TaskNumber     int      `json:"taskNumber,omitempty"`
 	Status         string   `json:"status,omitempty"`
@@ -155,9 +158,13 @@ func (p outboxCardPayload) decisionSpec(gatewayID, surfaceID, chatID string) Dec
 		MessageID:        p.MessageID,
 		DecisionID:       p.DecisionID,
 		DecisionKind:     p.DecisionKind,
+		Context:          p.Context,
 		Preview:          p.Preview,
 		TaskID:           p.TaskID,
+		TaskNumber:       p.TaskNumber,
 		RoleID:           p.RoleID,
+		RoleName:         p.RoleName,
+		MentionOpenID:    p.MentionOpenID,
 		Question:         p.Question,
 		Options:          p.Options,
 	}
@@ -201,6 +208,7 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 			ReceiveIDType:    "chat_id",
 			ChatID:           item.ChatID,
 			Text:             text,
+			AttentionUserID:  extractOutboxMentionOpenID(item.PayloadJSON),
 		}
 		applyOutboxThreadRouting(&op, item)
 		return op, nil
@@ -220,7 +228,10 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 				ArtifactID:       payload.ArtifactID,
 				DecisionID:       payload.DecisionID,
 				TaskID:           payload.TaskID,
+				TaskNumber:       payload.TaskNumber,
 				RoleID:           payload.RoleID,
+				RoleName:         payload.RoleName,
+				MentionOpenID:    payload.MentionOpenID,
 				Title:            payload.Title,
 				Kind:             payload.ArtifactKind,
 				Version:          payload.Version,
@@ -326,6 +337,43 @@ func formatOutboxTextPayload(rawJSON string) string {
 	return b.String()
 }
 
+func extractOutboxMentionOpenID(rawJSON string) string {
+	var payload struct {
+		MentionOpenID string `json:"mentionOpenId"`
+	}
+	if err := json.Unmarshal([]byte(rawJSON), &payload); err != nil {
+		return ""
+	}
+	return validFeishuOpenID(payload.MentionOpenID)
+}
+
+func validFeishuOpenID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "ou_") {
+		return ""
+	}
+	return trimmed
+}
+
+func formatCardTaskRef(taskNumber int, taskID string) string {
+	if taskNumber > 0 {
+		return fmt.Sprintf("#%d", taskNumber)
+	}
+	return strings.TrimSpace(taskID)
+}
+
+func truncateCardMarkdown(raw string, maxRunes int) string {
+	trimmed := strings.TrimSpace(raw)
+	if maxRunes <= 0 || trimmed == "" {
+		return trimmed
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= maxRunes {
+		return trimmed
+	}
+	return strings.TrimRight(string(runes[:maxRunes-1]), "\n ") + "\n…"
+}
+
 type DecisionCardSpec struct {
 	GatewayID        string
 	SurfaceSessionID string
@@ -333,9 +381,13 @@ type DecisionCardSpec struct {
 	MessageID        string
 	DecisionID       string
 	DecisionKind     string
+	Context          string
 	Preview          string
 	TaskID           string
+	TaskNumber       int
 	RoleID           string
+	RoleName         string
+	MentionOpenID    string
 	Question         string
 	Options          []string
 }
@@ -346,17 +398,22 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		surfaceID = groupSurfaceSessionID(spec.GatewayID, spec.ChatID)
 	}
 	var bodyLines []string
-	if spec.RoleID != "" || spec.TaskID != "" {
+	roleLabel := firstNonEmptyTrimmed(spec.RoleName, spec.RoleID)
+	taskLabel := formatCardTaskRef(spec.TaskNumber, spec.TaskID)
+	if roleLabel != "" || taskLabel != "" {
 		meta := make([]string, 0, 2)
-		if spec.RoleID != "" {
-			meta = append(meta, "发起角色：`"+spec.RoleID+"`")
+		if roleLabel != "" {
+			meta = append(meta, "发起角色：`"+roleLabel+"`")
 		}
-		if spec.TaskID != "" {
-			meta = append(meta, "任务：`"+spec.TaskID+"`")
+		if taskLabel != "" {
+			meta = append(meta, "任务：`"+taskLabel+"`")
 		}
 		bodyLines = append(bodyLines, strings.Join(meta, "  |  "))
 	}
 	bodyLines = append(bodyLines, strings.TrimSpace(spec.Question))
+	if ctxText := truncateCardMarkdown(spec.Context, 2000); ctxText != "" {
+		bodyLines = append(bodyLines, ctxText)
+	}
 	if prev := strings.TrimSpace(spec.Preview); prev != "" {
 		bodyLines = append(bodyLines, "**待发送/执行内容预览（确认前零发送 `sent=0`）**：\n```text\n"+prev+"\n```")
 	}
@@ -426,6 +483,7 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		CardThemeKey:     cardTheme,
 		CardElements:     elements,
 		CardUpdateMulti:  true,
+		AttentionUserID:  validFeishuOpenID(spec.MentionOpenID),
 	}
 }
 

@@ -104,11 +104,14 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO projects (
 				id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-				participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				participation_mode, doc_home_token, wiki_space_id,
+				status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id,
+				status, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, p.ID, p.Name, p.ChatID, p.LeaderRoleID, p.WorkspaceRoot, p.RepoOrigin,
-			p.ParticipationMode, p.DocHomeToken, p.WikiSpaceID, string(p.Status),
-			formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
+			p.ParticipationMode, p.DocHomeToken, p.WikiSpaceID,
+			p.StatusCardMsgID, formatTime(p.StatusCardCreatedAt), p.DocTabID, p.OwnerOpenID,
+			string(p.Status), formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
 		return err
 	})
 	return p, err
@@ -116,42 +119,97 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 
 func (s *Store) GetProject(ctx context.Context, projectID string) (Project, error) {
 	return queryOne(ctx, s, scanProject, `
-		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		SELECT `+projectSelectColumns+`
 		FROM projects WHERE id = ?
 	`, strings.TrimSpace(projectID))
 }
 
 func (s *Store) GetProjectByChatID(ctx context.Context, chatID string) (Project, error) {
 	return queryOne(ctx, s, scanProject, `
-		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		SELECT `+projectSelectColumns+`
 		FROM projects WHERE chat_id = ?
 	`, strings.TrimSpace(chatID))
 }
 
 func getProjectTx(ctx context.Context, tx *sql.Tx, projectID string) (Project, error) {
 	return queryOneTx(ctx, tx, scanProject, `
-		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		SELECT `+projectSelectColumns+`
 		FROM projects WHERE id = ?
 	`, strings.TrimSpace(projectID))
 }
 
 func scanProject(r rowScanner) (Project, error) {
 	var p Project
-	var status, c, u string
+	var statusCardCreatedAt, status, c, u string
 	err := r.Scan(
 		&p.ID, &p.Name, &p.ChatID, &p.LeaderRoleID, &p.WorkspaceRoot, &p.RepoOrigin,
-		&p.ParticipationMode, &p.DocHomeToken, &p.WikiSpaceID, &status, &c, &u,
+		&p.ParticipationMode, &p.DocHomeToken, &p.WikiSpaceID,
+		&p.StatusCardMsgID, &statusCardCreatedAt, &p.DocTabID, &p.OwnerOpenID,
+		&status, &c, &u,
 	)
 	if err != nil {
 		return Project{}, err
 	}
+	p.StatusCardCreatedAt = parseTime(statusCardCreatedAt)
 	p.Status = ProjectStatus(status)
 	p.CreatedAt = parseTime(c)
 	p.UpdatedAt = parseTime(u)
 	return p, nil
+}
+
+func (s *Store) UpdateProjectOwnerOpenID(ctx context.Context, projectID, openID string) error {
+	projectID = strings.TrimSpace(projectID)
+	openID = strings.TrimSpace(openID)
+	if s == nil || projectID == "" || openID == "" {
+		return nil
+	}
+	nowStr := formatTime(s.nowUTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE projects SET owner_open_id = ?, updated_at = ?
+			WHERE id = ? AND owner_open_id != ?
+		`, openID, nowStr, projectID, openID)
+		return err
+	})
+}
+
+func (s *Store) UpdateProjectStatusCard(ctx context.Context, projectID, msgID string, createdAt time.Time) error {
+	projectID = strings.TrimSpace(projectID)
+	msgID = strings.TrimSpace(msgID)
+	if s == nil || projectID == "" {
+		return nil
+	}
+	nowStr := formatTime(s.nowUTC())
+	createdStr := ""
+	if msgID != "" {
+		if createdAt.IsZero() {
+			createdAt = s.nowUTC()
+		}
+		createdStr = formatTime(createdAt.UTC())
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE projects SET status_card_msg_id = ?, status_card_created_at = ?, updated_at = ?
+			WHERE id = ?
+		`, msgID, createdStr, nowStr, projectID)
+		return err
+	})
+}
+
+func (s *Store) UpdateProjectDocTabID(ctx context.Context, projectID, tabID string) error {
+	projectID = strings.TrimSpace(projectID)
+	tabID = strings.TrimSpace(tabID)
+	if s == nil || projectID == "" || tabID == "" {
+		return nil
+	}
+	nowStr := formatTime(s.nowUTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE projects SET doc_tab_id = ?, updated_at = ?
+			WHERE id = ? AND doc_tab_id != ?
+		`, tabID, nowStr, projectID, tabID)
+		return err
+	})
 }
 
 func (s *Store) UpdateProjectStatus(ctx context.Context, projectID string, status ProjectStatus) error {

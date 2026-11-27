@@ -409,4 +409,53 @@ describe("TeamSection", () => {
       responsibilities: "负责架构设计",
     });
   });
+
+  it("warns when a leader uses a non-coordinator archetype preset", async () => {
+    const user = userEvent.setup();
+    installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [],
+          projects: [],
+          archetypes: [
+            {
+              id: "pa-coordinator",
+              name: "统筹协调官（PA）",
+              label: "主协调 / 默认负责人",
+              summary: "统筹需求拆解、跨角色讨论组织与对人清晰汇报",
+              defaultName: "统筹协调官",
+              defaultLeader: true,
+              reviewerIsolation: false,
+              responsibilities: "负责项目统筹与研发闭环协调",
+            },
+            {
+              id: "operator",
+              name: "端到端执行工程师",
+              label: "开发 / 一线执行",
+              summary: "负责功能实现",
+              defaultName: "开发工程师",
+              defaultLeader: false,
+              reviewerIsolation: false,
+              responsibilities: "负责功能实现",
+            },
+          ],
+        },
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.selectOptions(screen.getByLabelText("快捷角色模板"), "operator");
+    await user.click(screen.getByLabelText(/设为团队负责人/));
+
+    expect(
+      screen.getByText(/建议将团队负责人的快捷角色模板切换为「统筹协调官（PA）\(pa-coordinator\)」/),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("快捷角色模板"), "pa-coordinator");
+    expect(
+      screen.queryByText(/建议将团队负责人的快捷角色模板切换为「统筹协调官（PA）\(pa-coordinator\)」/),
+    ).not.toBeInTheDocument();
+  });
 });

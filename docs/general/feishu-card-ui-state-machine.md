@@ -1,7 +1,7 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-11-26`
+> Updated: `2026-11-27`
 > Summary: 明确目标选择器的内存草稿导航与最终确认的实时校验边界；补充回复卡底部 Next Prompt Suggestion 可编辑表单、同卡替换及保护规则。
 
 ## 1. 文档定位
@@ -281,6 +281,8 @@ Goal 当前的回显约束：
 | `request_control` | `request_id`、`request_type`、`request_control`、`question_id(可选)`、`request_revision` | 承载 request 的非回答型动作。当前 live 路径主要使用 `skip_optional`、`cancel_turn`、`cancel_request`：`skip_optional` 会把当前 optional 题标记为已跳过，并在必要时直接触发最终 dispatch；真实 pending request 上的 `cancel_turn` 会把 `request_user_input` 当前卡 seal 为终态后发 `turn.interrupt`；`cancel_request` 则用于 form 模式 `mcp_server_elicitation` 的请求级取消。当前 `/bendtomywill` 编辑卡同样复用这条 payload，但其 `cancel_turn/cancel_request` 只会把 patch 卡封成 `已取消`，不会向当前 thread 发送 interrupt |
 | `submit_request_form` | `request_id`、`request_type`、`request_revision`、`field_name(可选)` | 从表单里提取 `request_answers` 后回到 request 响应路径；当前用于顶层/`item` 两种 `request_user_input`、form 模式 `mcp_server_elicitation`，以及 `plan_confirmation` 的 request-local structured permission panel。`multi_select_static` 当前会保留完整 `answers[]`，不再在 gateway helper 里压成首个值。表单只负责提交当前题或当前 panel，服务端会决定是“保存后自动跳到下一题”还是“当前题/当前 panel 答完后直接 seal + dispatch” |
 | `prompt_suggestion_submit` | `instance_id`、`thread_id`、`turn_id`、`option_id`、`field_name(可选)`、`daemon_lifecycle_id` | final reply card 底部 Next Prompt Suggestion 的交互回调：`option_id` 支持 `send`（直接发送原建议）、`edit`（原位切到多行编辑表单）、`submit_edit`（提交表单编辑内容）与 `cancel`（退出编辑回到可读预览态）；gateway 同时提取 `form_value[field_name]`（或 `input_value`）写回 `Action.Text` 并设置 `Action.PromptSuggestionInputPresent`，统一路由到 `ActionSubmitPromptSuggestion` |
+| `team_decision` | `decision_id`、`option_id`、`comment(表单可选)`、`surface_session_id` | 群协作团队决策卡 / 交付验收卡按钮回调：gateway 解析为 `ActionTeamDecision`，通过 `ActionResult.ReplaceCurrentCard` 在 `card.action.trigger` 内同步原位替换为「已确认」只读卡片 |
+| `team_status_control` | `target_value(project_id)`、`action_arg(refresh/pause/resume)`、`surface_session_id` | 群协作置顶「项目实时状态卡」底部单手控卡按钮回调：gateway 解析为 `ActionTeamStatusControl` 并允许绕过 p2p daemon freshness gate，`GroupIngress` 支持同步刷新或切换项目暂停/恢复态并通过 `ActionResult.ReplaceCurrentCard` 原位返回最新 `CardUpdateMulti: true` 卡片（`pause` 异步排空活跃 run 以满足 3 秒内回调时限） |
 
 ### 4.3 当前表单提交规则
 

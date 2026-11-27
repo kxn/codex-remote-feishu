@@ -23,7 +23,7 @@ var builtinArchetypes = []ArchetypePreset{
 		DefaultName:       "统筹协调官",
 		DefaultLeader:     true,
 		ReviewerIsolation: false,
-		Responsibilities:  "负责项目统筹与路由：把具体实现与验证分配给合适同事，不自己包办全部细节；先讨论对齐再派活；向人汇报关键变化、结论与风险，始终维护一份带上下文的待人类拍板清单。",
+		Responsibilities:  "负责项目统筹与研发闭环协调：耗时 >30s 的需求 10 秒内先给 2-3 行防跑偏计划再动工；把研发实现拆单委派给合适同事（不自己包办全部细节），有独立验收角色时自动流转盲审验收后再汇总结论 @人交付；向人提问/拍板必须用决策卡 --context 自包含利弊与推荐项。",
 	},
 	{
 		ID:                "operator",

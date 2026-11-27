@@ -86,6 +86,7 @@ const (
 	CardActionKindHistoryDetail               = "history_detail"
 	CardActionKindPromptSuggestionSubmit      = "prompt_suggestion_submit"
 	CardActionKindTeamDecision                = "team_decision"
+	CardActionKindTeamStatusControl           = "team_status_control"
 	PromptSuggestionOptionSend                = "send"
 	PromptSuggestionOptionEdit                = "edit"
 	PromptSuggestionOptionSubmitEdit          = "submit_edit"

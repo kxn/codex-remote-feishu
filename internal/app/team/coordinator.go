@@ -42,22 +42,25 @@ type CarrierRuntime interface {
 }
 
 type CoordinatorConfig struct {
-	StateDir        string
-	ToolBaseURL     string
-	TeamctlPath     string
-	StopTimeout     time.Duration
-	RunTimeout      time.Duration
-	PollInterval    time.Duration
-	Now             func() time.Time
-	DocDeliverer    DocDeliverer
-	ReactionClient  ReactionClient
-	SideAskExecutor SideAskExecutor
-	RecyclePolicy   SessionRecyclePolicy
-	Guards          GuardConfig
-	LiveStall       LiveStallConfig
-	Cleaner         MemoryCleanerConfig
-	CrashBreaker    CrashBreakerConfig
-	IdleGapBriefing time.Duration
+	StateDir         string
+	ToolBaseURL      string
+	TeamctlPath      string
+	StopTimeout      time.Duration
+	RunTimeout       time.Duration
+	PollInterval     time.Duration
+	Now              func() time.Time
+	DocDeliverer     DocDeliverer
+	ReactionClient   ReactionClient
+	StatusCardClient FeishuOutboxClient
+	SurfaceClient    ProjectChatSurfaceClient
+	StatusCard       StatusCardConfig
+	SideAskExecutor  SideAskExecutor
+	RecyclePolicy    SessionRecyclePolicy
+	Guards           GuardConfig
+	LiveStall        LiveStallConfig
+	Cleaner          MemoryCleanerConfig
+	CrashBreaker     CrashBreakerConfig
+	IdleGapBriefing  time.Duration
 }
 
 type activeRunHandle struct {
@@ -72,6 +75,7 @@ type activeRunHandle struct {
 	startedAt   time.Time
 	lastEventAt time.Time
 	openTools   map[string]struct{}
+	phase       string
 	recovering  bool
 	cancel      context.CancelFunc
 	doneCh      chan struct{}
@@ -102,6 +106,7 @@ type Coordinator struct {
 	cleaner      *MemoryCleaner
 	crashBreaker *WakeCrashLoopBreaker
 	sendIntents  *SendIntentTracker
+	statusCard   *statusCardController
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
@@ -146,7 +151,7 @@ func NewCoordinator(
 	if stateDir == "" && workspaces != nil {
 		stateDir = strings.TrimSpace(workspaces.StateDir())
 	}
-	return &Coordinator{
+	coord := &Coordinator{
 		store:        store,
 		outbox:       outbox,
 		workspaces:   workspaces,
@@ -163,6 +168,8 @@ func NewCoordinator(
 		activeRuns:   map[string]*activeRunHandle{},
 		wakeCh:       make(chan struct{}, 1),
 	}
+	coord.statusCard = newStatusCardController(coord, cfg.StatusCardClient, cfg.SurfaceClient, cfg.StatusCard)
+	return coord
 }
 
 func (c *Coordinator) Store() *Store                  { return c.store }
@@ -228,6 +235,7 @@ func (c *Coordinator) Start(ctx context.Context) (RecoveryReport, error) {
 }
 
 func (c *Coordinator) runLoop(ctx context.Context) {
+	defer c.CloseStatusCard()
 	ticker := time.NewTicker(c.cfg.PollInterval)
 	defer ticker.Stop()
 
@@ -460,6 +468,10 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	c.mu.Lock()
 	c.activeRuns[run.ID] = handle
 	c.mu.Unlock()
+	if triggerKind == "human" && strings.HasPrefix(strings.TrimSpace(msg.SourceMsgID), "om_") {
+		c.sendIntents.MarkPickedUpAsync(run.ID, role.GatewayID, project.ChatID, msg.SourceMsgID)
+	}
+	c.NotifyStatusCard(project.ID, true)
 
 	pid, err := c.runtime.Launch(ctx, CarrierLaunchRequest{
 		InstanceID:     instanceID,
@@ -520,6 +532,7 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 	_ = c.store.MarkInboxDone(ctx, handle.inboxID)
 	c.removeActiveRun(handle.run.ID)
 	handle.closeDone()
+	c.NotifyStatusCard(handle.run.ProjectID, true)
 	if c.crashBreaker != nil {
 		if tripped, tripReason := c.crashBreaker.RecordStartFailure(handle.run.ProjectID, handle.run.RoleID, reason, now); tripped {
 			c.postCrashBreakerNotice(ctx, handle.run.ProjectID, handle.run.RoleID, tripReason)
@@ -591,6 +604,7 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 	}
 	guardOut := c.guards.FinishRun(runID, status, now)
 	c.handleRunGuardOutcome(ctx, run, guardOut)
+	c.NotifyStatusCard(run.ProjectID, true)
 	c.Wake()
 	return nil
 }
@@ -622,6 +636,7 @@ func (c *Coordinator) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequ
 	for _, run := range activeRuns {
 		c.stopRun(ctx, run, RunCanceled, "superseded_by_spec_change", false)
 	}
+	c.NotifyStatusCard(updated.ProjectID, true)
 	c.Wake()
 	return updated, nil
 }
@@ -645,6 +660,7 @@ func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error 
 			c.releaseWarmRole(projectID, m.RoleID)
 		}
 	}
+	c.NotifyStatusCard(projectID, true)
 	return nil
 }
 
@@ -656,6 +672,7 @@ func (c *Coordinator) ResumeProject(ctx context.Context, projectID string) error
 		return err
 	}
 	c.ClearProjectParks(ctx, projectID)
+	c.NotifyStatusCard(projectID, true)
 	c.Wake()
 	return nil
 }
@@ -664,7 +681,8 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, err := c.store.UpdateTaskStatus(ctx, taskID, TaskCanceled, "canceled"); err != nil {
+	canceledTask, err := c.store.UpdateTaskStatus(ctx, taskID, TaskCanceled, "canceled")
+	if err != nil {
 		return err
 	}
 	runs, err := c.store.ListActiveRuns(ctx, "")
@@ -676,6 +694,7 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 			c.stopRun(ctx, run, RunCanceled, "task_canceled", false)
 		}
 	}
+	c.NotifyStatusCard(canceledTask.ProjectID, true)
 	return nil
 }
 
@@ -708,6 +727,7 @@ func (c *Coordinator) ResolveDecision(ctx context.Context, decisionID, decisionT
 	if err != nil {
 		return HumanDecision{}, err
 	}
+	c.NotifyStatusCard(dec.ProjectID, true)
 	c.Wake()
 	return dec, nil
 }
@@ -735,6 +755,7 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 			c.stopRun(ctx, run, RunCanceled, "stopped_by_user", false)
 		}
 	}
+	c.NotifyStatusCard(projectID, true)
 	return canceled, nil
 }
 
@@ -800,6 +821,7 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 		ClearRoleTokenFile(th)
 	}
 	c.releaseWarmRole(run.ProjectID, run.RoleID)
+	c.NotifyStatusCard(run.ProjectID, true)
 }
 
 func (c *Coordinator) getActiveRun(runID string) *activeRunHandle {

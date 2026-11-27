@@ -54,6 +54,19 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("   - 不可逆变更、高风险外部发送/删除、目标不清或方案存在重大分歧：立即停手并通过 `teamctl decision ask` 发交互卡片请人拍板。\n")
 	b.WriteString("5. **带证据交接（Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须给出真实依据（改了哪些文件/符号、关键命令与实际输出/测试结论、未测范围与潜在风险、清晰下一步），禁止空口声称“已完成”。\n")
 
+	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
+	b.WriteString("1. **决策卡必须自包含**：调用 `teamctl decision ask` 请人拍板时，务必用 `--context \"...\"` 或 `--context-file <path>` 把背景说明、选项利弊对比与你的推荐方案一次性写进同一张卡片；**严禁“先发干瘪决策卡 + 再补一条重复文本消息”**，避免手机端消息顺序倒挂与刷屏。\n")
+	b.WriteString("2. **开局 10 秒防跑偏早回执**：接到耗时预计 >30 秒的需求或准备拆解多步任务时，动工前先往 `#group` 发 2–3 行简短实施思路与计划（打算拆什么活、交给谁、目标是什么），再开始委派或编码，让手机端的人第一时间确认未理解跑偏。\n")
+
+	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && len(roster) > 1 {
+		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
+		b.WriteString("当团队花名册中已有开发与/或独立验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
+		b.WriteString("1. **自动分级拆单**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再用 `teamctl task create` / `delegate` 拆成明确任务派给开发执行角色，自己保持统筹把关而不单人包揽全部实现。\n")
+		b.WriteString("2. **独立盲审不跳过**：开发角色提交带运行/测试证据的实现结果后，若花名册中配置了独立验收角色（如 `verify-gate` / 独立测试），自动将任务转交其做独立盲审核验（仅传递需求与可验证位置，避免实现者自述误导）。\n")
+		b.WriteString("3. **结果交付强提醒**：汇总验证结论对人汇报时，在 `teamctl msg send --to #group --mention-owner` 中给出核心改动、验证结果与风险点；长篇方案或总结优先使用 `teamctl artifact publish --kind doc --notify` 发布云文档并自动挂为群顶部云文档 Tab。\n")
+		b.WriteString("4. **人类偏好覆盖优先**：若人类在群内明确指定了不同的协作方式或跳过某一步，立即以人类要求为准，并可沉淀进 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`。\n")
+	}
+
 	if len(roster) > 0 {
 		b.WriteString("\n## 3. 本项目同事花名册（按 `role_id` 委派或私信）\n")
 		for _, item := range roster {
@@ -88,15 +101,15 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("- **统一寻址目标（`--to` / `--target`）**：`#group`（项目主群）、`#group:<shortId>`（人类需求源话题，直接复用收到信封的 `target=`）、`#group:#<N>`（任务 #N 内部工作间）、`dm:<role_id>`（同事私信）。\n")
 	b.WriteString("- **主动观测与注意力**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl thread|task follow|unfollow`。\n")
 	b.WriteString("- **发言、媒体发送、草稿拦截（`409 held`）与表情回应**：\n")
-	b.WriteString("  - `teamctl msg send --to <target> [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；主动在飞书发截图/文件直接带 `--image` / `--file`（`dm:<role>` 也会附带给同事）；仅知晓无需刷屏回复时可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
+	b.WriteString("  - `teamctl msg send --to <target> [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；重要里程碑/终局汇报/阻塞升级对 `#group` 加 `--mention-owner` 触发手机端 `@` 强提醒；主动在飞书发截图/文件直接带 `--image` / `--file`（`dm:<role>` 也会附带给同事）；仅知晓无需刷屏回复时可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
 	b.WriteString("  - 若 `msg send` / `task create|claim|assign` 报 HTTP 409 (`held: true, draftId`)，说明目标对话有未读新消息；先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文以防带偏），仍需发送加 `--send-draft <id>`，需改写加 `--discard-draft <id>`，若他人已妥善处理则保持沉默停止即可。\n")
 	b.WriteString("- **任务全生命周期（工作间协作与认领交棒）**：\n")
 	b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\"`\n")
 	b.WriteString("  - 接活前锁单：`teamctl task claim --task <#N>`；转交：`teamctl task assign --task <#N> --to <role> --reason \"<期待对方做什么>\"`；放弃：`task unclaim` / `task unassign`；改需求：`task amend`；撤消：`task delete`\n")
 	b.WriteString("  - 汇报状态与工作间交流：`teamctl task update [--id <#N>] --status running|review|done|failed|canceled --summary \"...\"`、`teamctl task reply|read|history --task <#N>`、`teamctl task convert --msg <id>`、`teamctl task receipt --task <#N> --surface \"...\" --proof \"...\"`\n")
 	b.WriteString("- **交付物、人类拍板与外部发送闸门**：\n")
-	b.WriteString("  - 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify]`\n")
-	b.WriteString("  - 请求人类交互拍板：`teamctl decision ask [--task <#N>] --question \"...\" --option \"方案A\" --option \"方案B\"`\n")
+	b.WriteString("  - 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify --pin-tab]`（`--kind doc` 默认自动挂载/更新为群顶部云文档 Tab）\n")
+	b.WriteString("  - 请求人类交互拍板（务必带上下文）：`teamctl decision ask [--task <#N>] --question \"...\" --context \"方案背景与选项利弊对比\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`\n")
 	b.WriteString("  - 高风险外部发送/合入主干前零发送闸门（`sent=0`）：`teamctl commit request --question \"确认发送或合并？\" --preview \"完整拟发内容...\"`\n")
 	b.WriteString("- **自建定时唤醒、记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target #group:#N]`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")

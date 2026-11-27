@@ -374,6 +374,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		ExternalURL string       `json:"external_url"`
 		DocToken    string       `json:"doc_token"`
 		Notify      bool         `json:"notify"`
+		PinTab      *bool        `json:"pin_tab"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -433,21 +434,26 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		return
 	}
 	var outboxID, decisionID string
+	taskNumber := resolveTaskNumber(r.Context(), coord, art.TaskID)
+	ownerOpenID := validFeishuOpenID(caller.Project.OwnerOpenID)
 	if req.Notify && !caller.Auth.IsTemporaryHelper && strings.TrimSpace(caller.Role.GatewayID) != "" {
 		decID := NewID("dec")
 		reviewOpts, _ := json.Marshal([]string{"验收通过"})
 		question := fmt.Sprintf("交付物验收：%s (v%d)", art.Title, art.Version)
 		payloadJSON := marshalOutboxCardPayload(outboxCardPayload{
-			ArtifactID:   art.ID,
-			DecisionID:   decID,
-			ArtifactKind: string(art.Kind),
-			Title:        art.Title,
-			Version:      art.Version,
-			Summary:      art.Summary,
-			URL:          art.ExternalURL,
-			DocToken:     art.DocToken,
-			RoleID:       caller.Role.ID,
-			TaskID:       art.TaskID,
+			ArtifactID:    art.ID,
+			DecisionID:    decID,
+			ArtifactKind:  string(art.Kind),
+			Title:         art.Title,
+			Version:       art.Version,
+			Summary:       art.Summary,
+			URL:           art.ExternalURL,
+			DocToken:      art.DocToken,
+			RoleID:        caller.Role.ID,
+			RoleName:      caller.Role.Name,
+			TaskID:        art.TaskID,
+			TaskNumber:    taskNumber,
+			MentionOpenID: ownerOpenID,
 		})
 		// Leave TaskID empty on the review decision so posting an artifact card never blocks the task as waiting_human.
 		dec, dErr := coord.store.CreateDecision(r.Context(), HumanDecision{
@@ -457,6 +463,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 			DecisionKind:      "artifact_review",
 			Question:          question,
 			OptionsJSON:       string(reviewOpts),
+			TargetUserOpenID:  ownerOpenID,
 		}, OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
@@ -468,19 +475,40 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 			if coord.outbox != nil {
 				coord.outbox.Wake()
 			}
+			coord.NotifyStatusCard(caller.Project.ID, true)
 		}
+	}
+	var tabPinned *bool
+	if req.Kind == ArtifactDoc && externalURL != "" && (req.PinTab == nil || *req.PinTab) {
+		pinned := coord.SyncProjectDocTab(r.Context(), caller.Project, caller.Role.GatewayID, art.Title, externalURL)
+		tabPinned = &pinned
 	}
 	resp := map[string]any{"ok": true, "artifact": art, "outboxId": outboxID}
 	if decisionID != "" {
 		resp["decisionId"] = decisionID
 	}
+	if tabPinned != nil {
+		resp["tabPinned"] = *tabPinned
+	}
 	writeJSONOK(w, resp)
+}
+
+func resolveTaskNumber(ctx context.Context, coord *Coordinator, taskID string) int {
+	if coord == nil || coord.store == nil || strings.TrimSpace(taskID) == "" {
+		return 0
+	}
+	t, err := coord.store.GetTask(ctx, taskID)
+	if err != nil {
+		return 0
+	}
+	return t.TaskNumber
 }
 
 func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
 	var req struct {
 		TaskID       string   `json:"task_id"`
 		DecisionKind string   `json:"decision_kind"`
+		Context      string   `json:"context"`
 		Preview      string   `json:"preview"`
 		Question     string   `json:"question"`
 		Options      []string `json:"options"`
@@ -507,16 +535,23 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		decisionKind = "decision"
 	}
 	preview := strings.TrimSpace(req.Preview)
+	contextText := strings.TrimSpace(req.Context)
+	taskNumber := resolveTaskNumber(r.Context(), coord, taskID)
+	ownerOpenID := validFeishuOpenID(caller.Project.OwnerOpenID)
 	optsBytes, _ := json.Marshal(req.Options)
 	decID := NewID("dec")
 	cardPayload := marshalOutboxCardPayload(outboxCardPayload{
-		DecisionID:   decID,
-		DecisionKind: decisionKind,
-		Preview:      preview,
-		Question:     req.Question,
-		Options:      req.Options,
-		TaskID:       taskID,
-		RoleID:       caller.Role.ID,
+		DecisionID:    decID,
+		DecisionKind:  decisionKind,
+		Context:       contextText,
+		Preview:       preview,
+		Question:      req.Question,
+		Options:       req.Options,
+		TaskID:        taskID,
+		TaskNumber:    taskNumber,
+		RoleID:        caller.Role.ID,
+		RoleName:      caller.Role.Name,
+		MentionOpenID: ownerOpenID,
 	})
 	dec, err := coord.store.CreateDecision(r.Context(), HumanDecision{
 		ID:                decID,
@@ -525,7 +560,9 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		RequestedByRoleID: caller.Role.ID,
 		DecisionKind:      decisionKind,
 		Question:          req.Question,
+		Context:           contextText,
 		OptionsJSON:       string(optsBytes),
+		TargetUserOpenID:  ownerOpenID,
 	}, OutboxItem{
 		GatewayID:   caller.Role.GatewayID,
 		ChatID:      caller.Project.ChatID,
@@ -536,6 +573,7 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	coord.NotifyStatusCard(caller.Project.ID, true)
 	if coord.outbox != nil {
 		coord.outbox.Wake()
 	}

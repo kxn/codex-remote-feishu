@@ -143,6 +143,7 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	imagePath := fs.String("image", "", "Local image path to upload and send")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
 	discardDraft := fs.String("discard-draft", "", "Discard held draft ID")
+	mentionOwner := fs.Bool("mention-owner", false, "Mention project human owner on Feishu group")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -165,6 +166,7 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 		"image":         resolvedImage,
 		"send_draft":    *sendDraft,
 		"discard_draft": *discardDraft,
+		"mention_owner": *mentionOwner,
 	}, stdout)
 }
 
@@ -224,6 +226,7 @@ func runArtifactPublish(ctx context.Context, args []string, baseURL, token strin
 	docToken := fs.String("doc-token", "", "Feishu doc/wiki token")
 	taskID := fs.String("task", "", "Task ID")
 	notify := fs.Bool("notify", false, "Notify project chat")
+	pinTab := fs.Bool("pin-tab", true, "Attach doc artifact as project chat tab")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -236,6 +239,7 @@ func runArtifactPublish(ctx context.Context, args []string, baseURL, token strin
 		"external_url": *extURL,
 		"doc_token":    *docToken,
 		"notify":       *notify,
+		"pin_tab":      *pinTab,
 	}, stdout)
 }
 
@@ -251,6 +255,8 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 	kind := fs.String("kind", forcedKind, "Decision kind: decision | external_commit | artifact_review")
 	preview := fs.String("preview", "", "Exact preview payload (sent=0 before approval)")
 	previewFile := fs.String("preview-file", "", "Read preview payload from file")
+	ctxFlag := fs.String("context", "", "Background and option comparison shown inside card")
+	ctxFile := fs.String("context-file", "", "Read decision context from file")
 	question := fs.String("question", "", "Decision question")
 	var options stringListFlag
 	fs.Var(&options, "option", "Decision option (repeatable)")
@@ -273,9 +279,18 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 			previewText = piped
 		}
 	}
+	contextText := strings.TrimSpace(*ctxFlag)
+	if ctxFilePath := strings.TrimSpace(*ctxFile); ctxFilePath != "" {
+		data, rErr := os.ReadFile(ctxFilePath)
+		if rErr != nil {
+			return fmt.Errorf("read context-file: %w", rErr)
+		}
+		contextText = strings.TrimSpace(string(data))
+	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/decision/ask", map[string]any{
 		"task_id":       *taskID,
 		"decision_kind": resolvedKind,
+		"context":       contextText,
 		"preview":       previewText,
 		"question":      *question,
 		"options":       []string(options),

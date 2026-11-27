@@ -575,6 +575,12 @@ export function TeamSection(props: TeamSectionProps) {
                     <span>设为团队负责人（默认接收群内未 @ 具体同事的消息）</span>
                   </label>
 
+                  {draft.isLeader && draft.archetype && draft.archetype !== "pa-coordinator" ? (
+                    <small className="field-hint form-grid-span-2">
+                      💡 建议将团队负责人的快捷角色模板切换为「统筹协调官（PA）(pa-coordinator)」，以便自动开启研发拆单与独立验收协调流程，而非单人包办执行。
+                    </small>
+                  ) : null}
+
                   <label className="checkbox-field form-grid-span-2">
                     <input
                       checked={draft.reviewerIsolation}

@@ -96,6 +96,7 @@ alias 仍兼容，但不建议继续当成新的主展示入口：
 - `im:chat.members:write_only`
 - `im:chat.tabs:read`
 - `im:chat.tabs:write_only`
+- `im:chat.top_notice:write_only`
 - `im:message.p2p_msg:readonly`
 - `im:message.reactions:read`
 - `im:message.reactions:write_only`

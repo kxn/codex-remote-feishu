@@ -28,7 +28,10 @@ func (a *App) groupActionHandler() GroupActionHandler {
 }
 
 func isGroupAction(action control.Action) bool {
-	if action.Kind == control.ActionFeishuBotAddedToGroup || action.Kind == control.ActionFeishuBotRemovedFromGroup {
+	if action.Kind == control.ActionFeishuBotAddedToGroup ||
+		action.Kind == control.ActionFeishuBotRemovedFromGroup ||
+		action.Kind == control.ActionTeamDecision ||
+		action.Kind == control.ActionTeamStatusControl {
 		return true
 	}
 	ref, ok := feishuidentity.ParseSurfaceRef(action.SurfaceSessionID)

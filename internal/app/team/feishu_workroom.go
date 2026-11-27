@@ -138,6 +138,7 @@ func enqueueTaskAnchorSync(ctx context.Context, coord *Coordinator, fallbackGate
 	if coord == nil || coord.store == nil || strings.TrimSpace(project.ChatID) == "" || task.TaskNumber <= 0 {
 		return
 	}
+	coord.NotifyStatusCard(project.ID, true)
 	gatewayID := strings.TrimSpace(fallbackGatewayID)
 	ownerName := ""
 	if task.OwnerRoleID != "" {

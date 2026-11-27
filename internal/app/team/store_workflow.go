@@ -416,17 +416,19 @@ func (s *Store) CreateDecision(ctx context.Context, dec HumanDecision, outboxIte
 	if dec.OptionsJSON == "" {
 		dec.OptionsJSON = "[]"
 	}
+	dec.Context = strings.TrimSpace(dec.Context)
+	dec.TargetUserOpenID = strings.TrimSpace(dec.TargetUserOpenID)
 	dec.Status = DecisionPending
 	now := s.nowUTC()
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO human_decisions (
-				id, project_id, task_id, requested_by_role_id, decision_kind, question, options_json,
-				card_msg_id, status, decision, decided_by, decided_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
-		`, dec.ID, dec.ProjectID, dec.TaskID, dec.RequestedByRoleID, dec.DecisionKind, dec.Question,
-			dec.OptionsJSON, dec.CardMsgID, string(dec.Status)); err != nil {
+				id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json,
+				card_msg_id, target_user_open_id, status, decision, decided_by, decided_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
+		`, dec.ID, dec.ProjectID, dec.TaskID, dec.RequestedByRoleID, dec.DecisionKind, dec.Context, dec.Question,
+			dec.OptionsJSON, dec.CardMsgID, dec.TargetUserOpenID, string(dec.Status)); err != nil {
 			return err
 		}
 		if dec.TaskID != "" {

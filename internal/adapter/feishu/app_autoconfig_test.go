@@ -192,7 +192,7 @@ func TestPlanAppAutoConfigDefaultManifestReportsTeamRequirements(t *testing.T) {
 			t.Errorf("blocking requirements = %#v, want %q", plan.BlockingRequirements, scope)
 		}
 	}
-	for _, scope := range []string{"im:chat.members:write_only", "im:chat.tabs:read", "im:chat.tabs:write_only", "docx:document", "wiki:wiki", "bitable:app"} {
+	for _, scope := range []string{"im:chat.members:write_only", "im:chat.tabs:read", "im:chat.tabs:write_only", "im:chat.top_notice:write_only", "docx:document", "wiki:wiki", "bitable:app"} {
 		if !hasRequirement(plan.DegradableRequirements, AutoConfigRequirementKindScope, scope) ||
 			!containsScopeRef(plan.Diff.MissingScopes, scope, "tenant") {
 			t.Errorf("expected %q as a degradable tenant scope in the import diff", scope)

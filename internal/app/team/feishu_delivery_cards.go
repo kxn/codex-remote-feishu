@@ -16,7 +16,10 @@ type ArtifactCardSpec struct {
 	ArtifactID       string
 	DecisionID       string
 	TaskID           string
+	TaskNumber       int
 	RoleID           string
+	RoleName         string
+	MentionOpenID    string
 	Title            string
 	Kind             string
 	Version          int
@@ -46,11 +49,11 @@ func BuildArtifactCardOperation(spec ArtifactCardSpec) feishu.Operation {
 	if strings.TrimSpace(spec.Kind) != "" {
 		meta = append(meta, "类型：`"+strings.TrimSpace(spec.Kind)+"`")
 	}
-	if strings.TrimSpace(spec.RoleID) != "" {
-		meta = append(meta, "作者：`"+strings.TrimSpace(spec.RoleID)+"`")
+	if roleLabel := firstNonEmptyTrimmed(spec.RoleName, spec.RoleID); roleLabel != "" {
+		meta = append(meta, "作者：`"+roleLabel+"`")
 	}
-	if strings.TrimSpace(spec.TaskID) != "" {
-		meta = append(meta, "关联任务：`"+strings.TrimSpace(spec.TaskID)+"`")
+	if taskLabel := formatCardTaskRef(spec.TaskNumber, spec.TaskID); taskLabel != "" {
+		meta = append(meta, "关联任务：`"+taskLabel+"`")
 	}
 	subtitle := strings.Join(meta, "  |  ")
 
@@ -102,6 +105,7 @@ func BuildArtifactCardOperation(spec ArtifactCardSpec) feishu.Operation {
 		CardThemeKey:     "info",
 		CardElements:     elements,
 		CardUpdateMulti:  true,
+		AttentionUserID:  validFeishuOpenID(spec.MentionOpenID),
 	}
 }
 

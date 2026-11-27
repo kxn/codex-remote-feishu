@@ -302,9 +302,44 @@ func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint
 		if ev.ItemID != "" || ev.ItemKind != "" {
 			coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, isTrackableToolItemKind(ev.ItemKind), false)
 		}
+		if phase := classifyTeamRunPhase(ev); phase != "" {
+			coord.RecordRunPhase(runID, phase)
+		}
 		if isTrackableToolItemKind(ev.ItemKind) {
 			coord.RecordLocalToolCall(runID)
 		}
+	}
+}
+
+func classifyTeamRunPhase(ev agentproto.Event) string {
+	kind := strings.ToLower(strings.TrimSpace(ev.ItemKind))
+	name := strings.ToLower(strings.TrimSpace(ev.Name))
+	preview := strings.ToLower(strings.TrimSpace(ev.Preview))
+	cmd := strings.ToLower(strings.TrimSpace(xutil.MetadataString(ev.Metadata, "command")))
+	combined := name + " " + cmd + " " + preview
+
+	switch {
+	case strings.Contains(combined, "teamctl msg send") ||
+		strings.Contains(combined, "teamctl task reply") ||
+		strings.Contains(combined, "teamctl decision ask") ||
+		strings.Contains(combined, "teamctl artifact publish"):
+		return "发消息"
+	case strings.Contains(kind, "subagent") || strings.Contains(name, "subagent"):
+		return "子代理执行中"
+	case strings.Contains(kind, "reasoning") || strings.Contains(kind, "thinking"):
+		return "思考中"
+	case kind == "command" || kind == "commandexecution" || strings.Contains(kind, "exec") || strings.Contains(kind, "shell") || strings.Contains(name, "command") || strings.Contains(name, "bash"):
+		return "跑命令"
+	case strings.Contains(kind, "file") || strings.Contains(name, "edit") || strings.Contains(name, "write") || strings.Contains(name, "patch"):
+		return "改文件"
+	case strings.Contains(name, "read") || strings.Contains(name, "grep") || strings.Contains(name, "glob") || strings.Contains(name, "search") || strings.Contains(name, "list") || strings.Contains(name, "view"):
+		return "读代码"
+	case strings.Contains(kind, "web") || strings.Contains(name, "web") || strings.Contains(name, "fetch"):
+		return "联网搜索"
+	case isTrackableToolItemKind(ev.ItemKind):
+		return "执行工具"
+	default:
+		return ""
 	}
 }
 

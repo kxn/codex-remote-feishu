@@ -586,6 +586,25 @@ func ParseCardActionTriggerEvent(env RoutingEnv, event *larkcallback.CardActionT
 			},
 			Inbound: meta,
 		}, true
+	case frontstagecontract.CardActionKindTeamStatusControl:
+		projectID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyTargetValue))
+		op := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyActionArg))
+		if projectID == "" || op == "" {
+			return control.Action{}, false
+		}
+		return control.Action{
+			Kind:             control.ActionTeamStatusControl,
+			GatewayID:        gatewayID,
+			SurfaceSessionID: surfaceSessionID,
+			ChatID:           chatID,
+			ActorUserID:      operatorID,
+			MessageID:        messageID,
+			TeamStatusControl: &control.ActionTeamStatusControlRequest{
+				ProjectID: projectID,
+				Operation: op,
+			},
+			Inbound: meta,
+		}, true
 	case cardActionKindPromptSuggestionSubmit:
 		instanceID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyInstanceID))
 		threadID := strings.TrimSpace(stringMapValue(value, frontstagecontract.CardActionPayloadKeyThreadID))

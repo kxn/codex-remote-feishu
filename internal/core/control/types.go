@@ -98,6 +98,7 @@ const (
 	ActionHistoryDetail               ActionKind = "surface.history.detail"
 	ActionSubmitPromptSuggestion      ActionKind = "surface.form.submit_prompt_suggestion"
 	ActionTeamDecision                ActionKind = "surface.team.decision"
+	ActionTeamStatusControl           ActionKind = "surface.team.status_control"
 )
 
 type InboundLifecycleVerdict string
@@ -131,6 +132,11 @@ type ActionTeamDecisionResponse struct {
 	DecisionID string
 	OptionID   string
 	Comment    string
+}
+
+type ActionTeamStatusControlRequest struct {
+	ProjectID string
+	Operation string
 }
 
 type PromptSuggestionView struct {
@@ -167,6 +173,7 @@ type Action struct {
 	RequestControl               *ActionRequestControl
 	OwnerFlow                    *ActionOwnerCardFlow
 	TeamDecision                 *ActionTeamDecisionResponse
+	TeamStatusControl            *ActionTeamStatusControlRequest
 	LocalPageAction              bool
 	CatalogFamilyID              string
 	CatalogVariantID             string

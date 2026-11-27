@@ -40,9 +40,26 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		def string
 	}{
 		{col: "decision_kind", def: "TEXT NOT NULL DEFAULT 'decision'"},
+		{col: "context", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "target_user_open_id", def: "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, m := range decisionMigrations {
 		if err := ensureColumnTx(ctx, tx, "human_decisions", m.col, m.def); err != nil {
+			return err
+		}
+	}
+
+	projectMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "status_card_msg_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "status_card_created_at", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "doc_tab_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "owner_open_id", def: "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range projectMigrations {
+		if err := ensureColumnTx(ctx, tx, "projects", m.col, m.def); err != nil {
 			return err
 		}
 	}

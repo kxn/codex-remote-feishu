@@ -76,25 +76,33 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		docDeliverer = team.NewFeishuDocDeliverer(docProvider.ProjectDocumentAPI)
 	}
 
+	var surfaceClient team.ProjectChatSurfaceClient
+	chatProvider, hasChatProvider := a.gateway.(interface {
+		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
+	})
+	if hasChatProvider {
+		surfaceClient = feishuChatSurfaceAdapter{lookup: chatProvider.ProjectChatAPI}
+	}
+
 	carrier := NewTeamCarrierRuntime(a, nil)
 	sideAskExec := NewClaudeForkSideAskExecutor(a, nil)
 	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
-		StateDir:        stateDir,
-		ToolBaseURL:     opts.ToolBaseURL,
-		TeamctlPath:     opts.TeamctlPath,
-		StopTimeout:     opts.StopTimeout,
-		RunTimeout:      opts.RunTimeout,
-		PollInterval:    opts.PollInterval,
-		DocDeliverer:    docDeliverer,
-		ReactionClient:  a.gateway,
-		SideAskExecutor: sideAskExec,
+		StateDir:         stateDir,
+		ToolBaseURL:      opts.ToolBaseURL,
+		TeamctlPath:      opts.TeamctlPath,
+		StopTimeout:      opts.StopTimeout,
+		RunTimeout:       opts.RunTimeout,
+		PollInterval:     opts.PollInterval,
+		DocDeliverer:     docDeliverer,
+		ReactionClient:   a.gateway,
+		StatusCardClient: a.gateway,
+		SurfaceClient:    surfaceClient,
+		SideAskExecutor:  sideAskExec,
 	})
 	carrier.SetCoordinator(coord)
 	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)
-	if chatProvider, ok := a.gateway.(interface {
-		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
-	}); ok {
+	if hasChatProvider {
 		ingress.SetMembershipChecker(feishuChatMembershipChecker{lookup: chatProvider.ProjectChatAPI})
 	}
 
@@ -280,20 +288,56 @@ func (a *App) localRelayAgentURL() string {
 	return "ws://" + ln.Addr().String() + relayurl.AgentPath
 }
 
+func lookupProjectChatAPI(lookup func(gatewayID string) (*feishu.ProjectChatAPI, error), gatewayID string) (*feishu.ProjectChatAPI, error) {
+	if lookup == nil {
+		return nil, fmt.Errorf("chat api lookup is nil")
+	}
+	api, err := lookup(gatewayID)
+	if err != nil {
+		return nil, err
+	}
+	if api == nil {
+		return nil, fmt.Errorf("chat api unavailable for gateway %s", gatewayID)
+	}
+	return api, nil
+}
+
 type feishuChatMembershipChecker struct {
 	lookup func(gatewayID string) (*feishu.ProjectChatAPI, error)
 }
 
 func (c feishuChatMembershipChecker) IsBotInChat(ctx context.Context, gatewayID, chatID string) (bool, error) {
-	if c.lookup == nil {
-		return false, fmt.Errorf("chat api lookup is nil")
-	}
-	api, err := c.lookup(gatewayID)
+	api, err := lookupProjectChatAPI(c.lookup, gatewayID)
 	if err != nil {
 		return false, err
 	}
-	if api == nil {
-		return false, fmt.Errorf("chat api unavailable for gateway %s", gatewayID)
-	}
 	return api.IsCallerInChat(ctx, chatID)
+}
+
+type feishuChatSurfaceAdapter struct {
+	lookup func(gatewayID string) (*feishu.ProjectChatAPI, error)
+}
+
+func (a feishuChatSurfaceAdapter) PutTopNotice(ctx context.Context, gatewayID, chatID, messageID string) error {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return err
+	}
+	return api.PutTopNotice(ctx, chatID, messageID)
+}
+
+func (a feishuChatSurfaceAdapter) CreateDocChatTab(ctx context.Context, gatewayID, chatID, tabName, docURL string) (feishu.ProjectChatTab, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return feishu.ProjectChatTab{}, err
+	}
+	return api.CreateDocChatTab(ctx, chatID, tabName, docURL)
+}
+
+func (a feishuChatSurfaceAdapter) UpdateDocChatTab(ctx context.Context, gatewayID, chatID, tabID, tabName, docURL string) (feishu.ProjectChatTab, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return feishu.ProjectChatTab{}, err
+	}
+	return api.UpdateDocChatTab(ctx, chatID, tabID, tabName, docURL)
 }

@@ -1,0 +1,75 @@
+# 飞书手机端 AI 团队可见性与默认协作升级设计
+
+> Type: `inprogress`
+> Updated: `2026-11-27`
+> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停按钮与 13 天换卡兜底）、决策卡自包含对比与 @人强提醒、主云文档自动挂群 Tab 及协调者默认研发 SOP。
+
+## 1. 背景与目标场景
+
+本设计面向**手机端飞书遥控 AI 团队**的使用场景：
+
+- 人类管理者多数时间在外面用手机看飞书，注意力宝贵，不方便打开 Web 管理页围观细节；
+- Web 后台只承担一次性配置，团队的**实时态、防跑偏确认、决策拍板与最终交付**全部长在飞书群自身界面里；
+- 核心解决 4 个体验短板：
+  1. 发完需求后长达数十秒毫无表情/反馈（仅在最后调用 `msg send` 时短暂贴 `OneSecond`）；
+  2. `teamctl decision ask` 与 `teamctl msg send` 时序倒挂或重复，“卡先出、说明文字后出”；
+  3. 群内看不到“谁正在干活 / 在干什么 / 耗时多久”，过程讨论全收在任务话题里像黑盒；
+  4. 协调者默认没有自带软件研发分工 SOP（开局防跑偏短计划 → 派开发实现 → 转独立验收 → 汇总交付）。
+
+### 不可违背红线
+
+1. **单聊零侵入**：`chat_type == "p2p"` 继续独占 `orchestrator.Service` + `statestore`，本设计全部局限在 `internal/app/team`、群面 `feishu` adapter 与群状态卡独立回调路径；
+2. **单库 `team.db` ≤ 12 张表**：不新增 SQLite 表，只对 `projects` 和 `human_decisions` 做幂等补列；
+3. **飞书 API 统一走 `FeishuCallBroker`**：`top_notice` 与 `chat_tabs` 接口均通过 `DoSDK` 接入限流、重试与权限诊断；
+4. **新增权限零阻塞降级**：新增可选权限 `im:chat.top_notice:write_only`（及既有群主限权错误 `232014` / `232033`）全部做静默降级，不中断任何团队工作流。
+
+---
+
+## 2. 手机端飞书群四层界面设计
+
+1. **顶部 Tab 栏 (`chat_tabs`, `tab_type = doc`)**：通过 `teamctl artifact publish --kind doc` 发布的项目主云文档自动挂载或原地更新为群 Tab，手机端原生阅读并保留批注入口；不挂本地 Web `localhost` URL。
+2. **群置顶栏 (`top_notice`, `action_type = "1"`)**：每个项目仅维护**唯一一张「项目实时状态卡」**并置顶。
+   - **手机端收起态 1 行标题（`header.title`）**：按优先级显示最关键摘要（待你拍板数 > 已暂停 > 在忙成员与耗时 > 团队空闲与已完成数）；
+   - **点开卡片正文**：成员实时阶段（思考中/读代码/改文件/跑命令/发消息/子代理执行中/空闲 + 耗时）、最多 5 条活跃任务摘要、待拍板摘要与更新时间；
+   - **底部单手按钮**：`[刷新]` 与 `[暂停团队]` / `[恢复团队]`（复用 `card.action.trigger` 长连接同步原地换卡）。
+3. **主群消息流**：
+   - 人类发言触发启动的 **Run 建立瞬间即贴 `👀 (LOOKS)`**，本轮结束或发回群消息时自动撤除；
+   - 预计 >30s 的需求，协调者 10 秒内先回 2–3 行防跑偏计划再派活；
+   - 决策卡直接用 `--context` 自包含背景、利弊与推荐项，禁止卡后再发重复文本；
+   - 决策卡、交付验收卡、崩溃熔断告警对有 `ou_...` 的人类拼 `<at id="ou_..."></at>` 触发手机 `@我` 强提醒。
+4. **任务锚点卡话题 (`#group:#N`)**：开发与测试的过程交接继续留在工作间话题，主群不刷屏。
+
+---
+
+## 3. 飞书卡片六项约束核查清单
+
+对照 [飞书卡片 API 硬约束规范](../general/feishu-card-api-constraints.md) 第 6 节：
+
+1. **体积预算**：状态卡单卡正文限 5 条任务 + 3 条待拍板，角色按活跃成员数精简单行呈现，整卡远低于 30 KB（通常 1–4 KB）。
+2. **组件预算**：状态卡仅含 `markdown` 正文与 1 个 `column_set` / `button_group`（2 个按钮），组件总数 < 10（远低于 200 上限）。
+3. **table 预算**：不使用飞书 Markdown `table` 组件，全部采用紧凑条目列表。
+4. **更新预算**：
+   - 状态跃迁（Run 启停、任务变更、决策变更、项目暂停/恢复）走 **1 秒合并窗口** `PATCH`；
+   - 运行中工具阶段与耗时更新最小间隔 **8 秒**；
+   - 对卡片可见正文（不含时间戳）计算内容哈希，无变化直接跳过请求（远低于 5 QPS 限制）。
+5. **交互预算**：卡片 `[刷新]` / `[暂停团队]` / `[恢复团队]` 同步在 `ActionResult.ReplaceCurrentCard` 内 3 秒返回，且设置 `CardUpdateMulti: true`（群共享可见）；**距建卡超过 13 天或遇到消息过期错误时自动重发新卡并重新 `PutTopNotice` 替换置顶**。
+6. **降级路径**：
+   - 未开通 `im:chat.top_notice:write_only`（`99991672`）或群设置“仅群主可置顶”（`232014`）：降级为群内可原地刷新普通状态卡并记录降级状态，不再刷错重试；
+   - 群设置“仅群主可管标签页”（`232033`）或缺少 Tab 权限：跳过建 Tab，交付卡仍保留云文档链接。
+
+---
+
+## 4. 存储模型与契约扩展
+
+- **`team.db` 幂等补列（表数保持 12 张）**：
+  - `projects`：`status_card_msg_id`、`status_card_created_at`、`doc_tab_id`、`owner_open_id`
+  - `human_decisions`：`context`、`target_user_open_id`
+- **Manifest**：[internal/feishuapp/manifest.go](../../internal/feishuapp/manifest.go) 与 [deploy/feishu/app-template.json](../../deploy/feishu/app-template.json) 新增可选权限 `im:chat.top_notice:write_only`（`Required: false`）。
+- **卡片回调协议**：在 [internal/core/frontstagecontract/callback_payload.go](../../internal/core/frontstagecontract/callback_payload.go) 与 [feishu-card-ui-state-machine.md](../general/feishu-card-ui-state-machine.md) 登记 `team_status_control`（`ActionTeamStatusControl`）。
+
+---
+
+## 5. 协调者默认研发工作流与防呆
+
+- **Leader / `pa-coordinator` 常驻提示词**（[internal/app/team/standing_prompt.go](../../internal/app/team/standing_prompt.go)）：当同项目存在执行者或独立验收门禁角色时，默认遵循“早回执防跑偏 → 自动分级拆卡派开发 → 带证据交付后转独立测试盲审 → 复核汇总 `@人` 交付”，同时允许人类在群内的偏好指令写入 `MEMORY.md` 覆盖默认。
+- **Web 配置防呆**（[TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)）：勾选“设为团队负责人”但原型非 `pa-coordinator` 时展示一行切换建议提示。

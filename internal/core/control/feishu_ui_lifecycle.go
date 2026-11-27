@@ -106,7 +106,7 @@ func ActionTargetsCurrentFeishuCard(action Action) bool {
 }
 
 func SupportsFeishuSynchronousCurrentCardReplacement(action Action) bool {
-	if action.Kind == ActionTeamDecision {
+	if action.Kind == ActionTeamDecision || action.Kind == ActionTeamStatusControl {
 		return true
 	}
 	contract := ResolveFeishuFrontstageActionContract(action)

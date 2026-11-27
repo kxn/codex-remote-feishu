@@ -285,7 +285,7 @@ func (c *Coordinator) handleRunGuardOutcome(ctx context.Context, run AgentRun, o
 			roleName = role.Name
 		}
 		notice := fmt.Sprintf("⚠️ 角色 %s 连续 %d 轮未产生对外进展或任务变更，已暂停自动唤醒；请发送 `/resume` 或 `@%s` 恢复。", roleName, out.NoProgressStreak, roleName)
-		c.postGuardFeishuNotice(ctx, run.ProjectID, run.RoleID, notice)
+		c.postGuardFeishuNotice(ctx, run.ProjectID, run.RoleID, notice, true)
 	}
 }
 
@@ -359,7 +359,7 @@ func (c *Coordinator) postGuardTeamNotice(ctx context.Context, projectID, roleID
 	}
 }
 
-func (c *Coordinator) postGuardFeishuNotice(ctx context.Context, projectID, preferredRoleID, text string) {
+func (c *Coordinator) postGuardFeishuNotice(ctx context.Context, projectID, preferredRoleID, text string, mentionOwner bool) {
 	if c == nil || c.store == nil || c.outbox == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -381,9 +381,13 @@ func (c *Coordinator) postGuardFeishuNotice(ctx context.Context, projectID, pref
 	if gwID == "" {
 		return
 	}
-	payloadBytes, _ := json.Marshal(map[string]any{
+	payloadMap := map[string]any{
 		"text": text,
-	})
+	}
+	if mentionOwner && strings.HasPrefix(strings.TrimSpace(project.OwnerOpenID), "ou_") {
+		payloadMap["mentionOpenId"] = strings.TrimSpace(project.OwnerOpenID)
+	}
+	payloadBytes, _ := json.Marshal(payloadMap)
 	if _, err := c.store.EnqueueOutbox(ctx, OutboxItem{
 		GatewayID:   gwID,
 		ChatID:      project.ChatID,
@@ -432,7 +436,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		c.mu.Unlock()
 		if act.EscalateMax {
 			notice := fmt.Sprintf("⚠️ 任务 #%d（%s）长时间处于 running 状态且自动恢复已达上限（%d 次），请 Leader 或人类介入检查。", act.Task.TaskNumber, act.Task.Title, c.guards.cfg.MaxStallRestarts)
-			c.postGuardFeishuNotice(ctx, act.ProjectID, act.RoleID, notice)
+			c.postGuardFeishuNotice(ctx, act.ProjectID, act.RoleID, notice, true)
 			if leader, ok := c.resolveProjectLeader(ctx, act.ProjectID); ok && leader.ID != "" && leader.ID != act.RoleID {
 				_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
 					DedupKey:     fmt.Sprintf("stall-esc:%s:%d", act.Task.ID, seq),
@@ -520,7 +524,7 @@ func (c *Coordinator) checkLiveStalledRuns(ctx context.Context, now time.Time) {
 					roleName = role.Name
 				}
 				notice := fmt.Sprintf("⚠️ 角色 %s 在仍有 %d 条待处理消息的情况下执行卡死（连续自动重启已达上限），请 Leader 或人类介入检查。", roleName, pending)
-				c.postGuardFeishuNotice(ctx, cand.run.ProjectID, cand.run.RoleID, notice)
+				c.postGuardFeishuNotice(ctx, cand.run.ProjectID, cand.run.RoleID, notice, true)
 				if leader, ok := c.resolveProjectLeader(ctx, cand.run.ProjectID); ok && leader.ID != "" && leader.ID != cand.run.RoleID {
 					c.mu.Lock()
 					c.stallSeq++
@@ -588,7 +592,7 @@ func (c *Coordinator) postCrashBreakerNotice(ctx context.Context, projectID, rol
 		}
 	}
 	notice := fmt.Sprintf("⛔ 角色 %s 连续启动失败或短时异常退出（%s），已触发熔断停止自动重试；排查修复后请发送 `/resume` 或 `@%s` 恢复。", roleName, reason, roleName)
-	c.postGuardFeishuNotice(ctx, projectID, roleID, notice)
+	c.postGuardFeishuNotice(ctx, projectID, roleID, notice, true)
 }
 
 func (c *Coordinator) checkDueReminders(ctx context.Context) {
