@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-27`
-> Summary: 新增 Antigravity CLI (agy acp) 单聊与 AI 团队协作后端接入定稿设计文档。
+> Summary: 新增全仓 SSOT 一致性、重复抽象、废弃代码与测试提速审计方案索引（docs/inprogress/full-repo-ssot-cleanup-plan.md）。
 
 ## 1. 适用范围
 
@@ -179,6 +179,7 @@
 
 ### 6.3 `inprogress`
 
+- [full-repo-ssot-cleanup-plan.md](./inprogress/full-repo-ssot-cleanup-plan.md) — 全仓 SSOT 一致性、重复抽象、废弃代码与测试提速审计结论及六阶段落地路线。
 - [clean-private-and-teams-design.md](./inprogress/clean-private-and-teams-design.md) — 单聊直连基线与 Raft 风格 10 表群团队极简架构设计及四阶段实施路线。
 - [raft-aligned-feishu-team-design.md](./inprogress/raft-aligned-feishu-team-design.md) — 飞书 AI 团队协作内核向 Raft.Build 对齐的 15 项机制依赖、三后端能力对比、飞书映射与 R1–R4 路线图。
 - [claude-backend-integration-plan.md](./inprogress/claude-backend-integration-plan.md)
