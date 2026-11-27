@@ -49,3 +49,31 @@ func TestDaemonAsyncResultConsumersUseLockedQueueWhileHoldingAppLock(t *testing.
 		}
 	}
 }
+
+func functionBodyForStructureTest(t *testing.T, source, name string) string {
+	t.Helper()
+	needle := "func (a *App) " + name + "("
+	start := strings.Index(source, needle)
+	if start < 0 {
+		t.Fatalf("function %s not found", name)
+	}
+	open := strings.Index(source[start:], "{")
+	if open < 0 {
+		t.Fatalf("function %s has no body", name)
+	}
+	pos := start + open
+	depth := 0
+	for i := pos; i < len(source); i++ {
+		switch source[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return source[pos : i+1]
+			}
+		}
+	}
+	t.Fatalf("function %s body is not balanced", name)
+	return ""
+}

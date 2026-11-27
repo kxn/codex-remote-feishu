@@ -78,8 +78,8 @@ func TestDaemonTeamRuntimeFullRelayWSLoopAndP2PCoexistence(t *testing.T) {
 
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  300 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -190,7 +190,7 @@ func TestDaemonTeamRuntimeFullRelayWSLoopAndP2PCoexistence(t *testing.T) {
 		if app.localAPIBaseURL() != "" && app.localRelayAgentURL() != "" {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	if app.localAPIBaseURL() == "" || app.localRelayAgentURL() == "" {
 		t.Fatal("daemon listeners did not bind in time")
@@ -277,7 +277,7 @@ func TestDaemonTeamRuntimeFullRelayWSLoopAndP2PCoexistence(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	if !sessionSaved {
 		t.Fatal("leader native_session_id not persisted after EventTurnCompleted")
@@ -298,7 +298,7 @@ func TestDaemonTeamRuntimeFullRelayWSLoopAndP2PCoexistence(t *testing.T) {
 		if sawTeam && sawP2P {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 
 	// Send second group message -> interrupts immediately when human sends /pause!

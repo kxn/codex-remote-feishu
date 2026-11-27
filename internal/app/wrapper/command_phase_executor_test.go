@@ -48,7 +48,7 @@ func TestExecuteCommandPhasesWaitsForGateBeforeNextPhase(t *testing.T) {
 	select {
 	case line := <-writeCh:
 		t.Fatalf("second phase should not queue before gate resolves, got %q", line)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(15 * time.Millisecond):
 	}
 
 	tracker.ResolveRequestID("req-1", "")
@@ -131,7 +131,7 @@ func TestExecuteCommandPhasesStopsAfterRejectedGate(t *testing.T) {
 	select {
 	case line := <-writeCh:
 		t.Fatalf("second phase should not queue after rejection, got %q", line)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	if aborted != 1 {
 		t.Fatalf("expected exactly one phase abort callback, got %d", aborted)

@@ -353,7 +353,7 @@ func TestServiceDeactivateListenerKeepsProviderOpen(t *testing.T) {
 	select {
 	case <-provider.closeStarted:
 		t.Fatal("provider.Close should not be called during listener-only deactivate")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 
 	snapshot := service.Snapshot()

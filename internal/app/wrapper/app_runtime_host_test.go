@@ -238,9 +238,8 @@ func TestWrapperClaudeThreadHistoryReadUsesLocalTranscriptHistory(t *testing.T) 
 
 func TestWrapperReconcilesCompletedTurnWhenChildExitsAfterFinalOutput(t *testing.T) {
 	_, eventsCh, _, stdout, stderr, done := startWrapperRuntimeTestApp(t, Config{
-		CodexRealBinary: "go",
+		CodexRealBinary: installMockCodexHelper(t),
 		Args: []string{
-			"run", "./testkit/mockcodex/cmd/mockcodex",
 			"--exit-after-final-output",
 		},
 		InstanceID: "inst-exit-completed",
@@ -261,9 +260,8 @@ func TestWrapperReconcilesCompletedTurnWhenChildExitsAfterFinalOutput(t *testing
 
 func TestWrapperReconcilesFailedTurnWhenChildExitsAfterFinalOutputError(t *testing.T) {
 	_, eventsCh, _, stdout, stderr, done := startWrapperRuntimeTestApp(t, Config{
-		CodexRealBinary: "go",
+		CodexRealBinary: installMockCodexHelper(t),
 		Args: []string{
-			"run", "./testkit/mockcodex/cmd/mockcodex",
 			"--exit-after-final-output",
 			"--exit-after-final-output-code=1",
 		},
@@ -288,9 +286,8 @@ func TestWrapperReconcilesFailedTurnWhenChildExitsAfterFinalOutputError(t *testi
 
 func TestWrapperReconcilesInterruptedTurnWhenChildExitsAfterInterruptAck(t *testing.T) {
 	server, eventsCh, _, stdout, stderr, done := startWrapperRuntimeTestApp(t, Config{
-		CodexRealBinary: "go",
+		CodexRealBinary: installMockCodexHelper(t),
 		Args: []string{
-			"run", "./testkit/mockcodex/cmd/mockcodex",
 			"--no-auto-complete",
 			"--exit-after-interrupt",
 		},

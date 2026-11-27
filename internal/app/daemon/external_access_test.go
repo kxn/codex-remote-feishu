@@ -548,7 +548,7 @@ func TestIssueExternalAccessURLWaitsForShutdownInFlight(t *testing.T) {
 	select {
 	case <-issueDone:
 		t.Fatal("IssueExternalAccessURL returned before shutdown finished")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(25 * time.Millisecond):
 	}
 
 	provider.unblock()

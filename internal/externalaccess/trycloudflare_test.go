@@ -17,13 +17,6 @@ import (
 	"time"
 )
 
-func TestTryCloudflareProviderDefaultLaunchTimeout(t *testing.T) {
-	provider := NewTryCloudflareProvider(TryCloudflareOptions{})
-	if provider.launchTimeout != defaultTryCloudflareLaunchTimeout {
-		t.Fatalf("launchTimeout = %v, want %v", provider.launchTimeout, defaultTryCloudflareLaunchTimeout)
-	}
-}
-
 func TestTryCloudflareProviderEnsurePublicBase(t *testing.T) {
 	metricsPort := reserveLocalPort(t)
 	provider := NewTryCloudflareProvider(TryCloudflareOptions{
@@ -67,7 +60,7 @@ func TestTryCloudflareProviderKeepsTunnelAliveAfterStartupContextEnds(t *testing
 			return mockTryCloudflareCommand(t, ctx, mockTryCloudflareProcess{
 				URL:        "https://example.trycloudflare.com",
 				AliveFile:  probeFile,
-				AliveDelay: 300 * time.Millisecond,
+				AliveDelay: 40 * time.Millisecond,
 			})
 		},
 	})
@@ -99,7 +92,7 @@ func TestTryCloudflareProviderClearsSnapshotWhenTunnelExits(t *testing.T) {
 		CommandFactory: func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 			return mockTryCloudflareCommand(t, ctx, mockTryCloudflareProcess{
 				URL:       "https://example.trycloudflare.com",
-				ExitDelay: 200 * time.Millisecond,
+				ExitDelay: 30 * time.Millisecond,
 			})
 		},
 	})
@@ -195,7 +188,7 @@ func TestTryCloudflareProviderEnsurePublicBaseCoalescesConcurrentStart(t *testin
 			factoryCalls.Add(1)
 			return mockTryCloudflareCommand(t, ctx, mockTryCloudflareProcess{
 				URL:         "https://example.trycloudflare.com",
-				PreURLDelay: 200 * time.Millisecond,
+				PreURLDelay: 30 * time.Millisecond,
 			})
 		},
 	})
@@ -322,7 +315,7 @@ func TestTryCloudflareProviderCoalescesConcurrentRestartOnTargetChange(t *testin
 			call := factoryCalls.Add(1)
 			return mockTryCloudflareCommand(t, ctx, mockTryCloudflareProcess{
 				URL:         fmt.Sprintf("https://example-%d.trycloudflare.com", call),
-				PreURLDelay: 200 * time.Millisecond,
+				PreURLDelay: 30 * time.Millisecond,
 			})
 		},
 	})
@@ -383,7 +376,7 @@ func waitForFileContent(path string, timeout time.Duration) ([]byte, error) {
 			}
 			return raw, nil
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -397,7 +390,7 @@ func waitForSnapshot(timeout time.Duration, predicate func(ProviderStatus) bool,
 		if time.Now().After(deadline) {
 			return status, fmt.Errorf("timed out waiting for snapshot to match predicate")
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -328,7 +329,7 @@ func TestRealGroupMembershipSyncAddAndRemove(t *testing.T) {
 		return "om_" + it.ID, false, nil
 	}), OutboxConfig{})
 	rt := &fakeCarrierRuntime{}
-	coord := NewCoordinator(store, outbox, nil, NewTokenRegistry(), rt, CoordinatorConfig{StopTimeout: 20})
+	coord := NewCoordinator(store, outbox, nil, NewTokenRegistry(), rt, CoordinatorConfig{StopTimeout: 20 * time.Millisecond})
 	ingress := NewGroupIngress(coord)
 	ingress.SetMembershipChecker(fakeMembershipChecker{
 		present: map[string]bool{

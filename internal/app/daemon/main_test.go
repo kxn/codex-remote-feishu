@@ -9,6 +9,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/editor"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/app/installshim"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 func TestMain(m *testing.M) {
@@ -44,8 +45,12 @@ func TestMain(m *testing.M) {
 	// Mirror the main-process registration in launcher.Main.
 	install.RegisterEditorHooks(editor.DetectBundleEntrypoints)
 	install.RegisterUpgradeHelperShimHook(installshim.PrepareUpgradeHelperShim)
+	restoreShellLookup := config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})
 
 	code := m.Run()
+	restoreShellLookup()
 	if err := os.RemoveAll(tempRoot); err != nil {
 		fmt.Fprintf(os.Stderr, "daemon TestMain cleanup %s: %v\n", tempRoot, err)
 		if code == 0 {

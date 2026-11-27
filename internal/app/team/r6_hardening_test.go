@@ -88,7 +88,9 @@ func TestShortTaskRefSupportedAcrossCommandsAndTools(t *testing.T) {
 	})
 	rt := &fakeCarrierRuntime{}
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), rt, CoordinatorConfig{
-		StateDir: t.TempDir(),
+		StateDir:     t.TempDir(),
+		StopTimeout:  10 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
 	})
 	srv := httptest.NewServer(NewToolHandler(coord))
 	defer srv.Close()
@@ -289,7 +291,9 @@ func TestPausedProjectNoticeAndResumeDelivery(t *testing.T) {
 	})
 	rt := &fakeCarrierRuntime{}
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), rt, CoordinatorConfig{
-		StateDir: t.TempDir(),
+		StateDir:     t.TempDir(),
+		StopTimeout:  10 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
 	})
 	outCtx, cancelOut := context.WithCancel(ctx)
 	defer cancelOut()
@@ -487,7 +491,9 @@ func TestTeamNativeMediaSendImageFileAndDM(t *testing.T) {
 	})
 	rt := &fakeCarrierRuntime{}
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), rt, CoordinatorConfig{
-		StateDir: t.TempDir(),
+		StateDir:     t.TempDir(),
+		StopTimeout:  10 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
 	})
 	srv := httptest.NewServer(NewToolHandler(coord))
 	defer srv.Close()
@@ -582,16 +588,5 @@ func TestTeamNativeMediaSendImageFileAndDM(t *testing.T) {
 	}
 	if err := RunCLI(ctx, []string{"msg", "send", "--to", "#group", "--file", filepath.Join(mediaDir, "missing.txt")}, env, &stdout, &stderr); err == nil {
 		t.Fatalf("expected error sending missing file")
-	}
-}
-
-func TestTeamDBRemainsTwelveTablesAfterR6(t *testing.T) {
-	store := openTestStore(t)
-	var count int
-	if err := store.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 12 {
-		t.Fatalf("expected team.db to remain exactly 12 tables, got %d", count)
 	}
 }

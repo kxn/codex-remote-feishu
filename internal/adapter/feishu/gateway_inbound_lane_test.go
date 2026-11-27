@@ -68,7 +68,7 @@ func TestSurfaceInboundLanePreservesFIFOForQueuedMessageAndReaction(t *testing.T
 		t.Fatal("expected reaction work to be accepted")
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	mu.Lock()
 	if len(order) != 1 || order[0] != control.ActionTextMessage {
 		t.Fatalf("expected reaction to wait behind queued text, got %#v", order)
@@ -95,8 +95,13 @@ func TestSurfaceInboundLaneSuppressesDuplicateQueuedMessageEvent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	called := make(chan control.ActionKind, 2)
+	called := make(chan control.ActionKind, 3)
+	fenceDone := make(chan struct{})
 	handler := func(_ context.Context, action control.Action) *ActionResult {
+		if action.Kind == control.ActionKind("__fence__") {
+			close(fenceDone)
+			return nil
+		}
 		called <- action.Kind
 		return nil
 	}
@@ -115,20 +120,22 @@ func TestSurfaceInboundLaneSuppressesDuplicateQueuedMessageEvent(t *testing.T) {
 	if !lane.enqueue(plan.queue) {
 		t.Fatal("expected duplicate queued event to be accepted and suppressed")
 	}
-
-	select {
-	case kind := <-called:
-		if kind != control.ActionTextMessage {
-			t.Fatalf("unexpected first handler kind: %s", kind)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for queued message handler")
+	if !lane.enqueue(&queuedActionWork{action: control.Action{Kind: control.ActionKind("__fence__"), SurfaceSessionID: "feishu:app-1:user:ou_user", MessageID: "fence-dup"}}) {
+		t.Fatal("expected fence work item to be accepted")
 	}
 
 	select {
+	case <-fenceDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for inbound lane fence")
+	}
+	if kind := <-called; kind != control.ActionTextMessage {
+		t.Fatalf("unexpected first handler kind: %s", kind)
+	}
+	select {
 	case kind := <-called:
 		t.Fatalf("expected duplicate event suppression, got extra handler call: %s", kind)
-	case <-time.After(150 * time.Millisecond):
+	default:
 	}
 }
 
@@ -138,7 +145,12 @@ func TestHandleInboundMessageEventSuppressesDuplicateCommandEvent(t *testing.T) 
 	defer cancel()
 
 	called := make(chan control.ActionKind, 2)
+	fenceDone := make(chan struct{})
 	handler := func(_ context.Context, action control.Action) *ActionResult {
+		if action.Kind == control.ActionKind("__fence__") {
+			close(fenceDone)
+			return nil
+		}
 		called <- action.Kind
 		return nil
 	}
@@ -151,20 +163,22 @@ func TestHandleInboundMessageEventSuppressesDuplicateCommandEvent(t *testing.T) 
 	if err := gateway.handleInboundMessageEvent(ctx, event, handler, lane); err != nil {
 		t.Fatalf("duplicate handleInboundMessageEvent returned error: %v", err)
 	}
-
-	select {
-	case kind := <-called:
-		if kind != control.ActionDebugCommand {
-			t.Fatalf("unexpected handler kind: %s", kind)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for command handler call")
+	if !lane.enqueue(&queuedActionWork{action: control.Action{Kind: control.ActionKind("__fence__"), SurfaceSessionID: "feishu:app-1:user:ou_user", MessageID: "fence-cmd-dup"}}) {
+		t.Fatal("expected fence work item to be accepted")
 	}
 
 	select {
+	case <-fenceDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for command lane fence")
+	}
+	if kind := <-called; kind != control.ActionDebugCommand {
+		t.Fatalf("unexpected handler kind: %s", kind)
+	}
+	select {
 	case kind := <-called:
 		t.Fatalf("expected duplicate command event suppression, got extra handler call: %s", kind)
-	case <-time.After(150 * time.Millisecond):
+	default:
 	}
 }
 
@@ -205,7 +219,12 @@ func TestQueuedInboundFailureSendsReplyCard(t *testing.T) {
 	defer cancel()
 
 	handlerCalled := make(chan struct{}, 1)
-	lane := newSurfaceInboundLane(ctx, gateway, func(context.Context, control.Action) *ActionResult {
+	fenceDone := make(chan struct{})
+	lane := newSurfaceInboundLane(ctx, gateway, func(_ context.Context, action control.Action) *ActionResult {
+		if action.Kind == control.ActionKind("__fence__") {
+			close(fenceDone)
+			return nil
+		}
 		handlerCalled <- struct{}{}
 		return nil
 	})
@@ -220,7 +239,15 @@ func TestQueuedInboundFailureSendsReplyCard(t *testing.T) {
 	if !lane.enqueue(plan.queue) {
 		t.Fatal("expected queued image event to be accepted")
 	}
+	if !lane.enqueue(&queuedActionWork{action: control.Action{Kind: control.ActionKind("__fence__"), SurfaceSessionID: "feishu:app-1:user:ou_user", MessageID: "fence-fail"}}) {
+		t.Fatal("expected fence work item to be accepted")
+	}
 
+	select {
+	case <-fenceDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for failure lane fence")
+	}
 	select {
 	case payload := <-replyCalled:
 		var card map[string]any
@@ -239,7 +266,7 @@ func TestQueuedInboundFailureSendsReplyCard(t *testing.T) {
 	select {
 	case <-handlerCalled:
 		t.Fatal("expected async parse failure to stop before calling handler")
-	case <-time.After(150 * time.Millisecond):
+	default:
 	}
 
 	assertContextHasDeadlineWithin(t, downloadCtx, inboundMessageParseTimeout)

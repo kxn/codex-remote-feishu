@@ -61,8 +61,7 @@ func TestWrapperBridgesRelayAndCodexProcess(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex"},
+		CodexRealBinary:  installMockCodexHelper(t),
 		InstanceID:       "inst-wrapper",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -188,8 +187,8 @@ func TestWrapperHeadlessBootstrapsInitializeBeforeRelayCommands(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex", "--require-initialize"},
+		CodexRealBinary:  installMockCodexHelper(t),
+		Args:             []string{"--require-initialize"},
 		InstanceID:       "inst-headless",
 		DisplayName:      "headless",
 		WorkspaceRoot:    repoRoot,
@@ -280,8 +279,8 @@ func TestWrapperRejectsSteerWhenCodexRejectsExpectedTurn(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex", "--no-auto-complete"},
+		CodexRealBinary:  installMockCodexHelper(t),
+		Args:             []string{"--no-auto-complete"},
 		InstanceID:       "inst-wrapper",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -389,8 +388,7 @@ func TestWrapperKeepsEphemeralHelperTrafficOnStdoutAndAnnotatesRelay(t *testing.
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex"},
+		CodexRealBinary:  installMockCodexHelper(t),
 		InstanceID:       "inst-wrapper",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -488,8 +486,7 @@ func TestWrapperWritesRawFramesWhenEnabled(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex"},
+		CodexRealBinary:  installMockCodexHelper(t),
 		InstanceID:       "inst-wrapper-raw",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -600,8 +597,8 @@ func TestWrapperExitsWhenDaemonRequestsProcessExit(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex", "--no-auto-complete"},
+		CodexRealBinary:  installMockCodexHelper(t),
+		Args:             []string{"--no-auto-complete"},
 		InstanceID:       "inst-wrapper-exit",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -690,8 +687,8 @@ func TestWrapperRestartsChildWithoutExitingAndRestoresFocusedThread(t *testing.T
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex", "--require-initialize"},
+		CodexRealBinary:  installMockCodexHelper(t),
+		Args:             []string{"--require-initialize"},
 		InstanceID:       "inst-wrapper-restart",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -929,7 +926,7 @@ func waitForAck(t *testing.T, ackCh <-chan agentproto.CommandAck, timeout time.D
 func waitForStdout(t *testing.T, timeout time.Duration, stdout, stderr *testBuffer, done <-chan error, match func(string) bool) {
 	t.Helper()
 	deadline := time.After(timeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
+	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {

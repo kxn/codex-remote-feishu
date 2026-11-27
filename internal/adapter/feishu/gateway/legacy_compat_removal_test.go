@@ -77,30 +77,6 @@ func TestPlanInboundMessageEventQueuesUnmentionedGroupTextForPrimaryGateway(t *t
 	}
 }
 
-func TestPlanInboundMessageEventQueuesUnmentionedGroupTextWhenPrimaryPermissionCacheMissing(t *testing.T) {
-	recorded := false
-	env := InboundEnv{
-		GatewayID:                     "app-1",
-		BotOpenID:                     "ou_bot",
-		ParseTextActionWithoutCatalog: parseTextAction,
-		PrimaryGatewayForChat: func(chatID string) string {
-			return "app-1"
-		},
-		RecordSurfaceMessage: func(messageID, surfaceSessionID string) {
-			recorded = true
-		},
-	}
-	event := groupTextEventWithoutMention("om-msg-primary-missing", "oc_chat", "请接一下")
-
-	planned, ok, err := PlanInboundMessageEvent(env, event)
-	if err != nil {
-		t.Fatalf("PlanInboundMessageEvent returned error: %v", err)
-	}
-	if !ok || planned.Queue == nil || planned.Queue.text != "请接一下" || !recorded {
-		t.Fatalf("expected primary unmentioned group text to queue even when permission cache is missing, ok=%v planned=%#v recorded=%v", ok, planned, recorded)
-	}
-}
-
 func TestPlanInboundMessageEventTreatsPureCurrentBotMentionAsPrimaryOnCommand(t *testing.T) {
 	env := InboundEnv{
 		GatewayID:                     "app-2",

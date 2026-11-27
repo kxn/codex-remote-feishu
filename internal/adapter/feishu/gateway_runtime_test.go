@@ -107,10 +107,9 @@ func TestRefreshBotIdentityCachesBotOpenID(t *testing.T) {
 
 func TestLiveGatewayCommandMessageAcksBeforeHandlerCompletes(t *testing.T) {
 	holdConn := make(chan struct{})
-	defer close(holdConn)
-
 	server, responseCh := newGatewayAckTestServer(t, messageEventPayload(t, "/admin web"), holdConn)
 	defer server.Close()
+	defer close(holdConn)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -170,13 +169,13 @@ func TestLiveGatewayCommandMessageAcksBeforeHandlerCompletes(t *testing.T) {
 
 func TestLiveGatewayPlainTextAcksBeforeQueuedHandlerCompletes(t *testing.T) {
 	holdConn := make(chan struct{})
-	defer close(holdConn)
-
 	server, responseCh := newGatewayAckTestServer(t, messageEventPayload(t, "你好"), holdConn)
 	defer server.Close()
+	defer close(holdConn)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	handlerDone := make(chan struct{})
 	gateway := NewLiveGateway(LiveGatewayConfig{
 		GatewayID: "app-1",
 		AppID:     "cli_xxx",
@@ -193,6 +192,7 @@ func TestLiveGatewayPlainTextAcksBeforeQueuedHandlerCompletes(t *testing.T) {
 		errCh <- gateway.Start(ctx, func(context.Context, control.Action) *ActionResult {
 			close(started)
 			<-release
+			close(handlerDone)
 			return nil
 		})
 	}()
@@ -221,7 +221,9 @@ func TestLiveGatewayPlainTextAcksBeforeQueuedHandlerCompletes(t *testing.T) {
 	close(release)
 
 	select {
-	case <-time.After(100 * time.Millisecond):
+	case <-handlerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for handler to finish")
 	}
 
 	cancel()

@@ -59,7 +59,7 @@ func TestRestoreChildSessionContextClearsPendingStateOnCancelBeforeQueue(t *test
 		done <- app.restoreChildSessionContext(ctx, "cmd-restart-1", writeCh, &relayws.Client{}, nil)
 	}()
 
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
 	cancel()
 
 	select {

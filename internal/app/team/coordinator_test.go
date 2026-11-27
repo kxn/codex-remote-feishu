@@ -212,10 +212,13 @@ func TestCoordinatorRestartRecoveryAndPauseResume(t *testing.T) {
 	outbox := NewOutboxWorker(store2, OutboxSenderFunc(func(_ context.Context, it OutboxItem) (string, bool, error) {
 		sentCount.Add(1)
 		return "om_" + it.ID, false, nil
-	}), OutboxConfig{})
+	}), OutboxConfig{
+		PollInterval: 5 * time.Millisecond,
+	})
 	runtime := &fakeCarrierRuntime{}
 	coord := NewCoordinator(store2, outbox, NewWorkspaceManager(wsDir), NewTokenRegistry(), runtime, CoordinatorConfig{
-		StopTimeout: 20 * time.Millisecond,
+		StopTimeout:  20 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
 	})
 
 	runCtx, cancel := context.WithCancel(context.Background())

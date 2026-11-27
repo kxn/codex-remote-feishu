@@ -45,8 +45,8 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
 		TeamctlPath:  "/opt/bin/codex-remote-test",
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  300 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -161,7 +161,7 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 		if app.localAPIBaseURL() != "" && app.localRelayAgentURL() != "" {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 
 	// Trigger Codex leader in group.

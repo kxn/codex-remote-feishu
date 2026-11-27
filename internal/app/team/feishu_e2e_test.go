@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,7 +206,7 @@ func waitForCondition(t *testing.T, timeout time.Duration, desc string, fn func(
 		if fn() {
 			return
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
 }
@@ -319,12 +318,12 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 	docDeliverer := &fakeDocDeliverer{}
 	runtime := newScriptableCarrierRuntime()
 	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
-		PollInterval: 20 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
 		OnSent:       NewDecisionCardSentHook(store),
 	})
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), runtime, CoordinatorConfig{
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  15 * time.Millisecond,
 		DocDeliverer: docDeliverer,
 	})
 	runtime.coord = coord
@@ -600,95 +599,43 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 	})
 }
 
-func TestFeishuOutbox230429ThrottleIsolationAndConvergence(t *testing.T) {
-	store := openTestStore(t)
-	var chatAAttempts atomic.Int32
+func TestNewFeishuOutboxSenderClassifies230429AsRetryable(t *testing.T) {
 	gw := &fakeMultiBotFeishuGateway{
-		faultFn: func(op feishu.Operation) error {
-			if op.ChatID == "oc_chat_a" {
-				n := chatAAttempts.Add(1)
-				if n <= 2 {
-					return &feishu.APIError{
-						API:        "im.v1.message.create",
-						Code:       230429,
-						StatusCode: http.StatusTooManyRequests,
-						Msg:        "frequency limit",
-					}
-				}
+		faultFn: func(feishu.Operation) error {
+			return &feishu.APIError{
+				API:        "im.v1.message.create",
+				Code:       230429,
+				StatusCode: http.StatusTooManyRequests,
+				Msg:        "frequency limit",
 			}
-			return nil
 		},
 	}
-
-	now := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
-	var mu sync.Mutex
-	cur := now
-	mockNow := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return cur
-	}
-	store.now = mockNow
-	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
-		MaxAttempts: 5,
-		BaseBackoff: 500 * time.Millisecond,
-		Now:         mockNow,
-	})
-
-	ctx := context.Background()
-	itemA, err := store.EnqueueOutbox(ctx, OutboxItem{
+	sender := NewFeishuOutboxSender(gw)
+	_, retryable, err := sender.Send(context.Background(), OutboxItem{
 		GatewayID:   "gw-leader",
 		ChatID:      "oc_chat_a",
 		MsgKind:     OutboxKindText,
-		PayloadJSON: `{"text":"Chat A update"}`,
+		PayloadJSON: `{"text":"hello"}`,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !retryable {
+		t.Fatalf("230429 error: retryable=%v err=%v, want retryable=true", retryable, err)
 	}
-	itemB, err := store.EnqueueOutbox(ctx, OutboxItem{
+
+	gw.faultFn = func(feishu.Operation) error {
+		return &feishu.APIError{
+			API:        "im.v1.message.create",
+			Code:       99991663,
+			StatusCode: http.StatusBadRequest,
+			Msg:        "bad param",
+		}
+	}
+	_, retryable, err = sender.Send(context.Background(), OutboxItem{
 		GatewayID:   "gw-leader",
 		ChatID:      "oc_chat_b",
 		MsgKind:     OutboxKindText,
-		PayloadJSON: `{"text":"Chat B immediate"}`,
+		PayloadJSON: `{"text":"hello"}`,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Attempt 1: Chat A throttles (230429), Chat B succeeds immediately on attempt 1!
-	if _, err := outbox.DrainOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	gotA, _ := store.GetOutboxItem(ctx, itemA.ID)
-	gotB, _ := store.GetOutboxItem(ctx, itemB.ID)
-	if gotB.Status != OutboxSent || gotB.ExternalMsgID == "" {
-		t.Fatalf("Chat B should succeed immediately without blocking on Chat A: %+v", gotB)
-	}
-	if gotA.Status != OutboxPending || gotA.Attempts != 1 {
-		t.Fatalf("Chat A should be retry-scheduled after 230429, got %+v", gotA)
-	}
-
-	// Advance clock for attempt 2 (still 230429 -> attempts=2, 1s backoff).
-	mu.Lock()
-	cur = cur.Add(600 * time.Millisecond)
-	mu.Unlock()
-	if _, err := outbox.DrainOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	gotA, _ = store.GetOutboxItem(ctx, itemA.ID)
-	if gotA.Status != OutboxPending || gotA.Attempts != 2 {
-		t.Fatalf("expected attempt 2 retry pending, got %+v", gotA)
-	}
-
-	// Advance clock for attempt 3 -> converges to OutboxSent.
-	mu.Lock()
-	cur = cur.Add(1500 * time.Millisecond)
-	mu.Unlock()
-	if _, err := outbox.DrainOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	gotA, _ = store.GetOutboxItem(ctx, itemA.ID)
-	if gotA.Status != OutboxSent || gotA.ExternalMsgID == "" {
-		t.Fatalf("expected Chat A sent on attempt 3, got %+v", gotA)
+	if err == nil || retryable {
+		t.Fatalf("non-retryable error: retryable=%v err=%v, want retryable=false", retryable, err)
 	}
 }

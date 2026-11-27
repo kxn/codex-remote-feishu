@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -23,15 +24,16 @@ func TestAntigravityTeamCarrierLaunchAndCommandIntentMetadata(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.json")
 	teamHome := filepath.Join(tmpDir, "team-home-eng")
 
-	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
 	})
 	app.ConfigureAdmin(AdminRuntimeOptions{ConfigPath: configPath})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     tmpDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -117,40 +119,120 @@ func TestAntigravityTeamCarrierLaunchAndCommandIntentMetadata(t *testing.T) {
 		t.Fatalf("empty standingPrompt should not set %s, got %q", config.AntigravityRuleDirEnv, got)
 	}
 
-	// Verify observeItemCommandIntent extracts teamctl send intent from ACP metadata["command"].
+	// Verify observeItemCommandIntent extracts teamctl send intent from ACP metadata["command"]
+	// end-to-end through Coordinator.DispatchOnce and fires a OneSecond reaction.
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = app.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancelRun()
+		<-runDone
+	})
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if app.localRelayAgentURL() != "" {
+			break
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	if app.localRelayAgentURL() == "" {
+		t.Fatal("app did not expose localRelayAgentURL in time")
+	}
+
+	var clientsMu sync.Mutex
+	var cancels []context.CancelFunc
+	t.Cleanup(func() {
+		clientsMu.Lock()
+		for _, fn := range cancels {
+			fn()
+		}
+		clientsMu.Unlock()
+	})
+	app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
+		launches = append(launches, opts)
+		relayURL := envLookup(opts.Env, config.RelayServerURLEnv)
+		cCtx, cCancel := context.WithCancel(context.Background())
+		var client *relayws.Client
+		client = relayws.NewClient(relayURL, agentproto.Hello{
+			Instance: agentproto.InstanceHello{InstanceID: opts.InstanceID, Backend: agentproto.BackendAntigravity, Source: "headless", Managed: true},
+		}, relayws.ClientCallbacks{
+			OnCommand: func(_ context.Context, cmd agentproto.Command) error {
+				if cmd.Kind == agentproto.CommandPromptSend {
+					go func() {
+						_ = client.SendEvents([]agentproto.Event{{
+							Kind:     agentproto.EventItemStarted,
+							ItemKind: "command_execution",
+							Metadata: map[string]any{"command": "teamctl msg send --to leader --body done"},
+						}})
+					}()
+				}
+				return nil
+			},
+		})
+		clientsMu.Lock()
+		cancels = append(cancels, cCancel)
+		clientsMu.Unlock()
+		go func() { _ = client.Run(cCtx) }()
+		return 5500 + len(launches), nil
+	}
+	app.stopProcess = func(int, time.Duration) error { return nil }
+
 	if _, err := tr.Store.UpsertRole(ctx, team.Role{
-		ID:      "eng-agy",
-		Name:    "Engineer",
-		Backend: string(agentproto.BackendAntigravity),
+		ID:        "eng-agy",
+		Name:      "Engineer",
+		Backend:   string(agentproto.BackendAntigravity),
+		GatewayID: "gw-agy",
 	}); err != nil {
 		t.Fatalf("UpsertRole: %v", err)
 	}
 	proj, err := tr.Store.CreateProject(ctx, team.Project{
-		Name:         "P",
-		ChatID:       "chat-agy",
-		LeaderRoleID: "eng-agy",
+		Name:          "P",
+		ChatID:        "chat-agy",
+		LeaderRoleID:  "eng-agy",
+		WorkspaceRoot: workDir,
 	})
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
 	}
-	run, err := tr.Store.CreateRun(ctx, team.AgentRun{
-		ID:                "run-agy-intent-1",
-		ProjectID:         proj.ID,
-		RoleID:            "eng-agy",
-		CarrierInstanceID: "team-proj-eng-agy-1",
-		Status:            team.RunRunning,
-	})
-	if err != nil {
-		t.Fatalf("CreateRun: %v", err)
+	if _, err := tr.Store.UpsertProjectMember(ctx, team.ProjectMember{
+		ProjectID: proj.ID,
+		RoleID:    "eng-agy",
+		Status:    team.MemberActive,
+	}); err != nil {
+		t.Fatalf("UpsertProjectMember: %v", err)
 	}
-	tr.Carrier.mu.Lock()
-	tr.Carrier.slots["team-proj-eng-agy-1"].runID = run.ID
-	tr.Carrier.mu.Unlock()
-	tr.Carrier.observeItemCommandIntent(ctx, 101, "team-proj-eng-agy-1", tr.Coordinator, agentproto.Event{
-		Kind:     agentproto.EventItemStarted,
-		ItemKind: "command_execution",
-		Metadata: map[string]any{"command": "teamctl msg send --to leader --body done"},
-	})
+	if _, _, err := tr.Store.EnqueueInbox(ctx, team.InboxMessage{
+		DedupKey:     "agy:intent:1",
+		ProjectID:    proj.ID,
+		TargetRoleID: "eng-agy",
+		FromActor:    "user:u1",
+		SourceMsgID:  "om_src_intent_1",
+		Content:      "请发送进度通知",
+	}); err != nil {
+		t.Fatalf("EnqueueInbox: %v", err)
+	}
+	n, err := tr.Coordinator.DispatchOnce(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("DispatchOnce = (%d, %v), want (1, nil)", n, err)
+	}
+	var sawReaction bool
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		for _, op := range gw.snapshotOps() {
+			if op.Kind == feishu.OperationAddReaction && op.MessageID == "om_src_intent_1" && op.EmojiType == "OneSecond" {
+				sawReaction = true
+				break
+			}
+		}
+		if sawReaction {
+			break
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	if !sawReaction {
+		t.Fatalf("expected OneSecond reaction op on om_src_intent_1, got ops=%+v", gw.snapshotOps())
+	}
 	if _, ok := defaultWarmIdleTTLMap()[agentproto.BackendAntigravity]; !ok {
 		t.Fatal("expected BackendAntigravity in defaultWarmIdleTTLMap")
 	}
@@ -210,11 +292,12 @@ func TestAntigravityFatalBootErrorsTripCrashBreakerOnFirstFailure(t *testing.T) 
 	}
 
 	tmpDir := t.TempDir()
-	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     tmpDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -337,7 +420,8 @@ func TestAntigravityTeamPromptInjectionModesAndWarmPoolEviction(t *testing.T) {
 	var modeMu sync.Mutex
 	configuredMode := config.AntigravityPromptInjectionAppend
 
-	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
 	})
@@ -354,8 +438,8 @@ func TestAntigravityTeamPromptInjectionModesAndWarmPoolEviction(t *testing.T) {
 	})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     tmpDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -522,7 +606,8 @@ func TestAntigravityHeadlessLaunchEnvInjectionModes(t *testing.T) {
 			}
 			configPath := filepath.Join(tmpDir, "config.json")
 
-			app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+			gw := &teamTestGateway{}
+			app := New(":0", ":0", gw, agentproto.ServerIdentity{})
 			var launched relayruntime.HeadlessLaunchOptions
 			app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
 				launched = opts

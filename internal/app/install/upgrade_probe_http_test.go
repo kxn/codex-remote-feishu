@@ -105,13 +105,18 @@ func TestProbeHTTPGetRejectsHTTPS(t *testing.T) {
 }
 
 func TestProbeHTTPGetTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(2 * time.Second)
-		w.WriteHeader(http.StatusOK)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		}
 	}))
 	defer server.Close()
+	defer close(release)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
@@ -120,7 +125,7 @@ func TestProbeHTTPGetTimeout(t *testing.T) {
 		t.Fatal("expected timeout error")
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("timeout probe took %v, want ~100ms", elapsed)
+		t.Fatalf("timeout probe took %v, want ~50ms", elapsed)
 	}
 }
 

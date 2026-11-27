@@ -22,7 +22,7 @@ func TestStartDetachedDaemonSurvivesParentExit(t *testing.T) {
 	pidFile := filepath.Join(tempDir, "child.pid")
 	logFile := filepath.Join(tempDir, "relayd.log")
 	script := filepath.Join(tempDir, "child.sh")
-	scriptBody := "#!/usr/bin/env bash\nset -euo pipefail\necho $$ > \"$PID_FILE\"\ntrap 'exit 0' TERM INT\nwhile true; do sleep 1; done\n"
+	scriptBody := "#!/usr/bin/env bash\nset -euo pipefail\necho $$ > \"$PID_FILE\"\ntrap 'exit 0' TERM INT\nsleep 30 &\nwait $!\n"
 	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
 		t.Fatalf("write helper script: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestStartDetachedDaemonSurvivesParentExit(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	if pid <= 0 {
 		t.Fatal("expected detached child pid to be recorded")
@@ -95,7 +95,7 @@ func TestStartDetachedDaemonPropagatesXDGEnvFromPaths(t *testing.T) {
 			got = string(raw)
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	if got == "" {
 		t.Fatal("expected detached child env output")

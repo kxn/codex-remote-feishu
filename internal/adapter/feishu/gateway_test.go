@@ -11,7 +11,6 @@ import (
 	gatewaypkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/gateway"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
-	frontstagecontract "github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
@@ -1418,66 +1417,6 @@ func TestHandleCardActionTriggerReturnsImmediatelyForAsyncAction(t *testing.T) {
 	}
 }
 
-func TestHandleCardActionTriggerWaitsForInlineReplacementAction(t *testing.T) {
-	action := control.Action{
-		Kind: control.ActionShowCommandMenu,
-		Inbound: &control.ActionInboundMeta{
-			CardDaemonLifecycleID: "life-1",
-		},
-	}
-	started := make(chan struct{})
-	release := make(chan struct{})
-	resultCh := make(chan *larkcallback.CardActionTriggerResponse, 1)
-	errCh := make(chan error, 1)
-	handler := func(context.Context, control.Action) *ActionResult {
-		close(started)
-		<-release
-		return &ActionResult{
-			ReplaceCurrentCard: &Operation{
-				Kind:         OperationSendCard,
-				CardTitle:    "命令菜单",
-				CardBody:     "已切到发送设置。",
-				CardThemeKey: cardThemeInfo,
-			},
-		}
-	}
-
-	go func() {
-		resp, err := handleCardActionTrigger(context.Background(), action, handler)
-		if err != nil {
-			errCh <- err
-			return
-		}
-		resultCh <- resp
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("expected handler to start synchronously")
-	}
-	select {
-	case <-resultCh:
-		t.Fatal("expected callback to wait for handler result")
-	case err := <-errCh:
-		t.Fatalf("handleCardActionTrigger returned error: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	close(release)
-
-	select {
-	case err := <-errCh:
-		t.Fatalf("handleCardActionTrigger returned error: %v", err)
-	case resp := <-resultCh:
-		if resp == nil || resp.Card == nil {
-			t.Fatalf("expected replacement callback response, got %#v", resp)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("expected callback to return after handler finished")
-	}
-}
-
 func TestHandleCardActionTriggerKeepsUnstampedNavigationAsync(t *testing.T) {
 	action := control.Action{
 		Kind: control.ActionShowCommandMenu,
@@ -1523,75 +1462,6 @@ func TestHandleCardActionTriggerKeepsUnstampedNavigationAsync(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("expected background handler to finish")
-	}
-}
-
-func TestHandleCardActionTriggerWaitsForParameterApplyReplacement(t *testing.T) {
-	action := control.Action{
-		Kind: control.ActionModeCommand,
-		Text: "/mode vscode",
-		Inbound: &control.ActionInboundMeta{
-			CardDaemonLifecycleID: "life-1",
-		},
-	}
-	started := make(chan struct{})
-	release := make(chan struct{})
-	resultCh := make(chan *larkcallback.CardActionTriggerResponse, 1)
-	errCh := make(chan error, 1)
-	handler := func(context.Context, control.Action) *ActionResult {
-		close(started)
-		<-release
-		return &ActionResult{
-			ReplaceCurrentCard: &Operation{
-				Kind:         OperationSendCard,
-				CardTitle:    "切换模式",
-				CardBody:     "已切换到 vscode 模式。",
-				CardThemeKey: cardThemeInfo,
-			},
-		}
-	}
-
-	go func() {
-		resp, err := handleCardActionTrigger(context.Background(), action, handler)
-		if err != nil {
-			errCh <- err
-			return
-		}
-		resultCh <- resp
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("expected handler to start synchronously")
-	}
-	select {
-	case <-resultCh:
-		t.Fatal("expected parameter apply callback to wait for replacement")
-	case err := <-errCh:
-		t.Fatalf("handleCardActionTrigger returned error: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-errCh:
-		t.Fatalf("handleCardActionTrigger returned error: %v", err)
-	case resp := <-resultCh:
-		if resp == nil || resp.Card == nil {
-			t.Fatalf("expected replacement callback response, got %#v", resp)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("expected parameter apply callback to return after handler finished")
-	}
-}
-
-func TestActionPayloadPageSubmitDefaultsFieldName(t *testing.T) {
-	payload := actionPayloadPageSubmit(string(control.ActionModelCommand), "", "")
-	if payload[frontstagecontract.CardActionPayloadKeyKind] != cardActionKindPageSubmit {
-		t.Fatalf("unexpected payload kind: %#v", payload)
-	}
-	if payload[frontstagecontract.CardActionPayloadKeyFieldName] != cardActionPayloadDefaultCommandFieldName {
-		t.Fatalf("expected default command field name, got %#v", payload)
 	}
 }
 

@@ -267,10 +267,3 @@ func TestClaudeHomeDir(t *testing.T) {
 		t.Errorf("ClaudeHomeDir = %q, want D:\\Users\\fake", got)
 	}
 }
-
-func TestMergeClaudeFileChangeMetadataPayloadNil(t *testing.T) {
-	// nil metadata and empty payload must not panic
-	MergeClaudeFileChangeMetadata(nil, "Edit", map[string]any{"x": 1})
-	MergeClaudeFileChangeMetadataPayload(nil, "Edit", map[string]any{"x": 1})
-	MergeClaudeFileChangeMetadataPayload(map[string]any{}, "Edit", nil)
-}

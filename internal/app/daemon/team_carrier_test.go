@@ -99,7 +99,7 @@ func TestTeamCarrierIsolationOverRelayWSAndPrivateCoexistence(t *testing.T) {
 		if len(hello) == 1 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	hello, _, _, _, connID := handler.snapshot()
 	if len(hello) != 1 || hello[0] != "team-proj1-eng" || connID == 0 {
@@ -133,7 +133,7 @@ func TestTeamCarrierIsolationOverRelayWSAndPrivateCoexistence(t *testing.T) {
 		if len(acks) == 1 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 
 	// Route an ordinary private instance through the same daemon.
@@ -157,7 +157,7 @@ func TestTeamCarrierIsolationOverRelayWSAndPrivateCoexistence(t *testing.T) {
 		if inst != nil {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 
 	app.mu.Lock()
@@ -179,7 +179,7 @@ func TestTeamCarrierIsolationOverRelayWSAndPrivateCoexistence(t *testing.T) {
 		if len(disconnects) >= 1 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	hello, events, acks, disconnects, _ := handler.snapshot()
 	if len(hello) != 1 || len(events) != 1 || len(acks) != 1 || len(disconnects) == 0 || disconnects[0] != "team-proj1-eng" {

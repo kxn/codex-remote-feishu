@@ -32,8 +32,8 @@ func TestWarmCarrierReuseTokenFileAndIdleRelease(t *testing.T) {
 
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  300 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -142,7 +142,7 @@ func TestWarmCarrierReuseTokenFileAndIdleRelease(t *testing.T) {
 		if app.localAPIBaseURL() != "" && app.localRelayAgentURL() != "" {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 
 	// Turn 1: enqueue work -> cold launch -> verify TEAMCTL_TOKEN_FILE works -> complete turn 1.
@@ -333,7 +333,7 @@ func waitTeamR3Condition(t *testing.T, timeout time.Duration, desc string, fn fu
 		if fn() {
 			return
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
 }

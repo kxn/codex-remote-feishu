@@ -30,8 +30,8 @@ func TestTeamRuntimeSnakeCaseItemEventsAndUsage(t *testing.T) {
 	})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -109,8 +109,8 @@ func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
 	})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -126,7 +126,7 @@ func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
 		if app.localRelayAgentURL() != "" {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	wsURL := app.localRelayAgentURL()
 	if wsURL == "" {
@@ -197,7 +197,7 @@ func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
 		if done {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(3 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -353,8 +353,8 @@ func TestTeamRuntimeOpenCodeProfileProjectionAndFatalError(t *testing.T) {
 	})
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     tmpDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)
@@ -424,8 +424,8 @@ func TestTeamRoleBotOpenIDBackfillOnFactsRefresh(t *testing.T) {
 	app.configureFeishuFactsStateLocked(stateDir)
 	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
 		StateDir:     stateDir,
-		PollInterval: 20 * time.Millisecond,
-		StopTimeout:  200 * time.Millisecond,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)

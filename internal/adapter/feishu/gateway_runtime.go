@@ -487,7 +487,7 @@ func trimCardPayloadWithMeasure(payload map[string]any, fits func(map[string]any
 	if len(blocks) == 0 {
 		return payload
 	}
-	for keep := len(blocks) - 1; keep >= 0; keep-- {
+	makeCandidate := func(keep int) map[string]any {
 		candidate := cardkit.CloneMap(payload)
 		trimmed := flattenCardPayloadBlocks(trimTrailingHeaderBlocks(blocks[:keep]))
 		trimmed = append(trimmed, map[string]any{
@@ -495,9 +495,22 @@ func trimCardPayloadWithMeasure(payload map[string]any, fits func(map[string]any
 			"content": oversizedCardMessage,
 		})
 		setCardPayloadElements(candidate, path, trimmed)
+		return candidate
+	}
+	lo, hi := 0, len(blocks)-1
+	var best map[string]any
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		candidate := makeCandidate(mid)
 		if fits(candidate) {
-			return candidate
+			best = candidate
+			lo = mid + 1
+		} else {
+			hi = mid - 1
 		}
+	}
+	if best != nil {
+		return best
 	}
 	return payload
 }

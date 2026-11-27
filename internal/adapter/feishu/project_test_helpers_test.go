@@ -1,11 +1,13 @@
 package feishu
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
@@ -26,7 +28,9 @@ func projectChatTestAPI(t *testing.T, handler http.HandlerFunc) *ProjectChatAPI 
 	}))
 	t.Cleanup(server.Close)
 	client := lark.NewClient("cli_"+t.Name(), "test-secret", lark.WithOpenBaseUrl(server.URL), lark.WithHttpClient(server.Client()))
-	return NewProjectChatAPI(NewFeishuCallBroker("project-test", client))
+	broker := NewFeishuCallBroker("project-test", client)
+	broker.sleep = func(context.Context, time.Duration) error { return nil }
+	return NewProjectChatAPI(broker)
 }
 
 func projectReadJSON(t *testing.T, r *http.Request) map[string]any {

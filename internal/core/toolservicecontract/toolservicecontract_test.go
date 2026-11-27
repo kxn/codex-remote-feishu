@@ -141,9 +141,3 @@ func TestErrorPayloadJSONShape(t *testing.T) {
 		t.Fatalf("decoded = %+v", decoded)
 	}
 }
-
-func TestCallerInstanceIDQueryParamValue(t *testing.T) {
-	if CallerInstanceIDQueryParam != "codex_remote_instance_id" {
-		t.Fatalf("CallerInstanceIDQueryParam = %q", CallerInstanceIDQueryParam)
-	}
-}

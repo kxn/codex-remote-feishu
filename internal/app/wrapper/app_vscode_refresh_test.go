@@ -57,8 +57,7 @@ func TestWrapperStartupRefreshBorrowsVSCodeThreadList(t *testing.T) {
 
 	cfg := Config{
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  "go",
-		Args:             []string{"run", "./testkit/mockcodex/cmd/mockcodex"},
+		CodexRealBinary:  installMockCodexHelper(t),
 		InstanceID:       "inst-wrapper-vscode-refresh",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,

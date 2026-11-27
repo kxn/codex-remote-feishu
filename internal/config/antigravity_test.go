@@ -27,6 +27,10 @@ func writeFakeExecutable(t *testing.T, dir, base string) string {
 }
 
 func TestResolveAntigravityBinaryPrecedenceAndFallback(t *testing.T) {
+	defer SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
+
 	tempHome := t.TempDir()
 	pathDir := filepath.Join(tempHome, "path-bin")
 	pathAgy := writeFakeExecutable(t, pathDir, "agy")

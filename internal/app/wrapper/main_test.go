@@ -1,0 +1,60 @@
+package wrapper
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kxn/codex-remote-feishu/internal/config"
+)
+
+func TestMain(m *testing.M) {
+	tempRoot, err := os.MkdirTemp("", "codex-remote-wrapper-test-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wrapper TestMain temp dir: %v\n", err)
+		os.Exit(1)
+	}
+	homeDir := filepath.Join(tempRoot, "home")
+	configHome := filepath.Join(tempRoot, "xdg-config")
+	dataHome := filepath.Join(tempRoot, "xdg-data")
+	stateHome := filepath.Join(tempRoot, "xdg-state")
+	for _, dir := range []string{homeDir, configHome, dataHome, stateHome} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "wrapper TestMain mkdir %s: %v\n", dir, err)
+			_ = os.RemoveAll(tempRoot)
+			os.Exit(1)
+		}
+	}
+
+	setenvOrExit := func(key, value string) {
+		if err := os.Setenv(key, value); err != nil {
+			fmt.Fprintf(os.Stderr, "wrapper TestMain setenv %s: %v\n", key, err)
+			_ = os.RemoveAll(tempRoot)
+			os.Exit(1)
+		}
+	}
+	setenvOrExit("HOME", homeDir)
+	setenvOrExit("XDG_CONFIG_HOME", configHome)
+	setenvOrExit("XDG_DATA_HOME", dataHome)
+	setenvOrExit("XDG_STATE_HOME", stateHome)
+
+	restoreShellLookup := config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})
+	origClaudeSuggestions := claudeSupportsPromptSuggestionsFn
+	claudeSupportsPromptSuggestionsFn = func(string) bool { return false }
+
+	code := m.Run()
+
+	claudeSupportsPromptSuggestionsFn = origClaudeSuggestions
+	restoreShellLookup()
+	cleanupMockTestBinaries()
+	if err := os.RemoveAll(tempRoot); err != nil {
+		fmt.Fprintf(os.Stderr, "wrapper TestMain cleanup %s: %v\n", tempRoot, err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}

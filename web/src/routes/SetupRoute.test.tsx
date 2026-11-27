@@ -601,86 +601,99 @@ describe("SetupRoute", () => {
 
   it("starts qr onboarding automatically, polls every 5 seconds, and advances to auto-config", async () => {
     window.history.replaceState({}, "", "/setup");
-    let workflowState = buildConnectWorkflow([]);
-    const app = makeApp({
-      id: "bot-qr",
-      name: "扫码机器人",
-      appId: "cli_qr",
-      verifiedAt: "2026-04-25T08:20:00Z",
-    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let workflowState = buildConnectWorkflow([]);
+      const app = makeApp({
+        id: "bot-qr",
+        name: "扫码机器人",
+        appId: "cli_qr",
+        verifiedAt: "2026-04-25T08:20:00Z",
+      });
 
-    const { calls } = installMockFetch({
-      "/api/setup/bootstrap-state": { body: makeBootstrap() },
-      "/api/setup/onboarding/workflow": () => ({ body: workflowState }),
-      "/api/setup/onboarding/workflow?app=bot-qr": () => ({ body: workflowState }),
-      "/api/setup/feishu/onboarding/sessions": {
-        status: 201,
-        body: {
-          session: {
-            id: "session-qr",
-            status: "pending",
-            qrCodeDataUrl: "data:image/png;base64,abc",
-          },
-        },
-      },
-      "/api/setup/feishu/onboarding/sessions/session-qr": {
-        body: {
-          session: {
-            id: "session-qr",
-            status: "ready",
-            qrCodeDataUrl: "data:image/png;base64,abc",
-            appId: "cli_qr",
-            displayName: "扫码机器人",
-          },
-        },
-      },
-      "/api/setup/feishu/onboarding/sessions/session-qr/complete": () => {
-        workflowState = buildAutoConfigWorkflow(app, {
-          status: "apply_required",
-          summary: "存在尚未补齐的飞书配置差异。",
-          stageStatus: "pending",
-          allowedActions: ["apply", "retry", "defer"],
-          missingScopes: [{ scope: "im:message", scopeType: "tenant" }],
-        });
-        return {
+      const { calls } = installMockFetch({
+        "/api/setup/bootstrap-state": { body: makeBootstrap() },
+        "/api/setup/onboarding/workflow": () => ({ body: workflowState }),
+        "/api/setup/onboarding/workflow?app=bot-qr": () => ({ body: workflowState }),
+        "/api/setup/feishu/onboarding/sessions": {
+          status: 201,
           body: {
-            app,
-            result: { connected: true, duration: 1_000_000_000 },
-            autoConfig: {
-              plan: workflowState.app?.autoConfig.plan,
-            },
             session: {
               id: "session-qr",
-              status: "completed",
+              status: "pending",
+              qrCodeDataUrl: "data:image/png;base64,abc",
+            },
+          },
+        },
+        "/api/setup/feishu/onboarding/sessions/session-qr": {
+          body: {
+            session: {
+              id: "session-qr",
+              status: "ready",
+              qrCodeDataUrl: "data:image/png;base64,abc",
               appId: "cli_qr",
               displayName: "扫码机器人",
             },
           },
-        };
-      },
-    });
+        },
+        "/api/setup/feishu/onboarding/sessions/session-qr/complete": () => {
+          workflowState = buildAutoConfigWorkflow(app, {
+            status: "apply_required",
+            summary: "存在尚未补齐的飞书配置差异。",
+            stageStatus: "pending",
+            allowedActions: ["apply", "retry", "defer"],
+            missingScopes: [{ scope: "im:message", scopeType: "tenant" }],
+          });
+          return {
+            body: {
+              app,
+              result: { connected: true, duration: 1_000_000_000 },
+              autoConfig: {
+                plan: workflowState.app?.autoConfig.plan,
+              },
+              session: {
+                id: "session-qr",
+                status: "completed",
+                appId: "cli_qr",
+                displayName: "扫码机器人",
+              },
+            },
+          };
+        },
+      });
 
-    render(<SetupRoute />);
+      render(<SetupRoute />);
 
-    expect(await screen.findByRole("heading", { name: "连接飞书机器人" })).toBeInTheDocument();
-    expect(
-      await screen.findByRole("heading", { name: "配置飞书机器人" }, { timeout: 7_000 }),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText("存在尚未补齐的飞书配置差异。"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "先按降级继续" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制导入 JSON" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "自动补齐" })).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("button", { name: "重新检查" }));
-    expect(
-      await screen.findByText("已重新检查，仍有飞书配置差异需要处理。"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/^最近检查：/)).toBeInTheDocument();
-    expect(
-      calls.filter((call) => call.path.startsWith("/api/setup/onboarding/workflow")).length,
-    ).toBeGreaterThan(1);
-  }, 10_000);
+      expect(await screen.findByRole("heading", { name: "连接飞书机器人" })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          calls.some((call) => call.path === "/api/setup/feishu/onboarding/sessions"),
+        ).toBe(true);
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(
+        await screen.findByRole("heading", { name: "配置飞书机器人" }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("存在尚未补齐的飞书配置差异。"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "先按降级继续" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "复制导入 JSON" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "自动补齐" })).not.toBeInTheDocument();
+      vi.useRealTimers();
+      await userEvent.setup().click(screen.getByRole("button", { name: "重新检查" }));
+      expect(
+        await screen.findByText("已重新检查，仍有飞书配置差异需要处理。"),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/^最近检查：/)).toBeInTheDocument();
+      expect(
+        calls.filter((call) => call.path.startsWith("/api/setup/onboarding/workflow")).length,
+      ).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("summarizes blocking backend failures with user-facing setup actions", async () => {
     window.history.replaceState({}, "", "/setup");

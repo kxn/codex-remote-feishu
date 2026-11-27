@@ -79,19 +79,40 @@ func consumeFinalReplyChunk(units []string, title, subtitle string, elements []m
 }
 
 func packFinalReplyUnits(units []string, title, subtitle string, elements []map[string]any) (string, []string, bool) {
-	var body strings.Builder
-	for i, unit := range units {
-		candidate := body.String() + unit
-		if finalReplyChunkFits(newFinalReplyChunk(title, subtitle, candidate, elements)) {
-			body.WriteString(unit)
-			continue
-		}
-		if body.Len() == 0 {
-			return "", nil, false
-		}
-		return body.String(), append([]string(nil), units[i:]...), true
+	if len(units) == 0 {
+		return "", nil, true
 	}
-	return body.String(), nil, true
+	joinPrefix := func(count int) string {
+		var b strings.Builder
+		for _, u := range units[:count] {
+			b.WriteString(u)
+		}
+		return b.String()
+	}
+	fitsCount := func(count int) (string, bool) {
+		candidate := joinPrefix(count)
+		return candidate, finalReplyChunkFits(newFinalReplyChunk(title, subtitle, candidate, elements))
+	}
+	if whole, ok := fitsCount(len(units)); ok {
+		return whole, nil, true
+	}
+	lo, hi := 1, len(units)-1
+	bestCount := 0
+	bestBody := ""
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		if candidate, ok := fitsCount(mid); ok {
+			bestCount = mid
+			bestBody = candidate
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if bestCount == 0 {
+		return "", nil, false
+	}
+	return bestBody, append([]string(nil), units[bestCount:]...), true
 }
 
 func finalReplyChunkFits(chunk finalReplyChunk) bool {

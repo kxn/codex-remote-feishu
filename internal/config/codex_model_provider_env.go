@@ -62,6 +62,20 @@ const (
 
 var lookupUserShellEnvValue = lookupUserShellEnvValueReal
 
+// SetUserShellEnvLookupForTest overrides lookupUserShellEnvValue for tests that
+// should not spawn an interactive user login shell, returning a restore closure.
+func SetUserShellEnvLookupForTest(fn func(env []string, key string) (string, error)) func() {
+	previous := lookupUserShellEnvValue
+	if fn == nil {
+		lookupUserShellEnvValue = lookupUserShellEnvValueReal
+	} else {
+		lookupUserShellEnvValue = fn
+	}
+	return func() {
+		lookupUserShellEnvValue = previous
+	}
+}
+
 func LookupUserShellEnvValue(env []string, key string) (string, error) {
 	return lookupUserShellEnvValue(env, key)
 }
