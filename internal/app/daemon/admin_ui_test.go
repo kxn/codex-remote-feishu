@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -231,7 +232,7 @@ func TestDedicatedPprofServerServesProfiles(t *testing.T) {
 		t.Fatalf("expected pprof index page, body=%s", string(body))
 	}
 
-	if err := app.Shutdown(nil); err != nil {
+	if err := app.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown() error = %v", err)
 	}
 	<-done
@@ -257,7 +258,7 @@ func TestBindIgnoresDedicatedPprofPortConflict(t *testing.T) {
 	if err := app.Bind(); err != nil {
 		t.Fatalf("Bind() error = %v", err)
 	}
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	if url := app.PprofURL(); url != "" {
 		t.Fatalf("expected pprof to be disabled after bind conflict, url=%s", url)

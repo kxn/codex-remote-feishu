@@ -330,30 +330,6 @@ func (s *Store) AssignTask(ctx context.Context, projectID, taskRef, toRoleID, re
 	return updated, inbox, err
 }
 
-func (s *Store) AmendTask(ctx context.Context, projectID string, req AmendTaskRequest) (Task, []AgentRun, error) {
-	t, err := s.GetTaskByRef(ctx, projectID, req.TaskRef)
-	if err != nil {
-		return Task{}, nil, err
-	}
-	desc := strings.TrimSpace(req.Description)
-	if desc == "" {
-		desc = t.Description
-	}
-	if desc == "" && strings.TrimSpace(req.Title) == "" {
-		return Task{}, nil, ErrInvalidArgument
-	}
-	if desc == "" {
-		desc = strings.TrimSpace(req.Title)
-	}
-	return s.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
-		TaskID:      t.ID,
-		Title:       req.Title,
-		Description: desc,
-		FromActor:   req.FromActor,
-		SourceMsgID: req.SourceMsgID,
-	})
-}
-
 func (s *Store) UpdateTaskWorkroomCardMsgID(ctx context.Context, taskID, cardMsgID string) error {
 	taskID = strings.TrimSpace(taskID)
 	cardMsgID = strings.TrimSpace(cardMsgID)

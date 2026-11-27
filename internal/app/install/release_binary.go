@@ -154,10 +154,6 @@ func releaseAssetName(version, goos, goarch string) string {
 	return assetNameForVersionLabel(strings.TrimPrefix(version, "v"), goos, goarch)
 }
 
-func releasePackageDir(version, goos, goarch string) string {
-	return packageDirForVersionLabel(strings.TrimPrefix(version, "v"), goos, goarch)
-}
-
 func assetNameForVersionLabel(versionLabel, goos, goarch string) string {
 	return fmt.Sprintf("codex-remote-feishu_%s_%s_%s%s", versionLabel, goos, goarch, releaseArchiveSuffix(goos))
 }

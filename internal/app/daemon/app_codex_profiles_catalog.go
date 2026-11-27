@@ -31,9 +31,12 @@ func (a *App) syncCodexProfilesCatalogFromConfig() {
 }
 
 func (a *App) probeCodexNativeAvailabilityLocked() (bool, string) {
+	if a == nil {
+		return false, ""
+	}
 	evidence, _, reservedEnvKeys, _ := a.effectiveCodexNativeConnectionLocked()
 	oauth, oauthPresent := a.codexOAuthProfileState.current()
-	if a != nil && a.probeCodexNative != nil {
+	if a.probeCodexNative != nil {
 		return a.probeCodexNative(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
 	}
 	return probeCodexNativeAvailability(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)

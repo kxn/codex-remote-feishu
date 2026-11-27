@@ -14,10 +14,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
-func readBinaryVersion(ctx context.Context, binary string) (string, error) {
-	return readBinaryVersionWithEnv(ctx, binary, os.Environ())
-}
-
 func readBinaryVersionWithEnv(ctx context.Context, binary string, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -34,7 +30,7 @@ func readBinaryVersionWithEnv(ctx context.Context, binary string, env []string) 
 	}
 	fields := strings.Fields(output.String())
 	if output.exceeded {
-		return "", fmt.Errorf("Codex --version response exceeds limit")
+		return "", fmt.Errorf("codex --version response exceeds limit")
 	}
 	if len(fields) != 2 || (fields[0] != "codex-cli" && fields[0] != "codex") {
 		return "", fmt.Errorf("unrecognized Codex --version response")
@@ -125,7 +121,7 @@ func installedBinaryForPlatform(prefix, triple, platform, executable string) (st
 			}
 		}
 	}
-	return "", fmt.Errorf("Codex npm package missing native executable for %s", triple)
+	return "", fmt.Errorf("codex npm package missing native executable for %s", triple)
 }
 
 func platformPackage() (triple, platform, executable string) {

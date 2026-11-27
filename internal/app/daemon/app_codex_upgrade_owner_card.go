@@ -446,7 +446,7 @@ func (a *App) runCodexUpgradeOwnerConfirm(flowID, surfaceID string) {
 		if a.shuttingDown {
 			return
 		}
-		events := []eventcontract.Event{}
+		var events []eventcontract.Event
 		if checkErr != nil {
 			events = a.finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID, codexUpgradeCheckResult{}, fmt.Sprintf("确认升级失败：%v", err))
 		} else {

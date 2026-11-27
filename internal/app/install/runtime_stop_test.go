@@ -18,7 +18,7 @@ func TestStopInstallStateProcessTaskSchedulerAlsoTerminatesRecordedPID(t *testin
 	state := InstallState{
 		InstanceID:     defaultInstanceID,
 		BaseDir:        baseDir,
-		StatePath:      defaultInstallStatePath(baseDir),
+		StatePath:      defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		ServiceManager: ServiceManagerTaskSchedulerLogon,
 	}
 	paths := relayruntime.Paths{

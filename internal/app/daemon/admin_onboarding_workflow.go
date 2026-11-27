@@ -37,17 +37,16 @@ const (
 )
 
 type onboardingWorkflowResponse struct {
-	Apps                []adminFeishuAppSummary            `json:"apps"`
-	SelectedAppID       string                             `json:"selectedAppId,omitempty"`
-	CurrentStage        string                             `json:"currentStage"`
-	MachineState        string                             `json:"machineState"`
-	Completion          onboardingWorkflowCompletionView   `json:"completion"`
-	RuntimeRequirements runtimeRequirementsResponse        `json:"runtimeRequirements"`
-	App                 *onboardingWorkflowAppView         `json:"app,omitempty"`
-	Autostart           onboardingWorkflowMachineStepView  `json:"autostart"`
-	VSCode              *onboardingWorkflowMachineStepView `json:"vscode,omitempty"`
-	Guide               onboardingWorkflowGuideView        `json:"guide,omitempty"`
-	Stages              []onboardingWorkflowStageView      `json:"stages,omitempty"`
+	Apps                []adminFeishuAppSummary           `json:"apps"`
+	SelectedAppID       string                            `json:"selectedAppId,omitempty"`
+	CurrentStage        string                            `json:"currentStage"`
+	MachineState        string                            `json:"machineState"`
+	Completion          onboardingWorkflowCompletionView  `json:"completion"`
+	RuntimeRequirements runtimeRequirementsResponse       `json:"runtimeRequirements"`
+	App                 *onboardingWorkflowAppView        `json:"app,omitempty"`
+	Autostart           onboardingWorkflowMachineStepView `json:"autostart"`
+	Guide               onboardingWorkflowGuideView       `json:"guide,omitempty"`
+	Stages              []onboardingWorkflowStageView     `json:"stages,omitempty"`
 }
 
 type onboardingWorkflowCompletionView struct {

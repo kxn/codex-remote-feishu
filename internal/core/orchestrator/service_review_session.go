@@ -530,14 +530,14 @@ func (s *Service) maybeApplyReviewLifecycleItem(instanceID string, event agentpr
 	if inst := s.root.Instances[instanceID]; inst != nil {
 		thread = inst.Threads[strings.TrimSpace(event.ThreadID)]
 	}
-	surface, session := s.reviewSessionSurface(instanceID, event.ThreadID)
+	surface, _ := s.reviewSessionSurface(instanceID, event.ThreadID)
 	if surface == nil && event.Initiator.Kind == agentproto.InitiatorRemoteSurface {
 		surface = s.root.Surfaces[event.Initiator.SurfaceSessionID]
 	}
 	if surface == nil {
 		return true
 	}
-	session = s.activateReviewSessionRecord(surface, thread, event)
+	session := s.activateReviewSessionRecord(surface, thread, event)
 	if review := strings.TrimSpace(xutil.MetadataString(event.Metadata, "review")); review != "" {
 		if event.ItemKind == "entered_review_mode" {
 			session.TargetLabel = review

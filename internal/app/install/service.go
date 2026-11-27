@@ -112,7 +112,6 @@ func (s *Service) Bootstrap(opts Options) (InstallState, error) {
 	cfg.Relay.ServerURL = xutil.FirstNonEmpty(opts.RelayServerURL, cfg.Relay.ServerURL)
 	cfg.Wrapper.CodexRealBinary = choosePreservedValue(codexRealBinary, cfg.Wrapper.CodexRealBinary)
 	cfg.Wrapper.NameMode = xutil.FirstNonEmpty(cfg.Wrapper.NameMode, "workspace_basename")
-	cfg.Wrapper.IntegrationMode = "none"
 	cfg.Feishu.UseSystemProxy = opts.UseSystemProxy
 	cfg.Feishu.Apps, err = mergePrimaryFeishuApp(cfg.Feishu.Apps, opts.FeishuGatewayID, opts.FeishuAppID, opts.FeishuAppSecret)
 	if err != nil {

@@ -461,13 +461,6 @@ func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, dec
 	}
 }
 
-// NewDecisionCardSentHook persists card_msg_id back into human_decisions once
-// the outbox worker has delivered the decision card to Feishu (and composes
-// task workroom card ID + message ID persistence).
-func NewDecisionCardSentHook(store *Store) func(context.Context, OutboxItem, string) {
-	return NewTeamOutboxSentHook(store)
-}
-
 func ClassifyFeishuOutboxError(err error) bool {
 	if err == nil {
 		return false

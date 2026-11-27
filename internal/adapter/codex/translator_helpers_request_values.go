@@ -324,7 +324,7 @@ func extractRequestOptions(request, params map[string]any) []map[string]any {
 	}
 	options := make([]map[string]any, 0, len(rawOptions))
 	for _, raw := range rawOptions {
-		record := map[string]any{}
+		var record map[string]any
 		switch typed := raw.(type) {
 		case map[string]any:
 			record = typed

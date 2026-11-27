@@ -13,7 +13,6 @@ import {
   makeLogsStorageStatus,
   makeOpenCodeProfile,
   makePreviewDriveStatus,
-  makeVSCodeDetect,
 } from "../test/fixtures";
 import { installMockFetch, type MockFetchCall } from "../test/http";
 
@@ -69,7 +68,6 @@ function makeSingleRobotAdminRoutes(
         canApply: true,
       },
     },
-    "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
     "/api/admin/storage/image-staging": {
       body: makeImageStagingStatus(),
     },
@@ -131,7 +129,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/g/demo/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/g/demo/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -280,7 +277,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -430,7 +426,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -531,7 +526,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -672,7 +666,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -768,7 +761,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -834,7 +826,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -878,7 +869,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -932,7 +922,6 @@ describe("AdminRoute", () => {
           },
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -1016,7 +1005,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -1058,7 +1046,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },
@@ -1162,7 +1149,6 @@ describe("AdminRoute", () => {
           canApply: true,
         },
       },
-      "/api/admin/vscode/detect": { body: makeVSCodeDetect() },
       "/api/admin/storage/image-staging": {
         body: makeImageStagingStatus(),
       },

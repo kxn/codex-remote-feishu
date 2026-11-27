@@ -75,7 +75,7 @@ func TestApplyStateMetadataInfersDarwinLaunchdPaths(t *testing.T) {
 	state := InstallState{
 		InstanceID:     "stable",
 		BaseDir:        baseDir,
-		StatePath:      defaultInstallStatePath(baseDir),
+		StatePath:      defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		ServiceManager: ServiceManagerLaunchdUser,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -124,7 +124,7 @@ func TestRenderLaunchdUserPlistContainsKeyElements(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: binaryPath,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -173,7 +173,7 @@ func TestRenderLaunchdUserPlistEscapesXMLSpecialChars(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           filepath.Join(baseDir, "xml & <tag>"),
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: filepath.Join(baseDir, "xml-escape-test", "codex-remote"),
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -221,7 +221,7 @@ func TestInstallLaunchdUserPlistWritesPlistOnly(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: binaryPath,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -272,7 +272,7 @@ func TestUninstallLaunchdUserPlistBootsOutAndRemovesPlist(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: binaryPath,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -319,7 +319,7 @@ func TestRunServiceInstallUserDarwinWritesLaunchdPlist(t *testing.T) {
 	binaryPath := seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote"), "binary")
 	t.Setenv("PATH", "/usr/bin")
 
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
 		ConfigPath:        filepath.Join(baseDir, ".config", "codex-remote", "config.json"),
@@ -438,7 +438,7 @@ func TestLaunchdUserEnableBootstrapsAfterWriteOnlyInstall(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: binaryPath,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{
@@ -503,63 +503,6 @@ func TestLaunchdUserDisablePersistsDisabledState(t *testing.T) {
 	}
 }
 
-func TestLaunchdUserIsRunningReturnsTrueWhenRunning(t *testing.T) {
-	defer withDarwinGOOS(t)()
-	baseDir := t.TempDir()
-	stubServiceUserHome(t, baseDir)
-
-	state := InstallState{
-		InstanceID: "stable",
-		BaseDir:    baseDir,
-	}
-	ApplyStateMetadata(&state, StateMetadataOptions{
-		InstanceID:     state.InstanceID,
-		BaseDir:        state.BaseDir,
-		ServiceManager: ServiceManagerLaunchdUser,
-	})
-
-	defer withMockLaunchctl(t, func(_ context.Context, args ...string) (string, error) {
-		output := "state = running\npid = 12345\n"
-		return output, nil
-	})()
-
-	running, err := launchdUserIsRunning(context.Background(), state)
-	if err != nil {
-		t.Fatalf("launchdUserIsRunning: %v", err)
-	}
-	if !running {
-		t.Fatal("expected running=true")
-	}
-}
-
-func TestLaunchdUserIsRunningReturnsFalseWhenNotFound(t *testing.T) {
-	defer withDarwinGOOS(t)()
-	baseDir := t.TempDir()
-	stubServiceUserHome(t, baseDir)
-
-	state := InstallState{
-		InstanceID: "stable",
-		BaseDir:    baseDir,
-	}
-	ApplyStateMetadata(&state, StateMetadataOptions{
-		InstanceID:     state.InstanceID,
-		BaseDir:        state.BaseDir,
-		ServiceManager: ServiceManagerLaunchdUser,
-	})
-
-	defer withMockLaunchctl(t, func(_ context.Context, args ...string) (string, error) {
-		return "", fmt.Errorf("Could not find domain for label")
-	})()
-
-	running, err := launchdUserIsRunning(context.Background(), state)
-	if err != nil {
-		t.Fatalf("launchdUserIsRunning: %v", err)
-	}
-	if running {
-		t.Fatal("expected running=false for not-found domain")
-	}
-}
-
 func TestDetectAutostartDarwinReportsSupported(t *testing.T) {
 	defer withDarwinGOOS(t)()
 	baseDir := t.TempDir()
@@ -595,7 +538,7 @@ func TestDetectAutostartDarwinShowsEnabledWhenPlistConfigured(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
 
 	// Create a configured state
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
@@ -648,7 +591,7 @@ func TestDetectAutostartDarwinShowsConfiguredDisabledWhenLaunchdDisabled(t *test
 	baseDir := t.TempDir()
 	stubServiceUserHome(t, baseDir)
 
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		InstanceID:     "stable",
 		BaseDir:        baseDir,
@@ -776,7 +719,7 @@ func TestLaunchdUserStopAndWaitWaitsForFullUnload(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: binaryPath,
 	}
 	ApplyStateMetadata(&state, StateMetadataOptions{

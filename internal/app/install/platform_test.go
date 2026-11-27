@@ -50,7 +50,7 @@ func TestDetectBundleEntrypointsIgnoresRealBinary(t *testing.T) {
 		t.Fatalf("chtimes newer: %v", err)
 	}
 
-	got := detectBundleEntrypoints("linux", "amd64", home)
+	got := detectBundleEntrypointsFunc("linux", "amd64", home)
 	want := []string{
 		filepath.Join(newer, "bin", "linux-x86_64", "codex"),
 		filepath.Join(older, "bin", "linux-x86_64", "codex"),
@@ -84,7 +84,7 @@ func TestDetectBundleEntrypointsWindowsSkipsOtherPlatforms(t *testing.T) {
 		t.Fatalf("chtimes newer: %v", err)
 	}
 
-	got := detectBundleEntrypoints("windows", "amd64", home)
+	got := detectBundleEntrypointsFunc("windows", "amd64", home)
 	want := []string{
 		filepath.Join(newer, "bin", "windows-x86_64", "codex.exe"),
 		filepath.Join(older, "bin", "windows-x86_64", "codex.exe"),
@@ -111,7 +111,7 @@ func TestDetectBundleEntrypointsLinuxSkipsOtherPlatforms(t *testing.T) {
 		t.Fatalf("chtimes newer: %v", err)
 	}
 
-	got := detectBundleEntrypoints("linux", "amd64", home)
+	got := detectBundleEntrypointsFunc("linux", "amd64", home)
 	want := []string{
 		filepath.Join(newer, "bin", "linux-x86_64", "codex"),
 		filepath.Join(older, "bin", "linux-x86_64", "codex"),
@@ -128,7 +128,7 @@ func TestDetectBundleEntrypointsPrefersCurrentArchOnDarwin(t *testing.T) {
 	writeExecutable(t, filepath.Join(extensionDir, "bin", "darwin-x86_64", "codex"), "intel")
 	writeExecutable(t, filepath.Join(extensionDir, "bin", "darwin-arm64", "codex"), "apple-silicon")
 
-	got := detectBundleEntrypoints("darwin", "arm64", home)
+	got := detectBundleEntrypointsFunc("darwin", "arm64", home)
 	want := []string{
 		filepath.Join(extensionDir, "bin", "darwin-arm64", "codex"),
 	}

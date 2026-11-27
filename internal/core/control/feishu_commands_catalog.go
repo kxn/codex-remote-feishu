@@ -6,11 +6,7 @@ import (
 )
 
 func FeishuCommandGroups() []FeishuCommandGroup {
-	groups := make([]FeishuCommandGroup, 0, len(feishuCommandGroups))
-	for _, group := range feishuCommandGroups {
-		groups = append(groups, group)
-	}
-	return groups
+	return append([]FeishuCommandGroup(nil), feishuCommandGroups...)
 }
 
 func FeishuCommandGroupByID(groupID string) (FeishuCommandGroup, bool) {

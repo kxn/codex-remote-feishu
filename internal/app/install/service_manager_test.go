@@ -120,7 +120,7 @@ func TestApplyStateMetadataInfersWindowsTaskSchedulerPaths(t *testing.T) {
 
 func TestRunServiceStatusReportsDetachedManagerWithoutSystemd(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
 		ConfigPath:        filepath.Join(baseDir, ".config", "codex-remote", "config.json"),

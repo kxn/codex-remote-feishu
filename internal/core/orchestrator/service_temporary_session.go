@@ -86,8 +86,7 @@ func (s *Service) ResolveTemporarySessionLabel(surfaceID, instanceID, threadID, 
 	if s == nil {
 		return ""
 	}
-	var surface *state.SurfaceConsoleRecord
-	surface = s.root.Surfaces[strings.TrimSpace(surfaceID)]
+	surface := s.root.Surfaces[strings.TrimSpace(surfaceID)]
 	return s.temporarySessionLabel(surface, instanceID, threadID, turnID)
 }
 

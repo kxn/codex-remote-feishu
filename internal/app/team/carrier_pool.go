@@ -76,10 +76,6 @@ func (s *Store) ClearMemberSession(ctx context.Context, projectID, roleID string
 	})
 }
 
-func ShouldRecycleSession(member ProjectMember, observedContextPct int, now time.Time, policy SessionRecyclePolicy) (bool, string) {
-	return ShouldRecycleSessionWithUsage(member, 0, observedContextPct, now, policy)
-}
-
 // ShouldRecycleSessionWithUsage aligns with Raft RFC 070 wake_recycle:
 // recycle when prompt cache has expired AND retained token volume is large,
 // or when context pressure/turn/age hard caps are reached.
@@ -103,21 +99,6 @@ func ShouldRecycleSessionWithUsage(member ProjectMember, observedTokens, observe
 		return true, "session_age"
 	}
 	return false, ""
-}
-
-// ClaimCoalescedInbox claims the next pending inbox message for an idle
-// (projectID, roleID) and merges any additional queued pending messages for that
-// same role/task window (StartPendingDeliveryBuffer coalescing).
-func ClaimCoalescedInbox(ctx context.Context, store *Store, now time.Time) (*InboxMessage, int, error) {
-	if store == nil {
-		return nil, 0, nil
-	}
-	primary, err := store.ClaimNextInbox(ctx, now)
-	if err != nil || primary == nil {
-		return primary, 0, err
-	}
-	merged, err := CoalesceClaimedInbox(ctx, store, primary, now)
-	return primary, merged, err
 }
 
 // CoalesceClaimedInbox merges up to 8 additional pending inbox messages for the

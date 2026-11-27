@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
 	"github.com/kxn/codex-remote-feishu/internal/shim"
 	shimembed "github.com/kxn/codex-remote-feishu/internal/shim/embed"
 )
@@ -15,14 +14,6 @@ const (
 	ManagedShimKindTiny   = "tiny_shim"
 	ManagedShimKindLegacy = "legacy_copied_binary"
 )
-
-type VSCodeSettingsStatus struct {
-	Path          string `json:"path"`
-	Exists        bool   `json:"exists"`
-	CLIExecutable string `json:"cliExecutable,omitempty"`
-	ParseError    string `json:"parseError,omitempty"`
-	MatchesBinary bool   `json:"matchesBinary"`
-}
 
 type ManagedShimStatus struct {
 	Entrypoint              string `json:"entrypoint"`
@@ -39,28 +30,6 @@ type ManagedShimStatus struct {
 	SidecarInstanceID       string `json:"sidecarInstanceId,omitempty"`
 	Installed               bool   `json:"installed"`
 	MatchesBinary           bool   `json:"matchesBinary"`
-}
-
-func DetectVSCodeSettings(settingsPath, executable string) (VSCodeSettingsStatus, error) {
-	status := VSCodeSettingsStatus{Path: settingsPath}
-	raw, err := os.ReadFile(settingsPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return status, nil
-		}
-		return status, err
-	}
-	status.Exists = true
-
-	settings, err := decodeVSCodeSettings(raw)
-	if err != nil {
-		status.ParseError = err.Error()
-		return status, nil
-	}
-	value, _ := settings["chatgpt.cliExecutable"].(string)
-	status.CLIExecutable = strings.TrimSpace(value)
-	status.MatchesBinary = sameCleanPath(status.CLIExecutable, executable)
-	return status, nil
 }
 
 func DetectManagedShim(entrypointPath, wrapperBinary string) (ManagedShimStatus, error) {
@@ -127,10 +96,6 @@ func matchesEmbeddedManagedShim(path string) bool {
 		return false
 	}
 	return got == expected
-}
-
-func sameCleanPath(left, right string) bool {
-	return pathcompare.SameCleanPlatformPath(left, right)
 }
 
 func sameFileContents(leftPath, rightPath string) (bool, error) {

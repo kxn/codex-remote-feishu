@@ -22,20 +22,17 @@ import (
 )
 
 type AdminRuntimeOptions struct {
-	ConfigPath             string
-	LoadConfig             func() (config.LoadedAppConfig, error)
-	Services               config.ServicesConfig
-	AdminListenHost        string
-	AdminListenPort        string
-	AdminURL               string
-	SetupURL               string
-	SSHSession             bool
-	SetupRequired          bool
-	EnvOverrideActive      bool
-	EnvOverrideGatewayID   string
-	antigravityModelsMu    sync.Mutex
-	antigravityModelsCache *antigravityModelsCacheEntry
-	probeAntigravityModels func(context.Context, string) (antigravityModelsResponse, error)
+	ConfigPath           string
+	LoadConfig           func() (config.LoadedAppConfig, error)
+	Services             config.ServicesConfig
+	AdminListenHost      string
+	AdminListenPort      string
+	AdminURL             string
+	SetupURL             string
+	SSHSession           bool
+	SetupRequired        bool
+	EnvOverrideActive    bool
+	EnvOverrideGatewayID string
 }
 
 type adminRuntimeState struct {

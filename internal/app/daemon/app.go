@@ -21,7 +21,6 @@ import (
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
-	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -129,7 +128,6 @@ type App struct {
 	runtimeNoticeFlushes          map[string]*runtimeNoticeFlush
 	recentGlobalRuntimeNotices    map[string]map[string]time.Time
 	headlessRuntime               HeadlessRuntimeConfig
-	detectPlatformDefaults        func() (install.PlatformDefaults, error)
 	managedHeadlessRuntime        headlessruntime.State
 	pendingThreadHistoryReads     map[string]pendingThreadHistoryRead
 	pendingMCPOAuthLogins         map[string]pendingMCPOAuthLogin

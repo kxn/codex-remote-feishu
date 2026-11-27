@@ -224,7 +224,7 @@ func TestGroupIngressMultiBotDedupAndEchoIsolation(t *testing.T) {
 	gw := &fakeMultiBotFeishuGateway{}
 	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
 		PollInterval: 20 * time.Millisecond,
-		OnSent:       NewDecisionCardSentHook(store),
+		OnSent:       NewTeamOutboxSentHook(store),
 	})
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), nil, CoordinatorConfig{})
 	ingress := NewGroupIngress(coord)
@@ -326,7 +326,7 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 	runtime := newScriptableCarrierRuntime()
 	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
 		PollInterval: 5 * time.Millisecond,
-		OnSent:       NewDecisionCardSentHook(store),
+		OnSent:       NewTeamOutboxSentHook(store),
 	})
 	coord := NewCoordinator(store, outbox, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), runtime, CoordinatorConfig{
 		PollInterval: 5 * time.Millisecond,

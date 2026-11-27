@@ -884,10 +884,9 @@ func (s *Service) ApplyInstanceTransportDegraded(instanceID string, emitNotice b
 		return events
 	}
 
-	noticeText := s.attachmentTransportDegradedText(nil, inst)
 	preserveRemoteOwnership := false
 	for _, surface := range surfaces {
-		noticeText = s.attachmentTransportDegradedText(surface, inst)
+		noticeText := s.attachmentTransportDegradedText(surface, inst)
 		s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
 		clearSurfacePromptRuntimeOverride(surface)
 		s.resetSurfaceExecutionGates(surface)

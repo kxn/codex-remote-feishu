@@ -44,7 +44,7 @@ func ApplyPrefix(path string) string {
 	if withinPrefix(path, prefix) {
 		return path
 	}
-	relative := strings.TrimLeft(path, string(filepath.Separator)+"/")
+	relative := strings.TrimLeft(path, `/\`)
 	if relative == "" {
 		return prefix
 	}

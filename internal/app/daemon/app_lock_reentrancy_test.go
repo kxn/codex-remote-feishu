@@ -34,6 +34,7 @@ func (s *reentrantAppLockRelaySender) send(instanceID string, command agentproto
 	locked := make(chan struct{})
 	go func() {
 		s.app.mu.Lock()
+		//lint:ignore SA2001 intentional lock availability check
 		s.app.mu.Unlock()
 		close(locked)
 	}()
@@ -330,6 +331,7 @@ func TestHandleSendIMFileCommandLockedReleasesAppLockDuringSend(t *testing.T) {
 		locked := make(chan struct{})
 		go func() {
 			app.mu.Lock()
+			//lint:ignore SA2001 intentional lock availability check
 			app.mu.Unlock()
 			close(locked)
 		}()

@@ -525,10 +525,6 @@ func opencodePermissionRequestKind(kind string) string {
 	}
 }
 
-func opencodePermissionRequestBody(toolCall map[string]any) string {
-	return acpPermissionRequestBody("OpenCode", toolCall)
-}
-
 func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) string {
 	if strings.TrimSpace(backendLabel) == "" {
 		backendLabel = "OpenCode"
@@ -675,10 +671,6 @@ func (t *Translator) todoPlanEvent(turn *turnState, sessionID string, item *item
 		PlanSnapshot: snapshot,
 	}
 	return t.annotateTurnEvent(turn, event), true
-}
-
-func normalizeOpenCodeRPCError(errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {
-	return normalizeACPRPCError(DialectOpenCode, errorPayload, defaults)
 }
 
 func normalizeACPRPCError(dialect Dialect, errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {

@@ -14,7 +14,7 @@ func TestRunServiceInstallUserWritesUnitAndState(t *testing.T) {
 	stubServiceUserHome(t, baseDir)
 	servicePath := "/home/demo/.local/bin:/usr/bin"
 	t.Setenv("PATH", servicePath)
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
 		ConfigPath:        filepath.Join(baseDir, ".config", "codex-remote", "config.json"),
@@ -109,7 +109,7 @@ func TestApplyStateMetadataRewritesLegacySystemdUserUnitPathToCurrentHome(t *tes
 
 func TestRunServiceStartRejectsDetachedManager(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
 		ConfigPath:        filepath.Join(baseDir, ".config", "codex-remote", "config.json"),

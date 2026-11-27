@@ -77,11 +77,10 @@ func PatchBundleEntrypoint(opts PatchBundleEntrypointOptions) error {
 }
 
 // UninstallManagedShim reverses PatchBundleEntrypoint: it removes the shim
-// executable and sidecar, restores the original binary to the entrypoint path,
-// and points VS Code settings back at the restored binary. If the original
-// binary backup is missing, it still removes any leftover shim executable and
-// sidecar so a disable never leaves an orphaned managed shim behind.
-func UninstallManagedShim(entrypointPath, settingsPath string) error {
+// executable and sidecar and restores the original binary to the entrypoint
+// path. If the original binary backup is missing, it still removes any leftover
+// shim executable and sidecar so a disable never leaves an orphaned managed shim behind.
+func UninstallManagedShim(entrypointPath string) error {
 	entrypointPath = strings.TrimSpace(entrypointPath)
 	if entrypointPath == "" {
 		return nil
@@ -121,5 +120,5 @@ func UninstallManagedShim(entrypointPath, settingsPath string) error {
 	if err := os.Rename(realBinaryPath, entrypointPath); err != nil {
 		return err
 	}
-	return SetVSCodeSettingsExecutable(settingsPath, entrypointPath)
+	return nil
 }

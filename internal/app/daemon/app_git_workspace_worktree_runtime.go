@@ -1,9 +1,5 @@
 package daemon
 
-func gitWorkspaceWorktreeRuntimeKey(surfaceSessionID, pickerID string) string {
-	return pickerRuntimeKey(surfaceSessionID, pickerID)
-}
-
 func (a *App) beginGitWorkspaceWorktreeRuntimeLocked(surfaceSessionID, pickerID string, cancel func()) string {
 	return beginCancellablePickerRuntime(a.gitWorkspaceWorktrees, surfaceSessionID, pickerID, cancel)
 }

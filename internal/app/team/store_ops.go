@@ -73,10 +73,6 @@ func (s *Store) GetRole(ctx context.Context, roleID string) (Role, error) {
 	return queryOne(ctx, s, scanRoleRow, `SELECT `+roleSelectColumns+` FROM roles WHERE id = ?`, strings.TrimSpace(roleID))
 }
 
-func getRoleTx(ctx context.Context, tx *sql.Tx, roleID string) (Role, error) {
-	return queryOneTx(ctx, tx, scanRoleRow, `SELECT `+roleSelectColumns+` FROM roles WHERE id = ?`, strings.TrimSpace(roleID))
-}
-
 func (s *Store) ListRoles(ctx context.Context) ([]Role, error) {
 	return queryList(ctx, s, scanRoleRow, `
 		SELECT `+roleSelectColumns+`

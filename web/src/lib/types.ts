@@ -467,47 +467,6 @@ export interface FeishuManifestResponse {
   };
 }
 
-export interface VSCodeSettingsStatus {
-  path: string;
-  exists: boolean;
-  cliExecutable?: string;
-  matchesBinary: boolean;
-}
-
-export interface ManagedShimStatus {
-  entrypoint: string;
-  exists: boolean;
-  kind?: string;
-  repoManaged: boolean;
-  realBinaryPath?: string;
-  realBinaryExists: boolean;
-  sidecarPath?: string;
-  sidecarExists: boolean;
-  sidecarValid: boolean;
-  installed: boolean;
-  matchesBinary: boolean;
-}
-
-export interface VSCodeDetectResponse {
-  sshSession: boolean;
-  recommendedMode: string;
-  currentMode: string;
-  currentBinary: string;
-  installStatePath: string;
-  installState?: {
-    configPath?: string;
-    vscodeSettingsPath?: string;
-    bundleEntrypoint?: string;
-  };
-  settings: VSCodeSettingsStatus;
-  candidateBundleEntrypoints?: string[];
-  latestBundleEntrypoint?: string;
-  recordedBundleEntrypoint?: string;
-  latestShim: ManagedShimStatus;
-  recordedShim?: ManagedShimStatus;
-  needsShimReinstall: boolean;
-}
-
 export interface AutostartDetectResponse {
   platform: string;
   supported: boolean;
@@ -580,7 +539,6 @@ export interface OnboardingWorkflowStage {
 export interface OnboardingWorkflowMachineStep extends OnboardingWorkflowStage {
   decision?: OnboardingWorkflowDecision;
   autostart?: AutostartDetectResponse;
-  vscode?: VSCodeDetectResponse;
   error?: string;
 }
 
@@ -624,7 +582,6 @@ export interface OnboardingWorkflowResponse {
   runtimeRequirements: RuntimeRequirementsDetectResponse;
   app?: OnboardingWorkflowApp;
   autostart: OnboardingWorkflowMachineStep;
-  vscode?: OnboardingWorkflowMachineStep;
   guide?: OnboardingWorkflowGuide;
   stages: OnboardingWorkflowStage[];
 }

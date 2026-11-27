@@ -18,10 +18,6 @@ type feishuCardStatusPayload struct {
 	Footer   string
 }
 
-func (s *Service) respondLocalRequest(surface *state.SurfaceConsoleRecord, _ *state.RequestPromptRecord, _ control.Action) []eventcontract.Event {
-	return notice(surface, "request_unsupported", "这张本地交互卡片已经失效，请重新发送最新命令。")
-}
-
 func (s *Service) CompleteTargetPickerGitImport(surfaceSessionID, pickerID, workspaceKey string) []eventcontract.Event {
 	surface := s.root.Surfaces[surfaceSessionID]
 	if surface == nil {

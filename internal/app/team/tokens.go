@@ -80,23 +80,3 @@ func (r *TokenRegistry) RevokeByRun(runID, reason string) {
 		}
 	}
 }
-
-func (r *TokenRegistry) RevokeByTask(taskID, reason string) {
-	if r == nil {
-		return
-	}
-	taskID = strings.TrimSpace(taskID)
-	reason = strings.TrimSpace(reason)
-	if taskID == "" {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for tok, auth := range r.tokens {
-		if auth.TaskID == taskID && !auth.Revoked {
-			auth.Revoked = true
-			auth.RevokeReason = reason
-			r.tokens[tok] = auth
-		}
-	}
-}

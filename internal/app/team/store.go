@@ -22,9 +22,7 @@ var (
 	ErrInactiveMember  = errors.New("team: role is not an active project member")
 	ErrInactiveProject = errors.New("team: project is not active")
 	ErrDuplicateDedup  = errors.New("team: duplicate dedup key")
-	ErrUnauthorized    = errors.New("team: unauthorized")
 	ErrForbidden       = errors.New("team: forbidden")
-	ErrRunSuperseded   = errors.New("team: run superseded or inactive")
 )
 
 type Store struct {
@@ -107,13 +105,6 @@ func (s *Store) DB() *sql.DB {
 		return nil
 	}
 	return s.db
-}
-
-func (s *Store) SetNow(nowFn func() time.Time) {
-	if s == nil || nowFn == nil {
-		return
-	}
-	s.now = nowFn
 }
 
 func (s *Store) nowUTC() time.Time {

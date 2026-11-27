@@ -39,6 +39,7 @@ func (s *reentrantAppLockPreviewer) RewriteFinalBlock(_ context.Context, req pre
 	locked := make(chan struct{})
 	go func() {
 		s.app.mu.Lock()
+		//lint:ignore SA2001 intentional lock availability check
 		s.app.mu.Unlock()
 		close(locked)
 	}()
@@ -67,6 +68,7 @@ func (g *reentrantAppLockGateway) Apply(_ context.Context, operations []feishu.O
 	locked := make(chan struct{})
 	go func() {
 		g.app.mu.Lock()
+		//lint:ignore SA2001 intentional lock availability check
 		g.app.mu.Unlock()
 		close(locked)
 	}()
@@ -208,6 +210,7 @@ func TestHandleUIEventsReleasesAppLockDuringRelaySend(t *testing.T) {
 		locked := make(chan struct{})
 		go func() {
 			app.mu.Lock()
+			//lint:ignore SA2001 intentional lock availability check
 			app.mu.Unlock()
 			close(locked)
 		}()

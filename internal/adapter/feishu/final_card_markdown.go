@@ -108,12 +108,8 @@ func isFinalCardMarkdownTableSeparatorLine(line string) bool {
 	if line == "" || !strings.Contains(line, "|") || !strings.Contains(line, "-") {
 		return false
 	}
-	if strings.HasPrefix(line, "|") {
-		line = strings.TrimPrefix(line, "|")
-	}
-	if strings.HasSuffix(line, "|") {
-		line = strings.TrimSuffix(line, "|")
-	}
+	line = strings.TrimPrefix(line, "|")
+	line = strings.TrimSuffix(line, "|")
 	parts := strings.Split(line, "|")
 	if len(parts) < 2 {
 		return false

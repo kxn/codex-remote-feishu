@@ -27,9 +27,6 @@ func (s *Service) respondRequest(surface *state.SurfaceConsoleRecord, action con
 	if followup != nil {
 		return followup
 	}
-	if strings.TrimSpace(request.LocalKind) != "" {
-		return s.respondLocalRequest(surface, request, action)
-	}
 	requestType := normalizeRequestType(xutil.FirstNonEmpty(requestAction.RequestType, request.RequestType))
 	if requestType == "" {
 		requestType = "approval"

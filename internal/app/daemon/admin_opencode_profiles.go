@@ -51,8 +51,6 @@ type opencodeProfileReference = profileReference
 
 type opencodeProfileReferencesResponse = profileReferencesResponse
 
-type opencodeProfileInUseError = profileInUseError
-
 type opencodeProfileWriteRequest struct {
 	Name              *string `json:"name"`
 	ProviderType      *string `json:"providerType"`

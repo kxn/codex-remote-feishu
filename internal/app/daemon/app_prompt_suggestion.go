@@ -6,16 +6,11 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
-	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/render"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
-
-func isPromptPredictionCommand(kind agentproto.CommandKind) bool {
-	return kind == agentproto.CommandThreadPredictionRequest || kind == agentproto.CommandThreadPredictionCancel
-}
 
 type finalSuggestionCardSnapshot struct {
 	GatewayID        string

@@ -576,9 +576,9 @@ func TestTeamNativeMediaSendImageFileAndDM(t *testing.T) {
 	if !strings.Contains(dmMsg.AttachmentsJSON, filePath) {
 		t.Fatalf("expected file attachment on peer inbox message, got %s", dmMsg.AttachmentsJSON)
 	}
-	prompt, err := BuildRunPrompt(ctx, store, proj, eng, nil, dmMsg)
+	prompt, err := BuildRunPromptWithOptions(ctx, store, proj, eng, nil, dmMsg, RunPromptOptions{})
 	if err != nil || !strings.Contains(prompt, "### 随附图片/文件") || !strings.Contains(prompt, filePath) {
-		t.Fatalf("expected BuildRunPrompt to render DM file attachment, err=%v prompt=%s", err, prompt)
+		t.Fatalf("expected BuildRunPromptWithOptions to render DM file attachment, err=%v prompt=%s", err, prompt)
 	}
 
 	// 4. Reject empty or nonexistent media file.

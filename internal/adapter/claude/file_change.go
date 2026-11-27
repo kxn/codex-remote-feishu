@@ -214,11 +214,7 @@ func buildClaudeStructuredPatchText(path string, record map[string]any) string {
 func stringSliceFromAny(value any) []string {
 	switch typed := value.(type) {
 	case []string:
-		out := make([]string, 0, len(typed))
-		for _, item := range typed {
-			out = append(out, item)
-		}
-		return out
+		return append([]string(nil), typed...)
 	case []any:
 		out := make([]string, 0, len(typed))
 		for _, item := range typed {

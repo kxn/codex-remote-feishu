@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,10 +77,6 @@ func TestUninstallManagedShimRestoresOriginalBinary(t *testing.T) {
 	if err := os.WriteFile(path, []byte("original-codex"), 0o755); err != nil {
 		t.Fatalf("seed bundle entrypoint: %v", err)
 	}
-	settingsPath := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte("{\n  \"editor.fontSize\": 14\n}\n"), 0o644); err != nil {
-		t.Fatalf("seed settings: %v", err)
-	}
 	if err := PatchBundleEntrypoint(PatchBundleEntrypointOptions{
 		EntrypointPath:   path,
 		InstallStatePath: filepath.Join(dir, "install-state.json"),
@@ -91,7 +86,7 @@ func TestUninstallManagedShimRestoresOriginalBinary(t *testing.T) {
 		t.Fatalf("patch bundle entrypoint: %v", err)
 	}
 
-	if err := UninstallManagedShim(path, settingsPath); err != nil {
+	if err := UninstallManagedShim(path); err != nil {
 		t.Fatalf("uninstall managed shim: %v", err)
 	}
 
@@ -107,17 +102,6 @@ func TestUninstallManagedShimRestoresOriginalBinary(t *testing.T) {
 	}
 	if _, err := os.Stat(ManagedShimSidecarPath(path)); !os.IsNotExist(err) {
 		t.Fatalf("expected sidecar to be removed, err=%v", err)
-	}
-	settings, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(settings, &decoded); err != nil {
-		t.Fatalf("decode settings: %v", err)
-	}
-	if got, ok := decoded["chatgpt.cliExecutable"].(string); !ok || got != path {
-		t.Fatalf("expected settings to point at restored binary, got %q", got)
 	}
 }
 
@@ -144,7 +128,7 @@ func TestUninstallManagedShimRemovesOrphanedShimWithoutBackup(t *testing.T) {
 	if err := os.Remove(ManagedShimRealBinaryPath(path)); err != nil {
 		t.Fatalf("remove real binary backup: %v", err)
 	}
-	if err := UninstallManagedShim(path, filepath.Join(dir, "settings.json")); err != nil {
+	if err := UninstallManagedShim(path); err != nil {
 		t.Fatalf("uninstall orphaned shim: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -165,7 +149,7 @@ func TestUninstallManagedShimLeavesPlainBinaryAlone(t *testing.T) {
 		t.Fatalf("seed plain binary: %v", err)
 	}
 	// A plain binary with no sidecar and no .real backup must be left untouched.
-	if err := UninstallManagedShim(path, filepath.Join(dir, "settings.json")); err != nil {
+	if err := UninstallManagedShim(path); err != nil {
 		t.Fatalf("uninstall on plain binary: %v", err)
 	}
 	raw, err := os.ReadFile(path)

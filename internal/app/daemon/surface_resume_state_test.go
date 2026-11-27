@@ -1714,22 +1714,6 @@ func TestDetachedVSCodePromptScanUsesDirtyGate(t *testing.T) {
 	}
 }
 
-func seedVSCodeResumeInstance(app *App, instanceID, threadID string) {
-	app.service.UpsertInstance(&state.InstanceRecord{
-		InstanceID:              instanceID,
-		DisplayName:             "droid",
-		WorkspaceRoot:           "/data/dl/droid",
-		WorkspaceKey:            "/data/dl/droid",
-		ShortName:               "droid",
-		Source:                  "vscode",
-		Online:                  true,
-		ObservedFocusedThreadID: threadID,
-		Threads: map[string]*state.ThreadRecord{
-			threadID: {ThreadID: threadID, Name: "修复登录流程", CWD: "/data/dl/droid", Loaded: true},
-		},
-	})
-}
-
 func putSurfaceResumeStateForTest(t *testing.T, stateDir string, entry surfaceresume.Entry) {
 	t.Helper()
 	store, err := surfaceresume.LoadStore(surfaceresume.StatePath(stateDir))

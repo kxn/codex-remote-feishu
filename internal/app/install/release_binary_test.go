@@ -23,7 +23,7 @@ func TestEnsureReleaseBinaryDownloadsAndExtractsPackage(t *testing.T) {
 	goos := runtime.GOOS
 	goarch := runtime.GOARCH
 	assetName := releaseAssetName(version, goos, goarch)
-	packageDir := releasePackageDir(version, goos, goarch)
+	packageDir := packageDirForVersionLabel("1.2.3", goos, goarch)
 	archivePath := filepath.Join(t.TempDir(), assetName)
 	writePlatformReleaseArchive(t, archivePath, packageDir, xutil.ExecutableName(goos), "release-binary", goos)
 
@@ -62,7 +62,7 @@ func TestEnsureReleaseBinaryFallsBackWhenRenameHitsCrossDeviceLink(t *testing.T)
 	goos := runtime.GOOS
 	goarch := runtime.GOARCH
 	assetName := releaseAssetName(version, goos, goarch)
-	packageDir := releasePackageDir(version, goos, goarch)
+	packageDir := packageDirForVersionLabel("1.2.3", goos, goarch)
 	archivePath := filepath.Join(t.TempDir(), assetName)
 	writePlatformReleaseArchive(t, archivePath, packageDir, xutil.ExecutableName(goos), "release-binary", goos)
 
@@ -174,7 +174,7 @@ func TestReleaseAssetNameUsesZipForWindowsAndTarGzElsewhere(t *testing.T) {
 func TestExtractReleaseArchiveSupportsZipForWindows(t *testing.T) {
 	targetDir := t.TempDir()
 	archivePath := filepath.Join(t.TempDir(), "release.zip")
-	packageDir := releasePackageDir("v1.2.3", "windows", "amd64")
+	packageDir := packageDirForVersionLabel("1.2.3", "windows", "amd64")
 	writeReleaseZip(t, archivePath, packageDir, xutil.ExecutableName("windows"), "release-binary")
 
 	if err := extractReleaseArchive(archivePath, targetDir, "windows"); err != nil {

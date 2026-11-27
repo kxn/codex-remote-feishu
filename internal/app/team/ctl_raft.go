@@ -3,7 +3,6 @@ package team
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -352,7 +351,7 @@ func firstNonEmptyTrimmed(values ...string) string {
 }
 
 func raftTeamctlUsageLines() string {
-	return fmt.Sprintf(`  teamctl inbox check [--view all|mentions]
+	return `  teamctl inbox check [--view all|mentions]
   teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | stdin] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
   teamctl msg read --target <target> [--unread] [--around <shortId>] [--limit N]
   teamctl msg search --query <keywords> [--target <target>]
@@ -360,5 +359,5 @@ func raftTeamctlUsageLines() string {
   teamctl channel members
   teamctl thread|task follow|unfollow [--target <target> | --task <#N>]
   teamctl task list|view|create|claim|unclaim|assign|unassign|update|amend|delete|reply|read|history|convert|receipt ...
-  teamctl reminder schedule|list|snooze|update|cancel|log ...`)
+  teamctl reminder schedule|list|snooze|update|cancel|log ...`
 }

@@ -151,7 +151,6 @@ type turnState struct {
 	Completed             bool
 	HasObservableOutput   bool
 	Traffic               agentproto.TrafficClass
-	MessageIDs            map[string]bool
 	PendingPromptRequests map[string]bool
 	SteerPromptRequests   map[string]bool
 }
@@ -316,7 +315,6 @@ func (t *Translator) newTurn(sessionID string, command agentproto.Command) *turn
 		TurnID:                turnID,
 		StartedAt:             time.Now().UTC(),
 		Traffic:               traffic,
-		MessageIDs:            map[string]bool{},
 		PendingPromptRequests: map[string]bool{},
 		SteerPromptRequests:   map[string]bool{},
 	}
@@ -613,10 +611,6 @@ func promptUsage(value any) (agentproto.TokenUsageBreakdown, bool) {
 	return usage, usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.TotalTokens != 0 || usage.CachedInputTokens != 0 || usage.ReasoningOutputTokens != 0
 }
 
-func parseConfigOptions(options []map[string]any) configOptionState {
-	return parseConfigOptionsForDialect(DialectOpenCode, options)
-}
-
 func parseConfigOptionsForDialect(dialect Dialect, options []map[string]any) configOptionState {
 	var state configOptionState
 	for _, option := range options {
@@ -669,10 +663,6 @@ func parseModelOptions(value any) []modelOption {
 		out = append(out, option)
 	}
 	return out
-}
-
-func parseReasoningEffortOptions(value any) []reasoningEffortOption {
-	return parseReasoningEffortOptionsForDialect(DialectOpenCode, value)
 }
 
 func parseReasoningEffortOptionsForDialect(dialect Dialect, value any) []reasoningEffortOption {

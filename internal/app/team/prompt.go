@@ -18,10 +18,6 @@ type RunPromptOptions struct {
 	WorkroomMessages        []TeamMessage
 }
 
-func BuildRunPrompt(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage) (string, error) {
-	return BuildRunPromptWithOptions(ctx, store, project, role, task, msg, RunPromptOptions{})
-}
-
 func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage, opts RunPromptOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

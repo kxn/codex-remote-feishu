@@ -11,7 +11,3 @@ func testRequestAction(requestID, requestType, optionID string, answers map[stri
 		RequestRevision: revision,
 	}
 }
-
-func testOwnerFlow(flowID, optionID string) *control.ActionOwnerCardFlow {
-	return &control.ActionOwnerCardFlow{FlowID: flowID, OptionID: optionID}
-}

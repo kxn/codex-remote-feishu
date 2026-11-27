@@ -85,16 +85,8 @@ func installLayoutForInstance(baseDir, instanceID string) installLayout {
 	}
 }
 
-func defaultInstallStatePath(baseDir string) string {
-	return defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
-}
-
 func defaultInstallStatePathForInstance(baseDir, instanceID string) string {
 	return installLayoutForInstance(baseDir, instanceID).StatePath
-}
-
-func defaultConfigPath(baseDir string) string {
-	return defaultConfigPathForInstance(baseDir, defaultInstanceID)
 }
 
 func defaultConfigPathForInstance(baseDir, instanceID string) string {

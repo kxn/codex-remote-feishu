@@ -203,7 +203,7 @@ func pageButtons(buttons []control.CommandCatalogButton, pageBackend controlBack
 	}
 	for _, button := range buttons {
 		label := strings.TrimSpace(button.Label)
-		payload := map[string]any{}
+		var payload map[string]any
 		switch button.Kind {
 		case "", control.CommandCatalogButtonAction:
 			commandText := strings.TrimSpace(button.CommandText)

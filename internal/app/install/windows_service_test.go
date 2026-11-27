@@ -228,10 +228,10 @@ func TestTaskSchedulerLifecycleCommands(t *testing.T) {
 func TestRunServiceInstallUserWindowsWritesTaskState(t *testing.T) {
 	withWindowsGOOS(t)
 	baseDir := filepath.Join(t.TempDir(), "Codex Remote")
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
-		ConfigPath:        defaultConfigPath(baseDir),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		StatePath:         statePath,
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 	}
@@ -268,10 +268,10 @@ func TestRunServiceInstallUserWindowsWritesTaskState(t *testing.T) {
 func TestRunServiceWindowsLifecycleCommandsUseTaskScheduler(t *testing.T) {
 	withWindowsGOOS(t)
 	baseDir := filepath.Join(t.TempDir(), "Codex Remote")
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
-		ConfigPath:        defaultConfigPath(baseDir),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		StatePath:         statePath,
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
@@ -331,10 +331,10 @@ func TestRunServiceWindowsLifecycleCommandsUseTaskScheduler(t *testing.T) {
 func TestRunServiceUninstallUserWindowsDeletesTaskAndDetachesState(t *testing.T) {
 	withWindowsGOOS(t)
 	baseDir := filepath.Join(t.TempDir(), "Codex Remote")
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	state := InstallState{
 		BaseDir:           baseDir,
-		ConfigPath:        defaultConfigPath(baseDir),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		StatePath:         statePath,
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
@@ -386,8 +386,8 @@ func TestTaskSchedulerDetectsEnabledFromXML(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
-		ConfigPath:        defaultConfigPath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
 	}
@@ -404,15 +404,15 @@ func TestTaskSchedulerDetectsEnabledFromXML(t *testing.T) {
 		return "", fmt.Errorf("unexpected schtasks call: %v", args)
 	})
 
-	enabled, warning, err := detectTaskSchedulerLogonEnabled(context.Background(), state)
+	configured, enabled, warning, err := probeTaskSchedulerAutostart(context.Background(), state)
 	if err != nil {
-		t.Fatalf("detectTaskSchedulerLogonEnabled: %v", err)
+		t.Fatalf("probeTaskSchedulerAutostart: %v", err)
 	}
 	if warning != "" {
 		t.Fatalf("warning = %q, want empty", warning)
 	}
-	if !enabled {
-		t.Fatal("expected enabled=true")
+	if !configured || !enabled {
+		t.Fatalf("configured=%v enabled=%v, want true/true", configured, enabled)
 	}
 }
 
@@ -422,8 +422,8 @@ func TestTaskSchedulerDetectsDisabledFromSettingsXMLWhenTriggerStaysEnabled(t *t
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
-		ConfigPath:        defaultConfigPath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
 	}
@@ -440,15 +440,15 @@ func TestTaskSchedulerDetectsDisabledFromSettingsXMLWhenTriggerStaysEnabled(t *t
 		return "", fmt.Errorf("unexpected schtasks call: %v", args)
 	})
 
-	enabled, warning, err := detectTaskSchedulerLogonEnabled(context.Background(), state)
+	configured, enabled, warning, err := probeTaskSchedulerAutostart(context.Background(), state)
 	if err != nil {
-		t.Fatalf("detectTaskSchedulerLogonEnabled: %v", err)
+		t.Fatalf("probeTaskSchedulerAutostart: %v", err)
 	}
 	if warning != "" {
 		t.Fatalf("warning = %q, want empty", warning)
 	}
-	if enabled {
-		t.Fatal("expected enabled=false")
+	if !configured || enabled {
+		t.Fatalf("configured=%v enabled=%v, want true/false", configured, enabled)
 	}
 }
 
@@ -458,8 +458,8 @@ func TestTaskSchedulerDetectsEnabledFromXMLWhenEnabledIsMissing(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
-		ConfigPath:        defaultConfigPath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
 	}
@@ -476,15 +476,15 @@ func TestTaskSchedulerDetectsEnabledFromXMLWhenEnabledIsMissing(t *testing.T) {
 		return "", fmt.Errorf("unexpected schtasks call: %v", args)
 	})
 
-	enabled, warning, err := detectTaskSchedulerLogonEnabled(context.Background(), state)
+	configured, enabled, warning, err := probeTaskSchedulerAutostart(context.Background(), state)
 	if err != nil {
-		t.Fatalf("detectTaskSchedulerLogonEnabled: %v", err)
+		t.Fatalf("probeTaskSchedulerAutostart: %v", err)
 	}
 	if warning != "" {
 		t.Fatalf("warning = %q, want empty", warning)
 	}
-	if !enabled {
-		t.Fatal("expected enabled=true when Enabled element is absent (default)")
+	if !configured || !enabled {
+		t.Fatalf("configured=%v enabled=%v, want true/true when Enabled element is absent (default)", configured, enabled)
 	}
 }
 
@@ -494,8 +494,8 @@ func TestTaskSchedulerDetectsEnabledFromPSRegisteredXMLWithUTF16Declaration(t *t
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
-		ConfigPath:        defaultConfigPath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
 	}
@@ -577,15 +577,15 @@ func TestTaskSchedulerDetectsEnabledFromPSRegisteredXMLWithUTF16Declaration(t *t
 		return "", fmt.Errorf("unexpected schtasks call: %v", args)
 	})
 
-	enabled, warning, err := detectTaskSchedulerLogonEnabled(context.Background(), state)
+	configured, enabled, warning, err := probeTaskSchedulerAutostart(context.Background(), state)
 	if err != nil {
-		t.Fatalf("detectTaskSchedulerLogonEnabled: %v", err)
+		t.Fatalf("probeTaskSchedulerAutostart: %v", err)
 	}
 	if warning != "" {
 		t.Fatalf("warning = %q, want empty", warning)
 	}
-	if !enabled {
-		t.Fatal("expected enabled=true for PowerShell-registered task XML with UTF-16 declaration")
+	if !configured || !enabled {
+		t.Fatalf("configured=%v enabled=%v, want true/true for PowerShell-registered task XML with UTF-16 declaration", configured, enabled)
 	}
 }
 
@@ -595,8 +595,8 @@ func TestTaskSchedulerMissingLocalizedOutputIsDisabled(t *testing.T) {
 	state := InstallState{
 		InstanceID:        "stable",
 		BaseDir:           baseDir,
-		StatePath:         defaultInstallStatePath(baseDir),
-		ConfigPath:        defaultConfigPath(baseDir),
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
 		CurrentBinaryPath: seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary"),
 		ServiceManager:    ServiceManagerTaskSchedulerLogon,
 	}
@@ -613,12 +613,12 @@ func TestTaskSchedulerMissingLocalizedOutputIsDisabled(t *testing.T) {
 		return "", fmt.Errorf("unexpected schtasks call: %v", args)
 	})
 
-	enabled, warning, err := detectTaskSchedulerLogonEnabled(context.Background(), state)
+	configured, enabled, warning, err := probeTaskSchedulerAutostart(context.Background(), state)
 	if err != nil {
-		t.Fatalf("detectTaskSchedulerLogonEnabled: %v", err)
+		t.Fatalf("probeTaskSchedulerAutostart: %v", err)
 	}
-	if enabled || warning != "" {
-		t.Fatalf("enabled=%v warning=%q, want disabled without warning", enabled, warning)
+	if configured || enabled || warning != "" {
+		t.Fatalf("configured=%v enabled=%v warning=%q, want disabled without warning", configured, enabled, warning)
 	}
 }
 

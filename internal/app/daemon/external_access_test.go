@@ -115,7 +115,7 @@ func TestAdminExternalAccessStatusAndLink(t *testing.T) {
 			ProviderKind:      "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/external-access/status", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
@@ -227,7 +227,7 @@ func TestApplyExternalAccessNetworkModePersistsAndRebuildsRuntime(t *testing.T) 
 		DefaultLinkTTL:    10 * time.Second,
 		DefaultSessionTTL: 30 * time.Second,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	done := make(chan error, 1)
 	go func() {
@@ -279,7 +279,7 @@ func TestApplyExternalAccessNetworkModeRejectsUnavailableLANIP(t *testing.T) {
 			ProviderKind: "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	oldLocalLANHosts := externalAccessLocalLANHosts
 	externalAccessLocalLANHosts = func() ([]string, error) {
@@ -318,7 +318,7 @@ func TestApplyExternalAccessNetworkModeSelectsAvailableLANIP(t *testing.T) {
 			ProviderKind: "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	oldLocalLANHosts := externalAccessLocalLANHosts
 	externalAccessLocalLANHosts = func() ([]string, error) {
@@ -360,7 +360,7 @@ func TestIssueExternalAccessURLInLANModeUsesGrantProxyOnLANHost(t *testing.T) {
 			ProviderKind:      "trycloudflare",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	oldListen := externalAccessListen
 	var listenNetwork, listenAddress string
@@ -439,7 +439,7 @@ func TestExternalAccessIdleTimeoutShutsDownListener(t *testing.T) {
 		DefaultSessionTTL: 30 * time.Second,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	issued, err := app.IssueExternalAccessURL(context.Background(), externalaccess.IssueRequest{
 		Purpose:   externalaccess.PurposeDebug,
@@ -506,7 +506,7 @@ func TestIssueExternalAccessURLWaitsForShutdownInFlight(t *testing.T) {
 	})
 	defer func() {
 		provider.unblock()
-		_ = app.Shutdown(nil)
+		_ = app.Shutdown(context.Background())
 	}()
 
 	_, err := app.IssueExternalAccessURL(context.Background(), externalaccess.IssueRequest{
@@ -609,7 +609,7 @@ func TestExternalAccessIdleTimeoutDeactivatesListenerButKeepsWarmProvider(t *tes
 		DefaultSessionTTL: 30 * time.Second,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	first, err := app.IssueExternalAccessURL(context.Background(), externalaccess.IssueRequest{
 		Purpose:   externalaccess.PurposeDebug,

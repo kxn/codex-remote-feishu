@@ -116,10 +116,6 @@ func (s *Service) startFreshWorkspaceHeadlessWithAutoRestoreAndOverlayCleanup(su
 	})
 }
 
-func (s *Service) startWorkspaceRouteRestartHeadlessWithOverlayCleanup(surface *state.SurfaceConsoleRecord, attempt SurfaceResumeAttempt, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
-	return s.startWorkspaceRouteRestartHeadlessWithAutoRestoreAndOverlayCleanup(surface, attempt, false, cleanup)
-}
-
 func (s *Service) startWorkspaceRouteRestartHeadlessWithAutoRestoreAndOverlayCleanup(surface *state.SurfaceConsoleRecord, attempt SurfaceResumeAttempt, autoRestore bool, cleanup surfaceOverlayRouteCleanupOptions) []eventcontract.Event {
 	workspaceKey := normalizeWorkspaceClaimKey(attempt.WorkspaceKey)
 	if workspaceKey == "" {

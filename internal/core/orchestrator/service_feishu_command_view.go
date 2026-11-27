@@ -321,10 +321,6 @@ func codexProfileUnavailableReasonText(profile state.CodexProfileSummary) string
 	}
 }
 
-func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFieldOption {
-	return s.claudeProfileCommandOptionsForSelection(true)
-}
-
 func (s *Service) claudeProfileCommandOptionsForSelection(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
 	return buildProfileCommandOptions(
 		s.ClaudeProfiles(),

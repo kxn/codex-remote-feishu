@@ -468,7 +468,7 @@ func combinedModelSupported(session sessionState, base, requestedModel, suffixEf
 func antigravityACPModeForCommand(session sessionState, command agentproto.Command, defaultMode string) (string, bool, error) {
 	if command.Target.Purpose == agentproto.PromptPurposeReview {
 		if len(session.ModeOptions) > 0 && !containsConfigOption(session.ModeOptions, "plan") {
-			return "", false, fmt.Errorf("Antigravity session does not expose plan mode for read-only review")
+			return "", false, fmt.Errorf("antigravity session does not expose plan mode for read-only review")
 		}
 		return "plan", true, nil
 	}

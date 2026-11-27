@@ -8,10 +8,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
-func materializeOpenCodeProfileSummaries(cfg config.AppConfig) []state.OpenCodeProfileSummary {
-	return materializeOpenCodeProfileSummariesWithNativeAvailability(cfg, true, "")
-}
-
 func materializeOpenCodeProfileSummariesWithNativeAvailability(
 	cfg config.AppConfig,
 	nativeAvailable bool,

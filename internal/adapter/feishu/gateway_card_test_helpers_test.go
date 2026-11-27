@@ -133,13 +133,9 @@ func cardActionsFromElements(elements []map[string]any) []map[string]any {
 		case "select_static":
 			actions = append(actions, element)
 		case "action":
-			for _, button := range cardButtonArray(element["actions"]) {
-				actions = append(actions, button)
-			}
+			actions = append(actions, cardButtonArray(element["actions"])...)
 		case "column_set":
-			for _, button := range cardButtonsFromColumnSet(element) {
-				actions = append(actions, button)
-			}
+			actions = append(actions, cardButtonsFromColumnSet(element)...)
 		case "form":
 			actions = append(actions, cardActionsFromElements(cardMapArray(element["elements"]))...)
 		}

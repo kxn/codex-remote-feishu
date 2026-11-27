@@ -94,7 +94,7 @@ export function describeAutoConfigBlockingReason(reason: string): string {
   }
 }
 
-export function describeAutoConfigRequirementLabel(
+function describeAutoConfigRequirementLabel(
   requirement: FeishuAppAutoConfigRequirementStatus,
 ): string {
   if (requirement.kind === "scope") {
@@ -109,7 +109,7 @@ export function describeAutoConfigRequirementLabel(
   return requirement.key;
 }
 
-export function describeAutoConfigRequirementDetail(
+function describeAutoConfigRequirementDetail(
   requirement: FeishuAppAutoConfigRequirementStatus,
 ): string {
   return describeAutoConfigRequirementImpacts(requirement).join("、");

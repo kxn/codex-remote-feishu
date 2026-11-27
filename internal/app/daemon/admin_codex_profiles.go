@@ -35,8 +35,6 @@ type codexProfileReference = profileReference
 
 type codexProfileReferencesResponse = profileReferencesResponse
 
-type codexProfileInUseError = profileInUseError
-
 type codexProfileWriteRequest struct {
 	Name            *string `json:"name"`
 	BaseURL         *string `json:"baseURL"`

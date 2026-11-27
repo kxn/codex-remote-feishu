@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
-	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	frontstagecontract "github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	larkdocx "github.com/larksuite/oapi-sdk-go/v3/service/docx/v1"
@@ -342,12 +341,7 @@ func (f *fakeSideAskExecutor) RunReadOnlySideAsk(_ context.Context, req SideAskR
 	return f.reply, nil
 }
 
-func TestSideAskBusySnapshotAndForkPlan(t *testing.T) {
-	plan := BuildReadOnlyForkPromptDispatchPlan("sess-claude-9", "/tmp/wt")
-	if plan.ExecutionMode != agentproto.PromptExecutionModeForkEphemeral || !plan.InternalHelper || plan.SourceThreadID != "sess-claude-9" {
-		t.Fatalf("unexpected fork dispatch plan: %+v", plan)
-	}
-
+func TestSideAskBusySnapshot(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 	lead, _ := store.UpsertRole(ctx, Role{ID: "leader", Name: "Lead", IsLeader: true, Backend: "claude", GatewayID: "gw-lead", BotOpenID: "ou_lead"})

@@ -32,7 +32,6 @@ const (
 	CallClassIMPatch  CallClass = "im_patch"
 	CallClassIMRead   CallClass = "im_read"
 	CallClassDrive    CallClass = "drive"
-	CallClassBitable  CallClass = "bitable"
 	CallClassMetaHTTP CallClass = "meta_http"
 )
 

@@ -60,13 +60,13 @@ func TestEmbeddedCatalogPath(t *testing.T) {
 }
 
 func TestMimoModelCatalogJSON(t *testing.T) {
-	raw := MimoModelCatalogJSON()
+	raw := MimoCatalog.CatalogJSON()
 	if len(raw) == 0 {
 		t.Fatal("expected embedded MiMo model catalog")
 	}
 	raw[0] = ' '
-	if again := MimoModelCatalogJSON(); len(again) == 0 || again[0] != '{' {
-		t.Fatal("MimoModelCatalogJSON must return a defensive copy")
+	if again := MimoCatalog.CatalogJSON(); len(again) == 0 || again[0] != '{' {
+		t.Fatal("MimoCatalog.CatalogJSON must return a defensive copy")
 	}
 
 	var catalog struct {
@@ -89,7 +89,7 @@ func TestMimoModelCatalogJSON(t *testing.T) {
 			} `json:"model_messages"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(MimoModelCatalogJSON(), &catalog); err != nil {
+	if err := json.Unmarshal(MimoCatalog.CatalogJSON(), &catalog); err != nil {
 		t.Fatalf("MiMo model catalog must be valid JSON: %v", err)
 	}
 	if len(catalog.Models) != 2 {

@@ -820,7 +820,7 @@ func TestParseUpgradeCommandTextRecognizesTrackCommands(t *testing.T) {
 func TestAdminWebCommandIssuesExternalAccessLink(t *testing.T) {
 	gateway := newLifecycleGateway()
 	app, _ := newUpgradeTestApp(t, gateway)
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		AdminListenHost: "127.0.0.1",
 		AdminListenPort: "9501",
@@ -865,7 +865,7 @@ func TestAdminWebCommandIssuesExternalAccessLink(t *testing.T) {
 func TestAdminWebCommandUsesLocalAdminURLInLocalNetworkMode(t *testing.T) {
 	gateway := newLifecycleGateway()
 	app, _ := newUpgradeTestApp(t, gateway)
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		AdminListenHost: "127.0.0.1",
 		AdminListenPort: "9501",
@@ -913,7 +913,7 @@ func TestAdminWebCommandUsesLocalAdminURLInLocalNetworkMode(t *testing.T) {
 func TestAdminWebCommandEmitsPreparingNoticeBeforeLinkReady(t *testing.T) {
 	gateway := newLifecycleGateway()
 	app, _ := newUpgradeTestApp(t, gateway)
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		AdminListenHost: "127.0.0.1",
 		AdminListenPort: "9501",

@@ -137,7 +137,7 @@ func tightenDualPaginatedSelectPlans(
 		if next, ok := shrinkPaginatedSelectPlan(rightPlan, rightFit); ok {
 			nextSize, nextErr := measure(leftPlan.Page, next.Page)
 			if nextErr == nil && nextSize < bestSize {
-				bestLeft, bestRight, bestSize, shrunk = leftPlan, next, nextSize, true
+				bestLeft, bestRight, shrunk = leftPlan, next, true
 			}
 		}
 		if !shrunk {

@@ -257,14 +257,6 @@ func debugCommandRunsImmediately(text string) bool {
 	return false
 }
 
-func normalizedCommandFields(text string) []string {
-	fields := strings.Fields(strings.ToLower(strings.TrimSpace(text)))
-	for i := range fields {
-		fields[i] = strings.TrimSpace(fields[i])
-	}
-	return fields
-}
-
 func isSingleTokenSlashCommand(text string) bool {
 	fields := strings.Fields(strings.TrimSpace(text))
 	return len(fields) == 1 && strings.HasPrefix(fields[0], "/")

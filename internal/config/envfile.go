@@ -14,7 +14,6 @@ type WrapperConfig struct {
 	RelayServerURL  string
 	CodexRealBinary string
 	NameMode        string
-	IntegrationMode string
 	ConfigPath      string
 	DebugRelayFlow  bool
 	DebugRelayRaw   bool
@@ -45,19 +44,18 @@ const (
 	TryCloudflareBinaryEnv        = "CODEX_REMOTE_TRYCLOUDFLARE_BINARY"
 	TryCloudflareLaunchTimeoutEnv = "CODEX_REMOTE_TRYCLOUDFLARE_LAUNCH_TIMEOUT"
 
-	RelayPortEnv              = "RELAY_PORT"
-	RelayServerURLEnv         = "RELAY_SERVER_URL"
-	RelayHostEnv              = "RELAY_HOST"
-	RelayAPIHostEnv           = "RELAY_API_HOST"
-	RelayAPIPortEnv           = "RELAY_API_PORT"
-	CodexRealBinaryEnv        = "CODEX_REAL_BINARY"
-	WrapperNameModeEnv        = "CODEX_REMOTE_WRAPPER_NAME_MODE"
-	WrapperIntegrationModeEnv = "CODEX_REMOTE_WRAPPER_INTEGRATION_MODE"
-	FeishuGatewayIDEnv        = "FEISHU_GATEWAY_ID"
-	FeishuAppIDEnv            = "FEISHU_APP_ID"
-	FeishuAppSecretEnv        = "FEISHU_APP_SECRET"
-	FeishuUseSystemProxyEnv   = "FEISHU_USE_SYSTEM_PROXY"
-	XDGConfigHomeEnv          = "XDG_CONFIG_HOME"
+	RelayPortEnv            = "RELAY_PORT"
+	RelayServerURLEnv       = "RELAY_SERVER_URL"
+	RelayHostEnv            = "RELAY_HOST"
+	RelayAPIHostEnv         = "RELAY_API_HOST"
+	RelayAPIPortEnv         = "RELAY_API_PORT"
+	CodexRealBinaryEnv      = "CODEX_REAL_BINARY"
+	WrapperNameModeEnv      = "CODEX_REMOTE_WRAPPER_NAME_MODE"
+	FeishuGatewayIDEnv      = "FEISHU_GATEWAY_ID"
+	FeishuAppIDEnv          = "FEISHU_APP_ID"
+	FeishuAppSecretEnv      = "FEISHU_APP_SECRET"
+	FeishuUseSystemProxyEnv = "FEISHU_USE_SYSTEM_PROXY"
+	XDGConfigHomeEnv        = "XDG_CONFIG_HOME"
 
 	CodexRemoteRepoEnv             = "CODEX_REMOTE_REPO"
 	CodexRemoteReleasesAPIURLEnv   = "CODEX_REMOTE_RELEASES_API_URL"
@@ -92,11 +90,6 @@ func LoadWrapperConfig() (WrapperConfig, error) {
 			os.Getenv(WrapperNameModeEnv),
 			loaded.Config.Wrapper.NameMode,
 			"workspace_basename",
-		),
-		IntegrationMode: chooseNonEmpty(
-			os.Getenv(WrapperIntegrationModeEnv),
-			loaded.Config.Wrapper.IntegrationMode,
-			"managed_shim",
 		),
 		ConfigPath: loaded.Path,
 		DebugRelayFlow: chooseBool(

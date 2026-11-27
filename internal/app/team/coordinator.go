@@ -58,7 +58,6 @@ type CoordinatorConfig struct {
 	Cleaner         MemoryCleanerConfig
 	CrashBreaker    CrashBreakerConfig
 	IdleGapBriefing time.Duration
-	DisableWarmPool bool
 }
 
 type activeRunHandle struct {
@@ -188,15 +187,6 @@ func (c *Coordinator) toolBaseURL() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.cfg.ToolBaseURL
-}
-
-func (c *Coordinator) SetDocDeliverer(d DocDeliverer) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	c.cfg.DocDeliverer = d
-	c.mu.Unlock()
 }
 
 func (c *Coordinator) docDeliverer() DocDeliverer {

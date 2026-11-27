@@ -271,7 +271,7 @@ func (p *DriveMarkdownPreviewer) loadManagedInventory(ctx context.Context, rootH
 
 	currentRoot := clonePreviewFolderRecord(rootHint)
 	for attempt := 0; attempt < 2; attempt++ {
-		root := previewRemoteNode{}
+		var root previewRemoteNode
 		if currentRoot != nil && strings.TrimSpace(currentRoot.Token) != "" {
 			root = previewRemoteNode{
 				Token: strings.TrimSpace(currentRoot.Token),

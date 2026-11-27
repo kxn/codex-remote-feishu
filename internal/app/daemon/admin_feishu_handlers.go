@@ -360,7 +360,7 @@ func (a *App) handleFeishuAppVerify(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	loaded, summary, ok, err := a.finalizePersistedFeishuVerification(
+	_, summary, ok, err := a.finalizePersistedFeishuVerification(
 		loaded,
 		gatewayID,
 		verifyErr,

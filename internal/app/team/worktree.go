@@ -105,7 +105,7 @@ func ValidateWorkspacePath(ctx context.Context, rawPath string) error {
 	}
 	if isGitWorkTree(ctx, cleanPath) {
 		if _, stderr, err := runGit(ctx, cleanPath, "rev-parse", "--verify", "HEAD"); err != nil {
-			return fmt.Errorf("Git 仓库尚无初始提交（HEAD），无法创建成员隔离 worktree；请先至少提交一次 commit 后再绑定：%s", stderr)
+			return fmt.Errorf("git 仓库尚无初始提交（HEAD），无法创建成员隔离 worktree；请先至少提交一次 commit 后再绑定：%s", stderr)
 		}
 	}
 	return nil

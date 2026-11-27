@@ -115,10 +115,6 @@ func antigravityModelsProbeEnv(baseEnv []string) []string {
 	return config.EnsureLoopbackNoProxy(env)
 }
 
-func probeAntigravityModelsACP(parentCtx context.Context, binaryPath string) (antigravityModelsResponse, error) {
-	return probeAntigravityModelsACPWithEnv(parentCtx, binaryPath, antigravityModelsProbeEnv(nil))
-}
-
 func probeAntigravityModelsACPWithEnv(parentCtx context.Context, binaryPath string, env []string) (antigravityModelsResponse, error) {
 	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 	defer cancel()

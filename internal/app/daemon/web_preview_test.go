@@ -58,7 +58,7 @@ func TestIssuePreviewScopePrefixReusesGrantWithinSameMessageTTL(t *testing.T) {
 			ProviderKind:      "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	req := previewpkg.WebPreviewGrantRequest{ScopePublicID: "scope-1", GrantKey: "message-1"}
 	first, err := app.issuePreviewScopePrefix(context.Background(), req)
@@ -101,7 +101,7 @@ func TestIssuePreviewScopePrefixUsesPreviewGrantDefaultTTL(t *testing.T) {
 		DefaultSessionTTL: 10 * time.Minute,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	_, err := app.issuePreviewScopePrefix(context.Background(), previewpkg.WebPreviewGrantRequest{
 		ScopePublicID: "scope-1",
@@ -140,7 +140,7 @@ func TestIssuePreviewScopePrefixUsesLocalURLInLocalNetworkMode(t *testing.T) {
 			ProviderKind:      "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	prefix, err := app.issuePreviewScopePrefix(context.Background(), previewpkg.WebPreviewGrantRequest{
 		ScopePublicID: "scope-1",
@@ -215,7 +215,7 @@ func TestIssuePreviewScopePrefixUsesDifferentGrantForDifferentMessages(t *testin
 			ProviderKind:      "disabled",
 		},
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	first, err := app.issuePreviewScopePrefix(context.Background(), previewpkg.WebPreviewGrantRequest{
 		ScopePublicID: "scope-1",
@@ -263,7 +263,7 @@ func TestIssuePreviewScopePrefixKeepsLaterMessageAliveAfterEarlierGrantExpires(t
 		DefaultSessionTTL: 30 * time.Second,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	first, err := app.issuePreviewScopePrefix(context.Background(), previewpkg.WebPreviewGrantRequest{
 		ScopePublicID: "scope-1",
@@ -332,7 +332,7 @@ func TestIssuePreviewScopePrefixReissuesGrantAfterExternalAccessIdleShutdown(t *
 		DefaultSessionTTL: 30 * time.Second,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	reqGrant := previewpkg.WebPreviewGrantRequest{ScopePublicID: "scope-1", GrantKey: "message-1"}
 	first, err := app.issuePreviewScopePrefix(context.Background(), reqGrant)
@@ -412,7 +412,7 @@ func TestIssuePreviewScopePrefixReissuesGrantAfterIdleDeactivateAndReusesWarmPro
 		DefaultSessionTTL: 30 * time.Second,
 		IdleTTL:           5 * time.Minute,
 	})
-	defer app.Shutdown(nil)
+	defer app.Shutdown(context.Background())
 
 	reqGrant := previewpkg.WebPreviewGrantRequest{ScopePublicID: "scope-1", GrantKey: "message-1"}
 	first, err := app.issuePreviewScopePrefix(context.Background(), reqGrant)

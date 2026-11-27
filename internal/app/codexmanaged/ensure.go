@@ -37,14 +37,6 @@ type candidate struct {
 	version version
 }
 
-// Ensure selects a verified Codex binary, installing newer stable versions into
-// root when needed. A confirmed update that cannot be installed is an error;
-// an unavailable registry permits a verified existing binary to run offline.
-// It never changes CODEX_HOME, credentials, global npm installs or daemon state.
-func Ensure(ctx context.Context, configuredBinary, root string) (string, error) {
-	return EnsureWithEnv(ctx, configuredBinary, root, os.Environ())
-}
-
 // EnsureWithEnv uses only the supplied child environment for process launch and
 // registry proxy selection. It does not mutate the calling process environment.
 func EnsureWithEnv(ctx context.Context, configuredBinary, root string, env []string) (string, error) {
@@ -109,7 +101,7 @@ func ensure(ctx context.Context, configuredBinary, root string, ops operations) 
 			log.Printf("codex managed: stable version check unavailable; using verified Codex %s: %v", best.version.text, err)
 			return best.binary, nil
 		}
-		return "", fmt.Errorf("Codex version check failed and no verified binary is available: %w", err)
+		return "", fmt.Errorf("codex version check failed and no verified binary is available: %w", err)
 	}
 	if best.binary != "" && !latest.newerThan(best.version) {
 		return best.binary, nil

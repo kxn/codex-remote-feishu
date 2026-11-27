@@ -1,12 +1,7 @@
 package xutil
 
-// JSONC normalization helpers.
-//
-// These were previously copy-pasted as stripVSCodeJSONComments /
-// stripVSCodeJSONTrailingCommas (internal/adapter/editor) and
-// stripJSONComments / stripJSONTrailingCommas (internal/app/opencodeprofile).
-// The two copies had diverged only in naming; this is the shared
-// implementation.
+// JSONC normalization helpers shared across config readers (e.g.
+// internal/app/opencodeprofile).
 
 // StripJSONComments removes // line comments and /* */ block comments from a
 // JSONC document. Everything inside string literals is preserved verbatim,

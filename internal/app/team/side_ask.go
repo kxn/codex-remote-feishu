@@ -25,18 +25,6 @@ type SideAskExecutor interface {
 	RunReadOnlySideAsk(ctx context.Context, req SideAskRequest) (string, error)
 }
 
-// BuildReadOnlyForkPromptDispatchPlan builds an ephemeral read-only fork plan
-// for Claude Code side-asks so the main active thread remains completely untouched.
-func BuildReadOnlyForkPromptDispatchPlan(sessionID, cwd string) agentproto.PromptDispatchPlan {
-	return agentproto.NormalizePromptDispatchPlan(agentproto.PromptDispatchPlan{
-		ExecutionMode:        agentproto.PromptExecutionModeForkEphemeral,
-		SourceThreadID:       strings.TrimSpace(sessionID),
-		SurfaceBindingPolicy: agentproto.SurfaceBindingPolicyKeepSurfaceSelection,
-		CWD:                  strings.TrimSpace(cwd),
-		InternalHelper:       true,
-	})
-}
-
 func (g *GroupIngress) handleSideAskCommand(ctx context.Context, project Project, leader Role, action control.Action, arg string) {
 	chatID := strings.TrimSpace(action.ChatID)
 	targetRole, question := g.resolveSideAskTargetAndQuestion(ctx, project, leader, action, arg)

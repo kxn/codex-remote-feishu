@@ -11,10 +11,11 @@ import (
 
 type cardEnvelopeVersion string
 
+const cardEnvelopeV2 cardEnvelopeVersion = "v2"
+
 const (
-	cardEnvelopeV2          cardEnvelopeVersion = "v2"
-	cardTextTagPlainText                        = "plain_text"
-	cardTextTagLarkMarkdown                     = "lark_md"
+	cardTextTagPlainText    = "plain_text"
+	cardTextTagLarkMarkdown = "lark_md"
 )
 
 type cardDocument struct {

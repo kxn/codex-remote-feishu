@@ -257,8 +257,16 @@ func TestSetupOnboardingWorkflowTracksMachineDecisionsWithoutManualStepPersisten
 		t.Fatalf("workflow status = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
 
+	rawBody := rec.Body.Bytes()
+	var rawFields map[string]any
+	if err := json.Unmarshal(rawBody, &rawFields); err != nil {
+		t.Fatalf("unmarshal workflow map: %v", err)
+	}
+	if _, exists := rawFields["vscode"]; exists {
+		t.Fatalf("retired VS Code integration is still shown: %v", rawFields["vscode"])
+	}
 	var payload onboardingWorkflowResponse
-	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
 		t.Fatalf("decode workflow: %v", err)
 	}
 	if payload.SelectedAppID != "main" {
@@ -269,9 +277,6 @@ func TestSetupOnboardingWorkflowTracksMachineDecisionsWithoutManualStepPersisten
 	}
 	if payload.Autostart.Status != onboardingStageStatusComplete && payload.Autostart.Status != onboardingStageStatusNotApplicable {
 		t.Fatalf("autostart status = %q, want complete or not_applicable", payload.Autostart.Status)
-	}
-	if payload.VSCode != nil {
-		t.Fatalf("retired VS Code integration is still shown: %#v", payload.VSCode)
 	}
 	for _, stage := range payload.Stages {
 		if stage.ID == "vscode" {

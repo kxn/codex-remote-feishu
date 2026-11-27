@@ -330,24 +330,3 @@ func launchdUserIsUnloaded(ctx context.Context, state InstallState) (bool, error
 	}
 	return false, nil
 }
-
-func launchdUserIsRunning(ctx context.Context, state InstallState) (bool, error) {
-	state, err := launchdUserServiceState(state)
-	if err != nil {
-		return false, err
-	}
-	output, err := launchctlUserRunner(ctx, "print", launchdUserServiceTarget(state))
-	if err != nil {
-		if isLaunchdMissingErr(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "state = ") && strings.TrimSpace(strings.TrimPrefix(line, "state = ")) == "running" {
-			return true, nil
-		}
-	}
-	return false, nil
-}

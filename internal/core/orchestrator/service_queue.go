@@ -118,7 +118,6 @@ func (s *Service) enqueueQueueItemWithTarget(surface *state.SurfaceConsoleRecord
 	if adjustment.Applied {
 		dispatchPlan = adjustment.DispatchPlan
 		threadID = dispatchPlan.ExecutionThreadID
-		cwd = dispatchPlan.CWD
 		routeMode = adjustment.RouteMode
 		frozenOverride = adjustment.FrozenOverride
 		routeAdjustmentEvents = adjustment.Events

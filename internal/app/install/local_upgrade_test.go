@@ -18,7 +18,7 @@ import (
 
 func TestRunLocalBinaryUpgradeWithStatePathImportsBinaryAndStartsHelper(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	currentBinary := seedBinary(t, filepath.Join(baseDir, "installed-bin", xutil.ExecutableName(runtime.GOOS)), "stable-binary")
 	sourceBinary := seedBinary(t, filepath.Join(baseDir, "source-bin", xutil.ExecutableName(runtime.GOOS)), "local-build")
 
@@ -114,7 +114,7 @@ func TestRunLocalBinaryUpgradeWithStatePathImportsBinaryAndStartsHelper(t *testi
 func TestRunLocalBinaryUpgradeWithStatePathRepairsCrossPlatformServiceManager(t *testing.T) {
 	baseDir := t.TempDir()
 	homeDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	currentBinary := seedBinary(t, filepath.Join(baseDir, "installed-bin", xutil.ExecutableName(runtime.GOOS)), "stable-binary")
 	sourceBinary := seedBinary(t, filepath.Join(baseDir, "source-bin", xutil.ExecutableName(runtime.GOOS)), "local-build")
 	systemdUnitPath := filepath.Join(homeDir, ".config", "systemd", "user", "codex-remote.service")
@@ -187,7 +187,7 @@ func TestRunLocalBinaryUpgradeWithStatePathRepairsCrossPlatformServiceManager(t 
 
 func TestRunLocalBinaryUpgradeWithStatePathRejectsBusyPendingUpgrade(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	currentBinary := seedBinary(t, filepath.Join(baseDir, "installed-bin", xutil.ExecutableName(runtime.GOOS)), "stable-binary")
 	sourceBinary := seedBinary(t, filepath.Join(baseDir, "source-bin", xutil.ExecutableName(runtime.GOOS)), "local-build")
 
@@ -219,7 +219,7 @@ func TestRunLocalBinaryUpgradeWithStatePathRejectsBusyPendingUpgrade(t *testing.
 func TestRunLocalUpgradeStartsLocalUpgradeTransaction(t *testing.T) {
 	t.Setenv(repoRootEnvVar, t.TempDir())
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	currentBinary := seedBinary(t, filepath.Join(baseDir, "installed-bin", xutil.ExecutableName(runtime.GOOS)), "stable-binary")
 	artifactBinary := seedBinary(t, filepath.Join(baseDir, ".local", "share", "codex-remote", "local-upgrade", xutil.ExecutableName(runtime.GOOS)), "local-build")
 

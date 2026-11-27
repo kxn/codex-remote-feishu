@@ -318,10 +318,6 @@ func defaultEffortForOptions(options []agentproto.ReasoningEffortOption) string 
 	return ""
 }
 
-func openCodeReasoningEffortCatalogOptions(options []reasoningEffortOption) []agentproto.ReasoningEffortOption {
-	return acpReasoningEffortCatalogOptions(DialectOpenCode, options)
-}
-
 func acpReasoningEffortCatalogOptions(dialect Dialect, options []reasoningEffortOption) []agentproto.ReasoningEffortOption {
 	if len(options) == 0 {
 		return nil

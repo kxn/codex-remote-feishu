@@ -92,7 +92,7 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 	}
 
 	env := append([]string{}, cfg.BaseEnv...)
-	claudeRuntimeSettings := config.ClaudeRuntimeSettings{}
+	var claudeRuntimeSettings config.ClaudeRuntimeSettings
 	if strings.TrimSpace(string(command.Backend)) == "" {
 		errInfo := agentproto.ErrorInfo{
 			Code:             "headless_backend_missing",

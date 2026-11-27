@@ -121,7 +121,6 @@ type TryCloudflareSettings struct {
 type WrapperSettings struct {
 	CodexRealBinary string `json:"codexRealBinary,omitempty"`
 	NameMode        string `json:"nameMode,omitempty"`
-	IntegrationMode string `json:"integrationMode,omitempty"`
 }
 
 type FeishuSettings struct {
@@ -197,7 +196,6 @@ func DefaultAppConfig() AppConfig {
 		Wrapper: WrapperSettings{
 			CodexRealBinary: "codex",
 			NameMode:        "workspace_basename",
-			IntegrationMode: "managed_shim",
 		},
 		Storage: StorageSettings{
 			PreviewRootFolderName: defaultPreviewRootName,
@@ -428,9 +426,6 @@ func (cfg AppConfig) normalized() AppConfig {
 	}
 	if strings.TrimSpace(cfg.Wrapper.NameMode) == "" {
 		cfg.Wrapper.NameMode = defaults.Wrapper.NameMode
-	}
-	if strings.TrimSpace(cfg.Wrapper.IntegrationMode) == "" {
-		cfg.Wrapper.IntegrationMode = defaults.Wrapper.IntegrationMode
 	}
 
 	cfg.Codex.Providers = NormalizeLegacyCodexProviders(cfg.Codex.Providers)

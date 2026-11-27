@@ -8,9 +8,8 @@ import (
 type ProjectStatus string
 
 const (
-	ProjectActive   ProjectStatus = "active"
-	ProjectPaused   ProjectStatus = "paused"
-	ProjectArchived ProjectStatus = "archived"
+	ProjectActive ProjectStatus = "active"
+	ProjectPaused ProjectStatus = "paused"
 )
 
 type MemberStatus string
@@ -71,15 +70,6 @@ const (
 	RunCanceled RunStatus = "canceled"
 )
 
-func IsActiveRunStatus(status RunStatus) bool {
-	switch status {
-	case RunStarting, RunRunning, RunStopping:
-		return true
-	default:
-		return false
-	}
-}
-
 func IsTerminalRunStatus(status RunStatus) bool {
 	switch status {
 	case RunDone, RunFailed, RunCanceled:
@@ -138,17 +128,15 @@ const (
 	DecisionPending  DecisionStatus = "pending"
 	DecisionDecided  DecisionStatus = "decided"
 	DecisionCanceled DecisionStatus = "canceled"
-	DecisionExpired  DecisionStatus = "expired"
 )
 
 type OutboxStatus string
 
 const (
-	OutboxPending  OutboxStatus = "pending"
-	OutboxSending  OutboxStatus = "sending"
-	OutboxSent     OutboxStatus = "sent"
-	OutboxFailed   OutboxStatus = "failed"
-	OutboxCanceled OutboxStatus = "canceled"
+	OutboxPending OutboxStatus = "pending"
+	OutboxSending OutboxStatus = "sending"
+	OutboxSent    OutboxStatus = "sent"
+	OutboxFailed  OutboxStatus = "failed"
 )
 
 type OutboxMsgKind string
@@ -376,14 +364,6 @@ type CreateTaskRequest struct {
 	FromActor       string `json:"fromActor,omitempty"`
 	ThreadRootMsgID string `json:"threadRootMsgId,omitempty"`
 	SourceMsgID     string `json:"sourceMsgId,omitempty"`
-}
-
-type AmendTaskRequest struct {
-	TaskRef     string `json:"taskRef"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	FromActor   string `json:"fromActor,omitempty"`
-	SourceMsgID string `json:"sourceMsgId,omitempty"`
 }
 
 type UpdateTaskSpecRequest struct {

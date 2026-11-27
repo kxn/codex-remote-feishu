@@ -335,8 +335,3 @@ func (a *App) purgeFeishuGatewayRuntimeStateLocked(gatewayID string, surfaceIDs 
 		a.feishuFactsState.mu.Unlock()
 	}
 }
-
-func feishuSurfaceIDBelongsToGateway(surfaceID, gatewayID string) bool {
-	ref, ok := feishuidentity.ParseSurfaceRef(surfaceID)
-	return ok && canonicalGatewayID(ref.GatewayID) == canonicalGatewayID(gatewayID)
-}

@@ -177,13 +177,6 @@ func (c *Coordinator) TrySteerActiveRole(ctx context.Context, projectID, roleID,
 	return true
 }
 
-func (c *Coordinator) SetReactionClient(client ReactionClient) {
-	if c == nil || c.sendIntents == nil {
-		return
-	}
-	c.sendIntents.SetClient(client)
-}
-
 func (c *Coordinator) NotifySendIntent(ctx context.Context, runID, preview string) {
 	if c == nil || c.sendIntents == nil || strings.TrimSpace(runID) == "" {
 		return

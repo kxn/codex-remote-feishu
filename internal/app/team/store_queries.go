@@ -171,30 +171,6 @@ func (s *Store) UpdateProjectWorkspace(ctx context.Context, projectID, workspace
 	return updated, err
 }
 
-func (s *Store) UpdateProjectDocHome(ctx context.Context, projectID, docHomeToken, wikiSpaceID string) (Project, error) {
-	projectID = strings.TrimSpace(projectID)
-	docHomeToken = strings.TrimSpace(docHomeToken)
-	wikiSpaceID = strings.TrimSpace(wikiSpaceID)
-	if projectID == "" {
-		return Project{}, ErrInvalidArgument
-	}
-	var updated Project
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
-			UPDATE projects SET doc_home_token = ?, wiki_space_id = ?, updated_at = ? WHERE id = ?
-		`, docHomeToken, wikiSpaceID, formatTime(s.nowUTC()), projectID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err == nil && n == 0 {
-			return ErrNotFound
-		}
-		updated, err = getProjectTx(ctx, tx, projectID)
-		return err
-	})
-	return updated, err
-}
-
 func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {
 	return queryList(ctx, s, scanProjectMemberRow, `
 		SELECT `+memberSelectColumns+`
@@ -226,26 +202,6 @@ func (s *Store) FindTaskByThreadRoot(ctx context.Context, projectID, threadRootM
 		ORDER BY updated_at DESC, id ASC
 		LIMIT 1
 	`, projectID, threadRootMsgID)
-}
-
-func (s *Store) UpdateTaskThreadRoot(ctx context.Context, taskID, threadRootMsgID string) error {
-	taskID = strings.TrimSpace(taskID)
-	threadRootMsgID = strings.TrimSpace(threadRootMsgID)
-	if taskID == "" || threadRootMsgID == "" {
-		return ErrInvalidArgument
-	}
-	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET thread_root_msg_id = ?, updated_at = ? WHERE id = ?
-		`, threadRootMsgID, formatTime(s.nowUTC()), taskID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err == nil && n == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
 }
 
 func (s *Store) GetDecision(ctx context.Context, decisionID string) (HumanDecision, error) {

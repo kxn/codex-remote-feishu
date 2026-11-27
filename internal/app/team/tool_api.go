@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-type callerContextKey struct{}
-
 type callerContext struct {
 	Auth    RunAuth
 	Role    Role

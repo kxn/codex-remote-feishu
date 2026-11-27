@@ -316,6 +316,9 @@ func paginatePage(page, total, pageSize int) (int, int) {
 }
 
 func (s *Service) threadSelectionViewEntry(surface *state.SurfaceConsoleRecord, view *mergedThreadView, allowCrossWorkspace bool) control.FeishuThreadSelectionEntry {
+	if view == nil {
+		return control.FeishuThreadSelectionEntry{}
+	}
 	status, disabled := s.threadSelectionStatus(surface, view, allowCrossWorkspace)
 	workspaceKey := mergedThreadWorkspaceClaimKey(view)
 	return control.FeishuThreadSelectionEntry{
@@ -325,7 +328,7 @@ func (s *Service) threadSelectionViewEntry(surface *state.SurfaceConsoleRecord, 
 		WorkspaceLabel:      workspaceSelectionLabel(workspaceKey),
 		AgeText:             humanizeRelativeTime(s.now(), threadLastUsedAt(view)),
 		Status:              status,
-		VSCodeFocused:       view != nil && view.Inst != nil && strings.TrimSpace(view.Inst.ObservedFocusedThreadID) == view.ThreadID,
+		VSCodeFocused:       view.Inst != nil && strings.TrimSpace(view.Inst.ObservedFocusedThreadID) == view.ThreadID,
 		Disabled:            disabled,
 		AllowCrossWorkspace: allowCrossWorkspace,
 		Current:             surface != nil && surface.SelectedThreadID == view.ThreadID && s.surfaceOwnsThread(surface, view.ThreadID),

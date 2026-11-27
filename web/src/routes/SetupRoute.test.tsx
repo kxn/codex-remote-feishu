@@ -15,7 +15,6 @@ import {
   makeBootstrap,
   makeOnboardingStage,
   makeOnboardingWorkflow,
-  makeVSCodeDetect,
   makeRuntimeRequirementsDetect,
 } from "../test/fixtures";
 import { installMockFetch } from "../test/http";
@@ -401,11 +400,6 @@ describe("SetupRoute", () => {
         summary: "自动启动状态暂不可用。",
         allowedActions: ["apply"],
       },
-      vscode: {
-        status: "pending",
-        summary: "VS Code 集成状态暂不可用。",
-        allowedActions: ["apply"],
-      },
     });
 
     const { calls } = installMockFetch({
@@ -438,20 +432,22 @@ describe("SetupRoute", () => {
     const { calls } = installMockFetch({
       "/api/setup/bootstrap-state": { body: makeBootstrap() },
       "/api/setup/onboarding/workflow": {
-        body: makeOnboardingWorkflow({
-          currentStage: "autostart",
-          autostart: {
-            status: "complete",
-            summary: "自动启动已启用。",
-            allowedActions: ["disable"],
-            autostart: { supported: true, canApply: true, enabled: true },
-          },
+        body: {
+          ...makeOnboardingWorkflow({
+            currentStage: "autostart",
+            autostart: {
+              status: "complete",
+              summary: "自动启动已启用。",
+              allowedActions: ["disable"],
+              autostart: { supported: true, canApply: true, enabled: true },
+            },
+          }),
           vscode: {
             status: "complete",
             summary: "VS Code 集成已启用。",
             allowedActions: ["disable"],
           },
-        }),
+        },
       },
       "/api/setup/autostart/disable": { status: 200, body: { supported: true, enabled: false } },
     });
@@ -486,21 +482,6 @@ describe("SetupRoute", () => {
               canApply: true,
               enabled: false,
             },
-          },
-          vscode: {
-            status: "complete",
-            summary: "VS Code 集成未启用。",
-            allowedActions: ["apply"],
-            vscode: makeVSCodeDetect({
-              latestShim: {
-                ...makeVSCodeDetect().latestShim,
-                installed: false,
-                exists: false,
-                sidecarExists: false,
-                sidecarValid: false,
-                matchesBinary: false,
-              },
-            }),
           },
         }),
       },
@@ -539,11 +520,6 @@ describe("SetupRoute", () => {
             allowedActions: ["apply"],
             autostart: { supported: true, enabled: false, canApply: true },
           },
-          vscode: {
-            status: "complete",
-            summary: "VS Code 集成未启用。",
-            allowedActions: ["apply"],
-          },
         }),
       },
       "/api/setup/onboarding/machine-integration/complete": {
@@ -576,11 +552,6 @@ describe("SetupRoute", () => {
             summary: "自动启动未启用。",
             allowedActions: ["apply"],
             autostart: { supported: true, enabled: false, canApply: true },
-          },
-          vscode: {
-            status: "complete",
-            summary: "VS Code 集成未启用。",
-            allowedActions: ["apply"],
           },
         }),
       },
@@ -867,13 +838,6 @@ describe("SetupRoute", () => {
               blocking: false,
             }),
             makeOnboardingStage({
-              id: "vscode",
-              title: "VS Code 集成",
-              status: "deferred",
-              summary: "你选择稍后再处理 VS Code 集成。",
-              blocking: false,
-            }),
-            makeOnboardingStage({
               id: "done",
               title: "完成",
               status: "complete",
@@ -1070,13 +1034,6 @@ function buildAutoConfigWorkflow(
         summary: "自动启动未启用。",
         blocking: false,
       }),
-      makeOnboardingStage({
-        id: "vscode",
-        title: "VS Code 集成",
-        status: "pending",
-        summary: "VS Code 集成未启用。",
-        blocking: false,
-      }),
     ],
   });
 }
@@ -1195,13 +1152,6 @@ function buildMenuWorkflow(app: ReturnType<typeof makeApp>) {
         title: "自动启动",
         status: "pending",
         summary: "自动启动未启用。",
-        blocking: false,
-      }),
-      makeOnboardingStage({
-        id: "vscode",
-        title: "VS Code 集成",
-        status: "pending",
-        summary: "VS Code 集成未启用。",
         blocking: false,
       }),
     ],

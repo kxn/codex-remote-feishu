@@ -49,7 +49,7 @@ func TestDetectAutostartReportsSupportedDisabledOnWindows(t *testing.T) {
 
 func TestApplyAutostartInstallsAndEnablesSystemdUserService(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	binaryPath := seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote"), "binary")
 
 	originalGOOS := serviceRuntimeGOOS
@@ -105,7 +105,7 @@ func TestApplyAutostartInstallsAndEnablesSystemdUserService(t *testing.T) {
 
 func TestApplyAutostartInstallsAndEnablesLaunchdUserService(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	binaryPath := seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote"), "binary")
 
 	originalGOOS := serviceRuntimeGOOS
@@ -170,7 +170,7 @@ func TestApplyAutostartInstallsAndEnablesLaunchdUserService(t *testing.T) {
 
 func TestApplyAutostartInstallsAndEnablesTaskSchedulerLogonService(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	binaryPath := seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote.exe"), "binary")
 
 	originalGOOS := serviceRuntimeGOOS
@@ -237,7 +237,7 @@ func TestApplyAutostartInstallsAndEnablesTaskSchedulerLogonService(t *testing.T)
 
 func TestDisableAutostartDisablesSystemdUserService(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	stubServiceUserHome(t, baseDir)
 	state := InstallState{
 		BaseDir:           baseDir,
@@ -314,7 +314,7 @@ func TestDisableAutostartDisablesSystemdUserService(t *testing.T) {
 
 func TestDetectAutostartReportsConfiguredDisabledState(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 	stubServiceUserHome(t, baseDir)
 	state := InstallState{
 		BaseDir:           baseDir,
@@ -430,7 +430,7 @@ func TestApplyAutostartDebugInstanceUsesDebugUnit(t *testing.T) {
 // detect report a configured service when no unit exists on disk.
 func TestDetectAutostartIgnoresStaleSystemdState(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 
 	originalGOOS := serviceRuntimeGOOS
 	originalHome := serviceUserHomeDir
@@ -485,7 +485,7 @@ func TestDetectAutostartIgnoresStaleSystemdState(t *testing.T) {
 // with no state file at all: detect must still report a clean disabled status.
 func TestDetectAutostartLaunchdStateMissing(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 
 	originalGOOS := serviceRuntimeGOOS
 	originalHome := serviceUserHomeDir
@@ -524,7 +524,7 @@ func TestDetectAutostartLaunchdStateMissing(t *testing.T) {
 // detect report a configured task when the task is missing on disk.
 func TestDetectAutostartTaskSchedulerIgnoresStaleState(t *testing.T) {
 	baseDir := t.TempDir()
-	statePath := defaultInstallStatePath(baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
 
 	originalGOOS := serviceRuntimeGOOS
 	originalHome := serviceUserHomeDir

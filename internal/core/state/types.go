@@ -793,7 +793,6 @@ type RequestPromptRecord struct {
 	StructuredForm           *RequestPromptStructuredFormRecord
 	CurrentQuestionIndex     int
 	HintText                 string
-	LocalKind                string
 	LocalMeta                map[string]string
 	DraftAnswers             map[string]string
 	StructuredDraftAnswers   map[string][]string

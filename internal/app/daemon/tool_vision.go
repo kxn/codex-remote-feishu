@@ -60,15 +60,6 @@ func describeImageToolDefinitions() []toolDefinition {
 	}}
 }
 
-// callerProfileVisionSupported 判断调用方实例当前生效 profile 是否声明主模型
-// 支持直接看图。实例或 profile 未知时保守返回 false（默认注入工具）。
-func (a *App) callerProfileVisionSupported(req *http.Request) bool {
-	if req == nil {
-		return false
-	}
-	return a.callerInstanceProfileVisionSupported(toolCallerInstanceIDFromContext(req.Context()))
-}
-
 func (a *App) callerInstanceProfileVisionSupported(instanceID string) bool {
 	loaded, err := a.loadAdminConfig()
 	if err != nil {

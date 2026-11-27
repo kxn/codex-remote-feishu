@@ -58,9 +58,6 @@ func TestBootstrapWritesConfigsAndStateWithoutLegacySettingsPatch(t *testing.T) 
 	if app.ID != "main" || app.AppID != "cli_xxx" || app.AppSecret != "secret" {
 		t.Fatalf("unexpected feishu app: %#v", app)
 	}
-	if cfg.Wrapper.IntegrationMode != "none" {
-		t.Fatalf("unexpected wrapper integration mode: %s", cfg.Wrapper.IntegrationMode)
-	}
 	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
 		t.Fatalf("expected legacy settings patch to stay disabled, stat err=%v", err)
 	}
@@ -252,10 +249,7 @@ func TestBootstrapWritesConfigWithoutTouchingVSCode(t *testing.T) {
 		t.Fatalf("bootstrap only: %v", err)
 	}
 
-	cfg := loadAppConfigForTest(t, state.ConfigPath)
-	if cfg.Wrapper.IntegrationMode != "none" {
-		t.Fatalf("wrapper integration mode = %q, want none", cfg.Wrapper.IntegrationMode)
-	}
+	_ = loadAppConfigForTest(t, state.ConfigPath)
 	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
 		t.Fatalf("expected settings.json to stay untouched, stat err=%v", err)
 	}

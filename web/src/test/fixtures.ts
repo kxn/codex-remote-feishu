@@ -20,7 +20,6 @@ import type {
   OpenCodeProfileSummary,
   PreviewDriveStatusResponse,
   RuntimeRequirementsDetectResponse,
-  VSCodeDetectResponse,
 } from "../lib/types";
 
 type BootstrapOverrides = Partial<
@@ -187,39 +186,6 @@ export function makeOpenCodeProfile(
   };
 }
 
-export function makeVSCodeDetect(
-  overrides: Partial<VSCodeDetectResponse> = {},
-): VSCodeDetectResponse {
-  return {
-    sshSession: false,
-    recommendedMode: "managed_shim",
-    currentMode: "managed_shim",
-    currentBinary: "/usr/local/bin/codex",
-    installStatePath: "/tmp/install-state.json",
-    settings: {
-      path: "/tmp/settings.json",
-      exists: true,
-      cliExecutable: "/usr/local/bin/codex",
-      matchesBinary: false,
-    },
-    latestShim: {
-      entrypoint: "/tmp/codex-shim.js",
-      exists: true,
-      kind: "tiny_shim",
-      repoManaged: true,
-      realBinaryPath: "/usr/local/bin/codex",
-      realBinaryExists: true,
-      sidecarPath: "/tmp/codex-shim.js.codex-remote.json",
-      sidecarExists: true,
-      sidecarValid: true,
-      installed: true,
-      matchesBinary: true,
-    },
-    needsShimReinstall: false,
-    ...overrides,
-  };
-}
-
 export function makeAutostartDetect(
   overrides: Partial<AutostartDetectResponse> = {},
 ): AutostartDetectResponse {
@@ -295,21 +261,19 @@ type OnboardingWorkflowAppOverrides = Partial<
 };
 
 type OnboardingWorkflowMachineStepOverrides = Partial<
-  Omit<OnboardingWorkflowMachineStep, "decision" | "autostart" | "vscode">
+  Omit<OnboardingWorkflowMachineStep, "decision" | "autostart">
 > & {
   decision?: Partial<OnboardingWorkflowDecision>;
   autostart?: Partial<AutostartDetectResponse>;
-  vscode?: Partial<VSCodeDetectResponse>;
 };
 
 type OnboardingWorkflowOverrides = Partial<
-  Omit<OnboardingWorkflowResponse, "completion" | "runtimeRequirements" | "app" | "autostart" | "vscode" | "guide" | "stages">
+  Omit<OnboardingWorkflowResponse, "completion" | "runtimeRequirements" | "app" | "autostart" | "guide" | "stages">
 > & {
   completion?: Partial<OnboardingWorkflowCompletion>;
   runtimeRequirements?: Partial<RuntimeRequirementsDetectResponse>;
   app?: OnboardingWorkflowAppOverrides | null;
   autostart?: OnboardingWorkflowMachineStepOverrides;
-  vscode?: OnboardingWorkflowMachineStepOverrides;
   guide?: Partial<OnboardingWorkflowGuide>;
   stages?: OnboardingWorkflowStage[];
 };
@@ -319,7 +283,6 @@ export function makeOnboardingWorkflow(
 ): OnboardingWorkflowResponse {
   const {
     autostart: autostartOverridesInput,
-    vscode: vscodeOverridesInput,
     ...workflowOverrides
   } = overrides;
   const currentApp = makeApp({
@@ -386,7 +349,6 @@ export function makeOnboardingWorkflow(
   const {
     decision: autostartDecisionOverrides,
     autostart: autostartDetectOverrides,
-    vscode: _unusedAutostartVSCodeOverrides,
     ...autostartStageOverrides
   } = autostartOverridesInput || {};
   const autostart: OnboardingWorkflowMachineStep = {
@@ -417,32 +379,6 @@ export function makeOnboardingWorkflow(
     error: autostartStageOverrides.error,
     ...autostartStageOverrides,
   };
-  const {
-    decision: vscodeDecisionOverrides,
-    vscode: vscodeDetectOverrides,
-    autostart: _unusedVSCodeAutostartOverrides,
-    ...vscodeStageOverrides
-  } = vscodeOverridesInput || {};
-  const vscode: OnboardingWorkflowMachineStep = {
-    ...makeOnboardingStage({
-      id: "vscode",
-      title: "VS Code 集成",
-      status: "pending",
-      summary: "VS Code 集成未启用。",
-      optional: true,
-      blocking: false,
-      allowedActions: ["apply"],
-    }),
-    vscode: makeVSCodeDetect(vscodeDetectOverrides || {}),
-    decision: vscodeDecisionOverrides
-      ? {
-          value: vscodeDecisionOverrides.value,
-          decidedAt: vscodeDecisionOverrides.decidedAt,
-        }
-      : undefined,
-    error: vscodeStageOverrides.error,
-    ...vscodeStageOverrides,
-  };
 
   return {
     apps: workflowOverrides.apps ?? (app ? [currentApp] : []),
@@ -463,7 +399,6 @@ export function makeOnboardingWorkflow(
     ),
     app,
     autostart,
-    vscode,
     guide: {
       autoConfiguredSummary:
         workflowOverrides.guide?.autoConfiguredSummary ??
@@ -473,7 +408,6 @@ export function makeOnboardingWorkflow(
           "完成飞书自动配置，确认缺失项与后果。",
           "在飞书后台确认机器人菜单配置。",
           "决定是否在这台机器上启用自动启动。",
-          "决定如何处理这台机器上的 VS Code 集成。",
         ],
       recommendedNextStep:
         workflowOverrides.guide?.recommendedNextStep ??
@@ -493,7 +427,6 @@ export function makeOnboardingWorkflow(
         autoConfig,
         menu,
         autostart,
-        vscode,
       ],
   };
 }

@@ -1,9 +1,5 @@
 package daemon
 
-func gitWorkspaceImportRuntimeKey(surfaceSessionID, pickerID string) string {
-	return pickerRuntimeKey(surfaceSessionID, pickerID)
-}
-
 func (a *App) beginGitWorkspaceImportRuntimeLocked(surfaceSessionID, pickerID string, cancel func()) string {
 	return beginCancellablePickerRuntime(a.gitWorkspaceImports, surfaceSessionID, pickerID, cancel)
 }

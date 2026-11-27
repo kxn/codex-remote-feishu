@@ -61,7 +61,3 @@ func defaultVSCodeSettingsPath(goos, homeDir string) string {
 	}
 	return filepath.Join(homeDir, ".config", "Code", "User", "settings.json")
 }
-
-func detectBundleEntrypoints(goos, goarch, homeDir string) []string {
-	return detectBundleEntrypointsFunc(goos, goarch, homeDir)
-}

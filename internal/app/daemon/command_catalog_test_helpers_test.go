@@ -110,24 +110,6 @@ func assertCatalogTextAvoidsFeishuMarkdown(t *testing.T, label, text string) {
 	}
 }
 
-func catalogHasOpenURLButton(catalog *control.FeishuPageView, label, openURL string) bool {
-	if catalog == nil {
-		return false
-	}
-	for _, section := range control.NormalizeFeishuPageView(*catalog).Sections {
-		for _, entry := range section.Entries {
-			for _, button := range entry.Buttons {
-				if button.Kind == control.CommandCatalogButtonOpenURL &&
-					button.Label == label &&
-					button.OpenURL == openURL {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func operationCardText(operation feishu.Operation) string {
 	parts := []string{}
 	if body := strings.TrimSpace(operation.CardBody); body != "" {
