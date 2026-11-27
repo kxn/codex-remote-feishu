@@ -31,25 +31,11 @@ type codexContextPreferenceResponse struct {
 	ContextPreference state.ProfileContextPreference `json:"contextPreference"`
 }
 
-type codexProfileReference struct {
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Reason string `json:"reason"`
-}
+type codexProfileReference = profileReference
 
-type codexProfileReferencesResponse struct {
-	ProfileID  string                  `json:"profileID"`
-	References []codexProfileReference `json:"references"`
-}
+type codexProfileReferencesResponse = profileReferencesResponse
 
-type codexProfileInUseError struct {
-	ProfileID  string
-	References []codexProfileReference
-}
-
-func (e *codexProfileInUseError) Error() string {
-	return "profile_in_use"
-}
+type codexProfileInUseError = profileInUseError
 
 type codexProfileWriteRequest struct {
 	Name            *string `json:"name"`
@@ -397,7 +383,7 @@ func (a *App) deleteCodexProfileLocked(profileID, expectedETag string) (state.Co
 		return currentSummary, currentETag, profilecontextstate.ErrETagMismatch
 	}
 	if references := a.codexProfileReferencesLocked(profileID); len(references) > 0 {
-		return currentSummary, currentETag, &codexProfileInUseError{ProfileID: profileID, References: references}
+		return currentSummary, currentETag, &profileInUseError{Code: "codex_profile_in_use", Message: "codex profile is still referenced", ProfileID: profileID, References: references}
 	}
 	updated := loaded.Config
 	updated.Codex.Profiles = append(append([]config.CodexAPIProfileRecord{}, updated.Codex.Profiles[:index]...), updated.Codex.Profiles[index+1:]...)
@@ -413,11 +399,11 @@ func (a *App) deleteCodexProfileLocked(profileID, expectedETag string) (state.Co
 	return currentSummary, currentETag, nil
 }
 
-func (a *App) codexProfileReferencesLocked(profileID string) []codexProfileReference {
+func (a *App) codexProfileReferencesLocked(profileID string) []profileReference {
 	profileID = strings.TrimSpace(profileID)
+	references := append([]profileReference(nil), a.teamRoleProfileReferences(agentproto.BackendCodex, profileID)...)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	references := make([]codexProfileReference, 0)
 	if a.botCapabilitySettingsState.store != nil {
 		for _, record := range a.botCapabilitySettingsState.store.Entries() {
 			if strings.TrimSpace(record.CodexProfileID) == profileID {
@@ -737,38 +723,23 @@ func (a *App) currentCodexAdmissionRefForProfileLocked(cfg config.AppConfig, pre
 	}, true
 }
 
+var codexProfileErrorSpec = profileServiceErrorSpec{
+	NotFoundCode:  "codex_profile_not_found",
+	NotFoundMsg:   "codex profile not found",
+	DuplicateCode: "duplicate_codex_profile_name",
+	DuplicateMsg:  "codex profile name already exists",
+	LimitCode:     "codex_profile_limit_reached",
+	LimitMsg:      "codex profile catalog limit reached",
+	InUseCode:     "codex_profile_in_use",
+	InUseMsg:      "codex profile is still referenced",
+	DegradedCode:  "profile_catalog_degraded",
+	DegradedMsg:   "codex profile catalog is unavailable",
+	WriteFailCode: "profile_write_failed",
+	WriteFailMsg:  "failed to save codex profile",
+	DefaultCode:   "invalid_codex_profile",
+	DefaultMsg:    "invalid codex profile",
+}
+
 func writeCodexProfileServiceError(w http.ResponseWriter, err error) {
-	var inUse *codexProfileInUseError
-	if errors.As(err, &inUse) {
-		references := inUse.References
-		if references == nil {
-			references = []codexProfileReference{}
-		}
-		writeAPIError(w, http.StatusConflict, apiError{
-			Code:    "codex_profile_in_use",
-			Message: "codex profile is still referenced",
-			Details: codexProfileReferencesResponse{
-				ProfileID:  strings.TrimSpace(inUse.ProfileID),
-				References: references,
-			},
-		})
-		return
-	}
-	message := err.Error()
-	switch {
-	case strings.Contains(message, "profile_not_found"):
-		writeAPIError(w, http.StatusNotFound, apiError{Code: "codex_profile_not_found", Message: "codex profile not found"})
-	case strings.Contains(message, "already exists"):
-		writeAPIError(w, http.StatusConflict, apiError{Code: "duplicate_codex_profile_name", Message: "codex profile name already exists"})
-	case strings.Contains(message, "catalog limit"):
-		writeAPIError(w, http.StatusConflict, apiError{Code: "codex_profile_limit_reached", Message: "codex profile catalog limit reached"})
-	case strings.Contains(message, "profile_in_use"):
-		writeAPIError(w, http.StatusConflict, apiError{Code: "codex_profile_in_use", Message: "codex profile is still referenced"})
-	case strings.Contains(message, "config_unavailable"), strings.Contains(message, "profile_catalog_degraded"):
-		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "profile_catalog_degraded", Message: "codex profile catalog is unavailable", Details: message})
-	case strings.Contains(message, "write_failed"):
-		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "profile_write_failed", Message: "failed to save codex profile", Details: message})
-	default:
-		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_codex_profile", Message: "invalid codex profile", Details: message})
-	}
+	writeProfileServiceError(w, codexProfileErrorSpec, err)
 }

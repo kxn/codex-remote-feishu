@@ -348,128 +348,45 @@ func (s *Service) continueWorkspaceAfterNormalBackendSwitch(surface *state.Surfa
 }
 
 func (s *Service) handleClaudeProfileCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
-	if !s.surfaceIsHeadless(surface) || s.surfaceBackend(surface) != agentproto.BackendClaude {
-		text := "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "claude_profile_mode_required", text)
-	}
-
-	parts := strings.Fields(strings.TrimSpace(action.Text))
-	if len(parts) <= 1 {
-		return s.openConfigCommandPageForAction(surface, action)
-	}
-	if len(parts) != 2 {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "用法：`/claudeprofile` 查看当前状态；`/claudeprofile <profile-id>`。",
-			FormDefaultValue: actionCommandArgumentText(action),
-		})
-	}
-
-	target, ok := s.resolveClaudeProfileSelection(parts[1])
-	if !ok {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "找不到这个 Claude 配置。请从下拉里选择已有配置，或到管理页先创建。",
-			FormDefaultValue: state.NormalizeClaudeProfileID(parts[1]),
-		})
-	}
-	if !target.Available {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       fmt.Sprintf("Claude 配置 %s 当前不可用：%s", s.claudeProfileDisplayName(target.ID), claudeProfileUnavailableReasonText(target)),
-			FormDefaultValue: strings.TrimSpace(target.ID),
-		})
-	}
-
-	currentProfileID := s.surfaceClaudeProfileID(surface)
-	currentWorkspaceKey := normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
-	hasDetachedWorkspaceToLaunch := currentWorkspaceKey != "" && surface.AttachedInstanceID == "" && surface.PendingHeadless == nil
-	targetLabel := s.claudeProfileDisplayName(target.ID)
-	if target.ID == currentProfileID && !hasDetachedWorkspaceToLaunch {
-		text := fmt.Sprintf("当前已在使用 Claude 配置：%s。", targetLabel)
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "info",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "claude_profile_current", text)
-	}
-
-	if blocked := s.blockRouteMutation(surface); blocked != nil {
-		if commandCardOwnsInlineResult(action) {
-			text := ""
-			if len(blocked) > 0 && blocked[0].Notice != nil {
-				text = blocked[0].Notice.Text
+	return s.handleProfileSwitchCommand(surface, action, profileSwitchCommandSpec{
+		Backend:          agentproto.BackendClaude,
+		EntityLabel:      "Claude 配置",
+		ModeRequiredText: "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。",
+		ModeRequiredCode: "claude_profile_mode_required",
+		UsageText:        "用法：`/claudeprofile` 查看当前状态；`/claudeprofile <profile-id>`。",
+		NotFoundText:     "找不到这个 Claude 配置。请从下拉里选择已有配置，或到管理页先创建。",
+		NormalizeRawArg:  state.NormalizeClaudeProfileID,
+		CurrentCode:      "claude_profile_current",
+		BusyText:         "当前仍有执行中的 turn、派发中的请求、排队消息或工作区准备流程，暂时不能切换 Claude 配置。请等待完成、/stop，或先 /detach。",
+		BusyCode:         "claude_profile_busy",
+		SwitchedCode:     "claude_profile_switched",
+		ResolveTarget: func(surface *state.SurfaceConsoleRecord, rawArg string) (profileSwitchTarget, bool) {
+			target, ok := s.resolveClaudeProfileSelection(rawArg)
+			if !ok {
+				return profileSwitchTarget{}, false
 			}
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return blocked
-	}
-
-	inst := s.root.Instances[surface.AttachedInstanceID]
-	if surface.PendingHeadless != nil || s.surfaceHasLiveRemoteWork(surface) || s.surfaceNeedsDelayedDetach(surface, inst) {
-		text := "当前仍有执行中的 turn、派发中的请求、排队消息或工作区准备流程，暂时不能切换 Claude 配置。请等待完成、/stop，或先 /detach。"
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "claude_profile_busy", text)
-	}
-
-	continuation := s.buildHeadlessContractSwitchContinuation(surface, currentWorkspaceKey, agentproto.BackendClaude)
-	events := s.discardDrafts(surface)
-	events = s.queueHeadlessContractRestart(events, surface, continuation)
-	events = append(events, s.finalizeDetachedSurface(surface)...)
-	s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
-		record.ClaudeProfileID = target.ID
-	}, func(local *state.SurfaceConsoleRecord) {
-		s.setSurfaceClaudeProfileID(local, target.ID)
-		if currentWorkspaceKey == "" {
-			// access/plan 为会话级设置，切换 profile 不重置。
-			clearSurfacePromptRuntimeOverride(local)
-		}
+			label := s.claudeProfileDisplayName(target.ID)
+			return profileSwitchTarget{
+				ID:              target.ID,
+				Label:           label,
+				Available:       target.Available,
+				UnavailableText: fmt.Sprintf("Claude 配置 %s 当前不可用：%s", label, claudeProfileUnavailableReasonText(target)),
+				IsCurrent:       target.ID == s.surfaceClaudeProfileID(surface),
+				ApplySelection: func(localSurface *state.SurfaceConsoleRecord, currentWorkspaceKey string) {
+					s.applySurfaceCapabilitySettingsMutation(localSurface, func(record *state.BotCapabilitySettingsRecord) {
+						record.ClaudeProfileID = target.ID
+					}, func(local *state.SurfaceConsoleRecord) {
+						s.setSurfaceClaudeProfileID(local, target.ID)
+						if currentWorkspaceKey == "" {
+							// access/plan 为会话级设置，切换 profile 不重置。
+							clearSurfacePromptRuntimeOverride(local)
+						}
+					})
+				},
+				BeforeRestartLaunch: s.restoreCurrentClaudeWorkspaceProfileSnapshot,
+			}, true
+		},
 	})
-	reconcileEvents := s.reconcileGatewayHeadlessSurfacesAfterContractChange(surface)
-	if currentWorkspaceKey == "" {
-		text := fmt.Sprintf("已切换到 Claude 配置：%s。当前没有接管中的工作区。", targetLabel)
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "success",
-				StatusText: text,
-			}, append(events, reconcileEvents...)...)
-		}
-		return append(append(events, reconcileEvents...), notice(surface, "claude_profile_switched", text)...)
-	}
-
-	s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{WorkspaceKey: currentWorkspaceKey})
-	if blocked := s.restoreCurrentClaudeWorkspaceProfileSnapshot(surface); len(blocked) != 0 {
-		return append(events, blocked...)
-	}
-	resumeEvents := s.restartHeadlessContractContinuation(surface, continuation)
-	statusText := fmt.Sprintf("已切换到 Claude 配置：%s。正在重新准备当前工作区。", targetLabel)
-	if commandCardOwnsInlineResult(action) {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			Sealed:     true,
-			StatusKind: "success",
-			StatusText: statusText,
-		}, append(append(events, reconcileEvents...), resumeEvents...)...)
-	}
-	events = append(append(events, reconcileEvents...), notice(surface, "claude_profile_switched", statusText)...)
-	return append(events, resumeEvents...)
 }
 
 func (s *Service) handleAutoWhipCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"os"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -12,10 +11,7 @@ func (a *App) syncAntigravityAvailabilityLocked(cfg config.AppConfig) {
 	if a == nil || a.service == nil {
 		return
 	}
-	env := a.headlessRuntime.BaseEnv
-	if len(env) == 0 {
-		env = os.Environ()
-	}
+	env := a.effectiveHeadlessBaseEnvLocked()
 	resolved, err := resolveAntigravityBinaryForRuntimeRequirements(env, strings.TrimSpace(cfg.Antigravity.BinaryPath))
 	avail := state.AntigravityAvailability{
 		Checked:        true,

@@ -26,20 +26,11 @@ func (a *ProjectDocumentAPI) CreateDocument(ctx context.Context, req ProjectCrea
 	const api = "docx.v1.document.create"
 	resp, err := DoSDK(ctx, a.broker, projectResourceSpec(api, req.FolderToken, false), func(ctx context.Context, c *lark.Client) (*larkdocx.CreateDocumentResp, error) {
 		resp, err := c.Docx.V1.Document.Create(ctx, larkdocx.NewCreateDocumentReqBuilder().Body(body).Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return ProjectDocumentMetadata{}, err
 	}
@@ -61,20 +52,11 @@ func (a *ProjectDocumentAPI) GetDocument(ctx context.Context, id ProjectDocument
 	const api = "docx.v1.document.get"
 	resp, err := DoSDK(ctx, a.broker, projectResourceSpec(api, string(id), true), func(ctx context.Context, c *lark.Client) (*larkdocx.GetDocumentResp, error) {
 		resp, err := c.Docx.V1.Document.Get(ctx, larkdocx.NewGetDocumentReqBuilder().DocumentId(string(id)).Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return ProjectDocumentMetadata{}, err
 	}
@@ -106,20 +88,11 @@ func (a *ProjectDocumentAPI) ListDocumentBlocksPage(ctx context.Context, req Pro
 			builder.PageToken(req.PageToken)
 		}
 		resp, err := c.Docx.V1.DocumentBlock.List(ctx, builder.Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil || resp.Data.HasMore == nil {
-			return resp, fmt.Errorf("%s returned missing pagination data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && (resp.Data == nil || resp.Data.HasMore == nil) {
+		err = fmt.Errorf("%s returned missing pagination data", api)
+	}
 	if resp == nil {
 		return result, err
 	}

@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -229,5 +231,56 @@ func TestAdminOpenCodeProfileReferencesBlockDelete(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "profile_in_use") {
 		t.Fatalf("delete conflict body missing profile_in_use: %s", rec.Body.String())
+	}
+}
+
+func TestAdminOpenCodeProfileTeamRoleReferenceBlocksDeleteAndDuplicateReturns409(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+	app, _, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	create := performAdminRequest(t, app, http.MethodPost, "/api/admin/opencode/profiles", `{
+  "name":"Team OC",
+  "providerType":"google_gemini",
+  "apiKey":"secret",
+  "model":"gemini-2.5-pro"
+}`)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())
+	}
+	var created opencodeProfileResponse
+	if err := json.NewDecoder(create.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	dup := performAdminRequest(t, app, http.MethodPost, "/api/admin/opencode/profiles", `{
+  "name":"Team OC",
+  "providerType":"google_gemini",
+  "apiKey":"secret",
+  "model":"gemini-2.5-pro"
+}`)
+	if dup.Code != http.StatusConflict {
+		t.Fatalf("duplicate create status = %d, want 409 body=%s", dup.Code, dup.Body.String())
+	}
+
+	if _, err := tr.Store.UpsertRole(context.Background(), team.Role{
+		ID:               "reviewer",
+		Name:             "Reviewer",
+		Responsibilities: "Code review",
+		Backend:          "opencode",
+		ModelProfile:     created.Profile.ID,
+	}); err != nil {
+		t.Fatalf("UpsertRole: %v", err)
+	}
+
+	deleted := performAdminRequestWithIfMatch(t, app, http.MethodDelete, "/api/admin/opencode/profiles/"+created.Profile.ID, "", created.Profile.ETag)
+	if deleted.Code != http.StatusConflict || !strings.Contains(deleted.Body.String(), `"team_role"`) {
+		t.Fatalf("expected 409 team_role conflict, got status=%d body=%s", deleted.Code, deleted.Body.String())
 	}
 }

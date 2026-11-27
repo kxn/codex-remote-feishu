@@ -3,7 +3,6 @@ package daemon
 import (
 	"log"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -128,12 +127,7 @@ func (a *App) buildAntigravitySettingsResponse(settings config.AntigravitySettin
 		stored.PromptInjectionMode = config.AntigravityPromptInjectionRuleFile
 	}
 
-	a.mu.Lock()
-	baseEnv := append([]string(nil), a.headlessRuntime.BaseEnv...)
-	a.mu.Unlock()
-	if len(baseEnv) == 0 {
-		baseEnv = os.Environ()
-	}
+	baseEnv := a.effectiveHeadlessBaseEnv()
 
 	envOverride := config.EnvAntigravityPromptInjectionMode(baseEnv)
 	effective := config.EffectiveAntigravityPromptInjectionMode(baseEnv, stored.PromptInjectionMode)

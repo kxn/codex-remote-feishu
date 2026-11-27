@@ -70,20 +70,11 @@ func (a *ProjectDocumentAPI) ResolveWikiNode(ctx context.Context, nodeToken Proj
 	resp, err := DoSDK(ctx, a.broker, projectResourceSpec(api, string(nodeToken), true), func(ctx context.Context, c *lark.Client) (*larkwiki.GetNodeSpaceResp, error) {
 		// obj_type=wiki is explicit: this method accepts navigation tokens only.
 		resp, err := c.Wiki.V2.Space.GetNode(ctx, larkwiki.NewGetNodeSpaceReqBuilder().Token(string(nodeToken)).ObjType("wiki").Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return ProjectWikiNode{}, err
 	}
@@ -128,20 +119,11 @@ func (a *ProjectDocumentAPI) CreateWikiNode(ctx context.Context, req ProjectCrea
 	const api = "wiki.v2.space.node.create"
 	resp, err := DoSDK(ctx, a.broker, projectResourceSpec(api, req.SpaceID, false), func(ctx context.Context, c *lark.Client) (*larkwiki.CreateSpaceNodeResp, error) {
 		resp, err := c.Wiki.V2.SpaceNode.Create(ctx, larkwiki.NewCreateSpaceNodeReqBuilder().SpaceId(req.SpaceID).Node(node).Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return ProjectWikiNode{}, err
 	}

@@ -168,3 +168,56 @@ func boolToInt(v bool) int {
 	}
 	return 0
 }
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func queryOneTx[T any](ctx context.Context, tx *sql.Tx, scan func(rowScanner) (T, error), query string, args ...any) (T, error) {
+	item, err := scan(tx.QueryRowContext(ctx, query, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		var zero T
+		return zero, ErrNotFound
+	}
+	return item, err
+}
+
+func queryOne[T any](ctx context.Context, s *Store, scan func(rowScanner) (T, error), query string, args ...any) (T, error) {
+	var out T
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = queryOneTx(ctx, tx, scan, query, args...)
+		return err
+	})
+	return out, err
+}
+
+func queryListTx[T any](ctx context.Context, tx *sql.Tx, scan func(rowScanner) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		item, scanErr := scan(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func queryList[T any](ctx context.Context, s *Store, scan func(rowScanner) (T, error), query string, args ...any) ([]T, error) {
+	var out []T
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = queryListTx(ctx, tx, scan, query, args...)
+		return err
+	})
+	return out, err
+}

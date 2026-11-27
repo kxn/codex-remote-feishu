@@ -274,61 +274,24 @@ func (s *Service) applyCommandConfigCardState(base *control.FeishuCatalogConfigV
 }
 
 func (s *Service) codexProfileCommandOptions(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
-	profiles := s.CodexProfiles()
-	options := make([]control.CommandCatalogFormFieldOption, 0, len(profiles))
-	labelCounts := map[string]int{}
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		labelCounts[label]++
-	}
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		if labelCounts[label] > 1 && !strings.EqualFold(label, strings.TrimSpace(profile.ID)) {
-			label += "（" + strings.TrimSpace(profile.ID) + "）"
-		}
-		if !profile.Available {
-			label += "（不可用）"
-		}
-		options = append(options, control.CommandCatalogFormFieldOption{
-			Label: label,
-			Value: strings.TrimSpace(profile.ID),
-		})
-	}
-	if len(options) == 0 && includeUnavailable && len(profiles) == 0 {
-		return []control.CommandCatalogFormFieldOption{{
-			Label: "本机默认",
-			Value: state.NativeCodexProfileID,
-		}}
-	}
-	return options
+	return buildProfileCommandOptions(
+		s.CodexProfiles(),
+		includeUnavailable,
+		func(p state.CodexProfileSummary) string { return p.ID },
+		func(p state.CodexProfileSummary) string { return p.Name },
+		func(p state.CodexProfileSummary) bool { return p.Available },
+		"本机默认",
+		state.NativeCodexProfileID,
+	)
 }
 
 func (s *Service) unavailableCodexProfileLines() []string {
-	lines := make([]string, 0)
-	for _, profile := range s.CodexProfiles() {
-		if profile.Available {
-			continue
-		}
-		name := strings.TrimSpace(profile.Name)
-		if name == "" {
-			name = strings.TrimSpace(profile.ID)
-		}
-		reason := codexProfileUnavailableReasonText(profile)
-		lines = append(lines, name+"："+reason)
-	}
-	return lines
+	return buildUnavailableProfileLines(
+		s.CodexProfiles(),
+		func(p state.CodexProfileSummary) bool { return p.Available },
+		codexProfileDisplayName,
+		codexProfileUnavailableReasonText,
+	)
 }
 
 func codexProfileUnavailableReasonText(profile state.CodexProfileSummary) string {
@@ -363,63 +326,24 @@ func (s *Service) claudeProfileCommandOptions() []control.CommandCatalogFormFiel
 }
 
 func (s *Service) claudeProfileCommandOptionsForSelection(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
-	profiles := s.ClaudeProfiles()
-	if len(profiles) == 0 {
-		if !includeUnavailable {
-			return nil
-		}
-		return []control.CommandCatalogFormFieldOption{{
-			Label: state.DefaultClaudeProfileName,
-			Value: state.DefaultClaudeProfileID,
-		}}
-	}
-	labelCounts := map[string]int{}
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		labelCounts[label]++
-	}
-	options := make([]control.CommandCatalogFormFieldOption, 0, len(profiles))
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		if labelCounts[label] > 1 && !strings.EqualFold(label, strings.TrimSpace(profile.ID)) {
-			label += "（" + strings.TrimSpace(profile.ID) + "）"
-		}
-		if !profile.Available {
-			label += "（不可用）"
-		}
-		options = append(options, control.CommandCatalogFormFieldOption{
-			Label: label,
-			Value: strings.TrimSpace(profile.ID),
-		})
-	}
-	return options
+	return buildProfileCommandOptions(
+		s.ClaudeProfiles(),
+		includeUnavailable,
+		claudeProfileRecordID,
+		func(p state.ClaudeProfileRecord) string { return p.Name },
+		func(p state.ClaudeProfileRecord) bool { return p.Available },
+		state.DefaultClaudeProfileName,
+		state.DefaultClaudeProfileID,
+	)
 }
 
 func (s *Service) unavailableClaudeProfileLines() []string {
-	lines := make([]string, 0)
-	for _, profile := range s.ClaudeProfiles() {
-		if profile.Available {
-			continue
-		}
-		name := strings.TrimSpace(profile.Name)
-		if name == "" {
-			name = strings.TrimSpace(profile.ID)
-		}
-		lines = append(lines, name+"："+claudeProfileUnavailableReasonText(profile))
-	}
-	return lines
+	return buildUnavailableProfileLines(
+		s.ClaudeProfiles(),
+		func(p state.ClaudeProfileRecord) bool { return p.Available },
+		claudeProfileDisplayName,
+		claudeProfileUnavailableReasonText,
+	)
 }
 
 func claudeProfileUnavailableReasonText(profile state.ClaudeProfileRecord) string {

@@ -514,17 +514,16 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 			}
 		}
 		op := BuildTasksDashboardCardOperation(project, tasks, roleNames, replyGW, chatID)
-		payloadBytes, _ := json.Marshal(map[string]any{
-			"title":    op.CardTitle,
-			"subtitle": op.CardSubtitle,
-			"body":     op.CardBody,
-		})
 		if _, enqErr := g.store.EnqueueOutbox(ctx, OutboxItem{
 			GatewayID:    replyGW,
 			ChatID:       chatID,
 			ReplyToMsgID: action.MessageID,
 			MsgKind:      OutboxKindCard,
-			PayloadJSON:  string(payloadBytes),
+			PayloadJSON: marshalOutboxCardPayload(outboxCardPayload{
+				Title:    op.CardTitle,
+				Subtitle: op.CardSubtitle,
+				Body:     op.CardBody,
+			}),
 		}); enqErr == nil && g.coord.outbox != nil {
 			g.coord.outbox.Wake()
 		}
@@ -699,20 +698,19 @@ func (g *GroupIngress) tryResolveDecisionReply(ctx context.Context, project Proj
 			gwID = strings.TrimSpace(role.GatewayID)
 		}
 		if gwID != "" && dec.CardMsgID != "" {
-			payload, _ := json.Marshal(map[string]any{
-				"messageId":  dec.CardMsgID,
-				"decisionId": resolved.ID,
-				"question":   resolved.Question,
-				"decision":   resolved.Decision,
-				"decidedBy":  resolved.DecidedBy,
-				"taskId":     resolved.TaskID,
-				"roleId":     resolved.RequestedByRoleID,
-			})
 			_, _ = g.store.EnqueueOutbox(ctx, OutboxItem{
-				GatewayID:   gwID,
-				ChatID:      project.ChatID,
-				MsgKind:     OutboxKindUpdateCard,
-				PayloadJSON: string(payload),
+				GatewayID: gwID,
+				ChatID:    project.ChatID,
+				MsgKind:   OutboxKindUpdateCard,
+				PayloadJSON: marshalOutboxCardPayload(outboxCardPayload{
+					MessageID:  dec.CardMsgID,
+					DecisionID: resolved.ID,
+					Question:   resolved.Question,
+					Decision:   resolved.Decision,
+					DecidedBy:  resolved.DecidedBy,
+					TaskID:     resolved.TaskID,
+					RoleID:     resolved.RequestedByRoleID,
+				}),
 			})
 			if g.coord.outbox != nil {
 				g.coord.outbox.Wake()

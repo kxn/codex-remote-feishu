@@ -30,6 +30,7 @@ import {
 } from "./ConfigEditorShared";
 import {
   appendOrReplaceProfileItem,
+  formatProfileReferenceLabel,
   maxProfileTextLengthMessage,
   removeProfileItem,
   requiredProfileFieldMessage,
@@ -802,56 +803,7 @@ function describeCodexProfileError(error: unknown): string {
 }
 
 function safeReferenceLabel(reference: CodexProfileReference): string {
-  const kind = referenceKindLabel(reference.kind);
-  const name = sanitizeReferenceName(reference.name);
-  const reason = referenceReasonLabel(reference.reason);
-  return [kind, name, reason].filter(Boolean).join(" · ");
-}
-
-function referenceKindLabel(value?: string): string {
-  switch (value?.trim()) {
-    case "active_instance":
-    case "surface_desired":
-    case "surface_actual":
-    case "session":
-    case "thread":
-      return "会话";
-    case "pending_headless":
-      return "待启动";
-    case "queue_item":
-    case "active_queue_item":
-    case "queued_request":
-    case "queue":
-      return "队列";
-    case "bot_default":
-      return "机器人";
-    case "team_role":
-      return "AI 团队角色";
-    case "workspace":
-      return "工作区";
-    default:
-      return "使用中";
-  }
-}
-
-function referenceReasonLabel(value?: string): string {
-  switch (value?.trim()) {
-    case "profile_in_use":
-    case "active_session":
-      return "正在使用";
-    case "pending_request":
-      return "等待处理";
-    default:
-      return "";
-  }
-}
-
-function sanitizeReferenceName(value?: string): string {
-  const text = value?.trim() || "";
-  if (!text || text.includes("/") || text.includes("\\") || text.includes(":")) {
-    return "";
-  }
-  return text;
+  return formatProfileReferenceLabel(reference, true);
 }
 
 function normalizeCodexReasoningEffort(value: string | undefined): string {

@@ -64,13 +64,7 @@ func (g *LiveGateway) uploadImagePath(ctx context.Context, path string) (string,
 		resp, err := client.Im.V1.Image.Create(callCtx, larkim.NewCreateImageReqBuilder().
 			Body(body).
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.image.create", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.image.create", resp, err)
 	})
 	if err != nil {
 		return "", err
@@ -96,13 +90,7 @@ func (g *LiveGateway) uploadImageBytes(ctx context.Context, data []byte) (string
 				Image(bytes.NewReader(data)).
 				Build()).
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.image.create", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.image.create", resp, err)
 	})
 	if err != nil {
 		return "", err

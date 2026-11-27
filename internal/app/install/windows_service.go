@@ -377,28 +377,14 @@ func taskSchedulerLogonStopAndWait(ctx context.Context, state InstallState, time
 	if err := taskSchedulerLogonStop(ctx, state); err != nil {
 		return err
 	}
-	if poll <= 0 {
-		poll = 100 * time.Millisecond
-	}
-	deadline := time.Now().Add(timeout)
 	taskName := taskSchedulerTaskNameForInstance(state.InstanceID)
-	for {
+	return pollUntilServiceStopped(ctx, timeout, poll, func() (bool, string, error) {
 		running, err := taskSchedulerLogonIsRunning(ctx, state)
 		if err != nil {
-			return fmt.Errorf("confirm task scheduler stop for %s: %w", taskName, err)
+			return false, "", fmt.Errorf("confirm task scheduler stop for %s: %w", taskName, err)
 		}
-		if !running {
-			return nil
-		}
-		if timeout <= 0 || time.Now().After(deadline) {
-			return fmt.Errorf("task scheduler task %s still running after %s", taskName, timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
-		}
-	}
+		return !running, fmt.Sprintf("task scheduler task %s still running after %s", taskName, timeout), nil
+	})
 }
 
 func taskSchedulerLogonRestart(ctx context.Context, state InstallState) error {

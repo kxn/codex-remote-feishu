@@ -4,6 +4,7 @@ import {
   describeAutoConfigBlockingReason,
   describeAutoConfigRequirementDisplay,
   groupAutoConfigRequirements,
+  noticeFromAutoConfigView,
   onboardingAutoConfigNoticeTone,
 } from "./feishuAutoConfig";
 import { makeAutoConfigPlan } from "../../test/fixtures";
@@ -154,5 +155,34 @@ describe("feishu auto-config shared helpers", () => {
       expect(copy).not.toContain("field validation failed");
       expect(copy).not.toContain("application.v6.application.get");
     }
+  });
+
+  it("maps extended manifest feature labels and auto-config fallback notices", () => {
+    for (const [feature, expectedLabel] of [
+      ["setup_app_management", "飞书应用自助配置与权限检查"],
+      ["team_docx_resources", "项目云文档资料"],
+      ["team_wiki_resources", "项目知识库空间"],
+      ["project_member_invites", "项目群成员邀请"],
+      ["project_navigation", "项目群信息读取"],
+    ]) {
+      expect(
+        describeAutoConfigRequirementDisplay({
+          kind: "scope",
+          key: "test:scope",
+          feature,
+          required: false,
+          present: false,
+        }).detail,
+      ).toBe(expectedLabel);
+    }
+
+    expect(noticeFromAutoConfigView(undefined)).toBeNull();
+    expect(noticeFromAutoConfigView({ error: "boom" })).toEqual({
+      tone: "warn",
+      message: "已保存机器人，但暂时无法确认飞书配置结果。",
+    });
+    expect(
+      noticeFromAutoConfigView({ plan: makeAutoConfigPlan(), error: "ignored" }),
+    ).toBeNull();
   });
 });

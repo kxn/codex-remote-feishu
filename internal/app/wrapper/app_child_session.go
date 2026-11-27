@@ -45,8 +45,21 @@ func (a *App) launchCodexChildSession(ctx context.Context, rawLogger *debuglog.R
 	if err != nil {
 		return nil, err
 	}
+	return a.spawnBootstrappedChildSession(ctx, "child", childBinary, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
+		return a.bootstrapHeadlessCodex(childStdin, childStdout, rawLogger, reportProblem)
+	})
+}
+
+func (a *App) spawnBootstrappedChildSession(
+	ctx context.Context,
+	startLabel string,
+	binaryPath string,
+	childArgs []string,
+	childEnv []string,
+	bootstrap func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error),
+) (*childSession, error) {
 	childCtx, childCancel := context.WithCancel(ctx)
-	cmd := execlaunch.CommandContext(childCtx, childBinary, childArgs...)
+	cmd := execlaunch.CommandContext(childCtx, binaryPath, childArgs...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -58,10 +71,10 @@ func (a *App) launchCodexChildSession(ctx context.Context, rawLogger *debuglog.R
 		childCancel()
 		return nil, err
 	}
-	a.debugf("child started: binary=%s pid=%d cwd=%s", childBinary, cmd.Process.Pid, a.config.WorkspaceRoot)
+	a.debugf("%s started: binary=%s pid=%d cwd=%s", startLabel, binaryPath, cmd.Process.Pid, a.config.WorkspaceRoot)
 
 	bootstrappedStdout, err := a.runChildBootstrap(ctx, wrapperBootstrapTimeout, childCancel, func() (io.Reader, error) {
-		return a.bootstrapHeadlessCodex(childStdin, childStdout, rawLogger, reportProblem)
+		return bootstrap(childStdin, childStdout)
 	})
 	if err != nil {
 		childCancel()

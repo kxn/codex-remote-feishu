@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
 func TestLegacyAdminCodexProvidersAPIRemoved(t *testing.T) {
@@ -745,4 +747,54 @@ func assertAdminAPIErrorCode(t *testing.T, rec *httptest.ResponseRecorder, code 
 		t.Fatalf("API error code = %q, want %q body=%s", payload.Error.Code, code, rec.Body.String())
 	}
 	return payload.Error
+}
+
+func TestAdminCodexProfileTeamRoleReferenceBlocksDelete(t *testing.T) {
+	app, _ := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: t.TempDir(), LogsDir: t.TempDir()},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	create := performAdminRequest(t, app, http.MethodPost, "/api/admin/codex/profiles", `{
+  "name":"Team Architect Codex",
+  "baseURL":"https://api.example/v1",
+  "apiKey":"sk-team",
+  "model":"gpt-5.5",
+  "reasoningEffort":"high"
+}`)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())
+	}
+	var created codexProfileResponse
+	if err := json.NewDecoder(create.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	if _, err := tr.Store.UpsertRole(context.Background(), team.Role{
+		ID:               "architect",
+		Name:             "Architect",
+		Responsibilities: "System design",
+		Backend:          "codex",
+		ModelProfile:     created.Profile.ID,
+	}); err != nil {
+		t.Fatalf("UpsertRole: %v", err)
+	}
+
+	deleted := performAdminRequestWithIfMatch(t, app, http.MethodDelete, "/api/admin/codex/profiles/"+created.Profile.ID, "", created.Profile.ETag)
+	if deleted.Code != http.StatusConflict {
+		t.Fatalf("delete status = %d, want 409 body=%s", deleted.Code, deleted.Body.String())
+	}
+	errPayload := assertAdminAPIErrorCode(t, deleted, "codex_profile_in_use")
+	detailsRaw, _ := json.Marshal(errPayload.Details)
+	var details codexProfileReferencesResponse
+	if err := json.Unmarshal(detailsRaw, &details); err != nil {
+		t.Fatalf("decode details: %v", err)
+	}
+	if len(details.References) != 1 || details.References[0].Kind != "team_role" {
+		t.Fatalf("expected team_role reference, got %#v", details.References)
+	}
 }

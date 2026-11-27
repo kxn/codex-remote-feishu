@@ -18,40 +18,7 @@ type TaskHistoryReport struct {
 }
 
 func (s *Store) UnassignTask(ctx context.Context, projectID, taskRef, callerRoleID string, allowOverride bool) (Task, error) {
-	projectID = strings.TrimSpace(projectID)
-	callerRoleID = strings.TrimSpace(callerRoleID)
-	if projectID == "" || callerRoleID == "" {
-		return Task{}, ErrInvalidArgument
-	}
-	now := s.nowUTC()
-	var updated Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
-		if err != nil {
-			return err
-		}
-		if IsTerminalTaskStatus(t.Status) {
-			return fmt.Errorf("%w: cannot unassign terminal task (%s)", ErrInvalidArgument, t.Status)
-		}
-		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID && !allowOverride {
-			return fmt.Errorf("%w: task #%d is owned by %s", ErrForbidden, t.TaskNumber, t.OwnerRoleID)
-		}
-		t.OwnerRoleID = ""
-		t.AssigneeReason = ""
-		if t.Status == TaskRunning || t.Status == TaskWaitingHuman {
-			t.Status = TaskPending
-		}
-		t.Revision++
-		t.UpdatedAt = now
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = '', assignee_reason = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
-			return err
-		}
-		updated = t
-		return nil
-	})
-	return updated, err
+	return s.releaseTaskOwner(ctx, projectID, taskRef, callerRoleID, allowOverride, false, "unassign")
 }
 
 func (s *Store) DeleteTask(ctx context.Context, projectID, taskRef, callerRoleID, reason string, allowOverride bool) (Task, error) {

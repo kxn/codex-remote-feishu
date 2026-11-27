@@ -68,11 +68,7 @@ func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, e
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
 	}
-	baseEnv := a.headlessRuntime.BaseEnv
-	if len(baseEnv) == 0 {
-		baseEnv = os.Environ()
-	}
-	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, baseEnv)
+	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, a.effectiveHeadlessBaseEnv())
 }
 
 func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string, baseEnv []string) (runtimeRequirementsResponse, error) {

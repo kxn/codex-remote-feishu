@@ -325,13 +325,7 @@ func (g *LiveGateway) fetchMessage(ctx context.Context, messageID string) (*gate
 		resp, err := client.Im.V1.Message.Get(callCtx, larkim.NewGetMessageReqBuilder().
 			MessageId(messageID).
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.message.get", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.message.get", resp, err)
 	})
 	if err != nil {
 		return nil, err
@@ -407,13 +401,7 @@ func (g *LiveGateway) downloadImage(ctx context.Context, messageID, imageKey str
 			FileKey(imageKey).
 			Type("image").
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.message_resource.get", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.message_resource.get", resp, err)
 	})
 	if err != nil {
 		return "", "", err
@@ -469,13 +457,7 @@ func (g *LiveGateway) downloadFile(ctx context.Context, messageID, fileKey, file
 			FileKey(fileKey).
 			Type("file").
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.message_resource.get", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.message_resource.get", resp, err)
 	})
 	if err != nil {
 		return "", err

@@ -34,20 +34,11 @@ func (a *ProjectDocumentAPI) AppendDocumentBlocks(ctx context.Context, req Proje
 			builder.ClientToken(req.ClientToken)
 		}
 		resp, err := c.Docx.V1.DocumentBlockChildren.Create(ctx, builder.Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return result, err
 	}
@@ -96,20 +87,11 @@ func (a *ProjectDocumentAPI) UpdateDocumentBlocks(ctx context.Context, req Proje
 			builder.ClientToken(req.ClientToken)
 		}
 		resp, err := c.Docx.V1.DocumentBlock.BatchUpdate(ctx, builder.Build())
-		if err != nil {
-			return resp, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return resp, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return resp, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
+	if err == nil && resp != nil && resp.Data == nil {
+		err = fmt.Errorf("%s returned nil data", api)
+	}
 	if resp == nil {
 		return result, err
 	}

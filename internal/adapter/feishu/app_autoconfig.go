@@ -354,13 +354,11 @@ func getApplicationConfig(ctx context.Context, broker *FeishuCallBroker, client 
 			AppId(strings.TrimSpace(appID)).
 			Lang("zh_cn").
 			Build()
-		return sdkClient.Application.V6.Application.Get(callCtx, req)
+		resp, err := sdkClient.Application.V6.Application.Get(callCtx, req)
+		return checkSDKResp("application.v6.application.get", resp, err)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if !resp.Success() {
-		return nil, newAPIError("application.v6.application.get", resp.ApiResp, resp.CodeError)
 	}
 	if resp.Data == nil {
 		return nil, nil
@@ -382,13 +380,11 @@ func getApplicationVersion(ctx context.Context, broker *FeishuCallBroker, client
 			VersionId(strings.TrimSpace(versionID)).
 			Lang("zh_cn").
 			Build()
-		return sdkClient.Application.V6.ApplicationAppVersion.Get(callCtx, req)
+		resp, err := sdkClient.Application.V6.ApplicationAppVersion.Get(callCtx, req)
+		return checkSDKResp("application.v6.application_app_version.get", resp, err)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if !resp.Success() {
-		return nil, newAPIError("application.v6.application_app_version.get", resp.ApiResp, resp.CodeError)
 	}
 	if resp.Data == nil {
 		return nil, nil
@@ -410,13 +406,11 @@ func listApplicationVersions(ctx context.Context, broker *FeishuCallBroker, clie
 			Lang("zh_cn").
 			PageSize(2).
 			Build()
-		return sdkClient.Application.V6.ApplicationAppVersion.List(callCtx, req)
+		resp, err := sdkClient.Application.V6.ApplicationAppVersion.List(callCtx, req)
+		return checkSDKResp("application.v6.application_app_version.list", resp, err)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if !resp.Success() {
-		return nil, newAPIError("application.v6.application_app_version.list", resp.ApiResp, resp.CodeError)
 	}
 	if resp.Data == nil {
 		return nil, nil

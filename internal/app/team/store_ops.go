@@ -70,48 +70,18 @@ func (s *Store) SyncRoleBotIdentity(ctx context.Context, gatewayID, botAppID, bo
 }
 
 func (s *Store) GetRole(ctx context.Context, roleID string) (Role, error) {
-	var out Role
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = getRoleTx(ctx, tx, roleID)
-		return err
-	})
-	return out, err
+	return queryOne(ctx, s, scanRoleRow, `SELECT `+roleSelectColumns+` FROM roles WHERE id = ?`, strings.TrimSpace(roleID))
 }
 
 func getRoleTx(ctx context.Context, tx *sql.Tx, roleID string) (Role, error) {
-	row := tx.QueryRowContext(ctx, `
-		SELECT `+roleSelectColumns+`
-		FROM roles WHERE id = ?
-	`, strings.TrimSpace(roleID))
-	role, err := scanRoleRow(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Role{}, ErrNotFound
-	}
-	return role, err
+	return queryOneTx(ctx, tx, scanRoleRow, `SELECT `+roleSelectColumns+` FROM roles WHERE id = ?`, strings.TrimSpace(roleID))
 }
 
 func (s *Store) ListRoles(ctx context.Context) ([]Role, error) {
-	var out []Role
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT `+roleSelectColumns+`
-			FROM roles ORDER BY is_leader DESC, name ASC, id ASC
-		`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			r, scanErr := scanRoleRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, r)
-		}
-		return rows.Err()
-	})
-	return out, err
+	return queryList(ctx, s, scanRoleRow, `
+		SELECT `+roleSelectColumns+`
+		FROM roles ORDER BY is_leader DESC, name ASC, id ASC
+	`)
 }
 
 func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
@@ -149,44 +119,27 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 }
 
 func (s *Store) GetProject(ctx context.Context, projectID string) (Project, error) {
-	var out Project
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = getProjectTx(ctx, tx, projectID)
-		return err
-	})
-	return out, err
-}
-
-func (s *Store) GetProjectByChatID(ctx context.Context, chatID string) (Project, error) {
-	var out Project
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-			       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
-			FROM projects WHERE chat_id = ?
-		`, strings.TrimSpace(chatID))
-		var err error
-		out, err = scanProject(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	})
-	return out, err
-}
-
-func getProjectTx(ctx context.Context, tx *sql.Tx, projectID string) (Project, error) {
-	row := tx.QueryRowContext(ctx, `
+	return queryOne(ctx, s, scanProject, `
 		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
 		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
 		FROM projects WHERE id = ?
 	`, strings.TrimSpace(projectID))
-	p, err := scanProject(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Project{}, ErrNotFound
-	}
-	return p, err
+}
+
+func (s *Store) GetProjectByChatID(ctx context.Context, chatID string) (Project, error) {
+	return queryOne(ctx, s, scanProject, `
+		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
+		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		FROM projects WHERE chat_id = ?
+	`, strings.TrimSpace(chatID))
+}
+
+func getProjectTx(ctx context.Context, tx *sql.Tx, projectID string) (Project, error) {
+	return queryOneTx(ctx, tx, scanProject, `
+		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
+		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		FROM projects WHERE id = ?
+	`, strings.TrimSpace(projectID))
 }
 
 func scanProject(r rowScanner) (Project, error) {
@@ -247,25 +200,17 @@ func (s *Store) UpsertProjectMember(ctx context.Context, m ProjectMember) (Proje
 }
 
 func (s *Store) GetProjectMember(ctx context.Context, projectID, roleID string) (ProjectMember, error) {
-	var out ProjectMember
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = getProjectMemberTx(ctx, tx, projectID, roleID)
-		return err
-	})
-	return out, err
-}
-
-func getProjectMemberTx(ctx context.Context, tx *sql.Tx, projectID, roleID string) (ProjectMember, error) {
-	row := tx.QueryRowContext(ctx, `
+	return queryOne(ctx, s, scanProjectMemberRow, `
 		SELECT `+memberSelectColumns+`
 		FROM project_members WHERE project_id = ? AND role_id = ?
 	`, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
-	m, err := scanProjectMemberRow(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ProjectMember{}, ErrNotFound
-	}
-	return m, err
+}
+
+func getProjectMemberTx(ctx context.Context, tx *sql.Tx, projectID, roleID string) (ProjectMember, error) {
+	return queryOneTx(ctx, tx, scanProjectMemberRow, `
+		SELECT `+memberSelectColumns+`
+		FROM project_members WHERE project_id = ? AND role_id = ?
+	`, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
 }
 
 func (s *Store) UpdateMemberSessionAndWorktree(ctx context.Context, projectID, roleID, sessionID, worktreePath string) error {
@@ -376,25 +321,11 @@ func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task
 }
 
 func (s *Store) GetTask(ctx context.Context, taskID string) (Task, error) {
-	var out Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = getTaskTx(ctx, tx, taskID)
-		return err
-	})
-	return out, err
+	return queryOne(ctx, s, scanTaskRow, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ?`, strings.TrimSpace(taskID))
 }
 
 func getTaskTx(ctx context.Context, tx *sql.Tx, taskID string) (Task, error) {
-	row := tx.QueryRowContext(ctx, `
-		SELECT `+taskSelectColumns+`
-		FROM tasks WHERE id = ?
-	`, strings.TrimSpace(taskID))
-	t, err := scanTaskRow(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Task{}, ErrNotFound
-	}
-	return t, err
+	return queryOneTx(ctx, tx, scanTaskRow, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ?`, strings.TrimSpace(taskID))
 }
 
 func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status TaskStatus, summary string) (Task, error) {
@@ -552,21 +483,11 @@ func (s *Store) RequeueInbox(ctx context.Context, inboxID string) error {
 }
 
 func (s *Store) GetInboxMessage(ctx context.Context, inboxID string) (InboxMessage, error) {
-	var out InboxMessage
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, dedup_key, project_id, task_id, target_role_id, from_actor,
-			       source_msg_id, content, attachments_json, status, created_at, claimed_at
-			FROM inbox_messages WHERE id = ?
-		`, strings.TrimSpace(inboxID))
-		var err error
-		out, err = scanInboxMessage(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	})
-	return out, err
+	return queryOne(ctx, s, scanInboxMessage, `
+		SELECT id, dedup_key, project_id, task_id, target_role_id, from_actor,
+		       source_msg_id, content, attachments_json, status, created_at, claimed_at
+		FROM inbox_messages WHERE id = ?
+	`, strings.TrimSpace(inboxID))
 }
 
 func scanInboxMessage(r rowScanner) (InboxMessage, error) {

@@ -76,62 +76,14 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 		}
 		profileID := s.surfaceProfileIDForBackend(surface, agentproto.BackendClaude)
 		profile, ok := s.resolveClaudeProfileSelection(profileID)
-		if !ok {
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendClaude,
-				ProfileID:    profileID,
-				ProfileName:  profileID,
-				Missing:      true,
-				Reason:       fmt.Sprintf("Claude 配置 %s 已不存在。", profileID),
-				CommandID:    control.FeishuCommandClaudeProfile,
-				SlashCommand: "/claudeprofile",
-				BackendLabel: "Claude",
-			}, false
-		}
-		if !profile.Available {
-			display := claudeProfileDisplayName(profile)
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendClaude,
-				ProfileID:    profile.ID,
-				ProfileName:  display,
-				Reason:       fmt.Sprintf("Claude 配置 %s 当前不可用：%s", display, claudeProfileUnavailableReasonText(profile)),
-				CommandID:    control.FeishuCommandClaudeProfile,
-				SlashCommand: "/claudeprofile",
-				BackendLabel: "Claude",
-			}, false
-		}
-		return surfaceProfileDriftIssue{}, true
+		return validateResolvedCatalogProfile(agentproto.BackendClaude, "Claude 配置", profileID, ok, profile.ID, func() string { return claudeProfileDisplayName(profile) }, profile.Available, func() string { return claudeProfileUnavailableReasonText(profile) })
 	case agentproto.BackendOpenCode:
 		if len(s.root.OpenCodeProfiles) == 0 {
 			return surfaceProfileDriftIssue{}, true
 		}
 		profileID := s.surfaceProfileIDForBackend(surface, agentproto.BackendOpenCode)
 		profile, ok := s.resolveOpenCodeProfileSelection(profileID)
-		if !ok {
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendOpenCode,
-				ProfileID:    profileID,
-				ProfileName:  profileID,
-				Missing:      true,
-				Reason:       fmt.Sprintf("OpenCode Profile %s 已不存在。", profileID),
-				CommandID:    control.FeishuCommandOpenCodeProfile,
-				SlashCommand: "/opencodeprofile",
-				BackendLabel: "OpenCode",
-			}, false
-		}
-		if !profile.Available {
-			display := openCodeProfileDisplayName(profile)
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendOpenCode,
-				ProfileID:    profile.ID,
-				ProfileName:  display,
-				Reason:       fmt.Sprintf("OpenCode Profile %s 当前不可用：%s", display, openCodeProfileUnavailableReasonText(profile)),
-				CommandID:    control.FeishuCommandOpenCodeProfile,
-				SlashCommand: "/opencodeprofile",
-				BackendLabel: "OpenCode",
-			}, false
-		}
-		return surfaceProfileDriftIssue{}, true
+		return validateResolvedCatalogProfile(agentproto.BackendOpenCode, "OpenCode Profile", profileID, ok, profile.ID, func() string { return openCodeProfileDisplayName(profile) }, profile.Available, func() string { return openCodeProfileUnavailableReasonText(profile) })
 	case agentproto.BackendAntigravity:
 		avail := s.root.AntigravityAvailability
 		if !avail.Checked || avail.BinaryResolved {
@@ -141,47 +93,47 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 		if errText := strings.TrimSpace(avail.ErrorMessage); errText != "" {
 			reason = fmt.Sprintf("Antigravity (agy) 当前不可用：%s", errText)
 		}
-		return surfaceProfileDriftIssue{
-			Backend:      agentproto.BackendAntigravity,
-			ProfileID:    "default",
-			ProfileName:  "default",
-			Reason:       reason,
-			CommandID:    control.FeishuCommandMode,
-			SlashCommand: "/mode",
-			BackendLabel: "Antigravity",
-		}, false
+		issue := profileIssueMetadataForBackend(agentproto.BackendAntigravity)
+		issue.ProfileID = "default"
+		issue.ProfileName = "default"
+		issue.Reason = reason
+		return issue, false
 	default:
 		if len(s.root.CodexProfiles) == 0 {
 			return surfaceProfileDriftIssue{}, true
 		}
 		profileID := s.surfaceProfileIDForBackend(surface, agentproto.BackendCodex)
 		profile, ok := s.resolveCodexProfileSelection(profileID)
-		if !ok {
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendCodex,
-				ProfileID:    profileID,
-				ProfileName:  profileID,
-				Missing:      true,
-				Reason:       fmt.Sprintf("Codex Profile %s 已不存在。", profileID),
-				CommandID:    control.FeishuCommandCodexProfile,
-				SlashCommand: "/codexprofile",
-				BackendLabel: "Codex",
-			}, false
-		}
-		if !profile.Available {
-			display := codexProfileDisplayName(profile)
-			return surfaceProfileDriftIssue{
-				Backend:      agentproto.BackendCodex,
-				ProfileID:    profile.ID,
-				ProfileName:  display,
-				Reason:       fmt.Sprintf("Codex Profile %s 当前不可用：%s", display, codexProfileUnavailableReasonText(profile)),
-				CommandID:    control.FeishuCommandCodexProfile,
-				SlashCommand: "/codexprofile",
-				BackendLabel: "Codex",
-			}, false
-		}
-		return surfaceProfileDriftIssue{}, true
+		return validateResolvedCatalogProfile(agentproto.BackendCodex, "Codex Profile", profileID, ok, profile.ID, func() string { return codexProfileDisplayName(profile) }, profile.Available, func() string { return codexProfileUnavailableReasonText(profile) })
 	}
+}
+
+func validateResolvedCatalogProfile(
+	backend agentproto.Backend,
+	entityLabel string,
+	profileID string,
+	ok bool,
+	resolvedID string,
+	displayName func() string,
+	available bool,
+	unavailableReason func() string,
+) (surfaceProfileDriftIssue, bool) {
+	meta := profileIssueMetadataForBackend(backend)
+	if !ok {
+		meta.ProfileID = profileID
+		meta.ProfileName = profileID
+		meta.Missing = true
+		meta.Reason = fmt.Sprintf("%s %s 已不存在。", entityLabel, profileID)
+		return meta, false
+	}
+	if !available {
+		display := displayName()
+		meta.ProfileID = resolvedID
+		meta.ProfileName = display
+		meta.Reason = fmt.Sprintf("%s %s 当前不可用：%s", entityLabel, display, unavailableReason())
+		return meta, false
+	}
+	return surfaceProfileDriftIssue{}, true
 }
 
 func claudeProfileDisplayName(profile state.ClaudeProfileRecord) string {

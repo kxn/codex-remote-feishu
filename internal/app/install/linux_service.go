@@ -216,28 +216,16 @@ func systemdUserStopAndWait(ctx context.Context, state InstallState, timeout, po
 	if err := systemdUserStop(ctx, state); err != nil {
 		return err
 	}
-	if poll <= 0 {
-		poll = 100 * time.Millisecond
-	}
-	deadline := time.Now().Add(timeout)
 	unitName := systemdUserUnitName(state)
-	for {
+	return pollUntilServiceStopped(ctx, timeout, poll, func() (bool, string, error) {
 		current, err := systemdUserReadUnitState(ctx, state)
 		if err != nil {
-			return fmt.Errorf("confirm systemd user stop for %s: %w", unitName, err)
+			return false, "", fmt.Errorf("confirm systemd user stop for %s: %w", unitName, err)
 		}
-		if systemdUserUnitStopped(current) {
-			return nil
-		}
-		if timeout <= 0 || time.Now().After(deadline) {
-			return fmt.Errorf("systemd user service %s still active after %s (active=%s mainPID=%s)", unitName, timeout, current.ActiveState, current.MainPID)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
-		}
-	}
+		return systemdUserUnitStopped(current),
+			fmt.Sprintf("systemd user service %s still active after %s (active=%s mainPID=%s)", unitName, timeout, current.ActiveState, current.MainPID),
+			nil
+	})
 }
 
 func systemdUserReadUnitState(ctx context.Context, state InstallState) (systemdUserUnitState, error) {

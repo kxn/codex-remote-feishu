@@ -13,52 +13,15 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
-	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 )
 
 func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo), resume *claudeLaunchResumeTarget) (*childSession, error) {
-	childCtx, childCancel := context.WithCancel(ctx)
 	childArgs, childEnv := a.buildClaudeChildLaunch(resume)
 	claudeBinary := a.resolveClaudeBinary()
 	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(claudeBinary)
-	cmd := execlaunch.CommandContext(childCtx, claudeBinary, childArgs...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Dir = pathcanon.Native(a.config.WorkspaceRoot)
-	cmd.Env = childEnv
-
-	childStdin, childStdout, childStderr, err := startChild(cmd)
-	if err != nil {
-		childCancel()
-		return nil, err
-	}
-	a.debugf("claude child started: binary=%s pid=%d cwd=%s", claudeBinary, cmd.Process.Pid, a.config.WorkspaceRoot)
-
-	bootstrappedStdout, err := a.runChildBootstrap(ctx, wrapperBootstrapTimeout, childCancel, func() (io.Reader, error) {
+	return a.spawnBootstrappedChildSession(ctx, "claude child", claudeBinary, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapClaude(childStdin, childStdout, rawLogger, reportProblem, enablePromptSuggestions)
 	})
-	if err != nil {
-		childCancel()
-		_ = cmd.Wait()
-		return nil, err
-	}
-
-	waitErr := make(chan error, 1)
-	go func() {
-		waitErr <- cmd.Wait()
-	}()
-
-	return &childSession{
-		cmd:         cmd,
-		stdin:       childStdin,
-		stdout:      bootstrappedStdout,
-		stderr:      childStderr,
-		stdoutClose: childStdout,
-		stderrClose: childStderr,
-		waitErr:     waitErr,
-		cancel:      childCancel,
-	}, nil
 }
 
 func (a *App) resolveClaudeBinary() string {

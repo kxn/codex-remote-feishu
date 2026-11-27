@@ -238,11 +238,14 @@ func defaultRepoInstallTargetConfig(instanceID string) config.AppConfig {
 	return cfg
 }
 
-func applyRepoInstallTargetConfig(info *RepoInstallTargetInfo, cfg config.AppConfig) {
-	if info == nil {
-		return
-	}
-	info.Relay = RepoInstallTargetRelayEndpoint{
+func buildInstallTargetEndpoints(cfg config.AppConfig) (
+	relay RepoInstallTargetRelayEndpoint,
+	admin RepoInstallTargetEndpoint,
+	tool RepoInstallTargetEndpoint,
+	ext RepoInstallTargetEndpoint,
+	pprofEP RepoInstallTargetPprofEndpoint,
+) {
+	relay = RepoInstallTargetRelayEndpoint{
 		RepoInstallTargetEndpoint: RepoInstallTargetEndpoint{
 			ListenHost: normalizeRepoTargetListenHost(cfg.Relay.ListenHost),
 			ListenPort: cfg.Relay.ListenPort,
@@ -250,17 +253,17 @@ func applyRepoInstallTargetConfig(info *RepoInstallTargetInfo, cfg config.AppCon
 		},
 		ServerURL: strings.TrimSpace(cfg.Relay.ServerURL),
 	}
-	info.Admin = RepoInstallTargetEndpoint{
+	admin = RepoInstallTargetEndpoint{
 		ListenHost: normalizeRepoTargetListenHost(cfg.Admin.ListenHost),
 		ListenPort: cfg.Admin.ListenPort,
 		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.Admin.ListenHost), cfg.Admin.ListenPort, ""),
 	}
-	info.Tool = RepoInstallTargetEndpoint{
+	tool = RepoInstallTargetEndpoint{
 		ListenHost: normalizeRepoTargetListenHost(cfg.Tool.ListenHost),
 		ListenPort: cfg.Tool.ListenPort,
 		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.Tool.ListenHost), cfg.Tool.ListenPort, ""),
 	}
-	info.ExternalAccess = RepoInstallTargetEndpoint{
+	ext = RepoInstallTargetEndpoint{
 		ListenHost: normalizeRepoTargetListenHost(cfg.ExternalAccess.ListenHost),
 		ListenPort: cfg.ExternalAccess.ListenPort,
 		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.ExternalAccess.ListenHost), cfg.ExternalAccess.ListenPort, ""),
@@ -271,7 +274,7 @@ func applyRepoInstallTargetConfig(info *RepoInstallTargetInfo, cfg config.AppCon
 		pprof = *cfg.Debug.Pprof
 	}
 	pprofHost := normalizeRepoTargetListenHost(pprof.ListenHost)
-	info.Pprof = RepoInstallTargetPprofEndpoint{
+	pprofEP = RepoInstallTargetPprofEndpoint{
 		RepoInstallTargetEndpoint: RepoInstallTargetEndpoint{
 			ListenHost: pprofHost,
 			ListenPort: pprof.ListenPort,
@@ -279,6 +282,14 @@ func applyRepoInstallTargetConfig(info *RepoInstallTargetInfo, cfg config.AppCon
 		},
 		Enabled: cfg.Debug.Pprof != nil && cfg.Debug.Pprof.Enabled,
 	}
+	return relay, admin, tool, ext, pprofEP
+}
+
+func applyRepoInstallTargetConfig(info *RepoInstallTargetInfo, cfg config.AppConfig) {
+	if info == nil {
+		return
+	}
+	info.Relay, info.Admin, info.Tool, info.ExternalAccess, info.Pprof = buildInstallTargetEndpoints(cfg)
 }
 
 func normalizeRepoTargetListenHost(value string) string {

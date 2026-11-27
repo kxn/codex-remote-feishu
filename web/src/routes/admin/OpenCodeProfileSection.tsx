@@ -30,6 +30,7 @@ import {
 } from "./ConfigEditorShared";
 import {
   appendOrReplaceProfileItem,
+  formatProfileReferenceLabel,
   maxProfileTextLengthMessage,
   removeProfileItem,
   requiredProfileFieldMessage,
@@ -727,33 +728,5 @@ function describeOpenCodeProfileError(error: unknown): string {
 }
 
 function safeReferenceLabel(reference: OpenCodeProfileReference): string {
-  const kind = referenceKindLabel(reference.kind);
-  const name = sanitizeReferenceName(reference.name);
-  return [kind, name].filter(Boolean).join(" · ");
-}
-
-function referenceKindLabel(value?: string): string {
-  switch (value?.trim()) {
-    case "active_instance":
-    case "surface_desired":
-    case "surface_actual":
-      return "会话";
-    case "pending_headless":
-      return "待启动";
-    case "queue_item":
-    case "active_queue_item":
-      return "队列";
-    case "bot_default":
-      return "机器人";
-    default:
-      return "使用中";
-  }
-}
-
-function sanitizeReferenceName(value?: string): string {
-  const text = value?.trim() || "";
-  if (!text || text.includes("/") || text.includes("\\") || text.includes(":")) {
-    return "";
-  }
-  return text;
+  return formatProfileReferenceLabel(reference, false);
 }

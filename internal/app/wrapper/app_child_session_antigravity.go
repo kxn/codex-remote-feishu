@@ -82,22 +82,13 @@ func argsContainAddDir(args []string, dir string) bool {
 }
 
 func (a *App) resolveAntigravityBinary(env []string) (string, error) {
-	configured := ""
-	if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
-		configured = loaded.Config.Antigravity.BinaryPath
-	} else {
-		a.debugf("antigravity config load skipped for binary resolution: path=%s err=%v", a.config.ConfigPath, err)
-	}
-	resolved, err := config.ResolveAntigravityBinary(env, configured)
-	if err != nil {
-		return "", agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
-			Code:      "antigravity_binary_not_found",
-			Layer:     "wrapper",
-			Stage:     "launch",
-			Operation: "antigravity_acp",
-			Message:   "wrapper 找不到 Antigravity (agy) 可执行文件。",
-			Retryable: true,
-		})
-	}
-	return resolved, nil
+	return a.resolveACPBinary(
+		env,
+		"antigravity",
+		"antigravity_acp",
+		agentproto.ErrCodeAntigravityBinaryNotFound,
+		"wrapper 找不到 Antigravity (agy) 可执行文件。",
+		func(cfg config.AppConfig) string { return cfg.Antigravity.BinaryPath },
+		config.ResolveAntigravityBinary,
+	)
 }

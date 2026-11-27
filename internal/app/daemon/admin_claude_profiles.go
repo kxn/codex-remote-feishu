@@ -8,6 +8,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/profilecontextstate"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -411,6 +412,11 @@ func (a *App) handleClaudeProfileDelete(w http.ResponseWriter, r *http.Request) 
 			Message: "claude profile not found",
 			Details: profileID,
 		})
+		return
+	}
+	if teamRefs := a.teamRoleProfileReferences(agentproto.BackendClaude, profileID); len(teamRefs) > 0 {
+		a.adminConfigMu.Unlock()
+		writeProfileInUseError(w, "claude_profile_in_use", "claude profile is still referenced", profileID, teamRefs)
 		return
 	}
 

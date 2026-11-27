@@ -385,13 +385,7 @@ func (s *Service) dispatchNextWithOptions(surface *state.SurfaceConsoleRecord, o
 		}, queueItemSourceMessageIDs(item)), item.SourceMessageID, true)
 		return append(clearEvents, blocked...)
 	}
-	if events, restarting := s.maybeRestartClaudeHeadlessForPrompt(surface, inst, item.FrozenOverride, queueItemFrozenCWD(item)); restarting {
-		return events
-	}
-	if events, restarting := s.maybeRestartOpenCodeHeadlessForPrompt(surface, inst, item.FrozenOverride, queueItemFrozenCWD(item)); restarting {
-		return events
-	}
-	if events, restarting := s.maybeRestartAntigravityHeadlessForPrompt(surface, inst, item.FrozenOverride, queueItemFrozenCWD(item)); restarting {
+	if events, restarting := s.maybeRestartHeadlessForPrompt(surface, inst, item.FrozenOverride, queueItemFrozenCWD(item)); restarting {
 		return events
 	}
 	surface.QueuedQueueItemIDs = surface.QueuedQueueItemIDs[1:]

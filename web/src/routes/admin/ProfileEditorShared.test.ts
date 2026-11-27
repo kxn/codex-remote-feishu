@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   appendOrReplaceProfileItem,
+  formatProfileReferenceLabel,
   maxProfileTextLengthMessage,
+  referenceKindLabel,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
@@ -37,5 +39,21 @@ describe("ProfileEditorShared", () => {
     expect(requiredProfileFieldMessage(" Team ", "名称")).toBe("");
     expect(maxProfileTextLengthMessage("abcdef", 5, "指令")).toBe("指令最多 5 字符。");
     expect(maxProfileTextLengthMessage("abcde", 5, "指令")).toBe("");
+  });
+
+  it("maps profile reference kinds consistently including team roles", () => {
+    expect(referenceKindLabel("team_role")).toBe("AI 团队角色");
+    expect(referenceKindLabel("bot_default")).toBe("机器人");
+    expect(referenceKindLabel("active_instance")).toBe("会话");
+    expect(referenceKindLabel("queue_item")).toBe("队列");
+    expect(
+      formatProfileReferenceLabel(
+        { kind: "team_role", name: "Architect", reason: "profile_in_use" },
+        true,
+      ),
+    ).toBe("AI 团队角色 · Architect · 正在使用");
+    expect(
+      formatProfileReferenceLabel({ kind: "bot_default", name: "/secret/path" }, false),
+    ).toBe("机器人");
   });
 });

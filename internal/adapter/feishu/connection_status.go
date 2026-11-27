@@ -45,16 +45,11 @@ func (c *SetupClient) GetLongConnectionStatus(ctx context.Context) (LongConnecti
 		Retry:      RetrySafe,
 		Permission: PermissionFailFast,
 	}, func(callCtx context.Context, sdkClient *lark.Client) (*larkevent.GetConnectionResp, error) {
-		return sdkClient.Event.V1.Connection.Get(callCtx)
+		resp, err := sdkClient.Event.V1.Connection.Get(callCtx)
+		return checkSDKResp("event.v1.connection.get", resp, err)
 	})
 	if err != nil {
 		return LongConnectionStatus{}, err
-	}
-	if resp == nil {
-		return LongConnectionStatus{}, fmt.Errorf("event.v1.connection.get returned nil response")
-	}
-	if !resp.Success() {
-		return LongConnectionStatus{}, newAPIError("event.v1.connection.get", resp.ApiResp, resp.CodeError)
 	}
 	var count int
 	if resp.Data != nil && resp.Data.OnlineInstanceCnt != nil {

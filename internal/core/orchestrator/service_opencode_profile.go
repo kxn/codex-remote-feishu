@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -11,54 +10,43 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
-func (s *Service) MaterializeOpenCodeProfiles(records []state.OpenCodeProfileSummary) {
-	if s.root == nil {
-		return
-	}
-	s.root.OpenCodeProfiles = map[string]state.OpenCodeProfileSummary{}
-	defaultRecord := normalizeOpenCodeProfileSummary(state.OpenCodeProfileSummary{
+func defaultOpenCodeProfileSummary() state.OpenCodeProfileSummary {
+	return normalizeOpenCodeProfileSummary(state.OpenCodeProfileSummary{
 		ID:        state.DefaultOpenCodeProfileID,
 		Revision:  1,
 		Name:      "本机默认",
 		BuiltIn:   true,
 		Available: true,
 	})
-	s.root.OpenCodeProfiles[defaultRecord.ID] = defaultRecord
-	for _, record := range records {
-		current := normalizeOpenCodeProfileSummary(record)
-		if strings.TrimSpace(current.ID) == "" {
-			continue
-		}
-		s.root.OpenCodeProfiles[current.ID] = current
+}
+
+func openCodeProfileSummarySortKey(record state.OpenCodeProfileSummary) profileCatalogSortKey {
+	return profileCatalogSortKey{
+		BuiltIn: record.BuiltIn,
+		Name:    record.Name,
+		ID:      record.ID,
 	}
+}
+
+func (s *Service) MaterializeOpenCodeProfiles(records []state.OpenCodeProfileSummary) {
+	if s.root == nil {
+		return
+	}
+	s.root.OpenCodeProfiles = materializeProfileCatalogRecords(
+		records,
+		defaultOpenCodeProfileSummary(),
+		normalizeOpenCodeProfileSummary,
+		func(record state.OpenCodeProfileSummary) string {
+			return strings.TrimSpace(record.ID)
+		},
+	)
 }
 
 func (s *Service) OpenCodeProfiles() []state.OpenCodeProfileSummary {
 	if s.root == nil || len(s.root.OpenCodeProfiles) == 0 {
-		return []state.OpenCodeProfileSummary{normalizeOpenCodeProfileSummary(state.OpenCodeProfileSummary{
-			ID:        state.DefaultOpenCodeProfileID,
-			Revision:  1,
-			Name:      "本机默认",
-			BuiltIn:   true,
-			Available: true,
-		})}
+		return []state.OpenCodeProfileSummary{defaultOpenCodeProfileSummary()}
 	}
-	profiles := make([]state.OpenCodeProfileSummary, 0, len(s.root.OpenCodeProfiles))
-	for _, record := range s.root.OpenCodeProfiles {
-		profiles = append(profiles, normalizeOpenCodeProfileSummary(record))
-	}
-	sort.SliceStable(profiles, func(i, j int) bool {
-		left := profiles[i]
-		right := profiles[j]
-		if left.BuiltIn != right.BuiltIn {
-			return left.BuiltIn
-		}
-		if left.Name != right.Name {
-			return left.Name < right.Name
-		}
-		return left.ID < right.ID
-	})
-	return profiles
+	return sortedProfileCatalogRecords(s.root.OpenCodeProfiles, normalizeOpenCodeProfileSummary, openCodeProfileSummarySortKey)
 }
 
 func normalizeOpenCodeProfileSummary(value state.OpenCodeProfileSummary) state.OpenCodeProfileSummary {
@@ -116,175 +104,61 @@ func (s *Service) openCodeProfileCommandOptions() []control.CommandCatalogFormFi
 }
 
 func (s *Service) openCodeProfileCommandOptionsForSelection(includeUnavailable bool) []control.CommandCatalogFormFieldOption {
-	profiles := s.OpenCodeProfiles()
-	if len(profiles) == 0 {
-		if !includeUnavailable {
-			return nil
-		}
-		return []control.CommandCatalogFormFieldOption{{
-			Label: "本机默认",
-			Value: state.DefaultOpenCodeProfileID,
-		}}
-	}
-	labelCounts := map[string]int{}
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		labelCounts[label]++
-	}
-	options := make([]control.CommandCatalogFormFieldOption, 0, len(profiles))
-	for _, profile := range profiles {
-		if !profile.Available && !includeUnavailable {
-			continue
-		}
-		label := strings.TrimSpace(profile.Name)
-		if label == "" {
-			label = profile.ID
-		}
-		if labelCounts[label] > 1 && !strings.EqualFold(label, strings.TrimSpace(profile.ID)) {
-			label += "（" + strings.TrimSpace(profile.ID) + "）"
-		}
-		if !profile.Available {
-			label += "（不可用）"
-		}
-		options = append(options, control.CommandCatalogFormFieldOption{
-			Label: label,
-			Value: strings.TrimSpace(profile.ID),
-		})
-	}
-	return options
+	return buildProfileCommandOptions(
+		s.OpenCodeProfiles(),
+		includeUnavailable,
+		func(p state.OpenCodeProfileSummary) string { return p.ID },
+		func(p state.OpenCodeProfileSummary) string { return p.Name },
+		func(p state.OpenCodeProfileSummary) bool { return p.Available },
+		"本机默认",
+		state.DefaultOpenCodeProfileID,
+	)
 }
 
 func (s *Service) unavailableOpenCodeProfileLines() []string {
-	lines := make([]string, 0)
-	for _, profile := range s.OpenCodeProfiles() {
-		if profile.Available {
-			continue
-		}
-		name := openCodeProfileDisplayName(profile)
-		lines = append(lines, name+"："+openCodeProfileUnavailableReasonText(profile))
-	}
-	return lines
+	return buildUnavailableProfileLines(
+		s.OpenCodeProfiles(),
+		func(p state.OpenCodeProfileSummary) bool { return p.Available },
+		openCodeProfileDisplayName,
+		openCodeProfileUnavailableReasonText,
+	)
 }
 
 func (s *Service) handleOpenCodeProfileCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
-	if !s.surfaceIsHeadless(surface) || s.surfaceBackend(surface) != agentproto.BackendOpenCode {
-		text := "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "opencode_profile_mode_required", text)
-	}
-
-	parts := strings.Fields(strings.TrimSpace(action.Text))
-	if len(parts) <= 1 {
-		return s.openConfigCommandPageForAction(surface, action)
-	}
-	if len(parts) != 2 {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "用法：`/opencodeprofile` 查看当前状态；`/opencodeprofile <profile-id>`。",
-			FormDefaultValue: actionCommandArgumentText(action),
-		})
-	}
-
-	target, ok := s.resolveOpenCodeProfileSelection(parts[1])
-	if !ok {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "找不到这个 OpenCode Profile。请从下拉里选择已有 Profile，或到管理页先创建。",
-			FormDefaultValue: state.NormalizeOpenCodeProfileID(parts[1]),
-		})
-	}
-	if !target.Available {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       fmt.Sprintf("OpenCode Profile %s 当前不可用：%s", openCodeProfileDisplayName(target), openCodeProfileUnavailableReasonText(target)),
-			FormDefaultValue: strings.TrimSpace(target.ID),
-		})
-	}
-
-	currentProfileID := s.surfaceOpenCodeProfileID(surface)
-	currentWorkspaceKey := normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
-	hasDetachedWorkspaceToLaunch := currentWorkspaceKey != "" && surface.AttachedInstanceID == "" && surface.PendingHeadless == nil
-	targetLabel := openCodeProfileDisplayName(target)
-	if target.ID == currentProfileID && openCodeAdmissionRefMatchesProfile(surface.OpenCodeAdmissionRef, target) && !hasDetachedWorkspaceToLaunch {
-		text := fmt.Sprintf("当前已在使用 OpenCode Profile：%s。", targetLabel)
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "info",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "opencode_profile_current", text)
-	}
-
-	if blocked := s.blockRouteMutation(surface); blocked != nil {
-		if commandCardOwnsInlineResult(action) {
-			text := ""
-			if len(blocked) > 0 && blocked[0].Notice != nil {
-				text = blocked[0].Notice.Text
+	return s.handleProfileSwitchCommand(surface, action, profileSwitchCommandSpec{
+		Backend:          agentproto.BackendOpenCode,
+		EntityLabel:      "OpenCode Profile",
+		ModeRequiredText: "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。",
+		ModeRequiredCode: "opencode_profile_mode_required",
+		UsageText:        "用法：`/opencodeprofile` 查看当前状态；`/opencodeprofile <profile-id>`。",
+		NotFoundText:     "找不到这个 OpenCode Profile。请从下拉里选择已有 Profile，或到管理页先创建。",
+		NormalizeRawArg:  state.NormalizeOpenCodeProfileID,
+		CurrentCode:      "opencode_profile_current",
+		BusyText:         "当前仍有执行中的 turn、派发中的请求、排队消息或工作区准备流程，暂时不能切换 OpenCode Profile。请等待完成、/stop，或先 /detach。",
+		BusyCode:         "opencode_profile_busy",
+		SwitchedCode:     "opencode_profile_switched",
+		ResolveTarget: func(surface *state.SurfaceConsoleRecord, rawArg string) (profileSwitchTarget, bool) {
+			target, ok := s.resolveOpenCodeProfileSelection(rawArg)
+			if !ok {
+				return profileSwitchTarget{}, false
 			}
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return blocked
-	}
-
-	inst := s.root.Instances[surface.AttachedInstanceID]
-	if surface.PendingHeadless != nil || s.surfaceHasLiveRemoteWork(surface) || s.surfaceNeedsDelayedDetach(surface, inst) {
-		text := "当前仍有执行中的 turn、派发中的请求、排队消息或工作区准备流程，暂时不能切换 OpenCode Profile。请等待完成、/stop，或先 /detach。"
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				StatusKind: "error",
-				StatusText: text,
-			})
-		}
-		return notice(surface, "opencode_profile_busy", text)
-	}
-
-	continuation := s.buildHeadlessContractSwitchContinuation(surface, currentWorkspaceKey, agentproto.BackendOpenCode)
-	continuation = s.openCodeProfileSwitchNewThreadContinuation(surface, currentWorkspaceKey, continuation)
-	events := s.discardDrafts(surface)
-	events = s.queueHeadlessContractRestart(events, surface, continuation)
-	events = append(events, s.finalizeDetachedSurface(surface)...)
-	s.applyOpenCodeProfileSelection(surface, target, currentWorkspaceKey == "")
-	reconcileEvents := s.reconcileGatewayHeadlessSurfacesAfterOpenCodeProfileChange(surface)
-	if currentWorkspaceKey == "" {
-		text := fmt.Sprintf("已切换到 OpenCode Profile：%s。当前没有接管中的工作区。", targetLabel)
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "success",
-				StatusText: text,
-			}, append(events, reconcileEvents...)...)
-		}
-		return append(append(events, reconcileEvents...), notice(surface, "opencode_profile_switched", text)...)
-	}
-
-	s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{WorkspaceKey: currentWorkspaceKey})
-	resumeEvents := s.restartHeadlessContractContinuation(surface, continuation)
-	statusText := fmt.Sprintf("已切换到 OpenCode Profile：%s。正在重新准备当前工作区。", targetLabel)
-	if commandCardOwnsInlineResult(action) {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			Sealed:     true,
-			StatusKind: "success",
-			StatusText: statusText,
-		}, append(append(events, reconcileEvents...), resumeEvents...)...)
-	}
-	events = append(append(events, reconcileEvents...), notice(surface, "opencode_profile_switched", statusText)...)
-	return append(events, resumeEvents...)
+			label := openCodeProfileDisplayName(target)
+			return profileSwitchTarget{
+				ID:              target.ID,
+				Label:           label,
+				Available:       target.Available,
+				UnavailableText: fmt.Sprintf("OpenCode Profile %s 当前不可用：%s", label, openCodeProfileUnavailableReasonText(target)),
+				IsCurrent:       target.ID == s.surfaceOpenCodeProfileID(surface) && openCodeAdmissionRefMatchesProfile(surface.OpenCodeAdmissionRef, target),
+				CustomizeContinue: func(localSurface *state.SurfaceConsoleRecord, workspaceKey string, prev headlessContractSwitchContinuation) (headlessContractSwitchContinuation, []eventcontract.Event, string) {
+					return s.openCodeProfileSwitchNewThreadContinuation(localSurface, workspaceKey, prev), nil, ""
+				},
+				ApplySelection: func(localSurface *state.SurfaceConsoleRecord, currentWorkspaceKey string) {
+					s.applyOpenCodeProfileSelection(localSurface, target, currentWorkspaceKey == "")
+				},
+				ReconcileGateway: s.reconcileGatewayHeadlessSurfacesAfterOpenCodeProfileChange,
+			}, true
+		},
+	})
 }
 
 func (s *Service) openCodeProfileSwitchNewThreadContinuation(surface *state.SurfaceConsoleRecord, workspaceKey string, previous headlessContractSwitchContinuation) headlessContractSwitchContinuation {

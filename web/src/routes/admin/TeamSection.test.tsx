@@ -112,7 +112,23 @@ describe("TeamSection", () => {
     const user = userEvent.setup();
     const { calls } = installMockFetch({
       "/api/admin/team/overview": {
-        body: { roles: [], projects: [] },
+        body: {
+          roles: [],
+          projects: [],
+          archetypes: [
+            {
+              id: "verify-gate",
+              name: "独立验收 / 审核门禁",
+              label: "测试 / 独立盲审",
+              summary: "独立对照需求与原始产物验收，不轻信实现者自述",
+              defaultName: "测试验收",
+              defaultLeader: false,
+              reviewerIsolation: true,
+              responsibilities:
+                "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
+            },
+          ],
+        },
       },
       "/api/admin/team/roles": (call) => {
         const body = JSON.parse(String(call.init?.body ?? "{}"));
@@ -269,7 +285,23 @@ describe("TeamSection", () => {
     const user = userEvent.setup();
     const { calls } = installMockFetch({
       "/api/admin/team/overview": {
-        body: { roles: [], projects: [] },
+        body: {
+          roles: [],
+          projects: [],
+          archetypes: [
+            {
+              id: "verify-gate",
+              name: "独立验收 / 审核门禁",
+              label: "测试 / 独立盲审",
+              summary: "独立对照需求与原始产物验收，不轻信实现者自述",
+              defaultName: "测试验收",
+              defaultLeader: false,
+              reviewerIsolation: true,
+              responsibilities:
+                "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
+            },
+          ],
+        },
       },
       "/api/admin/team/roles": (call) => {
         const body = JSON.parse(String(call.init?.body ?? "{}"));
@@ -313,7 +345,23 @@ describe("TeamSection", () => {
     const user = userEvent.setup();
     const { calls } = installMockFetch({
       "/api/admin/team/overview": {
-        body: { roles: [], projects: [] },
+        body: {
+          roles: [],
+          projects: [],
+          archetypes: [
+            {
+              id: "verify-gate",
+              name: "独立验收 / 审核门禁",
+              label: "测试 / 独立盲审",
+              summary: "独立对照需求与原始产物验收，不轻信实现者自述",
+              defaultName: "测试验收",
+              defaultLeader: false,
+              reviewerIsolation: true,
+              responsibilities:
+                "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
+            },
+          ],
+        },
       },
       "/api/admin/antigravity/models": {
         body: {

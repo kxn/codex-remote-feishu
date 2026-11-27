@@ -65,6 +65,21 @@ func (r *TeamCarrierRuntime) lookupSlotLocked(id string) *teamCarrierSlot {
 	return nil
 }
 
+func (r *TeamCarrierRuntime) retireSlotLocked(slot *teamCarrierSlot) (carrierID string, connID uint64, pid int) {
+	if slot == nil {
+		return "", 0, 0
+	}
+	if slot.idleTimer != nil {
+		slot.idleTimer.Stop()
+		slot.idleTimer = nil
+	}
+	slot.idle = false
+	slot.stopping = true
+	slot.finished = true
+	delete(r.carrierSlots, slot.carrierInstanceID)
+	return slot.carrierInstanceID, slot.connID, slot.pid
+}
+
 func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, backend agentproto.Backend) (int, bool) {
 	if r == nil {
 		return 0, false
@@ -123,13 +138,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		return pid, true
 	}
 
-	slot.stopping = true
-	slot.idle = false
-	slot.finished = true
-	carrierID := slot.carrierInstanceID
-	connID := slot.connID
-	pid := slot.pid
-	delete(r.carrierSlots, carrierID)
+	carrierID, connID, pid := r.retireSlotLocked(slot)
 	r.mu.Unlock()
 
 	go r.cleanupFinishedCarrier(carrierID, connID, pid)
@@ -149,14 +158,7 @@ func (r *TeamCarrierRuntime) parkSlotLocked(slot *teamCarrierSlot, ttl time.Dura
 	key := warmRoleKey(slot.projectID, slot.roleID)
 	prev := r.idleSlots[key]
 	if prev != nil && prev != slot {
-		if prev.idleTimer != nil {
-			prev.idleTimer.Stop()
-			prev.idleTimer = nil
-		}
-		prev.stopping = true
-		prev.idle = false
-		prev.finished = true
-		delete(r.carrierSlots, prev.carrierInstanceID)
+		r.retireSlotLocked(prev)
 	} else {
 		prev = nil
 	}
@@ -187,14 +189,7 @@ func (r *TeamCarrierRuntime) evictIdleSlot(key string, target *teamCarrierSlot) 
 		return
 	}
 	delete(r.idleSlots, key)
-	target.idle = false
-	target.stopping = true
-	target.finished = true
-	target.idleTimer = nil
-	carrierID := target.carrierInstanceID
-	connID := target.connID
-	pid := target.pid
-	delete(r.carrierSlots, carrierID)
+	carrierID, connID, pid := r.retireSlotLocked(target)
 	r.mu.Unlock()
 
 	r.cleanupFinishedCarrier(carrierID, connID, pid)
@@ -212,17 +207,7 @@ func (r *TeamCarrierRuntime) ReleaseWarmRole(projectID, roleID string) {
 		return
 	}
 	delete(r.idleSlots, key)
-	if slot.idleTimer != nil {
-		slot.idleTimer.Stop()
-		slot.idleTimer = nil
-	}
-	slot.idle = false
-	slot.stopping = true
-	slot.finished = true
-	carrierID := slot.carrierInstanceID
-	connID := slot.connID
-	pid := slot.pid
-	delete(r.carrierSlots, carrierID)
+	carrierID, connID, pid := r.retireSlotLocked(slot)
 	r.mu.Unlock()
 
 	r.cleanupFinishedCarrier(carrierID, connID, pid)
@@ -244,18 +229,11 @@ func (r *TeamCarrierRuntime) ReleaseAllWarm() {
 		if slot == nil {
 			continue
 		}
-		if slot.idleTimer != nil {
-			slot.idleTimer.Stop()
-			slot.idleTimer = nil
-		}
-		slot.idle = false
-		slot.stopping = true
-		slot.finished = true
-		delete(r.carrierSlots, slot.carrierInstanceID)
+		carrierID, connID, pid := r.retireSlotLocked(slot)
 		targets = append(targets, target{
-			carrierID: slot.carrierInstanceID,
-			connID:    slot.connID,
-			pid:       slot.pid,
+			carrierID: carrierID,
+			connID:    connID,
+			pid:       pid,
 		})
 	}
 	r.mu.Unlock()

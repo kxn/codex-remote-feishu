@@ -2,6 +2,8 @@ package team
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -274,4 +276,57 @@ func collectAttachUnseen(
 	ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
 	_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 	return res
+}
+
+func resolveDraftRequest[T any](
+	w http.ResponseWriter,
+	ledger *VisibleDeliveryLedger,
+	caller callerContext,
+	sendDraft string,
+	discardDraft string,
+	applySaved func(draftID string, saved T),
+) (minBaseline int64, handled bool) {
+	if discardID := strings.TrimSpace(discardDraft); discardID != "" {
+		_, popped := ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
+		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
+		return 0, true
+	}
+	draftID := strings.TrimSpace(sendDraft)
+	if draftID == "" {
+		return 0, false
+	}
+	draft, ok := ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found or already consumed")
+		return 0, true
+	}
+	var saved T
+	if err := json.Unmarshal([]byte(draft.PayloadJSON), &saved); err == nil && applySaved != nil {
+		applySaved(draftID, saved)
+	}
+	return draft.HeldMaxSeq, false
+}
+
+func enforceWriteHold(
+	ctx context.Context,
+	w http.ResponseWriter,
+	coord *Coordinator,
+	caller callerContext,
+	kind string,
+	target string,
+	chatOnly bool,
+	req any,
+	minBaseline int64,
+) bool {
+	draftJSON, _ := json.Marshal(req)
+	holdRes, holdErr := checkWriteHold(ctx, coord.store, coord.ledger, caller, kind, target, chatOnly, string(draftJSON), minBaseline)
+	if holdErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "freshness_check_failed", holdErr.Error())
+		return true
+	}
+	if holdRes != nil {
+		writeJSONStatus(w, http.StatusConflict, holdRes)
+		return true
+	}
+	return false
 }

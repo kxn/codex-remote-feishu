@@ -50,6 +50,7 @@ import {
   describeAutoConfigSummary,
   type AutoConfigRequirementRow,
   autoConfigNoticeTone,
+  noticeFromAutoConfigView,
 } from "./shared/feishuAutoConfig";
 import { AutoConfigRequirementList } from "./shared/AutoConfigRequirementList";
 import { runAdminStorageCleanup } from "./shared/adminStorage";
@@ -1715,22 +1716,6 @@ async function safeRequest<T>(path: string) {
       error: "暂时没有读取成功，请稍后重试。",
     };
   }
-}
-
-function noticeFromAutoConfigView(view?: FeishuAppAutoConfigPlanView): DetailNotice | null {
-  if (!view) {
-    return null;
-  }
-  if (view.plan) {
-    return null;
-  }
-  if (view.error) {
-    return {
-      tone: "warn",
-      message: "已保存机器人，但暂时无法确认飞书配置结果。",
-    };
-  }
-  return null;
 }
 
 function buildAdminPageTitle(bootstrap: BootstrapState | null): string {

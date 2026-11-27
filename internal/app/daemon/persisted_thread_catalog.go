@@ -118,80 +118,54 @@ func (c *daemonPersistedThreadCatalog) ExplicitThreadNames(threadIDs []string) (
 	return c.codex.ExplicitThreadNames(threadIDs)
 }
 
-func (c *daemonPersistedThreadCatalog) RecentThreadsForBackend(backend agentproto.Backend, limit int) ([]state.ThreadRecord, error) {
+func (c *daemonPersistedThreadCatalog) catalogForBackend(backend agentproto.Backend) threadcatalogcontract.PersistedThreadCatalog {
+	if c == nil {
+		return nil
+	}
 	switch agentproto.NormalizeBackend(backend) {
 	case agentproto.BackendClaude:
-		if c == nil || c.claude == nil {
-			return nil, nil
+		if c.claude == nil {
+			return nil
 		}
-		return c.claude.RecentThreads(limit)
+		return c.claude
 	case agentproto.BackendOpenCode:
-		if c == nil || c.opencode == nil {
-			return nil, nil
+		if c.opencode == nil {
+			return nil
 		}
-		return c.opencode.RecentThreads(limit)
+		return c.opencode
 	case agentproto.BackendAntigravity:
-		antigravity := c.antigravityCatalog()
-		if antigravity == nil {
-			return nil, nil
+		if antigravity := c.antigravityCatalog(); antigravity != nil {
+			return antigravity
 		}
-		return antigravity.RecentThreads(limit)
+		return nil
 	default:
-		if c == nil || c.codex == nil {
-			return nil, nil
+		if c.codex == nil {
+			return nil
 		}
-		return c.codex.RecentThreads(limit)
+		return c.codex
 	}
+}
+
+func (c *daemonPersistedThreadCatalog) RecentThreadsForBackend(backend agentproto.Backend, limit int) ([]state.ThreadRecord, error) {
+	catalog := c.catalogForBackend(backend)
+	if catalog == nil {
+		return nil, nil
+	}
+	return catalog.RecentThreads(limit)
 }
 
 func (c *daemonPersistedThreadCatalog) RecentWorkspacesForBackend(backend agentproto.Backend, limit int) (map[string]time.Time, error) {
-	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendClaude:
-		if c == nil || c.claude == nil {
-			return nil, nil
-		}
-		return c.claude.RecentWorkspaces(limit)
-	case agentproto.BackendOpenCode:
-		if c == nil || c.opencode == nil {
-			return nil, nil
-		}
-		return c.opencode.RecentWorkspaces(limit)
-	case agentproto.BackendAntigravity:
-		antigravity := c.antigravityCatalog()
-		if antigravity == nil {
-			return nil, nil
-		}
-		return antigravity.RecentWorkspaces(limit)
-	default:
-		if c == nil || c.codex == nil {
-			return nil, nil
-		}
-		return c.codex.RecentWorkspaces(limit)
+	catalog := c.catalogForBackend(backend)
+	if catalog == nil {
+		return nil, nil
 	}
+	return catalog.RecentWorkspaces(limit)
 }
 
 func (c *daemonPersistedThreadCatalog) ThreadByIDForBackend(backend agentproto.Backend, threadID string) (*state.ThreadRecord, error) {
-	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendClaude:
-		if c == nil || c.claude == nil {
-			return nil, nil
-		}
-		return c.claude.ThreadByID(threadID)
-	case agentproto.BackendOpenCode:
-		if c == nil || c.opencode == nil {
-			return nil, nil
-		}
-		return c.opencode.ThreadByID(threadID)
-	case agentproto.BackendAntigravity:
-		antigravity := c.antigravityCatalog()
-		if antigravity == nil {
-			return nil, nil
-		}
-		return antigravity.ThreadByID(threadID)
-	default:
-		if c == nil || c.codex == nil {
-			return nil, nil
-		}
-		return c.codex.ThreadByID(threadID)
+	catalog := c.catalogForBackend(backend)
+	if catalog == nil {
+		return nil, nil
 	}
+	return catalog.ThreadByID(threadID)
 }

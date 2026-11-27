@@ -112,3 +112,27 @@ func managedServiceDriverForState(state InstallState) (managedServiceDriver, err
 	}
 	return driver, nil
 }
+
+func pollUntilServiceStopped(ctx context.Context, timeout, poll time.Duration, check func() (stopped bool, timeoutMessage string, err error)) error {
+	if poll <= 0 {
+		poll = 100 * time.Millisecond
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		stopped, timeoutMessage, err := check()
+		if err != nil {
+			return err
+		}
+		if stopped {
+			return nil
+		}
+		if timeout <= 0 || time.Now().After(deadline) {
+			return fmt.Errorf("%s", timeoutMessage)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}

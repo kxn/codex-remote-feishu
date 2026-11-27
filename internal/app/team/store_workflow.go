@@ -3,7 +3,6 @@ package team
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -91,55 +90,29 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status RunStatus, s
 }
 
 func (s *Store) GetRun(ctx context.Context, runID string) (AgentRun, error) {
-	var out AgentRun
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, project_id, role_id, task_id, carrier_instance_id,
-			       native_session_id, native_turn_id, worktree_path, spec_version,
-			       status, exit_reason, started_at, ended_at
-			FROM agent_runs WHERE id = ?
-		`, strings.TrimSpace(runID))
-		var err error
-		out, err = scanAgentRun(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	})
-	return out, err
+	return queryOne(ctx, s, scanAgentRun, `
+		SELECT id, project_id, role_id, task_id, carrier_instance_id,
+		       native_session_id, native_turn_id, worktree_path, spec_version,
+		       status, exit_reason, started_at, ended_at
+		FROM agent_runs WHERE id = ?
+	`, strings.TrimSpace(runID))
 }
 
 func (s *Store) ListActiveRuns(ctx context.Context, projectID string) ([]AgentRun, error) {
-	var out []AgentRun
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		query := `
-			SELECT id, project_id, role_id, task_id, carrier_instance_id,
-			       native_session_id, native_turn_id, worktree_path, spec_version,
-			       status, exit_reason, started_at, ended_at
-			FROM agent_runs
-			WHERE status IN ('starting', 'running', 'stopping')
-		`
-		args := []any{}
-		if strings.TrimSpace(projectID) != "" {
-			query += ` AND project_id = ?`
-			args = append(args, strings.TrimSpace(projectID))
-		}
-		query += ` ORDER BY started_at ASC`
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			r, err := scanAgentRun(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, r)
-		}
-		return rows.Err()
-	})
-	return out, err
+	query := `
+		SELECT id, project_id, role_id, task_id, carrier_instance_id,
+		       native_session_id, native_turn_id, worktree_path, spec_version,
+		       status, exit_reason, started_at, ended_at
+		FROM agent_runs
+		WHERE status IN ('starting', 'running', 'stopping')
+	`
+	var args []any
+	if strings.TrimSpace(projectID) != "" {
+		query += ` AND project_id = ?`
+		args = append(args, strings.TrimSpace(projectID))
+	}
+	query += ` ORDER BY started_at ASC`
+	return queryList(ctx, s, scanAgentRun, query, args...)
 }
 
 func scanAgentRun(r rowScanner) (AgentRun, error) {
@@ -289,39 +262,31 @@ func (s *Store) PublishArtifact(ctx context.Context, art Artifact) (Artifact, er
 	return out, err
 }
 
+func scanArtifactRow(r rowScanner) (Artifact, error) {
+	var a Artifact
+	var kind, c string
+	if err := r.Scan(&a.ID, &a.ProjectID, &a.TaskID, &a.AuthorRoleID, &kind, &a.Title,
+		&a.Version, &a.ExternalURL, &a.DocToken, &a.LocalPath, &a.Summary, &c); err != nil {
+		return Artifact{}, err
+	}
+	a.Kind = ArtifactKind(kind)
+	a.CreatedAt = parseTime(c)
+	return a, nil
+}
+
 func (s *Store) ListArtifacts(ctx context.Context, projectID, taskID string) ([]Artifact, error) {
-	var out []Artifact
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		query := `
-			SELECT id, project_id, task_id, author_role_id, kind, title, version,
-			       external_url, doc_token, local_path, summary, created_at
-			FROM artifacts WHERE project_id = ?
-		`
-		args := []any{strings.TrimSpace(projectID)}
-		if strings.TrimSpace(taskID) != "" {
-			query += ` AND task_id = ?`
-			args = append(args, strings.TrimSpace(taskID))
-		}
-		query += ` ORDER BY created_at DESC, version DESC`
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var a Artifact
-			var kind, c string
-			if err := rows.Scan(&a.ID, &a.ProjectID, &a.TaskID, &a.AuthorRoleID, &kind, &a.Title,
-				&a.Version, &a.ExternalURL, &a.DocToken, &a.LocalPath, &a.Summary, &c); err != nil {
-				return err
-			}
-			a.Kind = ArtifactKind(kind)
-			a.CreatedAt = parseTime(c)
-			out = append(out, a)
-		}
-		return rows.Err()
-	})
-	return out, err
+	query := `
+		SELECT id, project_id, task_id, author_role_id, kind, title, version,
+		       external_url, doc_token, local_path, summary, created_at
+		FROM artifacts WHERE project_id = ?
+	`
+	args := []any{strings.TrimSpace(projectID)}
+	if strings.TrimSpace(taskID) != "" {
+		query += ` AND task_id = ?`
+		args = append(args, strings.TrimSpace(taskID))
+	}
+	query += ` ORDER BY created_at DESC, version DESC`
+	return queryList(ctx, s, scanArtifactRow, query, args...)
 }
 
 func (s *Store) PutMemory(ctx context.Context, mem Memory) (Memory, error) {
@@ -368,46 +333,38 @@ func (s *Store) PutMemory(ctx context.Context, mem Memory) (Memory, error) {
 	return out, err
 }
 
+func scanMemoryRow(r rowScanner) (Memory, error) {
+	var m Memory
+	var sc, st, u string
+	if err := r.Scan(&m.ID, &sc, &m.ScopeID, &m.Key, &m.Content, &m.SourceMsgID, &st, &m.Version, &u); err != nil {
+		return Memory{}, err
+	}
+	m.Scope = MemoryScope(sc)
+	m.Status = MemoryStatus(st)
+	m.UpdatedAt = parseTime(u)
+	return m, nil
+}
+
 func (s *Store) ListActiveMemories(ctx context.Context, scope MemoryScope, scopeID, key string) ([]Memory, error) {
-	var out []Memory
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		query := `
-			SELECT id, scope, scope_id, key, content, source_msg_id, status, version, updated_at
-			FROM memories WHERE status = ?
-		`
-		args := []any{string(MemoryActive)}
-		if scope != "" {
-			query += ` AND scope = ?`
-			args = append(args, string(scope))
-		}
-		if strings.TrimSpace(scopeID) != "" {
-			query += ` AND scope_id = ?`
-			args = append(args, strings.TrimSpace(scopeID))
-		}
-		if strings.TrimSpace(key) != "" {
-			query += ` AND key = ?`
-			args = append(args, strings.TrimSpace(key))
-		}
-		query += ` ORDER BY updated_at ASC, key ASC`
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var m Memory
-			var sc, st, u string
-			if err := rows.Scan(&m.ID, &sc, &m.ScopeID, &m.Key, &m.Content, &m.SourceMsgID, &st, &m.Version, &u); err != nil {
-				return err
-			}
-			m.Scope = MemoryScope(sc)
-			m.Status = MemoryStatus(st)
-			m.UpdatedAt = parseTime(u)
-			out = append(out, m)
-		}
-		return rows.Err()
-	})
-	return out, err
+	query := `
+		SELECT id, scope, scope_id, key, content, source_msg_id, status, version, updated_at
+		FROM memories WHERE status = ?
+	`
+	args := []any{string(MemoryActive)}
+	if scope != "" {
+		query += ` AND scope = ?`
+		args = append(args, string(scope))
+	}
+	if strings.TrimSpace(scopeID) != "" {
+		query += ` AND scope_id = ?`
+		args = append(args, strings.TrimSpace(scopeID))
+	}
+	if strings.TrimSpace(key) != "" {
+		query += ` AND key = ?`
+		args = append(args, strings.TrimSpace(key))
+	}
+	query += ` ORDER BY updated_at ASC, key ASC`
+	return queryList(ctx, s, scanMemoryRow, query, args...)
 }
 
 func (s *Store) RevokeMemory(ctx context.Context, id string, scope MemoryScope, scopeID, key string) error {
@@ -497,14 +454,10 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 	now := s.nowUTC()
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
+		d, err := queryOneTx(ctx, tx, scanDecisionRow, `
 			SELECT `+decisionSelectColumns+`
 			FROM human_decisions WHERE id = ?
 		`, decisionID)
-		d, err := scanDecisionRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
 		if err != nil {
 			return err
 		}

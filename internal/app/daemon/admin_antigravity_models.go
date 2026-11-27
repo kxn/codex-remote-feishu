@@ -44,10 +44,7 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	if loaded, err := a.loadAdminConfig(); err == nil {
 		configuredBinary = strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
 	}
-	baseEnv := a.headlessRuntime.BaseEnv
-	if len(baseEnv) == 0 {
-		baseEnv = os.Environ()
-	}
+	baseEnv := a.effectiveHeadlessBaseEnv()
 	binaryPath, resolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, configuredBinary)
 	if resolveErr != nil || strings.TrimSpace(binaryPath) == "" {
 		errText := "antigravity (agy) executable not found"

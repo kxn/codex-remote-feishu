@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/botcapabilitysettings"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/claudeworkspaceprofile"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -566,5 +568,40 @@ func TestAdminClaudeProfileRenameMigratesBotSettingsSurfaceAndSnapshots(t *testi
 	}
 	if persisted, ok := reloaded.Get(state.BotCapabilitySettingsKey("Codex-6")); !ok || persisted.ClaudeProfileID != "newname" {
 		t.Fatalf("expected persisted ClaudeProfileID=newname, got %#v ok=%v", persisted, ok)
+	}
+}
+
+func TestAdminClaudeProfileTeamRoleReferenceBlocksDelete(t *testing.T) {
+	cfg := config.DefaultAppConfig()
+	cfg.Claude.Profiles = []config.ClaudeProfileConfig{{
+		ID:        "teamclaude",
+		Name:      "teamclaude",
+		AuthMode:  config.ClaudeAuthModeAuthToken,
+		BaseURL:   "https://proxy.internal/v1",
+		AuthToken: "token",
+		Model:     "claude-sonnet",
+	}}
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	if err := app.ensureCommittedProfileContextPreferences(cfg); err != nil {
+		t.Fatalf("ensureCommittedProfileContextPreferences: %v", err)
+	}
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+	if _, err := tr.Store.UpsertRole(context.Background(), team.Role{
+		ID:               "qa",
+		Name:             "QA",
+		Responsibilities: "Verification",
+		Backend:          "claude",
+		ModelProfile:     "teamclaude",
+	}); err != nil {
+		t.Fatalf("UpsertRole: %v", err)
+	}
+
+	deleted := performAdminRequest(t, app, http.MethodDelete, "/api/admin/claude/profiles/teamclaude", "")
+	if deleted.Code != http.StatusConflict || !strings.Contains(deleted.Body.String(), `"team_role"`) {
+		t.Fatalf("expected 409 team_role conflict, got status=%d body=%s", deleted.Code, deleted.Body.String())
 	}
 }

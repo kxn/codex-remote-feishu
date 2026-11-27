@@ -16,7 +16,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/jsonrpcutil"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
-	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 )
 
@@ -46,45 +45,9 @@ func (a *App) launchACPChildSession(
 	if translator == nil {
 		return nil, fmt.Errorf("%s translator is nil", label)
 	}
-	childCtx, childCancel := context.WithCancel(ctx)
-	cmd := execlaunch.CommandContext(childCtx, binaryPath, childArgs...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Dir = pathcanon.Native(a.config.WorkspaceRoot)
-	cmd.Env = childEnv
-
-	childStdin, childStdout, childStderr, err := startChild(cmd)
-	if err != nil {
-		childCancel()
-		return nil, err
-	}
-	a.debugf("%s child started: binary=%s pid=%d cwd=%s", label, binaryPath, cmd.Process.Pid, a.config.WorkspaceRoot)
-
-	bootstrappedStdout, err := a.runChildBootstrap(ctx, wrapperBootstrapTimeout, childCancel, func() (io.Reader, error) {
+	return a.spawnBootstrappedChildSession(ctx, label+" child", binaryPath, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapACPChild(label, translator, childStdin, childStdout, rawLogger, reportProblem)
 	})
-	if err != nil {
-		childCancel()
-		_ = cmd.Wait()
-		return nil, err
-	}
-
-	waitErr := make(chan error, 1)
-	go func() {
-		waitErr <- cmd.Wait()
-	}()
-
-	return &childSession{
-		cmd:         cmd,
-		stdin:       childStdin,
-		stdout:      bootstrappedStdout,
-		stderr:      childStderr,
-		stdoutClose: childStdout,
-		stderrClose: childStderr,
-		waitErr:     waitErr,
-		cancel:      childCancel,
-	}, nil
 }
 
 func (a *App) buildOpenCodeChildLaunch() ([]string, []string) {
@@ -126,20 +89,40 @@ func hasOpenCodeCWDArg(args []string) bool {
 }
 
 func (a *App) resolveOpenCodeBinary(env []string) (string, error) {
+	return a.resolveACPBinary(
+		env,
+		"opencode",
+		"opencode_acp",
+		agentproto.ErrCodeOpenCodeBinaryNotFound,
+		"wrapper 找不到 OpenCode 可执行文件。",
+		func(cfg config.AppConfig) string { return cfg.OpenCode.BinaryPath },
+		config.ResolveOpenCodeBinary,
+	)
+}
+
+func (a *App) resolveACPBinary(
+	env []string,
+	label string,
+	operation string,
+	errorCode string,
+	notFoundMessage string,
+	selectConfigured func(config.AppConfig) string,
+	resolveFn func(env []string, configured string) (string, error),
+) (string, error) {
 	configured := ""
 	if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
-		configured = loaded.Config.OpenCode.BinaryPath
+		configured = selectConfigured(loaded.Config)
 	} else {
-		a.debugf("opencode config load skipped for binary resolution: path=%s err=%v", a.config.ConfigPath, err)
+		a.debugf("%s config load skipped for binary resolution: path=%s err=%v", label, a.config.ConfigPath, err)
 	}
-	resolved, err := config.ResolveOpenCodeBinary(env, configured)
+	resolved, err := resolveFn(env, configured)
 	if err != nil {
 		return "", agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
-			Code:      "opencode_binary_not_found",
+			Code:      errorCode,
 			Layer:     "wrapper",
 			Stage:     "launch",
-			Operation: "opencode_acp",
-			Message:   "wrapper 找不到 OpenCode 可执行文件。",
+			Operation: operation,
+			Message:   notFoundMessage,
 			Retryable: true,
 		})
 	}

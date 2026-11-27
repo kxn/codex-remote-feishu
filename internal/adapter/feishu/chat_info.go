@@ -54,16 +54,11 @@ func (g *LiveGateway) GetChatInfo(ctx context.Context, chatID string) (ChatInfo,
 		Permission: PermissionFailFast,
 	}, func(callCtx context.Context, sdkClient *lark.Client) (*larkim.GetChatResp, error) {
 		req := larkim.NewGetChatReqBuilder().ChatId(chatID).Build()
-		return sdkClient.Im.V1.Chat.Get(callCtx, req)
+		resp, err := sdkClient.Im.V1.Chat.Get(callCtx, req)
+		return checkSDKResp("im.v1.chat.get", resp, err)
 	})
 	if err != nil {
 		return ChatInfo{}, err
-	}
-	if resp == nil {
-		return ChatInfo{}, fmt.Errorf("im.v1.chat.get returned nil response")
-	}
-	if !resp.Success() {
-		return ChatInfo{}, newAPIError("im.v1.chat.get", resp.ApiResp, resp.CodeError)
 	}
 	if resp.Data == nil {
 		return ChatInfo{}, fmt.Errorf("im.v1.chat.get returned nil data")

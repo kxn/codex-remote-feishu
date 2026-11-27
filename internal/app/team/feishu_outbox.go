@@ -117,6 +117,75 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 	return strings.TrimSpace(ops[0].MessageID), false, nil
 }
 
+type outboxCardPayload struct {
+	MessageID      string   `json:"messageId,omitempty"`
+	DecisionID     string   `json:"decisionId,omitempty"`
+	DecisionKind   string   `json:"decisionKind,omitempty"`
+	Preview        string   `json:"preview,omitempty"`
+	ArtifactID     string   `json:"artifactId,omitempty"`
+	ArtifactKind   string   `json:"kind,omitempty"`
+	Version        int      `json:"version,omitempty"`
+	Summary        string   `json:"summary,omitempty"`
+	URL            string   `json:"url,omitempty"`
+	DocToken       string   `json:"docToken,omitempty"`
+	Question       string   `json:"question,omitempty"`
+	Options        []string `json:"options,omitempty"`
+	Decision       string   `json:"decision,omitempty"`
+	DecidedBy      string   `json:"decidedBy,omitempty"`
+	TaskID         string   `json:"taskId,omitempty"`
+	RoleID         string   `json:"roleId,omitempty"`
+	WorkroomTaskID string   `json:"workroomTaskId,omitempty"`
+	TaskNumber     int      `json:"taskNumber,omitempty"`
+	Status         string   `json:"status,omitempty"`
+	OwnerRoleID    string   `json:"ownerRoleId,omitempty"`
+	OwnerName      string   `json:"ownerName,omitempty"`
+	AssigneeReason string   `json:"assigneeReason,omitempty"`
+	SpecVersion    int      `json:"specVersion,omitempty"`
+	ResultSummary  string   `json:"resultSummary,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	Subtitle       string   `json:"subtitle,omitempty"`
+	Body           string   `json:"body,omitempty"`
+}
+
+func (p outboxCardPayload) decisionSpec(gatewayID, surfaceID, chatID string) DecisionCardSpec {
+	return DecisionCardSpec{
+		GatewayID:        gatewayID,
+		SurfaceSessionID: surfaceID,
+		ChatID:           chatID,
+		MessageID:        p.MessageID,
+		DecisionID:       p.DecisionID,
+		DecisionKind:     p.DecisionKind,
+		Preview:          p.Preview,
+		TaskID:           p.TaskID,
+		RoleID:           p.RoleID,
+		Question:         p.Question,
+		Options:          p.Options,
+	}
+}
+
+func (p outboxCardPayload) taskAnchorSpec(gatewayID, surfaceID, chatID string) TaskAnchorCardSpec {
+	return TaskAnchorCardSpec{
+		GatewayID:        gatewayID,
+		SurfaceSessionID: surfaceID,
+		ChatID:           chatID,
+		MessageID:        p.MessageID,
+		TaskID:           p.WorkroomTaskID,
+		TaskNumber:       p.TaskNumber,
+		Title:            p.Title,
+		Status:           p.Status,
+		OwnerRoleID:      p.OwnerRoleID,
+		OwnerName:        p.OwnerName,
+		AssigneeReason:   p.AssigneeReason,
+		SpecVersion:      p.SpecVersion,
+		ResultSummary:    p.ResultSummary,
+	}
+}
+
+func marshalOutboxCardPayload(p outboxCardPayload) string {
+	raw, _ := json.Marshal(p)
+	return string(raw)
+}
+
 func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, error) {
 	switch item.MsgKind {
 	case OutboxKindText:
@@ -137,32 +206,7 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 		return op, nil
 
 	case OutboxKindCard:
-		var payload struct {
-			DecisionID     string   `json:"decisionId"`
-			DecisionKind   string   `json:"decisionKind"`
-			Preview        string   `json:"preview"`
-			ArtifactID     string   `json:"artifactId"`
-			ArtifactKind   string   `json:"kind"`
-			Version        int      `json:"version"`
-			Summary        string   `json:"summary"`
-			URL            string   `json:"url"`
-			DocToken       string   `json:"docToken"`
-			Question       string   `json:"question"`
-			Options        []string `json:"options"`
-			TaskID         string   `json:"taskId"`
-			RoleID         string   `json:"roleId"`
-			WorkroomTaskID string   `json:"workroomTaskId"`
-			TaskNumber     int      `json:"taskNumber"`
-			Status         string   `json:"status"`
-			OwnerRoleID    string   `json:"ownerRoleId"`
-			OwnerName      string   `json:"ownerName"`
-			AssigneeReason string   `json:"assigneeReason"`
-			SpecVersion    int      `json:"specVersion"`
-			ResultSummary  string   `json:"resultSummary"`
-			Title          string   `json:"title"`
-			Subtitle       string   `json:"subtitle"`
-			Body           string   `json:"body"`
-		}
+		var payload outboxCardPayload
 		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
 			return feishu.Operation{}, fmt.Errorf("decode card payload: %w", err)
 		}
@@ -185,33 +229,9 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 				DocToken:         payload.DocToken,
 			})
 		case strings.TrimSpace(payload.DecisionID) != "":
-			op = BuildDecisionCardOperation(DecisionCardSpec{
-				GatewayID:        item.GatewayID,
-				SurfaceSessionID: surfaceID,
-				ChatID:           item.ChatID,
-				DecisionID:       payload.DecisionID,
-				DecisionKind:     payload.DecisionKind,
-				Preview:          payload.Preview,
-				TaskID:           payload.TaskID,
-				RoleID:           payload.RoleID,
-				Question:         payload.Question,
-				Options:          payload.Options,
-			})
+			op = BuildDecisionCardOperation(payload.decisionSpec(item.GatewayID, surfaceID, item.ChatID))
 		case strings.TrimSpace(payload.WorkroomTaskID) != "":
-			op = BuildTaskAnchorCardOperation(TaskAnchorCardSpec{
-				GatewayID:        item.GatewayID,
-				SurfaceSessionID: surfaceID,
-				ChatID:           item.ChatID,
-				TaskID:           payload.WorkroomTaskID,
-				TaskNumber:       payload.TaskNumber,
-				Title:            payload.Title,
-				Status:           payload.Status,
-				OwnerRoleID:      payload.OwnerRoleID,
-				OwnerName:        payload.OwnerName,
-				AssigneeReason:   payload.AssigneeReason,
-				SpecVersion:      payload.SpecVersion,
-				ResultSummary:    payload.ResultSummary,
-			}, false)
+			op = BuildTaskAnchorCardOperation(payload.taskAnchorSpec(item.GatewayID, surfaceID, item.ChatID), false)
 		default:
 			title := strings.TrimSpace(payload.Title)
 			if title == "" {
@@ -235,24 +255,7 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 		return op, nil
 
 	case OutboxKindUpdateCard:
-		var payload struct {
-			MessageID      string `json:"messageId"`
-			DecisionID     string `json:"decisionId"`
-			Question       string `json:"question"`
-			Decision       string `json:"decision"`
-			DecidedBy      string `json:"decidedBy"`
-			TaskID         string `json:"taskId"`
-			RoleID         string `json:"roleId"`
-			WorkroomTaskID string `json:"workroomTaskId"`
-			TaskNumber     int    `json:"taskNumber"`
-			Title          string `json:"title"`
-			Status         string `json:"status"`
-			OwnerRoleID    string `json:"ownerRoleId"`
-			OwnerName      string `json:"ownerName"`
-			AssigneeReason string `json:"assigneeReason"`
-			SpecVersion    int    `json:"specVersion"`
-			ResultSummary  string `json:"resultSummary"`
-		}
+		var payload outboxCardPayload
 		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
 			return feishu.Operation{}, fmt.Errorf("decode update_card payload: %w", err)
 		}
@@ -260,33 +263,9 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 			return feishu.Operation{}, fmt.Errorf("missing messageId for update_card outbox %s", item.ID)
 		}
 		if strings.TrimSpace(payload.WorkroomTaskID) != "" {
-			return BuildTaskAnchorCardOperation(TaskAnchorCardSpec{
-				GatewayID:        item.GatewayID,
-				SurfaceSessionID: surfaceID,
-				ChatID:           item.ChatID,
-				MessageID:        payload.MessageID,
-				TaskID:           payload.WorkroomTaskID,
-				TaskNumber:       payload.TaskNumber,
-				Title:            payload.Title,
-				Status:           payload.Status,
-				OwnerRoleID:      payload.OwnerRoleID,
-				OwnerName:        payload.OwnerName,
-				AssigneeReason:   payload.AssigneeReason,
-				SpecVersion:      payload.SpecVersion,
-				ResultSummary:    payload.ResultSummary,
-			}, true), nil
+			return BuildTaskAnchorCardOperation(payload.taskAnchorSpec(item.GatewayID, surfaceID, item.ChatID), true), nil
 		}
-		op := BuildResolvedDecisionCardOperation(DecisionCardSpec{
-			GatewayID:        item.GatewayID,
-			SurfaceSessionID: surfaceID,
-			ChatID:           item.ChatID,
-			MessageID:        payload.MessageID,
-			DecisionID:       payload.DecisionID,
-			TaskID:           payload.TaskID,
-			RoleID:           payload.RoleID,
-			Question:         payload.Question,
-		}, payload.Decision, payload.DecidedBy, true)
-		return op, nil
+		return BuildResolvedDecisionCardOperation(payload.decisionSpec(item.GatewayID, surfaceID, item.ChatID), payload.Decision, payload.DecidedBy, true), nil
 
 	default:
 		return feishu.Operation{}, fmt.Errorf("unsupported outbox kind %q", item.MsgKind)

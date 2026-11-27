@@ -614,6 +614,8 @@ function profileCardSummary(profile: ClaudeProfileSummary): string {
 function describeClaudeProfileError(error: unknown): string {
   if (error instanceof APIRequestError) {
     switch (error.code) {
+      case "claude_profile_in_use":
+        return "这个配置仍被 AI 团队角色使用，请先切换相关角色的模型配置。";
       case "profile_preference_revision_required":
         return "页面状态已过期，请重新读取后再保存。";
       case "profile_preference_revision_conflict":

@@ -1,5 +1,6 @@
 import type {
   FeishuAppAutoConfigPlan,
+  FeishuAppAutoConfigPlanView,
   FeishuAppAutoConfigRequirementStatus,
 } from "../../lib/types";
 
@@ -177,6 +178,18 @@ export function onboardingAutoConfigNoticeTone(
   }
 }
 
+export function noticeFromAutoConfigView(
+  view?: FeishuAppAutoConfigPlanView,
+): { tone: "warn"; message: string } | null {
+  if (!view || view.plan || !view.error) {
+    return null;
+  }
+  return {
+    tone: "warn",
+    message: "已保存机器人，但暂时无法确认飞书配置结果。",
+  };
+}
+
 function describeAutoConfigFeature(feature: string): string {
   switch (feature) {
     case "core_message_flow":
@@ -187,6 +200,16 @@ function describeAutoConfigFeature(feature: string): string {
       return "Markdown 预览";
     case "team_bitable_resources":
       return "项目多维表格资料";
+    case "team_docx_resources":
+      return "项目云文档资料";
+    case "team_wiki_resources":
+      return "项目知识库空间";
+    case "project_member_invites":
+      return "项目群成员邀请";
+    case "project_navigation":
+      return "项目群信息读取";
+    case "setup_app_management":
+      return "飞书应用自助配置与权限检查";
     case "project_group_messages":
       return "项目群消息";
     case "project_group_membership":

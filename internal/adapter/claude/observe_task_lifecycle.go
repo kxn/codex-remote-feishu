@@ -33,7 +33,7 @@ func (t *Translator) hiddenClaudeToolLifecycleEvent(tool *toolState, itemKind st
 	}
 	switch strings.TrimSpace(tool.Name) {
 	case "TodoWrite":
-		snapshot := buildClaudeTodoPlanSnapshot(tool.Input)
+		snapshot := agentproto.BuildTodoPlanSnapshot(tool.Input)
 		if snapshot == nil {
 			return agentproto.Event{}, false
 		}

@@ -169,43 +169,7 @@ func applyCurrentDaemonTargetConfig(info *CurrentDaemonTargetInfo, cfg config.Ap
 	if info == nil {
 		return
 	}
-	info.Relay = RepoInstallTargetRelayEndpoint{
-		RepoInstallTargetEndpoint: RepoInstallTargetEndpoint{
-			ListenHost: normalizeRepoTargetListenHost(cfg.Relay.ListenHost),
-			ListenPort: cfg.Relay.ListenPort,
-			URL:        repoTargetWSURL(normalizeRepoTargetListenHost(cfg.Relay.ListenHost), cfg.Relay.ListenPort),
-		},
-		ServerURL: strings.TrimSpace(cfg.Relay.ServerURL),
-	}
-	info.Admin = RepoInstallTargetEndpoint{
-		ListenHost: normalizeRepoTargetListenHost(cfg.Admin.ListenHost),
-		ListenPort: cfg.Admin.ListenPort,
-		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.Admin.ListenHost), cfg.Admin.ListenPort, ""),
-	}
-	info.Tool = RepoInstallTargetEndpoint{
-		ListenHost: normalizeRepoTargetListenHost(cfg.Tool.ListenHost),
-		ListenPort: cfg.Tool.ListenPort,
-		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.Tool.ListenHost), cfg.Tool.ListenPort, ""),
-	}
-	info.ExternalAccess = RepoInstallTargetEndpoint{
-		ListenHost: normalizeRepoTargetListenHost(cfg.ExternalAccess.ListenHost),
-		ListenPort: cfg.ExternalAccess.ListenPort,
-		URL:        repoTargetHTTPURL(normalizeRepoTargetListenHost(cfg.ExternalAccess.ListenHost), cfg.ExternalAccess.ListenPort, ""),
-	}
-
-	pprof := config.PprofSettings{}
-	if cfg.Debug.Pprof != nil {
-		pprof = *cfg.Debug.Pprof
-	}
-	pprofHost := normalizeRepoTargetListenHost(pprof.ListenHost)
-	info.Pprof = RepoInstallTargetPprofEndpoint{
-		RepoInstallTargetEndpoint: RepoInstallTargetEndpoint{
-			ListenHost: pprofHost,
-			ListenPort: pprof.ListenPort,
-			URL:        repoTargetHTTPURL(pprofHost, pprof.ListenPort, "/debug/pprof/"),
-		},
-		Enabled: cfg.Debug.Pprof != nil && cfg.Debug.Pprof.Enabled,
-	}
+	info.Relay, info.Admin, info.Tool, info.ExternalAccess, info.Pprof = buildInstallTargetEndpoints(cfg)
 }
 
 func envFlagEnabled(key string) bool {

@@ -283,28 +283,14 @@ func launchdUserStopAndWait(ctx context.Context, state InstallState, timeout, po
 	if err := launchdUserStop(ctx, state); err != nil {
 		return err
 	}
-	if poll <= 0 {
-		poll = 100 * time.Millisecond
-	}
-	deadline := time.Now().Add(timeout)
 	label := launchdLabelForInstance(state.InstanceID)
-	for {
+	return pollUntilServiceStopped(ctx, timeout, poll, func() (bool, string, error) {
 		unloaded, err := launchdUserIsUnloaded(ctx, state)
 		if err != nil {
-			return fmt.Errorf("confirm launchd stop for %s: %w", label, err)
+			return false, "", fmt.Errorf("confirm launchd stop for %s: %w", label, err)
 		}
-		if unloaded {
-			return nil
-		}
-		if timeout <= 0 || time.Now().After(deadline) {
-			return fmt.Errorf("launchd service %s still active after %s", label, timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
-		}
-	}
+		return unloaded, fmt.Sprintf("launchd service %s still active after %s", label, timeout), nil
+	})
 }
 
 func launchdUserRestart(ctx context.Context, state InstallState) error {

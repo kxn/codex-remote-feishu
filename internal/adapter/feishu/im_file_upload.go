@@ -73,13 +73,7 @@ func (g *LiveGateway) uploadFilePathForSemantic(ctx context.Context, path string
 		resp, err := client.Im.V1.File.Create(callCtx, larkim.NewCreateFileReqBuilder().
 			Body(body).
 			Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return resp, newAPIError("im.v1.file.create", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("im.v1.file.create", resp, err)
 	})
 	if err != nil {
 		return "", "", &IMFileSendError{

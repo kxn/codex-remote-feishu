@@ -111,10 +111,6 @@ func handleTaskUnassign(w http.ResponseWriter, r *http.Request, coord *Coordinat
 	}
 	updated, err := coord.store.UnassignTask(r.Context(), caller.Project.ID, firstNonEmptyTrimmed(req.Task, req.TaskID), caller.Role.ID, caller.Role.IsLeader)
 	if err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeJSONError(w, http.StatusConflict, "conflict", err.Error())
-			return
-		}
 		writeTaskMutationErr(w, err)
 		return
 	}
@@ -145,10 +141,6 @@ func handleTaskDelete(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	}
 	updated, err := coord.store.DeleteTask(r.Context(), caller.Project.ID, firstNonEmptyTrimmed(req.Task, req.TaskID), caller.Role.ID, req.Reason, caller.Role.IsLeader)
 	if err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeJSONError(w, http.StatusConflict, "conflict", err.Error())
-			return
-		}
 		writeTaskMutationErr(w, err)
 		return
 	}

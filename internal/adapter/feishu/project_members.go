@@ -89,22 +89,13 @@ func (a *ProjectChatAPI) AddChatMembers(ctx context.Context, req ProjectChatMemb
 	const api = "im.v1.chat.members.create"
 	resp, err := DoSDK(ctx, a.broker, a.callSpec(api, req.ChatID, false), func(ctx context.Context, c *lark.Client) (*larkim.CreateChatMembersResp, error) {
 		resp, err := c.Im.V1.ChatMembers.Create(ctx, larkim.NewCreateChatMembersReqBuilder().ChatId(req.ChatID).MemberIdType(req.MemberIDType).SucceedType(req.SucceedType).Body(&larkim.CreateChatMembersReqBody{IdList: req.IDs}).Build())
-		if err != nil {
-			return nil, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return nil, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil {
-			return nil, fmt.Errorf("%s returned nil data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
 	if err != nil {
 		return ProjectChatMembersResult{}, err
+	}
+	if resp.Data == nil {
+		return ProjectChatMembersResult{}, fmt.Errorf("%s returned nil data", api)
 	}
 	return ProjectChatMembersResult{InvalidIDs: resp.Data.InvalidIdList, NotExistedIDs: resp.Data.NotExistedIdList, PendingApprovalIDs: resp.Data.PendingApprovalIdList}, nil
 }
@@ -138,22 +129,13 @@ func (a *ProjectChatAPI) ListChatUsersPage(ctx context.Context, chatID, userIDTy
 			builder.PageToken(pageToken)
 		}
 		resp, err := c.Im.V1.ChatMembers.Get(ctx, builder.Build())
-		if err != nil {
-			return nil, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return nil, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil || resp.Data.HasMore == nil {
-			return nil, fmt.Errorf("%s returned missing pagination data", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
 	if err != nil {
 		return ProjectChatUsersPage{}, err
+	}
+	if resp.Data == nil || resp.Data.HasMore == nil {
+		return ProjectChatUsersPage{}, fmt.Errorf("%s returned missing pagination data", api)
 	}
 	data := resp.Data
 	page := ProjectChatUsersPage{Users: make([]ProjectChatUser, 0, len(data.Items)), HasMore: *data.HasMore, PageToken: scopeStringValue(data.PageToken), MemberTotal: data.MemberTotal, SecurityConfLimit: data.SecurityConfLimit}
@@ -180,22 +162,13 @@ func (a *ProjectChatAPI) IsCallerInChat(ctx context.Context, chatID string) (boo
 	const api = "im.v1.chat.members.is_in_chat"
 	resp, err := DoSDK(ctx, a.broker, a.callSpec(api, chatID, true), func(ctx context.Context, c *lark.Client) (*larkim.IsInChatChatMembersResp, error) {
 		resp, err := c.Im.V1.ChatMembers.IsInChat(ctx, larkim.NewIsInChatChatMembersReqBuilder().ChatId(chatID).Build())
-		if err != nil {
-			return nil, err
-		}
-		if resp == nil {
-			return nil, fmt.Errorf("%s returned nil response", api)
-		}
-		if !resp.Success() {
-			return nil, newAPIError(api, resp.ApiResp, resp.CodeError)
-		}
-		if resp.Data == nil || resp.Data.IsInChat == nil {
-			return nil, fmt.Errorf("%s returned missing is_in_chat", api)
-		}
-		return resp, nil
+		return checkSDKResp(api, resp, err)
 	})
 	if err != nil {
 		return false, err
+	}
+	if resp.Data == nil || resp.Data.IsInChat == nil {
+		return false, fmt.Errorf("%s returned missing is_in_chat", api)
 	}
 	return *resp.Data.IsInChat, nil
 }

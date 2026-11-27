@@ -167,16 +167,10 @@ func (c *SetupClient) listGrantedScopes(ctx context.Context) ([]AppScopeStatus, 
 		Permission: PermissionFailFast,
 	}, func(callCtx context.Context, sdkClient *lark.Client) (*larkapplication.ListScopeResp, error) {
 		resp, err := sdkClient.Application.V6.Scope.List(callCtx)
-		if err != nil {
-			return resp, err
-		}
-		return resp, nil
+		return checkSDKResp("application.v6.scope.list", resp, err)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if !resp.Success() {
-		return nil, newAPIError("application.v6.scope.list", resp.ApiResp, resp.CodeError)
 	}
 	if resp.Data == nil {
 		return nil, nil

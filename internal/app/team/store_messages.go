@@ -68,16 +68,11 @@ func (s *Store) GetTaskByRef(ctx context.Context, projectID, ref string) (Task, 
 
 func getTaskByRefTx(ctx context.Context, tx *sql.Tx, projectID, ref string) (Task, error) {
 	if num, ok := ParseTaskNumberRef(ref); ok && projectID != "" {
-		row := tx.QueryRowContext(ctx, `
+		return queryOneTx(ctx, tx, scanTaskRow, `
 			SELECT `+taskSelectColumns+`
 			FROM tasks WHERE project_id = ? AND task_number = ?
 			LIMIT 1
 		`, projectID, num)
-		t, err := scanTaskRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Task{}, ErrNotFound
-		}
-		return t, err
 	}
 	t, err := getTaskTx(ctx, tx, ref)
 	if err != nil {
@@ -90,37 +85,18 @@ func getTaskByRefTx(ctx context.Context, tx *sql.Tx, projectID, ref string) (Tas
 }
 
 func (s *Store) ListTasksFiltered(ctx context.Context, projectID, status, ownerRoleID string) ([]Task, error) {
-	projectID = strings.TrimSpace(projectID)
-	status = strings.TrimSpace(status)
-	ownerRoleID = strings.TrimSpace(ownerRoleID)
-	var out []Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		query := `SELECT ` + taskSelectColumns + ` FROM tasks WHERE project_id = ?`
-		args := []any{projectID}
-		if status != "" {
-			query += ` AND status = ?`
-			args = append(args, status)
-		}
-		if ownerRoleID != "" {
-			query += ` AND owner_role_id = ?`
-			args = append(args, ownerRoleID)
-		}
-		query += ` ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC`
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			t, scanErr := scanTaskRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, t)
-		}
-		return rows.Err()
-	})
-	return out, err
+	query := `SELECT ` + taskSelectColumns + ` FROM tasks WHERE project_id = ?`
+	args := []any{strings.TrimSpace(projectID)}
+	if status = strings.TrimSpace(status); status != "" {
+		query += ` AND status = ?`
+		args = append(args, status)
+	}
+	if ownerRoleID = strings.TrimSpace(ownerRoleID); ownerRoleID != "" {
+		query += ` AND owner_role_id = ?`
+		args = append(args, ownerRoleID)
+	}
+	query += ` ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC`
+	return queryList(ctx, s, scanTaskRow, query, args...)
 }
 
 func (s *Store) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, *InboxMessage, error) {
@@ -253,6 +229,10 @@ func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID 
 }
 
 func (s *Store) UnclaimTask(ctx context.Context, projectID, taskRef, callerRoleID string, allowLeaderOverride bool) (Task, error) {
+	return s.releaseTaskOwner(ctx, projectID, taskRef, callerRoleID, allowLeaderOverride, true, "unclaim")
+}
+
+func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, callerRoleID string, allowOverride, forcePending bool, action string) (Task, error) {
 	projectID = strings.TrimSpace(projectID)
 	callerRoleID = strings.TrimSpace(callerRoleID)
 	if projectID == "" || callerRoleID == "" {
@@ -266,14 +246,16 @@ func (s *Store) UnclaimTask(ctx context.Context, projectID, taskRef, callerRoleI
 			return err
 		}
 		if IsTerminalTaskStatus(t.Status) {
-			return fmt.Errorf("%w: cannot unclaim terminal task (%s)", ErrInvalidArgument, t.Status)
+			return fmt.Errorf("%w: cannot %s terminal task (%s)", ErrInvalidArgument, action, t.Status)
 		}
-		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID && !allowLeaderOverride {
+		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID && !allowOverride {
 			return fmt.Errorf("%w: task #%d is owned by %s", ErrForbidden, t.TaskNumber, t.OwnerRoleID)
 		}
 		t.OwnerRoleID = ""
 		t.AssigneeReason = ""
-		t.Status = TaskPending
+		if forcePending || t.Status == TaskRunning || t.Status == TaskWaitingHuman {
+			t.Status = TaskPending
+		}
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
@@ -398,25 +380,12 @@ func (s *Store) FindTaskByWorkroomCardMsgID(ctx context.Context, projectID, card
 	if projectID == "" || cardMsgID == "" {
 		return Task{}, ErrNotFound
 	}
-	var out Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+taskSelectColumns+`
-			FROM tasks
-			WHERE project_id = ? AND workroom_card_msg_id = ?
-			LIMIT 1
-		`, projectID, cardMsgID)
-		t, err := scanTaskRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = t
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanTaskRow, `
+		SELECT `+taskSelectColumns+`
+		FROM tasks
+		WHERE project_id = ? AND workroom_card_msg_id = ?
+		LIMIT 1
+	`, projectID, cardMsgID)
 }
 
 func (s *Store) AppendMessage(ctx context.Context, m TeamMessage) (TeamMessage, bool, error) {
@@ -511,22 +480,12 @@ func (s *Store) GetMessageByRef(ctx context.Context, projectID, ref string) (Tea
 	if projectID == "" || ref == "" {
 		return TeamMessage{}, ErrNotFound
 	}
-	var out TeamMessage
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+messageSelectColumns+`
-			FROM messages
-			WHERE project_id = ? AND (short_id = ? OR feishu_msg_id = ? OR id = ?)
-			ORDER BY seq ASC LIMIT 1
-		`, projectID, ref, ref, ref)
-		m, err := scanMessageRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		out = m
-		return err
-	})
-	return out, err
+	return queryOne(ctx, s, scanMessageRow, `
+		SELECT `+messageSelectColumns+`
+		FROM messages
+		WHERE project_id = ? AND (short_id = ? OR feishu_msg_id = ? OR id = ?)
+		ORDER BY seq ASC LIMIT 1
+	`, projectID, ref, ref, ref)
 }
 
 type ListMessagesQuery struct {
@@ -544,10 +503,10 @@ func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMe
 	if q.Limit <= 0 || q.Limit > 200 {
 		q.Limit = 50
 	}
-	var out []TeamMessage
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		if q.AroundSeq > 0 {
-			beforeRows, err := tx.QueryContext(ctx, `
+	if q.AroundSeq > 0 {
+		var out []TeamMessage
+		err := s.WithTx(ctx, func(tx *sql.Tx) error {
+			rev, err := queryListTx(ctx, tx, scanMessageRow, `
 				SELECT `+messageSelectColumns+` FROM messages
 				WHERE project_id = ? AND (? = '' OR target = ?) AND seq <= ?
 				ORDER BY seq DESC LIMIT ?
@@ -555,20 +514,10 @@ func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMe
 			if err != nil {
 				return err
 			}
-			var rev []TeamMessage
-			for beforeRows.Next() {
-				m, scanErr := scanMessageRow(beforeRows)
-				if scanErr != nil {
-					beforeRows.Close()
-					return scanErr
-				}
-				rev = append(rev, m)
-			}
-			beforeRows.Close()
 			for i := len(rev) - 1; i >= 0; i-- {
 				out = append(out, rev[i])
 			}
-			afterRows, err := tx.QueryContext(ctx, `
+			after, err := queryListTx(ctx, tx, scanMessageRow, `
 				SELECT `+messageSelectColumns+` FROM messages
 				WHERE project_id = ? AND (? = '' OR target = ?) AND seq > ?
 				ORDER BY seq ASC LIMIT ?
@@ -576,43 +525,24 @@ func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMe
 			if err != nil {
 				return err
 			}
-			defer afterRows.Close()
-			for afterRows.Next() {
-				m, scanErr := scanMessageRow(afterRows)
-				if scanErr != nil {
-					return scanErr
-				}
-				out = append(out, m)
-			}
-			return afterRows.Err()
-		}
+			out = append(out, after...)
+			return nil
+		})
+		return out, err
+	}
 
-		sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND seq > ?`
-		args := []any{q.ProjectID, q.AfterSeq}
-		if q.Target != "" {
-			sqlStr += ` AND target = ?`
-			args = append(args, q.Target)
-		}
-		if q.ChatOnly {
-			sqlStr += ` AND kind != 'system'`
-		}
-		sqlStr += ` ORDER BY seq ASC LIMIT ?`
-		args = append(args, q.Limit)
-		rows, err := tx.QueryContext(ctx, sqlStr, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			m, scanErr := scanMessageRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, m)
-		}
-		return rows.Err()
-	})
-	return out, err
+	sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND seq > ?`
+	args := []any{q.ProjectID, q.AfterSeq}
+	if q.Target != "" {
+		sqlStr += ` AND target = ?`
+		args = append(args, q.Target)
+	}
+	if q.ChatOnly {
+		sqlStr += ` AND kind != 'system'`
+	}
+	sqlStr += ` ORDER BY seq ASC LIMIT ?`
+	args = append(args, q.Limit)
+	return queryList(ctx, s, scanMessageRow, sqlStr, args...)
 }
 
 func (s *Store) SearchMessages(ctx context.Context, projectID, target, query string, limit int) ([]TeamMessage, error) {
@@ -626,31 +556,15 @@ func (s *Store) SearchMessages(ctx context.Context, projectID, target, query str
 		limit = 20
 	}
 	like := "%" + strings.ToLower(query) + "%"
-	var out []TeamMessage
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND (LOWER(body) LIKE ? OR LOWER(sender_name) LIKE ? OR LOWER(short_id) LIKE ?)`
-		args := []any{projectID, like, like, like}
-		if target != "" {
-			sqlStr += ` AND target = ?`
-			args = append(args, target)
-		}
-		sqlStr += ` ORDER BY seq DESC LIMIT ?`
-		args = append(args, limit)
-		rows, err := tx.QueryContext(ctx, sqlStr, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			m, scanErr := scanMessageRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, m)
-		}
-		return rows.Err()
-	})
-	return out, err
+	sqlStr := `SELECT ` + messageSelectColumns + ` FROM messages WHERE project_id = ? AND (LOWER(body) LIKE ? OR LOWER(sender_name) LIKE ? OR LOWER(short_id) LIKE ?)`
+	args := []any{projectID, like, like, like}
+	if target != "" {
+		sqlStr += ` AND target = ?`
+		args = append(args, target)
+	}
+	sqlStr += ` ORDER BY seq DESC LIMIT ?`
+	args = append(args, limit)
+	return queryList(ctx, s, scanMessageRow, sqlStr, args...)
 }
 
 func (s *Store) GetReadCursor(ctx context.Context, projectID, roleID, target string) (ReadCursor, error) {

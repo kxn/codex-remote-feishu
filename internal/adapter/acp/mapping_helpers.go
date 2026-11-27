@@ -664,7 +664,7 @@ func (t *Translator) todoPlanEvent(turn *turnState, sessionID string, item *item
 		metadata = item.Metadata
 	}
 	metadata = opencodeToolMetadata(update, metadata)
-	snapshot := buildOpenCodeTodoPlanSnapshot(opencodeRawInput(update, metadata))
+	snapshot := agentproto.BuildTodoPlanSnapshot(opencodeRawInput(update, metadata))
 	if snapshot == nil {
 		return agentproto.Event{}, false
 	}
@@ -675,44 +675,6 @@ func (t *Translator) todoPlanEvent(turn *turnState, sessionID string, item *item
 		PlanSnapshot: snapshot,
 	}
 	return t.annotateTurnEvent(turn, event), true
-}
-
-func buildOpenCodeTodoPlanSnapshot(input map[string]any) *agentproto.TurnPlanSnapshot {
-	records := xutil.MapsFromAny(input["todos"])
-	if len(records) == 0 {
-		records = xutil.MapsFromAny(input["items"])
-	}
-	if len(records) == 0 {
-		return nil
-	}
-	snapshot := &agentproto.TurnPlanSnapshot{Steps: make([]agentproto.TurnPlanStep, 0, len(records))}
-	activeForms := make([]string, 0, len(records))
-	for _, record := range records {
-		step := strings.TrimSpace(xutil.FirstNonEmpty(
-			xutil.LookupStringFromAny(record["content"]),
-			xutil.LookupStringFromAny(record["step"]),
-			xutil.LookupStringFromAny(record["title"]),
-			xutil.LookupStringFromAny(record["activeForm"]),
-		))
-		if step == "" {
-			continue
-		}
-		status := agentproto.NormalizeTurnPlanStepStatus(xutil.LookupStringFromAny(record["status"]))
-		if status == "" {
-			status = agentproto.TurnPlanStepStatusPending
-		}
-		snapshot.Steps = append(snapshot.Steps, agentproto.TurnPlanStep{Step: step, Status: status})
-		if active := strings.TrimSpace(xutil.LookupStringFromAny(record["activeForm"])); active != "" && status == agentproto.TurnPlanStepStatusInProgress {
-			activeForms = append(activeForms, active)
-		}
-	}
-	if len(snapshot.Steps) == 0 {
-		return nil
-	}
-	if len(activeForms) != 0 {
-		snapshot.Explanation = strings.Join(activeForms, "；")
-	}
-	return snapshot
 }
 
 func normalizeOpenCodeRPCError(errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {

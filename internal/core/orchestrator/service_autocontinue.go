@@ -284,13 +284,7 @@ func (s *Service) dispatchAutoContinueEpisode(surface *state.SurfaceConsoleRecor
 	if surface == nil || inst == nil || episode == nil {
 		return nil
 	}
-	if events, restarting := s.maybeRestartClaudeHeadlessForPrompt(surface, inst, episode.FrozenOverride, autoContinueEpisodePromptDispatchPlan(episode).CWD); restarting {
-		return events
-	}
-	if events, restarting := s.maybeRestartOpenCodeHeadlessForPrompt(surface, inst, episode.FrozenOverride, autoContinueEpisodePromptDispatchPlan(episode).CWD); restarting {
-		return events
-	}
-	if events, restarting := s.maybeRestartAntigravityHeadlessForPrompt(surface, inst, episode.FrozenOverride, autoContinueEpisodePromptDispatchPlan(episode).CWD); restarting {
+	if events, restarting := s.maybeRestartHeadlessForPrompt(surface, inst, episode.FrozenOverride, autoContinueEpisodePromptDispatchPlan(episode).CWD); restarting {
 		return events
 	}
 	s.nextQueueItemID++

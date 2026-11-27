@@ -154,13 +154,7 @@ func (g *LiveGateway) ReadDriveFileComments(ctx context.Context, req DriveFileCo
 			reqBuilder.PageToken(pageToken)
 		}
 		resp, err := client.Drive.V1.FileComment.List(callCtx, reqBuilder.Build())
-		if err != nil {
-			return resp, err
-		}
-		if !resp.Success() {
-			return nil, newAPIError("drive.v1.file_comment.list", resp.ApiResp, resp.CodeError)
-		}
-		return resp, nil
+		return checkSDKResp("drive.v1.file_comment.list", resp, err)
 	})
 	if err != nil {
 		return result, &DriveFileCommentReadError{
@@ -261,13 +255,7 @@ func (g *LiveGateway) listDriveFileCommentReplies(ctx context.Context, fileToken
 				reqBuilder.PageToken(nextPageToken)
 			}
 			resp, err := client.Drive.V1.FileCommentReply.List(callCtx, reqBuilder.Build())
-			if err != nil {
-				return resp, err
-			}
-			if !resp.Success() {
-				return nil, newAPIError("drive.v1.file_comment_reply.list", resp.ApiResp, resp.CodeError)
-			}
-			return resp, nil
+			return checkSDKResp("drive.v1.file_comment_reply.list", resp, err)
 		})
 		if err != nil {
 			return nil, &DriveFileCommentReadError{

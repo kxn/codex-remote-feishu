@@ -70,24 +70,12 @@ type msgSendPayload struct {
 }
 
 func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext, req msgSendPayload) {
-	if discardID := strings.TrimSpace(req.DiscardDraft); discardID != "" {
-		_, popped := coord.ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
-		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved msgSendPayload) {
+		req = saved
+		req.SendDraft = draftID
+	})
+	if handled {
 		return
-	}
-	var minBaseline int64
-	if draftID := strings.TrimSpace(req.SendDraft); draftID != "" {
-		draft, ok := coord.ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found or already consumed")
-			return
-		}
-		var saved msgSendPayload
-		if err := json.Unmarshal([]byte(draft.PayloadJSON), &saved); err == nil {
-			req = saved
-			req.SendDraft = draftID
-			minBaseline = draft.HeldMaxSeq
-		}
 	}
 
 	rawTo := strings.TrimSpace(req.To)
@@ -152,14 +140,7 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		return
 	}
 
-	draftPayload, _ := json.Marshal(req)
-	holdRes, holdErr := checkWriteHold(r.Context(), coord.store, coord.ledger, caller, "msg_send", ref.Canonical, false, string(draftPayload), minBaseline)
-	if holdErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "freshness_check_failed", holdErr.Error())
-		return
-	}
-	if holdRes != nil {
-		writeJSONStatus(w, http.StatusConflict, holdRes)
+	if enforceWriteHold(r.Context(), w, coord, caller, "msg_send", ref.Canonical, false, req, minBaseline) {
 		return
 	}
 
@@ -521,43 +502,30 @@ type taskCreatePayload struct {
 	DiscardDraft    string `json:"discard_draft"`
 }
 
+type taskClaimPayload struct {
+	Task         string `json:"task"`
+	SendDraft    string `json:"send_draft"`
+	DiscardDraft string `json:"discard_draft"`
+}
+
 func handleTaskCreate(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
 	var req taskCreatePayload
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if discardID := strings.TrimSpace(req.DiscardDraft); discardID != "" {
-		_, popped := coord.ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
-		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskCreatePayload) {
+		req = saved
+		req.SendDraft = draftID
+	})
+	if handled {
 		return
-	}
-	var minBaseline int64
-	if draftID := strings.TrimSpace(req.SendDraft); draftID != "" {
-		draft, ok := coord.ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found or already consumed")
-			return
-		}
-		var saved taskCreatePayload
-		if err := json.Unmarshal([]byte(draft.PayloadJSON), &saved); err == nil {
-			req = saved
-			req.SendDraft = draftID
-			minBaseline = draft.HeldMaxSeq
-		}
 	}
 
 	if sourceRef := strings.TrimSpace(req.SourceMsgID); sourceRef != "" {
 		tRef, tErr := resolveThreadRef(r.Context(), coord.store, caller.Project.ID, sourceRef, caller.Task)
 		if tErr == nil {
-			draftJSON, _ := json.Marshal(req)
-			holdRes, holdErr := checkWriteHold(r.Context(), coord.store, coord.ledger, caller, "task_create", tRef.Canonical, false, string(draftJSON), minBaseline)
-			if holdErr != nil {
-				writeJSONError(w, http.StatusInternalServerError, "freshness_check_failed", holdErr.Error())
-				return
-			}
-			if holdRes != nil {
-				writeJSONStatus(w, http.StatusConflict, holdRes)
+			if enforceWriteHold(r.Context(), w, coord, caller, "task_create", tRef.Canonical, false, req, minBaseline) {
 				return
 			}
 		}
@@ -590,34 +558,19 @@ func handleTaskCreate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 }
 
 func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
-	var req struct {
-		Task         string `json:"task"`
-		SendDraft    string `json:"send_draft"`
-		DiscardDraft string `json:"discard_draft"`
-	}
+	var req taskClaimPayload
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if discardID := strings.TrimSpace(req.DiscardDraft); discardID != "" {
-		_, popped := coord.ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
-		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
-		return
-	}
-	var minBaseline int64
-	if draftID := strings.TrimSpace(req.SendDraft); draftID != "" {
-		draft, ok := coord.ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found")
-			return
-		}
-		var saved struct {
-			Task string `json:"task"`
-		}
-		if json.Unmarshal([]byte(draft.PayloadJSON), &saved) == nil && saved.Task != "" {
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskClaimPayload) {
+		if saved.Task != "" {
 			req.Task = saved.Task
 		}
-		minBaseline = draft.HeldMaxSeq
+		req.SendDraft = draftID
+	})
+	if handled {
+		return
 	}
 	existing, err := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, req.Task)
 	if err != nil {
@@ -625,14 +578,7 @@ func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		return
 	}
 	workroomTarget := fmt.Sprintf("#group:#%d", existing.TaskNumber)
-	draftJSON, _ := json.Marshal(req)
-	holdRes, holdErr := checkWriteHold(r.Context(), coord.store, coord.ledger, caller, "task_claim", workroomTarget, true, string(draftJSON), minBaseline)
-	if holdErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "freshness_check_failed", holdErr.Error())
-		return
-	}
-	if holdRes != nil {
-		writeJSONStatus(w, http.StatusConflict, holdRes)
+	if enforceWriteHold(r.Context(), w, coord, caller, "task_claim", workroomTarget, true, req, minBaseline) {
 		return
 	}
 	updated, err := coord.store.ClaimTask(r.Context(), caller.Project.ID, req.Task, caller.Role.ID)
@@ -686,24 +632,12 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if discardID := strings.TrimSpace(req.DiscardDraft); discardID != "" {
-		_, popped := coord.ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
-		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskAssignPayload) {
+		req = saved
+		req.SendDraft = draftID
+	})
+	if handled {
 		return
-	}
-	var minBaseline int64
-	if draftID := strings.TrimSpace(req.SendDraft); draftID != "" {
-		draft, ok := coord.ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found")
-			return
-		}
-		var saved taskAssignPayload
-		if json.Unmarshal([]byte(draft.PayloadJSON), &saved) == nil {
-			req = saved
-			req.SendDraft = draftID
-			minBaseline = draft.HeldMaxSeq
-		}
 	}
 	existing, err := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, req.Task)
 	if err != nil {
@@ -711,14 +645,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		return
 	}
 	workroomTarget := fmt.Sprintf("#group:#%d", existing.TaskNumber)
-	draftJSON, _ := json.Marshal(req)
-	holdRes, holdErr := checkWriteHold(r.Context(), coord.store, coord.ledger, caller, "task_assign", workroomTarget, true, string(draftJSON), minBaseline)
-	if holdErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "freshness_check_failed", holdErr.Error())
-		return
-	}
-	if holdRes != nil {
-		writeJSONStatus(w, http.StatusConflict, holdRes)
+	if enforceWriteHold(r.Context(), w, coord, caller, "task_assign", workroomTarget, true, req, minBaseline) {
 		return
 	}
 	updated, inbox, err := coord.store.AssignTask(r.Context(), caller.Project.ID, req.Task, req.ToRoleID, req.Reason, caller.Role.ID)
@@ -843,6 +770,8 @@ func writeTaskMutationErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, ErrConflict):
+		writeJSONError(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, ErrInactiveMember), errors.Is(err, ErrInactiveProject), errors.Is(err, ErrForbidden):
 		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
 	default:

@@ -26,6 +26,7 @@ import {
   describeAutoConfigRefreshFeedback,
   describeAutoConfigSummary,
   type AutoConfigRequirementRow,
+  noticeFromAutoConfigView,
   onboardingAutoConfigNoticeTone,
 } from "./shared/feishuAutoConfig";
 import { AutoConfigRequirementList } from "./shared/AutoConfigRequirementList";
@@ -1307,24 +1308,6 @@ function mergeAllowedActions(
   extra: string[],
 ): string[] {
   return Array.from(new Set([...(existing || []), ...extra]));
-}
-
-function noticeFromAutoConfigView(
-  view?: FeishuAppAutoConfigPlanView,
-): Notice | null {
-  if (!view) {
-    return null;
-  }
-  if (view.plan) {
-    return null;
-  }
-  if (view.error) {
-    return {
-      tone: "warn",
-      message: "已保存机器人，但暂时无法确认飞书配置结果。",
-    };
-  }
-  return null;
 }
 
 function autoConfigStageDisplayStatus(

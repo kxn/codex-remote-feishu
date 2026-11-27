@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 )
@@ -175,31 +174,21 @@ func (s *Store) ScheduleOutboxRetryOrFail(ctx context.Context, id, errMsg string
 }
 
 func (s *Store) GetOutboxItem(ctx context.Context, id string) (OutboxItem, error) {
-	var out OutboxItem
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = getOutboxTx(ctx, tx, id)
-		return err
-	})
-	return out, err
-}
-
-func getOutboxTx(ctx context.Context, tx *sql.Tx, id string) (OutboxItem, error) {
-	row := tx.QueryRowContext(ctx, `
+	return queryOne(ctx, s, scanOutboxItem, `
 		SELECT id, gateway_id, chat_id, reply_to_msg_id, thread_id, msg_kind,
 		       payload_json, external_msg_id, status, attempts, next_retry_at,
 		       last_error, created_at, updated_at
 		FROM outbox WHERE id = ?
 	`, strings.TrimSpace(id))
-	item, err := scanOutboxItem(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return OutboxItem{}, ErrNotFound
-	}
-	return item, err
 }
 
-type rowScanner interface {
-	Scan(dest ...any) error
+func getOutboxTx(ctx context.Context, tx *sql.Tx, id string) (OutboxItem, error) {
+	return queryOneTx(ctx, tx, scanOutboxItem, `
+		SELECT id, gateway_id, chat_id, reply_to_msg_id, thread_id, msg_kind,
+		       payload_json, external_msg_id, status, attempts, next_retry_at,
+		       last_error, created_at, updated_at
+		FROM outbox WHERE id = ?
+	`, strings.TrimSpace(id))
 }
 
 func scanOutboxItem(s rowScanner) (OutboxItem, error) {

@@ -439,17 +439,17 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		decID := NewID("dec")
 		reviewOpts, _ := json.Marshal([]string{"验收通过"})
 		question := fmt.Sprintf("交付物验收：%s (v%d)", art.Title, art.Version)
-		payloadBytes, _ := json.Marshal(map[string]any{
-			"artifactId": art.ID,
-			"decisionId": decID,
-			"kind":       string(art.Kind),
-			"title":      art.Title,
-			"version":    art.Version,
-			"summary":    art.Summary,
-			"url":        art.ExternalURL,
-			"docToken":   art.DocToken,
-			"roleId":     caller.Role.ID,
-			"taskId":     art.TaskID,
+		payloadJSON := marshalOutboxCardPayload(outboxCardPayload{
+			ArtifactID:   art.ID,
+			DecisionID:   decID,
+			ArtifactKind: string(art.Kind),
+			Title:        art.Title,
+			Version:      art.Version,
+			Summary:      art.Summary,
+			URL:          art.ExternalURL,
+			DocToken:     art.DocToken,
+			RoleID:       caller.Role.ID,
+			TaskID:       art.TaskID,
 		})
 		// Leave TaskID empty on the review decision so posting an artifact card never blocks the task as waiting_human.
 		dec, dErr := coord.store.CreateDecision(r.Context(), HumanDecision{
@@ -463,7 +463,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
 			MsgKind:     OutboxKindCard,
-			PayloadJSON: string(payloadBytes),
+			PayloadJSON: payloadJSON,
 		})
 		if dErr == nil {
 			decisionID = dec.ID
@@ -511,14 +511,14 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 	preview := strings.TrimSpace(req.Preview)
 	optsBytes, _ := json.Marshal(req.Options)
 	decID := NewID("dec")
-	cardPayload, _ := json.Marshal(map[string]any{
-		"decisionId":   decID,
-		"decisionKind": decisionKind,
-		"preview":      preview,
-		"question":     req.Question,
-		"options":      req.Options,
-		"taskId":       taskID,
-		"roleId":       caller.Role.ID,
+	cardPayload := marshalOutboxCardPayload(outboxCardPayload{
+		DecisionID:   decID,
+		DecisionKind: decisionKind,
+		Preview:      preview,
+		Question:     req.Question,
+		Options:      req.Options,
+		TaskID:       taskID,
+		RoleID:       caller.Role.ID,
 	})
 	dec, err := coord.store.CreateDecision(r.Context(), HumanDecision{
 		ID:                decID,
@@ -532,7 +532,7 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		GatewayID:   caller.Role.GatewayID,
 		ChatID:      caller.Project.ChatID,
 		MsgKind:     OutboxKindCard,
-		PayloadJSON: string(cardPayload),
+		PayloadJSON: cardPayload,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())

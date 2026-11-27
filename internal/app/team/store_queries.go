@@ -94,26 +94,13 @@ func (s *Store) GetRoleByGatewayID(ctx context.Context, gatewayID string) (Role,
 	if gatewayID == "" {
 		return Role{}, ErrNotFound
 	}
-	var out Role
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+roleSelectColumns+`
-			FROM roles
-			WHERE gateway_id = ?
-			ORDER BY is_leader DESC, created_at ASC, id ASC
-			LIMIT 1
-		`, gatewayID)
-		role, err := scanRoleRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = role
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanRoleRow, `
+		SELECT `+roleSelectColumns+`
+		FROM roles
+		WHERE gateway_id = ?
+		ORDER BY is_leader DESC, created_at ASC, id ASC
+		LIMIT 1
+	`, gatewayID)
 }
 
 func (s *Store) GetRoleByBotOpenID(ctx context.Context, botOpenID string) (Role, error) {
@@ -121,76 +108,34 @@ func (s *Store) GetRoleByBotOpenID(ctx context.Context, botOpenID string) (Role,
 	if botOpenID == "" {
 		return Role{}, ErrNotFound
 	}
-	var out Role
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+roleSelectColumns+`
-			FROM roles
-			WHERE bot_open_id = ?
-			ORDER BY is_leader DESC, created_at ASC, id ASC
-			LIMIT 1
-		`, botOpenID)
-		role, err := scanRoleRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = role
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanRoleRow, `
+		SELECT `+roleSelectColumns+`
+		FROM roles
+		WHERE bot_open_id = ?
+		ORDER BY is_leader DESC, created_at ASC, id ASC
+		LIMIT 1
+	`, botOpenID)
 }
 
 func (s *Store) FindDefaultLeaderRole(ctx context.Context) (Role, error) {
-	var out Role
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+roleSelectColumns+`
-			FROM roles
-			ORDER BY is_leader DESC,
-			         CASE WHEN gateway_id != '' THEN 0 ELSE 1 END,
-			         created_at ASC,
-			         id ASC
-			LIMIT 1
-		`)
-		role, err := scanRoleRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = role
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanRoleRow, `
+		SELECT `+roleSelectColumns+`
+		FROM roles
+		ORDER BY is_leader DESC,
+		         CASE WHEN gateway_id != '' THEN 0 ELSE 1 END,
+		         created_at ASC,
+		         id ASC
+		LIMIT 1
+	`)
 }
 
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	var out []Project
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
-			       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
-			FROM projects
-			ORDER BY created_at DESC, id ASC
-		`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			p, scanErr := scanProject(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, p)
-		}
-		return rows.Err()
-	})
-	return out, err
+	return queryList(ctx, s, scanProject, `
+		SELECT id, name, chat_id, leader_role_id, workspace_root, repo_origin,
+		       participation_mode, doc_home_token, wiki_space_id, status, created_at, updated_at
+		FROM projects
+		ORDER BY created_at DESC, id ASC
+	`)
 }
 
 func (s *Store) UpdateProjectWorkspace(ctx context.Context, projectID, workspaceRoot, repoOrigin string) (Project, error) {
@@ -251,55 +196,21 @@ func (s *Store) UpdateProjectDocHome(ctx context.Context, projectID, docHomeToke
 }
 
 func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {
-	projectID = strings.TrimSpace(projectID)
-	var out []ProjectMember
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT `+memberSelectColumns+`
-			FROM project_members
-			WHERE project_id = ?
-			ORDER BY joined_at ASC, role_id ASC
-		`, projectID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			m, scanErr := scanProjectMemberRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, m)
-		}
-		return rows.Err()
-	})
-	return out, err
+	return queryList(ctx, s, scanProjectMemberRow, `
+		SELECT `+memberSelectColumns+`
+		FROM project_members
+		WHERE project_id = ?
+		ORDER BY joined_at ASC, role_id ASC
+	`, strings.TrimSpace(projectID))
 }
 
 func (s *Store) ListTasks(ctx context.Context, projectID string) ([]Task, error) {
-	projectID = strings.TrimSpace(projectID)
-	var out []Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT `+taskSelectColumns+`
-			FROM tasks
-			WHERE project_id = ?
-			ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC
-		`, projectID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			t, scanErr := scanTaskRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, t)
-		}
-		return rows.Err()
-	})
-	return out, err
+	return queryList(ctx, s, scanTaskRow, `
+		SELECT `+taskSelectColumns+`
+		FROM tasks
+		WHERE project_id = ?
+		ORDER BY CASE WHEN task_number > 0 THEN task_number ELSE 999999 END ASC, created_at ASC, id ASC
+	`, strings.TrimSpace(projectID))
 }
 
 func (s *Store) FindTaskByThreadRoot(ctx context.Context, projectID, threadRootMsgID string) (Task, error) {
@@ -308,26 +219,13 @@ func (s *Store) FindTaskByThreadRoot(ctx context.Context, projectID, threadRootM
 	if projectID == "" || threadRootMsgID == "" {
 		return Task{}, ErrNotFound
 	}
-	var out Task
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+taskSelectColumns+`
-			FROM tasks
-			WHERE project_id = ? AND thread_root_msg_id = ?
-			ORDER BY updated_at DESC, id ASC
-			LIMIT 1
-		`, projectID, threadRootMsgID)
-		t, err := scanTaskRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = t
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanTaskRow, `
+		SELECT `+taskSelectColumns+`
+		FROM tasks
+		WHERE project_id = ? AND thread_root_msg_id = ?
+		ORDER BY updated_at DESC, id ASC
+		LIMIT 1
+	`, projectID, threadRootMsgID)
 }
 
 func (s *Store) UpdateTaskThreadRoot(ctx context.Context, taskID, threadRootMsgID string) error {
@@ -355,23 +253,10 @@ func (s *Store) GetDecision(ctx context.Context, decisionID string) (HumanDecisi
 	if decisionID == "" {
 		return HumanDecision{}, ErrNotFound
 	}
-	var out HumanDecision
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+decisionSelectColumns+`
-			FROM human_decisions WHERE id = ?
-		`, decisionID)
-		d, err := scanDecisionRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = d
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanDecisionRow, `
+		SELECT `+decisionSelectColumns+`
+		FROM human_decisions WHERE id = ?
+	`, decisionID)
 }
 
 func (s *Store) UpdateDecisionCardMsgID(ctx context.Context, decisionID, cardMsgID string) error {
@@ -395,29 +280,12 @@ func (s *Store) UpdateDecisionCardMsgID(ctx context.Context, decisionID, cardMsg
 }
 
 func (s *Store) ListPendingDecisions(ctx context.Context, projectID string) ([]HumanDecision, error) {
-	projectID = strings.TrimSpace(projectID)
-	var out []HumanDecision
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT `+decisionSelectColumns+`
-			FROM human_decisions
-			WHERE project_id = ? AND status = ?
-			ORDER BY rowid ASC
-		`, projectID, string(DecisionPending))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			d, scanErr := scanDecisionRow(rows)
-			if scanErr != nil {
-				return scanErr
-			}
-			out = append(out, d)
-		}
-		return rows.Err()
-	})
-	return out, err
+	return queryList(ctx, s, scanDecisionRow, `
+		SELECT `+decisionSelectColumns+`
+		FROM human_decisions
+		WHERE project_id = ? AND status = ?
+		ORDER BY rowid ASC
+	`, strings.TrimSpace(projectID), string(DecisionPending))
 }
 
 func (s *Store) FindPendingDecisionByCardMsgID(ctx context.Context, projectID, cardMsgID string) (HumanDecision, error) {
@@ -426,25 +294,12 @@ func (s *Store) FindPendingDecisionByCardMsgID(ctx context.Context, projectID, c
 	if projectID == "" || cardMsgID == "" {
 		return HumanDecision{}, ErrNotFound
 	}
-	var out HumanDecision
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
-			SELECT `+decisionSelectColumns+`
-			FROM human_decisions
-			WHERE project_id = ? AND card_msg_id = ? AND status = ?
-			LIMIT 1
-		`, projectID, cardMsgID, string(DecisionPending))
-		d, err := scanDecisionRow(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = d
-		return nil
-	})
-	return out, err
+	return queryOne(ctx, s, scanDecisionRow, `
+		SELECT `+decisionSelectColumns+`
+		FROM human_decisions
+		WHERE project_id = ? AND card_msg_id = ? AND status = ?
+		LIMIT 1
+	`, projectID, cardMsgID, string(DecisionPending))
 }
 
 func (s *Store) DeleteRole(ctx context.Context, roleID string) error {

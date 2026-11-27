@@ -47,25 +47,11 @@ type opencodeProfileResponse struct {
 	Profile adminOpenCodeProfileView `json:"profile"`
 }
 
-type opencodeProfileReference struct {
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Reason string `json:"reason"`
-}
+type opencodeProfileReference = profileReference
 
-type opencodeProfileReferencesResponse struct {
-	ProfileID  string                     `json:"profileID"`
-	References []opencodeProfileReference `json:"references"`
-}
+type opencodeProfileReferencesResponse = profileReferencesResponse
 
-type opencodeProfileInUseError struct {
-	ProfileID  string
-	References []opencodeProfileReference
-}
-
-func (e *opencodeProfileInUseError) Error() string {
-	return "profile_in_use"
-}
+type opencodeProfileInUseError = profileInUseError
 
 type opencodeProfileWriteRequest struct {
 	Name              *string `json:"name"`
@@ -272,7 +258,7 @@ func (a *App) deleteOpenCodeProfileLocked(profileID, expectedETag string) (admin
 		return currentView, currentView.ETag, profilecontextstate.ErrETagMismatch
 	}
 	if references := a.openCodeProfileReferencesLocked(profileID); len(references) > 0 {
-		return currentView, currentView.ETag, &opencodeProfileInUseError{ProfileID: profileID, References: references}
+		return currentView, currentView.ETag, &profileInUseError{Code: "profile_in_use", Message: "opencode profile is still in use", ProfileID: profileID, References: references}
 	}
 	updated := loaded.Config
 	updated.OpenCode.Profiles = append(append([]config.OpenCodeAPIProfileRecord{}, updated.OpenCode.Profiles[:index]...), updated.OpenCode.Profiles[index+1:]...)
@@ -416,15 +402,26 @@ func findOpenCodeProfileView(profiles []adminOpenCodeProfileView, profileID stri
 	return adminOpenCodeProfileView{}, false
 }
 
-func (a *App) openCodeProfileReferencesLocked(profileID string) []opencodeProfileReference {
+func (a *App) openCodeProfileReferencesLocked(profileID string) []profileReference {
 	profileID = config.NormalizeOpenCodeProfileID(profileID)
+	references := append([]profileReference(nil), a.teamRoleProfileReferences(agentproto.BackendOpenCode, profileID)...)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	references := make([]opencodeProfileReference, 0)
 	if a.botCapabilitySettingsState.store != nil {
 		for _, record := range a.botCapabilitySettingsState.store.Entries() {
 			if agentproto.NormalizeBackend(record.Backend) == agentproto.BackendOpenCode && config.NormalizeOpenCodeProfileID(record.OpenCodeProfileID) == profileID {
-				references = append(references, opencodeProfileReference{Kind: "bot_default", Name: record.GatewayID, Reason: "selected as bot default"})
+				references = append(references, profileReference{Kind: "bot_default", Name: record.GatewayID, Reason: "selected as bot default"})
+			}
+		}
+	}
+	if a.surfaceResumeRuntime.store != nil {
+		for _, entry := range a.surfaceResumeRuntime.store.Entries() {
+			if agentproto.NormalizeBackend(agentproto.Backend(entry.Backend)) == agentproto.BackendOpenCode &&
+				config.NormalizeOpenCodeProfileID(entry.OpenCodeProfileID) == profileID {
+				references = append(references, profileReference{Kind: "surface_desired", Name: entry.SurfaceSessionID, Reason: "selected for surface"})
+			}
+			if openCodeAdmissionRefProfileID(entry.OpenCodeAdmissionRef) == profileID {
+				references = append(references, profileReference{Kind: "surface_recovery", Name: entry.SurfaceSessionID, Reason: "retained for recovery"})
 			}
 		}
 	}
@@ -475,23 +472,25 @@ func openCodeAdmissionRefProfileID(ref *state.OpenCodeAdmissionRef) string {
 	return config.NormalizeOpenCodeProfileID(ref.ProfileRef.ID)
 }
 
+var openCodeProfileErrorSpec = profileServiceErrorSpec{
+	NotFoundCode:  "profile_not_found",
+	NotFoundMsg:   "opencode profile not found",
+	DuplicateCode: "duplicate_opencode_profile_name",
+	DuplicateMsg:  "opencode profile name already exists",
+	LimitCode:     "opencode_profile_limit_reached",
+	LimitMsg:      "opencode profile catalog limit reached",
+	ReadOnlyCode:  "opencode_profile_read_only",
+	ReadOnlyMsg:   "this opencode profile is read-only",
+	InUseCode:     "profile_in_use",
+	InUseMsg:      "opencode profile is still in use",
+	DegradedCode:  "profile_catalog_degraded",
+	DegradedMsg:   "opencode profile catalog is unavailable",
+	WriteFailCode: "config_write_failed",
+	WriteFailMsg:  "failed to save opencode profile config",
+	DefaultCode:   "invalid_opencode_profile",
+	DefaultMsg:    "invalid opencode profile",
+}
+
 func writeOpenCodeProfileServiceError(w http.ResponseWriter, err error) {
-	if err == nil {
-		return
-	}
-	if inUse := (&opencodeProfileInUseError{}); errors.As(err, &inUse) {
-		writeAPIError(w, http.StatusConflict, apiError{Code: "profile_in_use", Message: "opencode profile is still in use", Details: opencodeProfileReferencesResponse{ProfileID: inUse.ProfileID, References: inUse.References}})
-		return
-	}
-	message := err.Error()
-	switch {
-	case strings.Contains(message, "profile_not_found"):
-		writeAPIError(w, http.StatusNotFound, apiError{Code: "profile_not_found", Message: "opencode profile not found", Details: message})
-	case strings.Contains(message, "read_only"):
-		writeAPIError(w, http.StatusConflict, apiError{Code: "opencode_profile_read_only", Message: "this opencode profile is read-only", Details: message})
-	case strings.Contains(message, "config_unavailable"), strings.Contains(message, "config_write_failed"):
-		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "config_write_failed", Message: "failed to save opencode profile config", Details: message})
-	default:
-		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_opencode_profile", Message: "invalid opencode profile", Details: message})
-	}
+	writeProfileServiceError(w, openCodeProfileErrorSpec, err)
 }
