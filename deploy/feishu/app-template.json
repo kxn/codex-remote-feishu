@@ -69,7 +69,7 @@
         "im:message.reactions:read",
         "im:message.reactions:write_only",
         "im:message:send_as_bot",
-        "im:resource:upload"
+        "im:resource"
       ],
       "user": []
     }

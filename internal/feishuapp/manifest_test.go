@@ -206,6 +206,34 @@ func TestDefaultManifestUsesCurrentGroupMessageScope(t *testing.T) {
 	}
 }
 
+func TestDefaultManifestUsesCurrentResourceScope(t *testing.T) {
+	manifest := DefaultManifest()
+	foundCurrentScope := false
+	for _, scope := range manifest.Scopes.Scopes.Tenant {
+		if scope == "im:resource:upload" {
+			t.Fatal("default manifest must use current im:resource scope")
+		}
+		if scope == "im:resource" {
+			foundCurrentScope = true
+		}
+	}
+	if !foundCurrentScope {
+		t.Fatal("default manifest must export im:resource")
+	}
+	foundRequirement := false
+	for _, item := range manifest.ScopeRequirements {
+		if item.Scope == "im:resource:upload" {
+			t.Fatalf("scope requirement must not use invalid im:resource:upload: %#v", item)
+		}
+		if item.Scope == "im:resource" && item.ScopeType == "tenant" && item.Feature == "core_message_flow" && item.Required {
+			foundRequirement = true
+		}
+	}
+	if !foundRequirement {
+		t.Fatal("default manifest must require im:resource in core_message_flow")
+	}
+}
+
 func TestDefaultFixedPolicy(t *testing.T) {
 	policy := DefaultFixedPolicy()
 	if policy.EventSubscriptionType != FeishuEventSubscriptionTypeWebsocket {

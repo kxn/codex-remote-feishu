@@ -146,7 +146,7 @@ func TestPlanAppAutoConfigDefaultManifestReportsTeamRequirements(t *testing.T) {
 				{Scope: strp("im:message.reactions:read"), TokenTypes: []string{"tenant"}},
 				{Scope: strp("im:message.reactions:write_only"), TokenTypes: []string{"tenant"}},
 				{Scope: strp("im:message:send_as_bot"), TokenTypes: []string{"tenant"}},
-				{Scope: strp("im:resource:upload"), TokenTypes: []string{"tenant"}},
+				{Scope: strp("im:resource"), TokenTypes: []string{"tenant"}},
 			},
 			CallbackInfo: &larkapplication.CallbackInfo{
 				CallbackType: strp("websocket"),
@@ -658,7 +658,7 @@ func TestNarrowedManifestScopeSatisfiersHonorAlternatives(t *testing.T) {
 		configured  string
 	}{
 		{requirement: "im:message:readonly", configured: "im:message"},
-		{requirement: "im:resource:upload", configured: "im:resource"},
+		{requirement: "im:resource", configured: "im:resource:upload"},
 		{requirement: "im:chat.members:write_only", configured: "im:chat"},
 		{requirement: "application:application:self_manage", configured: "admin:app.info:readonly"},
 		{requirement: "im:message.group_at_msg.include_bot:readonly", configured: "im:message.group_at_msg.include_bot"},

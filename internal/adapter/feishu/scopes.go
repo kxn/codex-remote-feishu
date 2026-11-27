@@ -54,9 +54,9 @@ var scopeSatisfiers = map[string][]string{
 		"im:message.reactions:read",
 		"im:message:readonly",
 	},
-	"im:resource:upload": {
-		"im:resource:upload",
+	"im:resource": {
 		"im:resource",
+		"im:resource:upload",
 	},
 	"application:application:self_manage": {
 		"application:application:self_manage",

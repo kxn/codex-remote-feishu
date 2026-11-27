@@ -83,16 +83,24 @@ alias 仍兼容，但不建议继续当成新的主展示入口：
 
 - `application:application:self_manage`
 - `drive:drive`
+- `docx:document`
+- `wiki:wiki`
 - `bitable:app`
 - `im:message:readonly`
 - `im:message.group_at_msg:readonly`
 - `im:message.group_at_msg.include_bot:readonly`
 - `im:message.group_msg`
+- `im:chat:readonly`
+- `im:chat:read`
+- `im:chat.members:bot_access`
+- `im:chat.members:write_only`
+- `im:chat.tabs:read`
+- `im:chat.tabs:write_only`
 - `im:message.p2p_msg:readonly`
 - `im:message.reactions:read`
 - `im:message.reactions:write_only`
 - `im:message:send_as_bot`
-- `im:resource:upload`
+- `im:resource`
 
 ### 1. 基础机器人收发
 

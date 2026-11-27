@@ -182,7 +182,7 @@ func DefaultManifest() Manifest {
 				Required:  true,
 			},
 			{
-				Scope:     "im:resource:upload",
+				Scope:     "im:resource",
 				ScopeType: "tenant",
 				Feature:   "core_message_flow",
 				Required:  true,

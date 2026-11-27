@@ -70,7 +70,7 @@ func TestFeishuOnboardingRegistrationRunnerUpdatesSession(t *testing.T) {
 		"im:message.reactions:write_only",
 		"im:message:readonly",
 		"im:message:send_as_bot",
-		"im:resource:upload",
+		"im:resource",
 	} {
 		assertStringContains(t, run.Options.Addons.Scopes.Tenant, want)
 	}
