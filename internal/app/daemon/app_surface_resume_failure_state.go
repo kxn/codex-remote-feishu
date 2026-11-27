@@ -10,32 +10,7 @@ import (
 )
 
 func surfaceResumeFailureSpecificity(code string) int {
-	switch strings.TrimSpace(code) {
-	case "headless_restore_profile_unavailable",
-		"headless_restore_claude_profile_unavailable",
-		"headless_restore_workspace_missing",
-		"profile_definition_incomplete",
-		"profile_secret_missing",
-		"oauth_missing",
-		"oauth_probe_unknown",
-		"oauth_deployment_unsupported",
-		"codex_capability_unsupported",
-		"codex_probe_contract_mismatch",
-		"managed_model_catalog_missing",
-		"profile_revision_unavailable":
-		return 3
-	case "headless_restore_runtime_unavailable":
-		return 2
-	case "codex_binary_unavailable",
-		"codex_probe_timeout",
-		"codex_probe_unavailable":
-		return 2
-	case "headless_restore_start_failed",
-		"headless_restore_start_timeout":
-		return 1
-	default:
-		return 0
-	}
+	return orchestrator.SurfaceResumeFailureSpecificity(code)
 }
 
 func shouldUpgradeSurfaceResumeStickyFailure(current, next string) bool {
@@ -46,29 +21,7 @@ func shouldUpgradeSurfaceResumeStickyFailure(current, next string) bool {
 }
 
 func isTerminalSurfaceResumeFailure(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "headless_restore_workspace_missing",
-		"headless_restore_thread_cwd_missing",
-		"headless_restore_profile_unavailable",
-		"headless_restore_claude_profile_unavailable",
-		"headless_restore_runtime_unavailable",
-		"thread_cwd_missing",
-		"workspace_not_found",
-		"surface_resume_target_not_found",
-		"surface_resume_instance_not_found",
-		"profile_definition_incomplete",
-		"profile_secret_missing",
-		"oauth_missing",
-		"oauth_probe_unknown",
-		"oauth_deployment_unsupported",
-		"codex_capability_unsupported",
-		"codex_probe_contract_mismatch",
-		"managed_model_catalog_missing",
-		"profile_revision_unavailable":
-		return true
-	default:
-		return false
-	}
+	return orchestrator.IsTerminalSurfaceResumeFailure(code)
 }
 
 func shouldEmitSurfaceResumeFailureNotice(recovery *surfaceResumeRecoveryState, code string) bool {

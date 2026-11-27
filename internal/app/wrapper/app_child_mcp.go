@@ -11,6 +11,7 @@ import (
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/core/toolservicecontract"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 const (
@@ -37,7 +38,7 @@ func (a *App) applyCodexFeishuMCPPublication(baseArgs, baseEnv []string) ([]stri
 		"-c", codexMCPOverride("url", info.URL),
 		"-c", codexMCPOverride("bearer_token_env_var", feishuMCPBearerEnvName),
 	)
-	env = upsertEnvValue(env, feishuMCPBearerEnvName, strings.TrimSpace(info.Token))
+	env = envutil.Upsert(env, feishuMCPBearerEnvName, strings.TrimSpace(info.Token))
 	return args, env
 }
 
@@ -54,7 +55,7 @@ func (a *App) applyClaudeFeishuMCPPublication(baseArgs, baseEnv []string) ([]str
 		return args, env
 	}
 	args = append(args, "--mcp-config", configPath)
-	env = upsertEnvValue(env, feishuMCPBearerEnvName, strings.TrimSpace(info.Token))
+	env = envutil.Upsert(env, feishuMCPBearerEnvName, strings.TrimSpace(info.Token))
 	return args, env
 }
 
@@ -191,29 +192,4 @@ func sanitizeClaudeMCPInstanceToken(raw string) string {
 		return "default"
 	}
 	return b.String()
-}
-
-func upsertEnvValue(env []string, key, value string) []string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return append([]string{}, env...)
-	}
-	entry := key + "=" + value
-	out := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, item := range env {
-		k, _, ok := strings.Cut(item, "=")
-		if ok && k == key {
-			if !replaced {
-				out = append(out, entry)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, item)
-	}
-	if !replaced {
-		out = append(out, entry)
-	}
-	return out
 }

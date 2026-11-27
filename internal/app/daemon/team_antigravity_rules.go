@@ -142,18 +142,3 @@ func effectiveAntigravityPromptInjectionModeFromSources(loadConfig func() (confi
 	}
 	return config.EffectiveAntigravityPromptInjectionMode(env, configured)
 }
-
-func removeEnvKey(env []string, key string) []string {
-	if len(env) == 0 || key == "" {
-		return env
-	}
-	filtered := make([]string, 0, len(env))
-	for _, entry := range env {
-		currentKey, _, ok := strings.Cut(entry, "=")
-		if ok && currentKey == key {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}

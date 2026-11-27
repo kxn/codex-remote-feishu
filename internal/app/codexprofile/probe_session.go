@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/appserverargs"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 const (
@@ -94,7 +95,7 @@ func OAuthProbeLaunchMaterial(baseEnv []string) ProbeLaunchMaterial {
 			"-c", `model_provider="openai"`,
 			"-c", `openai_base_url=""`,
 		},
-		Env: appserverargs.PrivateStdioEnv(removeEnvKeys(baseEnv, conflictingCodexAuthEnvKeys)),
+		Env: appserverargs.PrivateStdioEnv(envutil.RemoveFold(baseEnv, conflictingCodexAuthEnvKeys...)),
 	}
 }
 
@@ -205,17 +206,6 @@ func decodeOAuthProbeEvidence(configResponse, accountResponse, authResponse map[
 func resultString(value map[string]any, key string) string {
 	result, _ := value[key].(string)
 	return strings.TrimSpace(result)
-}
-
-func removeEnvKeys(env []string, keys []string) []string {
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, ok := strings.Cut(entry, "=")
-		if !ok || !containsFold(keys, key) {
-			out = append(out, entry)
-		}
-	}
-	return out
 }
 
 func containsFold(values []string, target string) bool {

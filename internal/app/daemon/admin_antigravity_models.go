@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/jsonrpcutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
@@ -125,7 +126,7 @@ func probeAntigravityModelsACPWithEnv(parentCtx context.Context, binaryPath stri
 	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 	defer cancel()
 
-	cmd := execlaunch.CommandContext(ctx, binaryPath, "acp", "--process-per-session", "--disable-telemetry")
+	cmd := execlaunch.CommandContext(ctx, binaryPath, acpadapter.AntigravityBaseACPArgs()...)
 	cmd.Dir = os.TempDir()
 	cmd.Env = env
 
@@ -250,186 +251,20 @@ func (e probeTextError) Error() string { return string(e) }
 func ioErrorString(msg string) error { return probeTextError(msg) }
 
 func parseAntigravityModelsResult(binaryPath string, result map[string]any) antigravityModelsResponse {
+	catalog := acpadapter.ParseAntigravitySessionCatalog(result)
 	resp := antigravityModelsResponse{
-		Available:  true,
-		BinaryPath: binaryPath,
-		Models:     []antigravityModelOption{},
+		Available:    true,
+		BinaryPath:   binaryPath,
+		DefaultModel: catalog.DefaultModel,
+		Models:       make([]antigravityModelOption, 0, len(catalog.Models)),
 	}
-	if result == nil {
-		return resp
-	}
-
-	var activeEfforts []string
-	var configBaseModels []antigravityModelOption
-	var currentConfigBaseModel string
-	if rawOpts, ok := result["configOptions"].([]any); ok {
-		for _, raw := range rawOpts {
-			optMap, _ := raw.(map[string]any)
-			if optMap == nil {
-				continue
-			}
-			category, _ := optMap["category"].(string)
-			id, _ := optMap["id"].(string)
-			switch {
-			case strings.EqualFold(category, "thought_level") || strings.EqualFold(id, "thought_level"):
-				if values, ok := optMap["options"].([]any); ok {
-					for _, rawVal := range values {
-						vm, _ := rawVal.(map[string]any)
-						if vm == nil {
-							continue
-						}
-						if val, _ := vm["value"].(string); strings.TrimSpace(val) != "" {
-							activeEfforts = append(activeEfforts, strings.TrimSpace(val))
-						}
-					}
-				}
-			case strings.EqualFold(category, "model") || strings.EqualFold(id, "model"):
-				if cur, _ := optMap["currentValue"].(string); strings.TrimSpace(cur) != "" {
-					currentConfigBaseModel = strings.TrimSpace(cur)
-					if resp.DefaultModel == "" {
-						resp.DefaultModel = currentConfigBaseModel
-					}
-				}
-				if values, ok := optMap["options"].([]any); ok {
-					seenBase := map[string]struct{}{}
-					for _, rawVal := range values {
-						vm, _ := rawVal.(map[string]any)
-						if vm == nil {
-							continue
-						}
-						val, _ := vm["value"].(string)
-						val = strings.TrimSpace(val)
-						if val == "" {
-							continue
-						}
-						if _, dup := seenBase[val]; dup {
-							continue
-						}
-						seenBase[val] = struct{}{}
-						name, _ := vm["name"].(string)
-						desc, _ := vm["description"].(string)
-						configBaseModels = append(configBaseModels, antigravityModelOption{
-							ID:          val,
-							Name:        strings.TrimSpace(name),
-							Description: strings.TrimSpace(desc),
-						})
-					}
-				}
-			}
-		}
-	}
-
-	seen := map[string]struct{}{}
-	var availableModels []antigravityModelOption
-	if modelsObj, _ := result["models"].(map[string]any); modelsObj != nil {
-		if cur, _ := modelsObj["currentModelId"].(string); strings.TrimSpace(cur) != "" {
-			resp.DefaultModel = strings.TrimSpace(cur)
-		}
-		if rawModels, ok := modelsObj["availableModels"].([]any); ok {
-			for _, raw := range rawModels {
-				item, _ := raw.(map[string]any)
-				if item == nil {
-					continue
-				}
-				modelID, _ := item["modelId"].(string)
-				if strings.TrimSpace(modelID) == "" {
-					modelID, _ = item["id"].(string)
-				}
-				modelID = strings.TrimSpace(modelID)
-				if modelID == "" {
-					continue
-				}
-				if _, dup := seen[modelID]; dup {
-					continue
-				}
-				seen[modelID] = struct{}{}
-				name, _ := item["name"].(string)
-				desc, _ := item["description"].(string)
-				availableModels = append(availableModels, antigravityModelOption{
-					ID:          modelID,
-					Name:        strings.TrimSpace(name),
-					Description: strings.TrimSpace(desc),
-				})
-			}
-		}
-	}
-
-	if len(availableModels) == 0 {
-		for _, base := range configBaseModels {
-			if len(activeEfforts) > 0 && strings.EqualFold(base.ID, currentConfigBaseModel) {
-				base.Efforts = append([]string(nil), activeEfforts...)
-			}
-			resp.Models = append(resp.Models, base)
-		}
-		return resp
-	}
-
-	aggregatedByBase := map[string][]string{}
-	for _, item := range availableModels {
-		if base, suffix, ok := splitAntigravityProbeCombinedModelID(item.ID, configBaseModels); ok {
-			aggregatedByBase[base] = appendUniqueProbeString(aggregatedByBase[base], suffix)
-		}
-	}
-	activeBase := currentConfigBaseModel
-	if activeBase == "" {
-		if base, _, ok := splitAntigravityProbeCombinedModelID(resp.DefaultModel, configBaseModels); ok {
-			activeBase = base
-		} else {
-			activeBase = resp.DefaultModel
-		}
-	}
-	for _, item := range availableModels {
-		if _, suffix, ok := splitAntigravityProbeCombinedModelID(item.ID, configBaseModels); ok {
-			item.Efforts = []string{suffix}
-		} else if grouped := aggregatedByBase[canonicalProbeModelID(item.ID, configBaseModels)]; len(grouped) > 0 {
-			if len(activeEfforts) > 0 && strings.EqualFold(item.ID, activeBase) {
-				item.Efforts = append([]string(nil), activeEfforts...)
-			} else {
-				item.Efforts = append([]string(nil), grouped...)
-			}
-		} else if len(activeEfforts) > 0 && strings.EqualFold(item.ID, activeBase) {
-			item.Efforts = append([]string(nil), activeEfforts...)
-		}
-		resp.Models = append(resp.Models, item)
+	for _, entry := range catalog.Models {
+		resp.Models = append(resp.Models, antigravityModelOption{
+			ID:          entry.ID,
+			Name:        entry.Name,
+			Description: entry.Description,
+			Efforts:     entry.Efforts,
+		})
 	}
 	return resp
-}
-
-func splitAntigravityProbeCombinedModelID(modelID string, baseModels []antigravityModelOption) (string, string, bool) {
-	modelID = strings.TrimSpace(modelID)
-	lastDash := strings.LastIndexByte(modelID, '-')
-	if lastDash <= 0 || lastDash+1 >= len(modelID) {
-		return "", "", false
-	}
-	suffix := strings.ToLower(strings.TrimSpace(modelID[lastDash+1:]))
-	switch suffix {
-	case "minimal", "low", "medium", "high", "xhigh", "max":
-	default:
-		return "", "", false
-	}
-	prefix := modelID[:lastDash]
-	for _, bm := range baseModels {
-		if strings.EqualFold(bm.ID, prefix) {
-			return bm.ID, suffix, true
-		}
-	}
-	return "", "", false
-}
-
-func canonicalProbeModelID(modelID string, baseModels []antigravityModelOption) string {
-	for _, bm := range baseModels {
-		if strings.EqualFold(bm.ID, modelID) {
-			return bm.ID
-		}
-	}
-	return modelID
-}
-
-func appendUniqueProbeString(items []string, val string) []string {
-	for _, existing := range items {
-		if strings.EqualFold(existing, val) {
-			return items
-		}
-	}
-	return append(items, val)
 }

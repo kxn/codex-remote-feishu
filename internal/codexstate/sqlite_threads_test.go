@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/sqlitecatalog"
 	"github.com/kxn/codex-remote-feishu/internal/testutil"
 )
 
@@ -152,7 +153,7 @@ func TestIsSQLiteBusyError(t *testing.T) {
 		{err: errors.New("SQLITE_BUSY: database table is locked"), want: true},
 		{err: errors.New("permission denied"), want: false},
 	} {
-		if got := isSQLiteBusyError(tc.err); got != tc.want {
+		if got := sqlitecatalog.IsBusyError(tc.err); got != tc.want {
 			t.Fatalf("isSQLiteBusyError(%v)=%v want=%v", tc.err, got, tc.want)
 		}
 	}

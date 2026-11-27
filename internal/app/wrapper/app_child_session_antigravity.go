@@ -33,9 +33,7 @@ func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
 		ruleDir = strings.TrimSpace(a.config.AntigravityRuleDir)
 	}
 	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode, ruleDir)
-	env := config.FilterEnvWithoutProxy(append([]string{}, os.Environ()...))
-	env = append(env, a.config.ChildProxyEnv...)
-	env = config.EnsureLoopbackNoProxy(env)
+	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
 	return args, env
 }
 
@@ -44,7 +42,7 @@ func antigravityChildArgs(wrapperArgs []string, accessMode, ruleDir string) []st
 	if match, ok := appserverargs.Find(wrapperArgs); ok && match.Mode == appserverargs.ModeAntigravity {
 		extra = wrapperArgs[match.Index+1:]
 	}
-	args := []string{"acp", "--process-per-session", "--disable-telemetry"}
+	args := acpadapter.AntigravityBaseACPArgs()
 	if state.AntigravityLaunchUsesSkipPermissions(accessMode) {
 		args = append(args, "--dangerously-skip-permissions")
 	}

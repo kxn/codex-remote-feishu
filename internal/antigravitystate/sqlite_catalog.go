@@ -18,6 +18,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/sqlitecatalog"
 )
 
 const (
@@ -28,7 +29,6 @@ const (
 	defaultAntigravityCLIDirName   = "antigravity-cli"
 	defaultAntigravityAppDirName   = "antigravity"
 	defaultSummariesSQLiteFilename = "conversation_summaries.db"
-	sqliteReadRetryCount           = 3
 )
 
 // SQLiteThreadCatalogOptions configures read-only access to Antigravity's local conversation index.
@@ -120,7 +120,7 @@ func (c *SQLiteThreadCatalog) RecentThreads(limit int) ([]state.ThreadRecord, er
 	if limit <= 0 {
 		limit = 50
 	}
-	queryLimit := sqliteCatalogQueryLimit(limit)
+	queryLimit := sqlitecatalog.QueryLimit(limit)
 	var threads []state.ThreadRecord
 	err := c.readWithRetry("query recent threads", func(db *sql.DB) error {
 		rows, err := db.Query(`
@@ -177,7 +177,7 @@ func (c *SQLiteThreadCatalog) RecentWorkspaces(limit int) (map[string]time.Time,
 	if limit <= 0 {
 		limit = 200
 	}
-	queryLimit := sqliteCatalogQueryLimit(limit)
+	queryLimit := sqlitecatalog.QueryLimit(limit)
 	var workspaces map[string]time.Time
 	err := c.readWithRetry("query recent workspaces", func(db *sql.DB) error {
 		rows, err := db.Query(`
@@ -275,63 +275,22 @@ LIMIT 1
 	return thread, nil
 }
 
-func (c *SQLiteThreadCatalog) openReadOnly() (*sql.DB, error) {
-	if c == nil || strings.TrimSpace(c.path) == "" {
-		return nil, fmt.Errorf("missing antigravity sqlite path")
-	}
-	cleaned := filepath.Clean(strings.TrimSpace(c.path))
-	path := filepath.ToSlash(cleaned)
-	if vol := filepath.VolumeName(cleaned); vol != "" && !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	query := url.Values{}
-	query.Set("mode", "ro")
-	query.Add("_pragma", "busy_timeout(2000)")
-	dsn := (&url.URL{
-		Scheme:   "file",
-		Path:     path,
-		RawQuery: query.Encode(),
-	}).String()
-	return sql.Open("sqlite", dsn)
-}
-
 func (c *SQLiteThreadCatalog) readWithRetry(scope string, fn func(*sql.DB) error) error {
 	if c == nil {
 		return fmt.Errorf("missing antigravity sqlite thread catalog")
 	}
-	scope = strings.TrimSpace(scope)
-	var lastErr error
-	for attempt := 0; attempt < sqliteReadRetryCount; attempt++ {
-		db, err := c.openReadOnly()
-		if err != nil {
-			lastErr = err
-		} else {
-			runErr := fn(db)
-			closeErr := db.Close()
-			if runErr != nil {
-				lastErr = runErr
-			} else if closeErr != nil {
-				lastErr = closeErr
-			} else {
-				if attempt > 0 && c.logf != nil {
-					c.logf("antigravity sqlite thread catalog %s recovered after busy retry (%d)", scope, attempt)
-				}
-				return nil
-			}
-		}
-		if !isSQLiteBusyError(lastErr) || attempt+1 >= sqliteReadRetryCount {
-			return lastErr
-		}
-		if c.logf != nil {
-			c.logf("antigravity sqlite thread catalog %s busy, retrying (%d/%d): %v", scope, attempt+1, sqliteReadRetryCount-1, lastErr)
-		}
-		time.Sleep(sqliteReadRetryBackoff(attempt))
+	if strings.TrimSpace(c.path) == "" {
+		return fmt.Errorf("missing antigravity sqlite path")
 	}
-	return lastErr
+	return sqlitecatalog.ReadWithRetry(c.path, scope, sqlitecatalog.ReadOptions{
+		BusyTimeoutMS: sqlitecatalog.DefaultBusyTimeoutMS,
+		LogPrefix:     "antigravity sqlite thread catalog",
+		Logf:          c.logf,
+	}, fn)
 }
 
 func (c *SQLiteThreadCatalog) handleSchemaDriftError(scope string, err error) bool {
-	if !isSQLiteSchemaDriftError(err) {
+	if !sqlitecatalog.IsSchemaDriftError(err) {
 		return false
 	}
 	c.mu.Lock()
@@ -349,37 +308,6 @@ func (c *SQLiteThreadCatalog) logError(scope string, err error) {
 		return
 	}
 	c.logf("antigravity sqlite thread catalog %s failed: %v", strings.TrimSpace(scope), err)
-}
-
-func isSQLiteSchemaDriftError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no such table") ||
-		strings.Contains(msg, "no such column") ||
-		strings.Contains(msg, "has no column named")
-}
-
-func isSQLiteBusyError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "database is locked") ||
-		strings.Contains(msg, "database table is locked") ||
-		strings.Contains(msg, "sqlite_busy")
-}
-
-func sqliteReadRetryBackoff(attempt int) time.Duration {
-	switch attempt {
-	case 0:
-		return 5 * time.Millisecond
-	case 1:
-		return 15 * time.Millisecond
-	default:
-		return 35 * time.Millisecond
-	}
 }
 
 type rowScanner interface {
@@ -441,7 +369,7 @@ func parseAntigravityWorkspaceURI(rawURI string) string {
 		return ""
 	}
 	if !strings.Contains(rawURI, "://") {
-		if allowedWorkspacePath(rawURI) {
+		if sqlitecatalog.AllowedWorkspacePath(rawURI) {
 			return rawURI
 		}
 		return ""
@@ -453,7 +381,7 @@ func parseAntigravityWorkspaceURI(rawURI string) string {
 	pathPart := parsed.Path
 	if host := strings.TrimSpace(parsed.Host); host != "" && !strings.EqualFold(host, "localhost") {
 		unc := "//" + host + pathPart
-		if allowedWorkspacePath(unc) {
+		if sqlitecatalog.AllowedWorkspacePath(unc) {
 			return filepath.FromSlash(unc)
 		}
 		return ""
@@ -461,40 +389,10 @@ func parseAntigravityWorkspaceURI(rawURI string) string {
 	if len(pathPart) >= 4 && pathPart[0] == '/' && state.IsWindowsVolumePath(pathPart[1:]) {
 		pathPart = pathPart[1:]
 	}
-	if !allowedWorkspacePath(pathPart) {
+	if !sqlitecatalog.AllowedWorkspacePath(pathPart) {
 		return ""
 	}
 	return pathPart
-}
-
-func allowedWorkspacePath(value string) bool {
-	value = strings.TrimSpace(value)
-	switch {
-	case value == "":
-		return false
-	case filepath.IsAbs(value):
-		return true
-	case strings.HasPrefix(value, "/"):
-		return true
-	case state.IsWindowsVolumePath(value):
-		return true
-	case strings.HasPrefix(value, `\\`):
-		return true
-	case strings.HasPrefix(value, `//`):
-		return true
-	default:
-		return false
-	}
-}
-
-func sqliteCatalogQueryLimit(limit int) int {
-	if limit <= 0 {
-		return 50
-	}
-	if limit > 1000 {
-		return limit
-	}
-	return limit * 4
 }
 
 func parseAntigravityTimestamp(value any) time.Time {
@@ -507,9 +405,9 @@ func parseAntigravityTimestamp(value any) time.Time {
 		}
 		return typed.UTC()
 	case int64:
-		return unixTimestamp(typed)
+		return sqlitecatalog.UnixTimestamp(typed)
 	case float64:
-		return unixTimestamp(int64(typed))
+		return sqlitecatalog.UnixTimestamp(int64(typed))
 	case []byte:
 		return parseAntigravityTimestampString(string(typed))
 	case string:
@@ -525,7 +423,7 @@ func parseAntigravityTimestampString(raw string) time.Time {
 		return time.Time{}
 	}
 	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		return unixTimestamp(n)
+		return sqlitecatalog.UnixTimestamp(n)
 	}
 	layouts := []string{
 		"2006-01-02 15:04:05.999999999-07:00",
@@ -546,17 +444,4 @@ func parseAntigravityTimestampString(raw string) time.Time {
 		}
 	}
 	return time.Time{}
-}
-
-func unixTimestamp(value int64) time.Time {
-	switch {
-	case value <= 0:
-		return time.Time{}
-	case value >= 1_000_000_000_000_000_000:
-		return time.Unix(0, value).UTC()
-	case value >= 1_000_000_000_000:
-		return time.UnixMilli(value).UTC()
-	default:
-		return time.Unix(value, 0).UTC()
-	}
 }

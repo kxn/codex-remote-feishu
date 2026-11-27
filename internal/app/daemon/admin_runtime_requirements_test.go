@@ -368,6 +368,58 @@ func TestAdminRuntimeRequirementsReadyWhenAntigravityIsAvailableWithoutOtherBack
 	}
 }
 
+func TestAdminRuntimeRequirementsUsesHeadlessBaseEnv(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+
+	app, _, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	app.headlessRuntime.BaseEnv = []string{
+		"PATH=/custom/headless/bin",
+		config.ClaudeBinaryEnv + "=/custom/headless/claude",
+	}
+
+	var seenClaudePATH, seenOpenCodePATH, seenAntigravityPATH string
+	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "PATH=") {
+				seenClaudePATH = kv
+			}
+		}
+		return "/custom/headless/claude", nil
+	})
+	origOpenCode := resolveOpenCodeBinaryForRuntimeRequirements
+	resolveOpenCodeBinaryForRuntimeRequirements = func(env []string, _ string) (string, error) {
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "PATH=") {
+				seenOpenCodePATH = kv
+			}
+		}
+		return "/custom/headless/opencode", nil
+	}
+	t.Cleanup(func() {
+		resolveOpenCodeBinaryForRuntimeRequirements = origOpenCode
+	})
+	withRuntimeRequirementsAntigravityResolver(t, func(env []string, _ string) (string, error) {
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "PATH=") {
+				seenAntigravityPATH = kv
+			}
+		}
+		return "/custom/headless/agy", nil
+	})
+
+	rec := performAdminRequest(t, app, http.MethodGet, "/api/admin/runtime-requirements/detect", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detect status = %d, want 200", rec.Code)
+	}
+	if seenClaudePATH != "PATH=/custom/headless/bin" || seenOpenCodePATH != "PATH=/custom/headless/bin" || seenAntigravityPATH != "PATH=/custom/headless/bin" {
+		t.Fatalf("expected headless BaseEnv forwarded to all resolvers: claude=%q opencode=%q agy=%q", seenClaudePATH, seenOpenCodePATH, seenAntigravityPATH)
+	}
+}
+
 func TestSetupRuntimeRequirementsEndpointRemainAvailableAfterCredentialsSaved(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)

@@ -49,6 +49,14 @@ func FilterEnvWithoutProxy(env []string) []string {
 	return filtered
 }
 
+// RestoreChildProxyEnv removes inherited proxy variables from baseEnv,
+// appends captured proxyEnv overrides, and ensures loopback NO_PROXY entries.
+func RestoreChildProxyEnv(baseEnv, proxyEnv []string) []string {
+	env := FilterEnvWithoutProxy(append([]string{}, baseEnv...))
+	env = append(env, proxyEnv...)
+	return EnsureLoopbackNoProxy(env)
+}
+
 // EnsureLoopbackNoProxy preserves existing NO_PROXY / no_proxy entries while
 // appending 127.0.0.1 and localhost so local loopback connections bypass proxies.
 func EnsureLoopbackNoProxy(env []string) []string {

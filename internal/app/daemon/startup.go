@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -77,7 +78,7 @@ func effectiveSetupURL(plan startupAccessPlan) string {
 func requiresSetup(appConfig config.AppConfig, services config.ServicesConfig, currentBinary string) bool {
 	runtimeReqs, err := buildRuntimeRequirementsResponseForLoaded(config.LoadedAppConfig{
 		Config: appConfig,
-	}, currentBinary)
+	}, currentBinary, os.Environ())
 	if err != nil || !runtimeReqs.Ready {
 		return true
 	}

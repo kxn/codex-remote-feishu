@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 const (
@@ -188,10 +189,10 @@ func ApplyClaudeProfileLaunchEnv(baseEnv []string, profile ClaudeProfile) ([]str
 	if profile.BuiltIn {
 		return env, nil
 	}
-	env = removeEnvKeys(env, claudeProfileLaunchEnvKeys...)
+	env = envutil.Remove(env, claudeProfileLaunchEnvKeys...)
 	env = ApplyClaudeRuntimeSettingsEnv(env, ClaudeProfileRuntimeSettings(profile))
 	if value := strings.TrimSpace(profile.Instruction); value != "" {
-		env = upsertEnvValue(env, ClaudeAppendSystemPromptEnv, value)
+		env = envutil.Upsert(env, ClaudeAppendSystemPromptEnv, value)
 	}
 	return env, nil
 }
@@ -202,32 +203,4 @@ func ApplyClaudeReasoningLaunchEnv(baseEnv []string, effort string) []string {
 
 func nextClaudeProfileID(id, name string, used map[string]struct{}) string {
 	return nextCatalogID(CanonicalClaudeProfileID, "profile", id, name, used)
-}
-
-func removeEnvKeys(env []string, keys ...string) []string {
-	if len(env) == 0 {
-		return nil
-	}
-	if len(keys) == 0 {
-		return append([]string{}, env...)
-	}
-	remove := make(map[string]struct{}, len(keys))
-	for _, key := range keys {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
-		}
-		remove[key] = struct{}{}
-	}
-	filtered := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, ok := strings.Cut(entry, "=")
-		if ok {
-			if _, drop := remove[key]; drop {
-				continue
-			}
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
 }

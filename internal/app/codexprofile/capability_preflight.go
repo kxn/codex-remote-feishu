@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/appserverargs"
-
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -37,9 +37,9 @@ type CapabilityPreflightObservation struct {
 
 func CapabilityPreflightLaunchMaterial(baseEnv []string, codexHome string) ProbeLaunchMaterial {
 	prefix := "model_providers." + capabilityProbeProviderID
-	env := removeEnvKeys(baseEnv, ConflictingCodexAuthEnvKeys())
-	env = upsertRuntimeEnv(env, "CODEX_HOME", strings.TrimSpace(codexHome))
-	env = upsertRuntimeEnv(env, CodexProfileAPIKeyEnv, capabilityProbeAPIKey)
+	env := envutil.RemoveFold(baseEnv, ConflictingCodexAuthEnvKeys()...)
+	env = envutil.UpsertFold(env, "CODEX_HOME", strings.TrimSpace(codexHome))
+	env = envutil.UpsertFold(env, CodexProfileAPIKeyEnv, capabilityProbeAPIKey)
 	return ProbeLaunchMaterial{
 		Args: []string{
 			"app-server",

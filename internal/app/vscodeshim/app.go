@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 	"github.com/kxn/codex-remote-feishu/internal/shim"
 )
@@ -129,29 +130,9 @@ func usableFallbackTarget(path string) bool {
 
 func withManagedShimEnv(baseEnv []string, configPath, realBinaryPath string) []string {
 	env := append([]string(nil), baseEnv...)
-	env = upsertEnv(env, "CODEX_REMOTE_CONFIG", cleanShimPath(configPath))
-	env = upsertEnv(env, "CODEX_REAL_BINARY", cleanShimPath(realBinaryPath))
+	env = envutil.Upsert(env, "CODEX_REMOTE_CONFIG", cleanShimPath(configPath))
+	env = envutil.Upsert(env, "CODEX_REAL_BINARY", cleanShimPath(realBinaryPath))
 	return env
-}
-
-func upsertEnv(env []string, key, value string) []string {
-	prefix := key + "="
-	result := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, item := range env {
-		if strings.HasPrefix(item, prefix) {
-			if !replaced {
-				result = append(result, prefix+value)
-				replaced = true
-			}
-			continue
-		}
-		result = append(result, item)
-	}
-	if !replaced {
-		result = append(result, prefix+value)
-	}
-	return result
 }
 
 func firstNonEmpty(values ...string) string {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathscope"
 )
@@ -89,8 +90,7 @@ func BuildCodexResolvedChildEnv(currentEnv, proxyEnv, args []string) []string {
 }
 
 func buildCodexChildEnv(currentEnv, proxyEnv, args []string, supplementProvider bool) []string {
-	env := FilterEnvWithoutProxy(append([]string{}, currentEnv...))
-	env = append(env, proxyEnv...)
+	env := RestoreChildProxyEnv(currentEnv, proxyEnv)
 	env = SupplementDetachedPATH(env)
 	if supplementProvider {
 		supplemented, _ := supplementCodexModelProviderEnv(env, args)
@@ -101,16 +101,16 @@ func buildCodexChildEnv(currentEnv, proxyEnv, args []string, supplementProvider 
 
 func SupplementDetachedPATH(env []string) []string {
 	if shellPath, err := lookupUserShellEnvValue(env, "PATH"); err == nil {
-		merged := mergePATHValue(lookupEnvValueOrEmpty(env, "PATH"), shellPath)
+		merged := mergePATHValue(envutil.LookupOrEmpty(env, "PATH"), shellPath)
 		if strings.TrimSpace(merged) != "" {
-			return upsertEnvValue(env, "PATH", merged)
+			return envutil.Upsert(env, "PATH", merged)
 		}
 	}
-	current := normalizePathListBySeparator(lookupEnvValueOrEmpty(env, "PATH"), string(os.PathListSeparator))
+	current := normalizePathListBySeparator(envutil.LookupOrEmpty(env, "PATH"), string(os.PathListSeparator))
 	if len(current) == 0 {
 		return env
 	}
-	return upsertEnvValue(env, "PATH", strings.Join(current, string(os.PathListSeparator)))
+	return envutil.Upsert(env, "PATH", strings.Join(current, string(os.PathListSeparator)))
 }
 
 func ResolveCodexModelProviderEnv(args []string, env []string) (CodexModelProviderEnvInfo, error) {
@@ -153,7 +153,7 @@ func supplementCodexModelProviderEnv(env, args []string) ([]string, error) {
 	if requiredKey == "" {
 		return env, nil
 	}
-	if value, ok := lookupEnvValue(env, requiredKey); ok && strings.TrimSpace(value) != "" {
+	if value, ok := envutil.Lookup(env, requiredKey); ok && strings.TrimSpace(value) != "" {
 		return env, nil
 	}
 	value, lookupErr := lookupUserShellEnvValue(env, requiredKey)
@@ -163,11 +163,11 @@ func supplementCodexModelProviderEnv(env, args []string) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
 		return env, nil
 	}
-	return upsertEnvValue(env, requiredKey, value), err
+	return envutil.Upsert(env, requiredKey, value), err
 }
 
 func resolveCodexConfigPath(env []string) (string, error) {
-	envMap := envSliceToMap(env)
+	envMap := envutil.ToMap(env)
 	if codexHome := strings.TrimSpace(envMap["CODEX_HOME"]); codexHome != "" {
 		info, err := os.Stat(codexHome)
 		if err != nil {
@@ -378,7 +378,7 @@ func shellLookupArgs(shellType codexShellType, key string) []string {
 }
 
 func detectUserShell(env []string) (codexShellType, string) {
-	envMap := envSliceToMap(env)
+	envMap := envutil.ToMap(env)
 	candidates := []string{
 		currentUserShellFromPasswd(),
 		strings.TrimSpace(envMap["SHELL"]),
@@ -481,7 +481,7 @@ func parseShellLookupValue(raw []byte) string {
 }
 
 func ensureHomeEnv(env []string) []string {
-	if value, ok := lookupEnvValue(env, "HOME"); ok && strings.TrimSpace(value) != "" {
+	if value, ok := envutil.Lookup(env, "HOME"); ok && strings.TrimSpace(value) != "" {
 		return env
 	}
 	home := currentUserHomeDir()
@@ -491,56 +491,8 @@ func ensureHomeEnv(env []string) []string {
 	return append(env, "HOME="+home)
 }
 
-func lookupEnvValueOrEmpty(env []string, key string) string {
-	value, _ := lookupEnvValue(env, key)
-	return value
-}
-
-func lookupEnvValue(env []string, key string) (string, bool) {
-	for _, entry := range env {
-		currentKey, currentValue, ok := strings.Cut(entry, "=")
-		if !ok || currentKey != key {
-			continue
-		}
-		return currentValue, true
-	}
-	return "", false
-}
-
 func UpsertEnvValue(env []string, key, value string) []string {
-	updated := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, entry := range env {
-		currentKey, _, ok := strings.Cut(entry, "=")
-		if ok && currentKey == key {
-			if !replaced {
-				updated = append(updated, key+"="+value)
-				replaced = true
-			}
-			continue
-		}
-		updated = append(updated, entry)
-	}
-	if !replaced {
-		updated = append(updated, key+"="+value)
-	}
-	return updated
-}
-
-func upsertEnvValue(env []string, key, value string) []string {
-	return UpsertEnvValue(env, key, value)
-}
-
-func envSliceToMap(env []string) map[string]string {
-	values := make(map[string]string, len(env))
-	for _, entry := range env {
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		values[key] = value
-	}
-	return values
+	return envutil.Upsert(env, key, value)
 }
 
 func mergePATHValue(current, shell string) string {

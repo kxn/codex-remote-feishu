@@ -89,8 +89,7 @@ func (a *App) launchACPChildSession(
 
 func (a *App) buildOpenCodeChildLaunch() ([]string, []string) {
 	args := openCodeChildArgs(a.config.Args, a.config.WorkspaceRoot)
-	env := config.FilterEnvWithoutProxy(append([]string{}, os.Environ()...))
-	env = append(env, a.config.ChildProxyEnv...)
+	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
 	return args, env
 }
 

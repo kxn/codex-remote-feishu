@@ -140,8 +140,7 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 		)
 		args = removeArgWithOptionalValue(args, "--allow-dangerously-skip-permissions")
 	}
-	env := config.FilterEnvWithoutProxy(append([]string{}, os.Environ()...))
-	env = append(env, a.config.ChildProxyEnv...)
+	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
 	args, env = a.applyClaudeRuntimeSettingsOverlay(args, env)
 	args, env = a.applyClaudeFeishuMCPPublication(args, env)
 	return args, env

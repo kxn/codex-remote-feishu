@@ -435,24 +435,6 @@ func (s *Service) reconcileSurfacesOnModelCatalogUpdated(inst *state.InstanceRec
 	return events
 }
 
-func isAutoRestoreProfileFailureCode(code string) (agentproto.Backend, bool) {
-	switch strings.TrimSpace(code) {
-	case "headless_restore_claude_profile_unavailable":
-		return agentproto.BackendClaude, true
-	case "headless_restore_profile_unavailable",
-		"profile_definition_incomplete",
-		"profile_secret_missing",
-		"oauth_missing",
-		"oauth_probe_unknown",
-		"oauth_deployment_unsupported",
-		"managed_model_catalog_missing",
-		"profile_revision_unavailable":
-		return agentproto.BackendCodex, true
-	default:
-		return "", false
-	}
-}
-
 // BuildAutoRestoreRepairEvents upgrades terminal auto-restore failures for profile
 // unavailability or missing workspace into an interactive repair card in DM (or
 // read-only DM/primary-bot guidance in Feishu group chats), while preserving canonical

@@ -64,3 +64,31 @@ func TestEnsureLoopbackNoProxyPreservesExistingEntries(t *testing.T) {
 		t.Fatalf("unexpected merged NO_PROXY: upper=%q lower=%q", upper, lower)
 	}
 }
+
+func TestRestoreChildProxyEnv(t *testing.T) {
+	base := []string{
+		"KEEP=1",
+		"http_proxy=http://stale:8080",
+		"HTTPS_PROXY=https://stale:8443",
+		"NO_PROXY=corp.local",
+	}
+	restored := RestoreChildProxyEnv(base, []string{"HTTPS_PROXY=http://restored:9443"})
+	var hasStaleHTTP, hasRestoredHTTPS, hasUpperNoProxy, hasLowerNoProxy, hasKeep bool
+	for _, entry := range restored {
+		switch entry {
+		case "KEEP=1":
+			hasKeep = true
+		case "http_proxy=http://stale:8080":
+			hasStaleHTTP = true
+		case "HTTPS_PROXY=http://restored:9443":
+			hasRestoredHTTPS = true
+		case "NO_PROXY=corp.local,127.0.0.1,localhost":
+			hasUpperNoProxy = true
+		case "no_proxy=corp.local,127.0.0.1,localhost":
+			hasLowerNoProxy = true
+		}
+	}
+	if !hasKeep || hasStaleHTTP || !hasRestoredHTTPS || !hasUpperNoProxy || !hasLowerNoProxy {
+		t.Fatalf("unexpected restored proxy env: %v", restored)
+	}
+}

@@ -545,7 +545,7 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	}
 	if backend == agentproto.BackendClaude {
 		inst.ClaudeProfileID = state.NormalizeClaudeProfileID(hello.Instance.ClaudeProfileID)
-		inst.ClaudeReasoningEffort = state.NormalizeReasoningEffort(hello.Instance.ClaudeReasoningEffort)
+		inst.ClaudeReasoningEffort = state.NormalizeClaudeReasoningEffort(hello.Instance.ClaudeReasoningEffort)
 	} else {
 		inst.ClaudeProfileID = ""
 		inst.ClaudeReasoningEffort = ""

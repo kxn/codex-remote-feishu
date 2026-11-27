@@ -10,6 +10,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -39,25 +40,9 @@ var openCodeAuthEnvKeys = []string{
 	"OPENROUTER_API_KEY",
 }
 
-func lookupEnvValue(env []string, key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	result := ""
-	for _, entry := range env {
-		entryKey, value, ok := strings.Cut(entry, "=")
-		if !ok || entryKey != key {
-			continue
-		}
-		result = strings.TrimSpace(value)
-	}
-	return result
-}
-
 func anyEnvKeyNonEmpty(env []string, keys ...string) bool {
 	for _, key := range keys {
-		if lookupEnvValue(env, key) != "" {
+		if strings.TrimSpace(envutil.LookupOrEmpty(env, key)) != "" {
 			return true
 		}
 	}
@@ -83,8 +68,8 @@ func probeClaudeNativeAvailability(baseEnv []string) (bool, string) {
 	if anyEnvKeyNonEmpty(baseEnv, claudeAuthEnvKeys...) {
 		return true, ""
 	}
-	configDir := lookupEnvValue(baseEnv, config.ClaudeConfigDirEnv)
-	homeDir := xutil.FirstNonEmpty(lookupEnvValue(baseEnv, "HOME"), lookupEnvValue(baseEnv, "USERPROFILE"))
+	configDir := strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, config.ClaudeConfigDirEnv))
+	homeDir := xutil.FirstNonEmpty(strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "HOME")), strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "USERPROFILE")))
 	if configDir == "" && homeDir == "" {
 		// Preserve unprobed compatibility when callers construct test environments
 		// without HOME or CLAUDE_CONFIG_DIR.
@@ -174,11 +159,11 @@ func probeCodexNativeAvailability(
 	if oauthPresent && strings.TrimSpace(oauth.Status) == "detected" && strings.TrimSpace(oauth.AvailabilityCode) == "" {
 		return true, ""
 	}
-	if lookupEnvValue(baseEnv, "OPENAI_API_KEY") != "" || anyEnvKeyNonEmpty(baseEnv, reservedEnvKeys...) {
+	if strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "OPENAI_API_KEY")) != "" || anyEnvKeyNonEmpty(baseEnv, reservedEnvKeys...) {
 		return true, ""
 	}
-	codexHome := lookupEnvValue(baseEnv, "CODEX_HOME")
-	homeDir := xutil.FirstNonEmpty(lookupEnvValue(baseEnv, "HOME"), lookupEnvValue(baseEnv, "USERPROFILE"))
+	codexHome := strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "CODEX_HOME"))
+	homeDir := xutil.FirstNonEmpty(strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "HOME")), strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "USERPROFILE")))
 	if codexHome == "" && homeDir == "" {
 		return true, ""
 	}
@@ -195,9 +180,9 @@ func probeOpenCodeNativeAvailability(baseEnv []string) (bool, string) {
 	if anyEnvKeyNonEmpty(baseEnv, openCodeAuthEnvKeys...) {
 		return true, ""
 	}
-	xdgConfig := lookupEnvValue(baseEnv, "XDG_CONFIG_HOME")
-	xdgData := lookupEnvValue(baseEnv, "XDG_DATA_HOME")
-	homeDir := xutil.FirstNonEmpty(lookupEnvValue(baseEnv, "HOME"), lookupEnvValue(baseEnv, "USERPROFILE"))
+	xdgConfig := strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "XDG_CONFIG_HOME"))
+	xdgData := strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "XDG_DATA_HOME"))
+	homeDir := xutil.FirstNonEmpty(strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "HOME")), strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, "USERPROFILE")))
 	if xdgConfig == "" && xdgData == "" && homeDir == "" {
 		return true, ""
 	}

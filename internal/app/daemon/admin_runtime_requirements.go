@@ -68,10 +68,17 @@ func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, e
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
 	}
-	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary)
+	baseEnv := a.headlessRuntime.BaseEnv
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, baseEnv)
 }
 
-func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string) (runtimeRequirementsResponse, error) {
+func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string, baseEnv []string) (runtimeRequirementsResponse, error) {
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
 	codexRealBinary, source := resolvedCodexRealBinarySetting(loaded)
 	lookupMode := codexBinaryLookupMode(codexRealBinary)
 	effectiveRealBinary, resolveErr := wrapper.ResolveNormalCodexBinaryPreview(codexRealBinary)
@@ -79,29 +86,11 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	if resolveErr == nil && strings.TrimSpace(effectiveRealBinary) != "" {
 		resolvedRealBinary, resolveErr = resolveExecutablePath(effectiveRealBinary)
 	}
-	resolvedClaudeBinary := ""
-	claudeResolveErr := error(nil)
-	if value, err := resolveClaudeBinaryForRuntimeRequirements(os.Environ()); err == nil {
-		resolvedClaudeBinary = value
-	} else {
-		claudeResolveErr = err
-	}
+	resolvedClaudeBinary, claudeResolveErr := resolveClaudeBinaryForRuntimeRequirements(baseEnv)
 	openCodeBinary := strings.TrimSpace(loaded.Config.OpenCode.BinaryPath)
-	resolvedOpenCodeBinary := ""
-	openCodeResolveErr := error(nil)
-	if value, err := resolveOpenCodeBinaryForRuntimeRequirements(os.Environ(), openCodeBinary); err == nil {
-		resolvedOpenCodeBinary = value
-	} else {
-		openCodeResolveErr = err
-	}
+	resolvedOpenCodeBinary, openCodeResolveErr := resolveOpenCodeBinaryForRuntimeRequirements(baseEnv, openCodeBinary)
 	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
-	resolvedAntigravityBinary := ""
-	antigravityResolveErr := error(nil)
-	if value, err := resolveAntigravityBinaryForRuntimeRequirements(os.Environ(), antigravityBinary); err == nil {
-		resolvedAntigravityBinary = value
-	} else {
-		antigravityResolveErr = err
-	}
+	resolvedAntigravityBinary, antigravityResolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, antigravityBinary)
 
 	checks := make([]runtimeRequirementCheck, 0, 6)
 	launcherReady := true
@@ -181,60 +170,11 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Summary: "wrapper 会启动独立的真实 codex，不会回指当前 codex-remote。",
 		})
 	}
-	if strings.TrimSpace(resolvedClaudeBinary) == "" {
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "claude_binary",
-			Title:   "Claude 可执行文件",
-			Status:  runtimeRequirementStatusFail,
-			Summary: "当前服务环境下无法解析 Claude 可执行文件。",
-			Detail:  errorDetail(claudeResolveErr),
-		})
-	} else {
-		claudeReady = true
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "claude_binary",
-			Title:   "Claude 可执行文件",
-			Status:  runtimeRequirementStatusPass,
-			Summary: "当前服务环境下可以解析 Claude 可执行文件。",
-			Detail:  resolvedClaudeBinary,
-		})
-	}
-	if strings.TrimSpace(resolvedOpenCodeBinary) == "" {
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "opencode_binary",
-			Title:   "OpenCode 可执行文件",
-			Status:  runtimeRequirementStatusFail,
-			Summary: "当前服务环境下无法解析 OpenCode 可执行文件。",
-			Detail:  errorDetail(openCodeResolveErr),
-		})
-	} else {
-		openCodeReady = true
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "opencode_binary",
-			Title:   "OpenCode 可执行文件",
-			Status:  runtimeRequirementStatusPass,
-			Summary: "当前服务环境下可以解析 OpenCode 可执行文件。",
-			Detail:  resolvedOpenCodeBinary,
-		})
-	}
-	if strings.TrimSpace(resolvedAntigravityBinary) == "" {
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "antigravity_binary",
-			Title:   "Antigravity 可执行文件",
-			Status:  runtimeRequirementStatusFail,
-			Summary: "当前服务环境下无法解析 Antigravity (agy) 可执行文件。",
-			Detail:  errorDetail(antigravityResolveErr),
-		})
-	} else {
-		antigravityReady = true
-		checks = append(checks, runtimeRequirementCheck{
-			ID:      "antigravity_binary",
-			Title:   "Antigravity 可执行文件",
-			Status:  runtimeRequirementStatusPass,
-			Summary: "当前服务环境下可以解析 Antigravity (agy) 可执行文件。",
-			Detail:  resolvedAntigravityBinary,
-		})
-	}
+	var claudeCheck, openCodeCheck, antigravityCheck runtimeRequirementCheck
+	claudeCheck, claudeReady = checkBackendBinaryRequirement("claude_binary", "Claude 可执行文件", "Claude", resolvedClaudeBinary, claudeResolveErr)
+	openCodeCheck, openCodeReady = checkBackendBinaryRequirement("opencode_binary", "OpenCode 可执行文件", "OpenCode", resolvedOpenCodeBinary, openCodeResolveErr)
+	antigravityCheck, antigravityReady = checkBackendBinaryRequirement("antigravity_binary", "Antigravity 可执行文件", "Antigravity (agy)", resolvedAntigravityBinary, antigravityResolveErr)
+	checks = append(checks, claudeCheck, openCodeCheck, antigravityCheck)
 
 	switch lookupMode {
 	case "absolute":
@@ -293,6 +233,25 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			"这里只检查基础运行条件，不检查登录状态、账号配置或 provider 凭据。",
 		},
 	}, nil
+}
+
+func checkBackendBinaryRequirement(id, title, subject, resolved string, resolveErr error) (runtimeRequirementCheck, bool) {
+	if resolveErr != nil || strings.TrimSpace(resolved) == "" {
+		return runtimeRequirementCheck{
+			ID:      id,
+			Title:   title,
+			Status:  runtimeRequirementStatusFail,
+			Summary: "当前服务环境下无法解析 " + subject + " 可执行文件。",
+			Detail:  errorDetail(resolveErr),
+		}, false
+	}
+	return runtimeRequirementCheck{
+		ID:      id,
+		Title:   title,
+		Status:  runtimeRequirementStatusPass,
+		Summary: "当前服务环境下可以解析 " + subject + " 可执行文件。",
+		Detail:  resolved,
+	}, true
 }
 
 func errorDetail(err error) string {

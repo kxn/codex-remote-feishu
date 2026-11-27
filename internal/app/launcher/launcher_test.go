@@ -155,12 +155,22 @@ func TestDetect(t *testing.T) {
 		{
 			name:    "wrapper resume rejected",
 			args:    []string{"wrapper", "resume", "--thread", "abc"},
-			wantErr: "wrapper only supports app-server or claude-app-server mode",
+			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, or antigravity-acp mode",
 		},
 		{
 			name:    "explicit wrapper rejects codex root config before daemon",
 			args:    []string{"wrapper", "-c", "features.code_mode_host=true", "daemon"},
-			wantErr: "wrapper only supports app-server or claude-app-server mode",
+			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, or antigravity-acp mode",
+		},
+		{
+			name: "wrapper opencode-acp accepted",
+			args: []string{"wrapper", "opencode-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"opencode-acp", "--verbose"}},
+		},
+		{
+			name:    "empty wrapper rejected",
+			args:    []string{"wrapper"},
+			wantErr: "wrapper requires app-server, claude-app-server, opencode-acp, or antigravity-acp arguments",
 		},
 	}
 

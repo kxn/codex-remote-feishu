@@ -866,33 +866,7 @@ func (a *App) clearSurfaceResumeAttemptProgressLocked(surfaceID string) {
 }
 
 func isHeadlessRestoreFailureNoticeCode(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "headless_restore_thread_busy",
-		"headless_restore_workspace_busy",
-		"headless_restore_thread_not_found",
-		"headless_restore_thread_cwd_missing",
-		"headless_restore_profile_unavailable",
-		"headless_restore_claude_profile_unavailable",
-		"headless_restore_runtime_unavailable",
-		"headless_restore_workspace_missing",
-		"headless_restore_start_failed",
-		"headless_restore_start_timeout",
-		"profile_definition_incomplete",
-		"profile_secret_missing",
-		"oauth_missing",
-		"oauth_probe_unknown",
-		"oauth_deployment_unsupported",
-		"codex_capability_unsupported",
-		"codex_binary_unavailable",
-		"codex_probe_timeout",
-		"codex_probe_unavailable",
-		"codex_probe_contract_mismatch",
-		"managed_model_catalog_missing",
-		"profile_revision_unavailable":
-		return true
-	default:
-		return false
-	}
+	return orchestrator.IsHeadlessRestoreFailureNoticeCode(code)
 }
 
 func (a *App) gateUngatedManagedHeadlessResumeOutcomeEventsLocked(events []eventcontract.Event, now time.Time) []eventcontract.Event {

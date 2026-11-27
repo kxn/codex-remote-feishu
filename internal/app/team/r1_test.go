@@ -16,6 +16,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 func TestStoreMigrateFromLegacyTenTableDB(t *testing.T) {
@@ -209,7 +210,7 @@ func TestEnsureTeamctlWrapperHeredocAndTaskCompletionAutoWake(t *testing.T) {
 		t.Fatal("expected non-empty wrapper binDir")
 	}
 	env := PrependPathEnv([]string{"PATH=/usr/bin:/bin"}, binDir)
-	if !strings.HasPrefix(envLookup(env, "PATH"), binDir) {
+	if !strings.HasPrefix(envutil.LookupOrEmpty(env, "PATH"), binDir) {
 		t.Fatalf("PATH missing wrapper dir prefix: %v", env)
 	}
 	if runtime.GOOS != "windows" {

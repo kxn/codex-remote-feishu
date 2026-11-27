@@ -84,8 +84,9 @@ type sessionState struct {
 }
 
 type modelOption struct {
-	Value string
-	Name  string
+	Value       string
+	Name        string
+	Description string
 }
 
 type reasoningEffortOption struct {
@@ -649,15 +650,23 @@ func parseConfigOptionValues(value any) []string {
 }
 
 func parseModelOptions(value any) []modelOption {
-	var out []modelOption
-	for _, item := range flattenOptionItems(value) {
+	items := flattenOptionItems(value)
+	out := make([]modelOption, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
 		option := modelOption{
-			Value: xutil.LookupStringFromAny(item["value"]),
-			Name:  xutil.LookupStringFromAny(item["name"]),
+			Value:       strings.TrimSpace(xutil.LookupStringFromAny(item["value"])),
+			Name:        strings.TrimSpace(xutil.LookupStringFromAny(item["name"])),
+			Description: strings.TrimSpace(xutil.LookupStringFromAny(item["description"])),
 		}
-		if option.Value != "" {
-			out = append(out, option)
+		if option.Value == "" {
+			continue
 		}
+		if _, dup := seen[option.Value]; dup {
+			continue
+		}
+		seen[option.Value] = struct{}{}
+		out = append(out, option)
 	}
 	return out
 }

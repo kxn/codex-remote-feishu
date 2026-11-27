@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 type ClaudeRuntimeSettings struct {
@@ -49,10 +51,10 @@ func ApplyClaudeRuntimeSettingsEnv(baseEnv []string, settings ClaudeRuntimeSetti
 			continue
 		}
 		if value == "" {
-			env = removeEnvKeys(env, key)
+			env = envutil.Remove(env, key)
 			continue
 		}
-		env = upsertEnvValue(env, key, value)
+		env = envutil.Upsert(env, key, value)
 	}
 	return env
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -175,7 +176,7 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 		promptMode := a.effectiveAntigravityPromptInjectionModeLocked(env)
 		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
 		if promptMode != config.AntigravityPromptInjectionAppend {
-			env = removeEnvKey(env, config.AntigravityAppendSystemPromptEnv)
+			env = envutil.Remove(env, config.AntigravityAppendSystemPromptEnv)
 		}
 	}
 	launchArgs := append([]string{}, cfg.LaunchArgs...)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
@@ -32,12 +33,10 @@ type TranslatorOptions struct {
 }
 
 func normalizeTranslatorPromptInjectionMode(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "system_prompt_append", "system-prompt-append", "append", "meta":
-		return "system_prompt_append"
-	default:
-		return "rule_file"
+	if normalized := config.NormalizeAntigravityPromptInjectionMode(value); normalized != "" {
+		return normalized
 	}
+	return config.AntigravityPromptInjectionRuleFile
 }
 
 type serverCapabilities struct {
@@ -229,6 +228,7 @@ func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload
 func parseCombinedModels(value any) []modelOption {
 	items := xutil.MapsFromAny(value)
 	out := make([]modelOption, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		id := strings.TrimSpace(xutil.FirstNonEmpty(
 			xutil.LookupStringFromAny(item["modelId"]),
@@ -238,9 +238,14 @@ func parseCombinedModels(value any) []modelOption {
 		if id == "" {
 			continue
 		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
 		out = append(out, modelOption{
-			Value: id,
-			Name:  strings.TrimSpace(xutil.LookupStringFromAny(item["name"])),
+			Value:       id,
+			Name:        strings.TrimSpace(xutil.LookupStringFromAny(item["name"])),
+			Description: strings.TrimSpace(xutil.LookupStringFromAny(item["description"])),
 		})
 	}
 	return out

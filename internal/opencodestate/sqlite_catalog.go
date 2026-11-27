@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/sqlitecatalog"
 )
 
 const (
@@ -23,7 +23,6 @@ const (
 
 	defaultOpenCodeDataDir        = "opencode"
 	defaultOpenCodeSQLiteFilename = "opencode.db"
-	sqliteReadRetryCount          = 3
 )
 
 type SQLiteThreadCatalogOptions struct {
@@ -89,7 +88,7 @@ func (c *SQLiteThreadCatalog) RecentThreads(limit int) ([]state.ThreadRecord, er
 	if limit <= 0 {
 		limit = 50
 	}
-	queryLimit := sqliteCatalogQueryLimit(limit)
+	queryLimit := sqlitecatalog.QueryLimit(limit)
 	var threads []state.ThreadRecord
 	err := c.readWithRetry("query recent threads", func(db *sql.DB) error {
 		rows, err := db.Query(`
@@ -138,7 +137,7 @@ func (c *SQLiteThreadCatalog) RecentWorkspaces(limit int) (map[string]time.Time,
 	if limit <= 0 {
 		limit = 200
 	}
-	queryLimit := sqliteCatalogQueryLimit(limit)
+	queryLimit := sqlitecatalog.QueryLimit(limit)
 	var workspaces map[string]time.Time
 	err := c.readWithRetry("query recent workspaces", func(db *sql.DB) error {
 		rows, err := db.Query(`
@@ -168,7 +167,7 @@ LIMIT ?
 			if workspaceKey == "" {
 				continue
 			}
-			lastUsedAt := unixTimestamp(updatedAt)
+			lastUsedAt := sqlitecatalog.UnixTimestamp(updatedAt)
 			if current, ok := local[workspaceKey]; !ok || lastUsedAt.After(current) {
 				local[workspaceKey] = lastUsedAt
 			}
@@ -225,27 +224,6 @@ LIMIT 1
 	return thread, nil
 }
 
-func (c *SQLiteThreadCatalog) openReadOnly() (*sql.DB, error) {
-	if c == nil || strings.TrimSpace(c.path) == "" {
-		return nil, fmt.Errorf("missing opencode sqlite path")
-	}
-	path := filepath.Clean(strings.TrimSpace(c.path))
-	path = filepath.ToSlash(path)
-	if vol := filepath.VolumeName(filepath.Clean(strings.TrimSpace(c.path))); vol != "" && !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	dsn := (&url.URL{
-		Scheme:   "file",
-		Path:     path,
-		RawQuery: url.Values{"mode": {"ro"}}.Encode(),
-	}).String()
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	return db, nil
-}
-
 func (c *SQLiteThreadCatalog) logError(scope string, err error) {
 	if c == nil || c.logf == nil || err == nil {
 		return
@@ -257,56 +235,13 @@ func (c *SQLiteThreadCatalog) readWithRetry(scope string, fn func(*sql.DB) error
 	if c == nil {
 		return fmt.Errorf("missing opencode sqlite thread catalog")
 	}
-	scope = strings.TrimSpace(scope)
-	var lastErr error
-	for attempt := 0; attempt < sqliteReadRetryCount; attempt++ {
-		db, err := c.openReadOnly()
-		if err != nil {
-			lastErr = err
-		} else {
-			runErr := fn(db)
-			closeErr := db.Close()
-			if runErr != nil {
-				lastErr = runErr
-			} else if closeErr != nil {
-				lastErr = closeErr
-			} else {
-				if attempt > 0 && c.logf != nil {
-					c.logf("opencode sqlite thread catalog %s recovered after busy retry (%d)", scope, attempt)
-				}
-				return nil
-			}
-		}
-		if !isSQLiteBusyError(lastErr) || attempt+1 >= sqliteReadRetryCount {
-			return lastErr
-		}
-		if c.logf != nil {
-			c.logf("opencode sqlite thread catalog %s busy, retrying (%d/%d): %v", scope, attempt+1, sqliteReadRetryCount-1, lastErr)
-		}
-		time.Sleep(sqliteReadRetryBackoff(attempt))
+	if strings.TrimSpace(c.path) == "" {
+		return fmt.Errorf("missing opencode sqlite path")
 	}
-	return lastErr
-}
-
-func sqliteReadRetryBackoff(attempt int) time.Duration {
-	switch attempt {
-	case 0:
-		return 15 * time.Millisecond
-	case 1:
-		return 35 * time.Millisecond
-	default:
-		return 60 * time.Millisecond
-	}
-}
-
-func isSQLiteBusyError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "database is locked") ||
-		strings.Contains(msg, "database table is locked") ||
-		strings.Contains(msg, "sqlite_busy")
+	return sqlitecatalog.ReadWithRetry(c.path, scope, sqlitecatalog.ReadOptions{
+		LogPrefix: "opencode sqlite thread catalog",
+		Logf:      c.logf,
+	}, fn)
 }
 
 type rowScanner interface {
@@ -342,52 +277,24 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 		ExplicitModel: parseOpenCodeModel(model.String),
 		Loaded:        false,
 		Archived:      false,
-		LastUsedAt:    unixTimestamp(updatedAt),
+		LastUsedAt:    sqlitecatalog.UnixTimestamp(updatedAt),
 	}, nil
 }
 
 func resolveOpenCodeWorkspacePath(directory, worktree string) string {
 	if raw := strings.TrimSpace(directory); raw != "" {
-		if !openCodeWorkspacePathAllowed(raw) {
+		if !sqlitecatalog.AllowedWorkspacePath(raw) {
 			return ""
 		}
 		return state.ResolveWorkspaceKey(raw)
 	}
 	if raw := strings.TrimSpace(worktree); raw != "" {
-		if !openCodeWorkspacePathAllowed(raw) {
+		if !sqlitecatalog.AllowedWorkspacePath(raw) {
 			return ""
 		}
 		return state.ResolveWorkspaceKey(raw)
 	}
 	return ""
-}
-
-func openCodeWorkspacePathAllowed(value string) bool {
-	value = strings.TrimSpace(value)
-	switch {
-	case value == "":
-		return false
-	case filepath.IsAbs(value):
-		return true
-	case state.IsWindowsVolumePath(value):
-		return true
-	case strings.HasPrefix(value, `\\`):
-		return true
-	case strings.HasPrefix(value, `//`):
-		return true
-	default:
-		return false
-	}
-}
-
-func sqliteCatalogQueryLimit(limit int) int {
-	if limit <= 0 {
-		return 50
-	}
-	if limit > 1000 {
-		return limit
-	}
-	return limit * 4
 }
 
 func parseOpenCodeModel(raw string) string {
@@ -424,15 +331,4 @@ func defaultDataDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".local", "share", defaultOpenCodeDataDir), nil
-}
-
-func unixTimestamp(value int64) time.Time {
-	switch {
-	case value <= 0:
-		return time.Time{}
-	case value >= 1_000_000_000_000:
-		return time.UnixMilli(value).UTC()
-	default:
-		return time.Unix(value, 0).UTC()
-	}
 }

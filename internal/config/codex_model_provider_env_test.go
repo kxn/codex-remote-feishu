@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/pathscope"
 )
 
@@ -119,7 +120,7 @@ env_key = "CUSTOM_API_KEY"
 	if err != nil {
 		t.Fatalf("supplementCodexModelProviderEnv: %v", err)
 	}
-	if value, ok := lookupEnvValue(got, "CUSTOM_API_KEY"); !ok || value != "from-shell" {
+	if value, ok := envutil.Lookup(got, "CUSTOM_API_KEY"); !ok || value != "from-shell" {
 		t.Fatalf("CUSTOM_API_KEY = %q ok=%v, want from-shell", value, ok)
 	}
 }
@@ -150,7 +151,7 @@ env_key = "CUSTOM_API_KEY"
 	if lookupCalled {
 		t.Fatal("expected shell lookup to be skipped")
 	}
-	if value, ok := lookupEnvValue(got, "CUSTOM_API_KEY"); !ok || value != "already-set" {
+	if value, ok := envutil.Lookup(got, "CUSTOM_API_KEY"); !ok || value != "already-set" {
 		t.Fatalf("CUSTOM_API_KEY = %q ok=%v, want already-set", value, ok)
 	}
 }
@@ -183,16 +184,16 @@ env_key = "CUSTOM_API_KEY"
 	}
 
 	got := BuildCodexChildEnv(currentEnv, proxyEnv, []string{"app-server"})
-	if value, ok := lookupEnvValue(got, "CUSTOM_API_KEY"); !ok || value != "from-shell" {
+	if value, ok := envutil.Lookup(got, "CUSTOM_API_KEY"); !ok || value != "from-shell" {
 		t.Fatalf("CUSTOM_API_KEY = %q ok=%v, want from-shell", value, ok)
 	}
-	if value, ok := lookupEnvValue(got, "http_proxy"); !ok || value != "http://restored-proxy" {
+	if value, ok := envutil.Lookup(got, "http_proxy"); !ok || value != "http://restored-proxy" {
 		t.Fatalf("http_proxy = %q ok=%v, want restored proxy", value, ok)
 	}
-	if value, ok := lookupEnvValue(got, "HTTPS_PROXY"); !ok || value != "https://restored-proxy" {
+	if value, ok := envutil.Lookup(got, "HTTPS_PROXY"); !ok || value != "https://restored-proxy" {
 		t.Fatalf("HTTPS_PROXY = %q ok=%v, want restored proxy", value, ok)
 	}
-	if value, ok := lookupEnvValue(got, "KEEP_ME"); !ok || value != "1" {
+	if value, ok := envutil.Lookup(got, "KEEP_ME"); !ok || value != "1" {
 		t.Fatalf("KEEP_ME = %q ok=%v, want 1", value, ok)
 	}
 	if count := countEnvKey(got, "http_proxy"); count != 1 {
@@ -216,7 +217,7 @@ func TestBuildCodexResolvedChildEnvDoesNotSupplementMissingProviderKeyFromShell(
 		"-c", `model_providers.codex_remote_profile_test.env_key="CODEX_REMOTE_CODEX_PROFILE_API_KEY"`,
 	}
 	got := BuildCodexResolvedChildEnv([]string{"PATH=/bin"}, nil, args)
-	if value, ok := lookupEnvValue(got, "CODEX_REMOTE_CODEX_PROFILE_API_KEY"); ok || value != "" {
+	if value, ok := envutil.Lookup(got, "CODEX_REMOTE_CODEX_PROFILE_API_KEY"); ok || value != "" {
 		t.Fatalf("resolved child env supplemented a missing key: %#v", got)
 	}
 }
@@ -239,7 +240,7 @@ func TestSupplementDetachedPATHMergesInteractiveShellPATH(t *testing.T) {
 		"PATH=" + strings.Join([]string{"/usr/bin", "/bin"}, string(os.PathListSeparator)),
 		"HOME=/tmp/demo",
 	})
-	value, ok := lookupEnvValue(got, "PATH")
+	value, ok := envutil.Lookup(got, "PATH")
 	if !ok {
 		t.Fatal("PATH missing after supplement")
 	}
@@ -264,7 +265,7 @@ func TestSupplementDetachedPATHFallsBackToNormalizedCurrentPATH(t *testing.T) {
 	got := SupplementDetachedPATH([]string{
 		"PATH=" + strings.Join([]string{"/usr/bin", "", "/usr/bin", "/bin"}, string(os.PathListSeparator)),
 	})
-	value, ok := lookupEnvValue(got, "PATH")
+	value, ok := envutil.Lookup(got, "PATH")
 	if !ok {
 		t.Fatal("PATH missing after supplement")
 	}
@@ -293,7 +294,7 @@ env_key = "CUSTOM_API_KEY"
 		case "PATH":
 			return strings.Join([]string{"/opt/homebrew/bin", "/usr/bin"}, string(os.PathListSeparator)), nil
 		case "CUSTOM_API_KEY":
-			value, ok := lookupEnvValue(env, "PATH")
+			value, ok := envutil.Lookup(env, "PATH")
 			if !ok {
 				t.Fatal("CUSTOM_API_KEY lookup env missing PATH")
 			}
@@ -315,7 +316,7 @@ env_key = "CUSTOM_API_KEY"
 	if lookupCalls != 2 {
 		t.Fatalf("lookup calls = %d, want 2", lookupCalls)
 	}
-	if value, ok := lookupEnvValue(got, "PATH"); !ok || value != strings.Join([]string{"/usr/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator)) {
+	if value, ok := envutil.Lookup(got, "PATH"); !ok || value != strings.Join([]string{"/usr/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator)) {
 		t.Fatalf("PATH = %q ok=%v", value, ok)
 	}
 }

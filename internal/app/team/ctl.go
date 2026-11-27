@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/netutil"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 func resolveCLIMediaPath(raw string) string {
@@ -50,10 +53,10 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	baseURL := envLookup(env, "TEAMCTL_URL")
+	baseURL := envutil.LookupOrEmpty(env, "TEAMCTL_URL")
 	token := readTokenFromFileEnv(env)
 	if token == "" {
-		token = envLookup(env, "TEAMCTL_TOKEN")
+		token = envutil.LookupOrEmpty(env, "TEAMCTL_TOKEN")
 	}
 
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -374,7 +377,7 @@ func callToolJSON(ctx context.Context, method, baseURL, token, path string, body
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = func(r *http.Request) (*url.URL, error) {
-		if r != nil && isLoopbackHost(r.URL.Hostname()) {
+		if r != nil && netutil.IsLoopbackHost(r.URL.Hostname()) {
 			return nil, nil
 		}
 		return http.ProxyFromEnvironment(r)
@@ -402,21 +405,6 @@ func callToolJSON(ctx context.Context, method, baseURL, token, path string, body
 	return nil
 }
 
-func isLoopbackHost(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	return host == "127.0.0.1" || host == "localhost" || host == "::1"
-}
-
-func envLookup(env []string, key string) string {
-	prefix := key + "="
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return strings.TrimPrefix(entry, prefix)
-		}
-	}
-	return ""
-}
-
 func readOptionalStdinText(stdin io.Reader) string {
 	if stdin == nil {
 		return ""
@@ -435,7 +423,7 @@ func readOptionalStdinText(stdin io.Reader) string {
 }
 
 func readTokenFromFileEnv(env []string) string {
-	path := strings.TrimSpace(envLookup(env, "TEAMCTL_TOKEN_FILE"))
+	path := strings.TrimSpace(envutil.LookupOrEmpty(env, "TEAMCTL_TOKEN_FILE"))
 	if path == "" {
 		return ""
 	}

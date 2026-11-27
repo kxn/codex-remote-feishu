@@ -17,6 +17,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -277,10 +278,10 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, agentproto.AccessModeFullAccess)
 		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
 		if promptMode == config.AntigravityPromptInjectionAppend {
-			env = removeEnvKey(env, config.AntigravityRuleDirEnv)
+			env = envutil.Remove(env, config.AntigravityRuleDirEnv)
 			env = mergeTeamAppendSystemPrompt(env, config.AntigravityAppendSystemPromptEnv, req.StandingPrompt)
 		} else {
-			env = removeEnvKey(env, config.AntigravityAppendSystemPromptEnv)
+			env = envutil.Remove(env, config.AntigravityAppendSystemPromptEnv)
 			ruleDir, err := syncAntigravityTeamRuleFile(antigravityTeamRuleDir(cfg.Paths.StateDir, req), req.StandingPrompt)
 			if err != nil {
 				cleanupSlot()
@@ -289,7 +290,7 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 			if ruleDir != "" {
 				env = config.UpsertEnvValue(env, config.AntigravityRuleDirEnv, ruleDir)
 			} else {
-				env = removeEnvKey(env, config.AntigravityRuleDirEnv)
+				env = envutil.Remove(env, config.AntigravityRuleDirEnv)
 			}
 		}
 		if model := strings.TrimSpace(req.ModelProfile); model != "" && !strings.EqualFold(model, "default") {

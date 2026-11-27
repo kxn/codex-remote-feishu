@@ -190,4 +190,41 @@ func TestAdminAntigravityModelsEndpointCachesAndFallsBackGracefully(t *testing.T
 	if !reflect.DeepEqual(fallback.Models[0].Efforts, []string{"minimal", "low"}) || len(fallback.Models[1].Efforts) != 0 {
 		t.Fatalf("unexpected fallback efforts: %#v", fallback.Models)
 	}
+
+	nested := parseAntigravityModelsResult(agyPath, map[string]any{
+		"configOptions": []any{
+			map[string]any{
+				"id":           "model",
+				"category":     "model",
+				"currentValue": "gemini-4-neon",
+				"options": []any{
+					map[string]any{
+						"label": "Google",
+						"options": []any{
+							map[string]any{"value": "gemini-4-neon", "name": "Gemini 4 Neon", "description": "Grouped"},
+						},
+					},
+				},
+			},
+			map[string]any{
+				"id":       "reasoning",
+				"category": "thinking_level",
+				"options": []any{
+					map[string]any{
+						"label": "Levels",
+						"options": []any{
+							map[string]any{"value": "HIGH"},
+							map[string]any{"value": "unsupported"},
+						},
+					},
+				},
+			},
+		},
+	})
+	if len(nested.Models) != 1 || nested.Models[0].ID != "gemini-4-neon" || nested.Models[0].Description != "Grouped" {
+		t.Fatalf("unexpected nested catalog models: %#v", nested.Models)
+	}
+	if !reflect.DeepEqual(nested.Models[0].Efforts, []string{"high"}) {
+		t.Fatalf("unexpected nested efforts = %#v, want [high]", nested.Models[0].Efforts)
+	}
 }

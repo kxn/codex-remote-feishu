@@ -16,6 +16,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/codexcatalog"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 const (
@@ -63,13 +64,13 @@ func (SecretLaunchMaterial) MarshalJSON() ([]byte, error) {
 }
 
 func ApplyLaunchMaterial(baseEnv, baseArgs []string, material SecretLaunchMaterial) ([]string, []string) {
-	env := removeEnvKeys(baseEnv, material.ClearedEnvKeys)
+	env := envutil.RemoveFold(baseEnv, material.ClearedEnvKeys...)
 	for _, entry := range material.SecretChildEnv {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(key) == "" {
 			continue
 		}
-		env = upsertRuntimeEnv(env, key, value)
+		env = envutil.UpsertFold(env, key, value)
 	}
 	args := append(append([]string{}, baseArgs...), material.CLIOverrides...)
 	return env, args
@@ -463,27 +464,6 @@ func knownOAuthProbeRuntimeError(code string) string {
 	default:
 		return ""
 	}
-}
-
-func upsertRuntimeEnv(env []string, key, value string) []string {
-	entry := key + "=" + value
-	out := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, current := range env {
-		currentKey, _, ok := strings.Cut(current, "=")
-		if ok && strings.EqualFold(currentKey, key) {
-			if !replaced {
-				out = append(out, entry)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, current)
-	}
-	if !replaced {
-		out = append(out, entry)
-	}
-	return out
 }
 
 func nonNativeClearedEnvKeys(nativeProviderEnvKeys []string) []string {
