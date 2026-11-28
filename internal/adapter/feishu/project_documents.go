@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkdocx "github.com/larksuite/oapi-sdk-go/v3/service/docx/v1"
+	larkdrive "github.com/larksuite/oapi-sdk-go/v3/service/drive/v1"
 )
 
 // CreateDocument makes a stable Docx object. With tenant identity, an explicit
@@ -112,4 +114,33 @@ func (a *ProjectDocumentAPI) ListDocumentBlocksPage(ctx context.Context, req Pro
 		return result, fmt.Errorf("%s returned non-advancing page token", api)
 	}
 	return result, nil
+}
+
+// ResolveDocumentURL queries Drive metadata for a created Docx object's tenant web URL.
+func (a *ProjectDocumentAPI) ResolveDocumentURL(ctx context.Context, id ProjectDocumentID) (string, error) {
+	if err := projectBareToken(string(id), "document id"); err != nil {
+		return "", err
+	}
+	const api = "drive.v1.meta.batch_query"
+	resp, err := DoSDK(ctx, a.broker, projectResourceSpec(api, string(id), true), func(callCtx context.Context, c *lark.Client) (*larkdrive.BatchQueryMetaResp, error) {
+		resp, err := c.Drive.V1.Meta.BatchQuery(callCtx, larkdrive.NewBatchQueryMetaReqBuilder().
+			MetaRequest(larkdrive.NewMetaRequestBuilder().
+				RequestDocs([]*larkdrive.RequestDoc{
+					larkdrive.NewRequestDocBuilder().
+						DocToken(string(id)).
+						DocType("docx").
+						Build(),
+				}).
+				WithUrl(true).
+				Build()).
+			Build())
+		return checkSDKResp(api, resp, err)
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp == nil || resp.Data == nil || len(resp.Data.Metas) == 0 || resp.Data.Metas[0] == nil {
+		return "", fmt.Errorf("%s returned empty metadata for %s", api, id)
+	}
+	return strings.TrimSpace(xutil.StringValue(resp.Data.Metas[0].Url)), nil
 }

@@ -139,6 +139,10 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	targetAlias := fs.String("target", "", "Alias for --to")
 	threadID := fs.String("thread", "", "Thread root message ID")
 	text := fs.String("text", "", "Message text (reads stdin if omitted)")
+	card := fs.Bool("card", false, "Send as formatted Feishu interactive card instead of plain text")
+	cardTitle := fs.String("title", "", "Card header title (implies --card)")
+	cardSubtitle := fs.String("subtitle", "", "Card header subtitle")
+	cardTheme := fs.String("theme", "final", "Card theme: final | success | progress | error")
 	filePath := fs.String("file", "", "Local file path to upload and send")
 	imagePath := fs.String("image", "", "Local image path to upload and send")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
@@ -149,11 +153,11 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	}
 	resolvedTo := firstNonEmptyTrimmed(*to, *targetAlias)
 	msgText := *text
+	useCard := *card || strings.TrimSpace(*cardTitle) != ""
 	if strings.TrimSpace(msgText) == "" &&
 		strings.TrimSpace(*sendDraft) == "" &&
 		strings.TrimSpace(*discardDraft) == "" &&
-		strings.TrimSpace(*filePath) == "" &&
-		strings.TrimSpace(*imagePath) == "" {
+		(useCard || (strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*imagePath) == "")) {
 		msgText = readOptionalStdinText(stdin)
 	}
 	resolvedFile := resolveCLIMediaPath(*filePath)
@@ -162,6 +166,10 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 		"to":            resolvedTo,
 		"thread_id":     *threadID,
 		"text":          msgText,
+		"card":          useCard,
+		"title":         strings.TrimSpace(*cardTitle),
+		"subtitle":      strings.TrimSpace(*cardSubtitle),
+		"theme":         strings.TrimSpace(*cardTheme),
 		"file":          resolvedFile,
 		"image":         resolvedImage,
 		"send_draft":    *sendDraft,
@@ -453,8 +461,8 @@ func teamctlUsage() string {
 	return `Usage:
 ` + raftTeamctlUsageLines() + `
   teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--reason <why>] [--parent <task_id>] [--thread-root <msg_id>]
-  teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify]
-  teamctl decision ask [--task <id>] [--kind decision|external_commit] [--preview <text>|--preview-file <path>] --question <text> [--option <choice>...]
+  teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify] [--pin-tab]
+  teamctl decision ask [--task <id>] [--kind decision|external_commit] [--context <text>|--context-file <path>] [--preview <text>|--preview-file <path>] --question <text> [--option <choice>...]
   teamctl commit request [--task <id>] --question <text> --preview <text> [--preview-file <path>] [--option <choice>...]
   teamctl memory put --scope project|role|global [--scope-id <id>] --key <key> --content <text> [--source-msg <id>]
   teamctl memory get [--scope ...] [--scope-id ...] [--key ...]

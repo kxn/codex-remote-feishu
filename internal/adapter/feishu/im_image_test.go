@@ -116,6 +116,59 @@ func TestSendIMImageReturnsSendFailure(t *testing.T) {
 	}
 }
 
+func TestSendIMImageReplyInThreadRoutesToThreadWithoutFallback(t *testing.T) {
+	gateway := NewLiveGateway(LiveGatewayConfig{GatewayID: "app-1"})
+	gateway.uploadImagePathFn = func(_ context.Context, _ string) (string, error) {
+		return "img-key-thread", nil
+	}
+	var gotReplyTo, gotType string
+	createCalled := false
+	gateway.replyMessageInThreadFn = func(_ context.Context, messageID, msgType, _ string) (*larkim.ReplyMessageResp, error) {
+		gotReplyTo = messageID
+		gotType = msgType
+		return &larkim.ReplyMessageResp{
+			ApiResp:   &larkcore.ApiResp{},
+			CodeError: larkcore.CodeError{Code: 0, Msg: "ok"},
+			Data:      &larkim.ReplyMessageRespData{MessageId: stringRef("om-img-thread-1")},
+		}, nil
+	}
+	gateway.createMessageFn = func(_ context.Context, _, _, _, _ string) (*larkim.CreateMessageResp, error) {
+		createCalled = true
+		return nil, errors.New("should not create top-level message")
+	}
+
+	res, err := gateway.SendIMImage(t.Context(), IMImageSendRequest{
+		GatewayID:        "app-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_1",
+		Path:             "/tmp/shot.png",
+		ReplyToMessageID: "om_root_1",
+		ReplyInThread:    true,
+	})
+	if err != nil {
+		t.Fatalf("SendIMImage thread error: %v", err)
+	}
+	if createCalled || gotReplyTo != "om_root_1" || gotType != "image" || res.MessageID != "om-img-thread-1" {
+		t.Fatalf("unexpected thread send result: createCalled=%t replyTo=%q type=%q res=%#v", createCalled, gotReplyTo, gotType, res)
+	}
+
+	gateway.replyMessageInThreadFn = func(_ context.Context, _, _, _ string) (*larkim.ReplyMessageResp, error) {
+		return nil, errors.New("thread reply failed")
+	}
+	_, err = gateway.SendIMImage(t.Context(), IMImageSendRequest{
+		GatewayID:        "app-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_1",
+		Path:             "/tmp/shot.png",
+		ReplyToMessageID: "om_root_1",
+		ReplyInThread:    true,
+	})
+	var sendErr *IMImageSendError
+	if createCalled || !errors.As(err, &sendErr) || sendErr.Code != IMImageSendErrorSendFailed {
+		t.Fatalf("expected typed send failure without fallback, createCalled=%t err=%#v", createCalled, err)
+	}
+}
+
 func assertContextHasDeadlineWithin(t *testing.T, ctx context.Context, max time.Duration) {
 	t.Helper()
 	if ctx == nil {

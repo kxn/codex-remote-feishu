@@ -139,7 +139,22 @@ func enqueueTaskAnchorSync(ctx context.Context, coord *Coordinator, fallbackGate
 		return
 	}
 	coord.NotifyStatusCard(project.ID, true)
-	gatewayID := strings.TrimSpace(fallbackGatewayID)
+	gatewayID := ""
+	// PATCH /im/v1/messages/{id} fails with 230001 if sent by a different bot
+	// than the creator. Prefer the original card author, then Leader's gateway.
+	if msgID := strings.TrimSpace(task.WorkroomCardMsgID); msgID != "" {
+		if authorGW, err := coord.store.GetOutboxGatewayByExternalMsgID(ctx, msgID); err == nil && authorGW != "" {
+			gatewayID = authorGW
+		}
+	}
+	if gatewayID == "" && project.LeaderRoleID != "" {
+		if leader, err := coord.store.GetRole(ctx, project.LeaderRoleID); err == nil {
+			gatewayID = strings.TrimSpace(leader.GatewayID)
+		}
+	}
+	if gatewayID == "" {
+		gatewayID = strings.TrimSpace(fallbackGatewayID)
+	}
 	ownerName := ""
 	if task.OwnerRoleID != "" {
 		if r, err := coord.store.GetRole(ctx, task.OwnerRoleID); err == nil {
@@ -147,11 +162,6 @@ func enqueueTaskAnchorSync(ctx context.Context, coord *Coordinator, fallbackGate
 			if gatewayID == "" {
 				gatewayID = strings.TrimSpace(r.GatewayID)
 			}
-		}
-	}
-	if gatewayID == "" && project.LeaderRoleID != "" {
-		if leader, err := coord.store.GetRole(ctx, project.LeaderRoleID); err == nil {
-			gatewayID = strings.TrimSpace(leader.GatewayID)
 		}
 	}
 	if gatewayID == "" {

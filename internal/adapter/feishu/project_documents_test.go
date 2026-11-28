@@ -138,3 +138,17 @@ func TestProjectDocumentPageMissingAndStuckCursorAreErrors(t *testing.T) {
 		t.Error("duplicate block targets accepted")
 	}
 }
+
+func TestProjectDocumentResolveURL(t *testing.T) {
+	fake := projectChatTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/open-apis/drive/v1/metas/batch_query" {
+			t.Errorf("unexpected meta request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = fmt.Fprint(w, `{"code":0,"data":{"metas":[{"doc_token":"doc-abc","url":"https://tenant.feishu.cn/docx/doc-abc"}]}}`)
+	})
+	api := NewProjectDocumentAPI(fake.broker)
+	gotURL, err := api.ResolveDocumentURL(context.Background(), ProjectDocumentID("doc-abc"))
+	if err != nil || gotURL != "https://tenant.feishu.cn/docx/doc-abc" {
+		t.Fatalf("ResolveDocumentURL = (%q, %v)", gotURL, err)
+	}
+}

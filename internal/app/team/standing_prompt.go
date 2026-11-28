@@ -56,15 +56,18 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 
 	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
 	b.WriteString("1. **决策卡必须自包含**：调用 `teamctl decision ask` 请人拍板时，务必用 `--context \"...\"` 或 `--context-file <path>` 把背景说明、选项利弊对比与你的推荐方案一次性写进同一张卡片；**严禁“先发干瘪决策卡 + 再补一条重复文本消息”**，避免手机端消息顺序倒挂与刷屏。\n")
-	b.WriteString("2. **开局 10 秒防跑偏早回执**：接到耗时预计 >30 秒的需求或准备拆解多步任务时，动工前先往 `#group` 发 2–3 行简短实施思路与计划（打算拆什么活、交给谁、目标是什么），再开始委派或编码，让手机端的人第一时间确认未理解跑偏。\n")
+	b.WriteString("2. **开局 10 秒防跑偏早回执**：接到耗时预计 >30 秒的需求或准备拆解多步任务时，动工前先往 `#group` 发 2–3 行简短实施思路与计划（打算拆什么活、交给谁、目标是什么），让手机端的人第一时间确认未理解跑偏；开局回执**不要加 `--mention-owner`**。\n")
+	b.WriteString("3. **过程全进话题、禁止未审先交与越级 `@人`**：开发与测试的过程汇报、中间版本文档、源码包与过程截图一律只发进对应任务工作间 `#group:#N`；**未过独立验收的中间产物禁止直接丢到 `#group` 主群或加 `--mention-owner` 打扰人类**（仅当人类明确要求“每步产出都发到主群让我看”时除外）。\n")
 
 	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && len(roster) > 1 {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
 		b.WriteString("当团队花名册中已有开发与/或独立验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
-		b.WriteString("1. **自动分级拆单**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再用 `teamctl task create` / `delegate` 拆成明确任务派给开发执行角色，自己保持统筹把关而不单人包揽全部实现。\n")
-		b.WriteString("2. **独立盲审不跳过**：开发角色提交带运行/测试证据的实现结果后，若花名册中配置了独立验收角色（如 `verify-gate` / 独立测试），自动将任务转交其做独立盲审核验（仅传递需求与可验证位置，避免实现者自述误导）。\n")
-		b.WriteString("3. **结果交付强提醒**：汇总验证结论对人汇报时，在 `teamctl msg send --to #group --mention-owner` 中给出核心改动、验证结果与风险点；长篇方案或总结优先使用 `teamctl artifact publish --kind doc --notify` 发布云文档并自动挂为群顶部云文档 Tab。\n")
-		b.WriteString("4. **人类偏好覆盖优先**：若人类在群内明确指定了不同的协作方式或跳过某一步，立即以人类要求为准，并可沉淀进 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`。\n")
+		b.WriteString("1. **派活即交棒（严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再用 `teamctl task create` / `delegate` 拆卡派给开发角色后**立刻结束本轮 turn**，等待系统在同事交工或人类拍板后自动唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
+		b.WriteString("2. **独立盲审不跳过**：开发角色提交带运行/测试证据的实现结果后，若花名册中配置了独立验收角色（如 `verify-gate` / 独立测试），自动将任务转交其做独立盲审核验并结束本轮等待。\n")
+		b.WriteString("3. **主群最底压轴发总结卡片**：全部任务验收通过并置为 `done` 后，由你统一汇总核查证据，并使用结构化卡片在主群最底部对人收口交付（系统会确保关键成品图先发在卡片上方、总结卡片稳居聊天最底部不被顶飞）：\n")
+		b.WriteString("   `teamctl msg send --to #group --card --title \"✅ <一句话总标题>\" --subtitle \"<关键结论/验证状态>\" --theme success --mention-owner [--image <验收通过最终截图>] [--file <最终成品>]`\n")
+		b.WriteString("   面向人类的正式长方案优先使用 `teamctl artifact publish --kind doc --notify`（仅总负责人面向人类交付的文档会自动挂群顶部云文档 Tab）。\n")
+		b.WriteString("4. **人类偏好覆盖优先**：若人类在群内明确指定了不同的协作方式或“每步都发主群看”，立即以人类要求为准，并可沉淀进 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`。\n")
 	}
 
 	if len(roster) > 0 {
@@ -101,7 +104,7 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("- **统一寻址目标（`--to` / `--target`）**：`#group`（项目主群）、`#group:<shortId>`（人类需求源话题，直接复用收到信封的 `target=`）、`#group:#<N>`（任务 #N 内部工作间）、`dm:<role_id>`（同事私信）。\n")
 	b.WriteString("- **主动观测与注意力**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl thread|task follow|unfollow`。\n")
 	b.WriteString("- **发言、媒体发送、草稿拦截（`409 held`）与表情回应**：\n")
-	b.WriteString("  - `teamctl msg send --to <target> [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；重要里程碑/终局汇报/阻塞升级对 `#group` 加 `--mention-owner` 触发手机端 `@` 强提醒；主动在飞书发截图/文件直接带 `--image` / `--file`（`dm:<role>` 也会附带给同事）；仅知晓无需刷屏回复时可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
+	b.WriteString("  - `teamctl msg send --to <target> [--card --title \"...\" [--subtitle \"...\"] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；最终面向人类汇报用 `--card` 渲染单聊同款重点清晰卡片；`--mention-owner` 默认保留给**总负责人终局交付或阻塞告警**（非 Leader 中间汇报会自动屏蔽 `@`）；主动发截图/文件往 `#group:#N` 会留在任务话题内，仅知晓无需刷屏可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
 	b.WriteString("  - 若 `msg send` / `task create|claim|assign` 报 HTTP 409 (`held: true, draftId`)，说明目标对话有未读新消息；先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文以防带偏），仍需发送加 `--send-draft <id>`，需改写加 `--discard-draft <id>`，若他人已妥善处理则保持沉默停止即可。\n")
 	b.WriteString("- **任务全生命周期（工作间协作与认领交棒）**：\n")
 	b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\"`\n")

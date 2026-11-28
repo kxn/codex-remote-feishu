@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	gatewaypkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/gateway"
-	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 type IMImageSender interface {
@@ -21,6 +20,8 @@ type IMImageSendRequest struct {
 	ChatID           string
 	ActorUserID      string
 	Path             string
+	ReplyToMessageID string
+	ReplyInThread    bool
 }
 
 type IMImageSendResult struct {
@@ -96,25 +97,14 @@ func (g *LiveGateway) SendIMImage(ctx context.Context, req IMImageSendRequest) (
 	}
 
 	body, _ := json.Marshal(map[string]string{"image_key": imageKey})
-	resp, err := g.createMessageFn(ctx, receiveIDType, receiveID, "image", string(body))
+	messageID, err := g.sendIMMediaPayload(ctx, result.SurfaceSessionID, req.ReplyToMessageID, req.ReplyInThread, receiveIDType, receiveID, "image", string(body))
 	if err != nil {
 		return result, &IMImageSendError{
 			Code: IMImageSendErrorSendFailed,
 			Err:  fmt.Errorf("send image failed: %w", err),
 		}
 	}
-	if !resp.Success() {
-		return result, &IMImageSendError{
-			Code: IMImageSendErrorSendFailed,
-			Err:  newAPIError("im.v1.message.create", resp.ApiResp, resp.CodeError),
-		}
-	}
 
-	messageID := ""
-	if resp.Data != nil {
-		messageID = strings.TrimSpace(xutil.StringValue(resp.Data.MessageId))
-		g.recordSurfaceMessage(messageID, result.SurfaceSessionID)
-	}
 	result.ReceiveID = receiveID
 	result.ReceiveIDType = receiveIDType
 	result.ImageKey = imageKey

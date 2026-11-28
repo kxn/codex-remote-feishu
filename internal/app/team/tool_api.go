@@ -304,6 +304,19 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		if summary := strings.TrimSpace(updated.ResultSummary); summary != "" {
 			notifyContent += "\n结果摘要：\n" + summary
 		}
+		if updated.Status == TaskDone {
+			if allTasks, listErr := coord.store.ListTasks(r.Context(), caller.Project.ID); listErr == nil && len(allTasks) > 0 {
+				openCount := 0
+				for _, t := range allTasks {
+					if !IsTerminalTaskStatus(t.Status) {
+						openCount++
+					}
+				}
+				if openCount == 0 {
+					notifyContent += "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
+				}
+			}
+		}
 		_, inserted, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
 			DedupKey:     fmt.Sprintf("task-status:%s:%s:%s", updated.ID, updated.Status, formatTime(updated.UpdatedAt)),
 			ProjectID:    caller.Project.ID,
@@ -435,7 +448,16 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 	}
 	var outboxID, decisionID string
 	taskNumber := resolveTaskNumber(r.Context(), coord, art.TaskID)
-	ownerOpenID := validFeishuOpenID(caller.Project.OwnerOpenID)
+	ownerOpenID := ""
+	if caller.Role.IsLeader {
+		ownerOpenID = validFeishuOpenID(caller.Project.OwnerOpenID)
+	}
+	notifyThreadID := ""
+	if !caller.Role.IsLeader && strings.TrimSpace(art.TaskID) != "" {
+		if t, tErr := coord.store.GetTask(r.Context(), art.TaskID); tErr == nil {
+			notifyThreadID = firstNonEmptyTrimmed(t.WorkroomCardMsgID, t.ThreadRootMsgID)
+		}
+	}
 	if req.Notify && !caller.Auth.IsTemporaryHelper && strings.TrimSpace(caller.Role.GatewayID) != "" {
 		decID := NewID("dec")
 		reviewOpts, _ := json.Marshal([]string{"验收通过"})
@@ -467,6 +489,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		}, OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
+			ThreadID:    notifyThreadID,
 			MsgKind:     OutboxKindCard,
 			PayloadJSON: payloadJSON,
 		})
@@ -479,7 +502,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		}
 	}
 	var tabPinned *bool
-	if req.Kind == ArtifactDoc && externalURL != "" && (req.PinTab == nil || *req.PinTab) {
+	if caller.Role.IsLeader && req.Kind == ArtifactDoc && externalURL != "" && (req.PinTab == nil || *req.PinTab) {
 		pinned := coord.SyncProjectDocTab(r.Context(), caller.Project, caller.Role.GatewayID, art.Title, externalURL)
 		tabPinned = &pinned
 	}

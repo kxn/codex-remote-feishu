@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -69,7 +70,7 @@ func (s *Store) ClaimDueOutbox(ctx context.Context, now time.Time, limit int) ([
 			       last_error, created_at, updated_at
 			FROM outbox
 			WHERE status = ? AND next_retry_at <= ?
-			ORDER BY next_retry_at ASC, created_at ASC, id ASC
+			ORDER BY next_retry_at ASC, created_at ASC, rowid ASC
 			LIMIT ?
 		`, string(OutboxPending), nowStr, limit)
 		if err != nil {
@@ -180,6 +181,25 @@ func (s *Store) GetOutboxItem(ctx context.Context, id string) (OutboxItem, error
 		       last_error, created_at, updated_at
 		FROM outbox WHERE id = ?
 	`, strings.TrimSpace(id))
+}
+
+// GetOutboxGatewayByExternalMsgID looks up the bot gateway that originally
+// created externalMsgID so subsequent card PATCH calls use the same sender bot.
+func (s *Store) GetOutboxGatewayByExternalMsgID(ctx context.Context, externalMsgID string) (string, error) {
+	externalMsgID = strings.TrimSpace(externalMsgID)
+	if externalMsgID == "" {
+		return "", ErrNotFound
+	}
+	var gatewayID string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT gateway_id FROM outbox
+		WHERE external_msg_id = ? AND gateway_id != ''
+		ORDER BY rowid DESC LIMIT 1
+	`, externalMsgID).Scan(&gatewayID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return strings.TrimSpace(gatewayID), err
 }
 
 func getOutboxTx(ctx context.Context, tx *sql.Tx, id string) (OutboxItem, error) {

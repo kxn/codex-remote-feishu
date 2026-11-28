@@ -548,6 +548,7 @@ func (c *Coordinator) watchRunTimeout(runCtx context.Context, handle *activeRunH
 		return
 	case <-timer.C:
 		c.stopRun(context.Background(), handle.run, RunFailed, "run_timeout", false)
+		c.handleRunTimeoutRecovery(context.Background(), handle.run)
 	}
 }
 
@@ -604,6 +605,9 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 	}
 	guardOut := c.guards.FinishRun(runID, status, now)
 	c.handleRunGuardOutcome(ctx, run, guardOut)
+	if status == RunDone {
+		c.maybeNudgeLeaderFinalSummary(ctx, run, startedAt)
+	}
 	c.NotifyStatusCard(run.ProjectID, true)
 	c.Wake()
 	return nil

@@ -115,3 +115,57 @@ func TestSendIMFileReturnsSendFailure(t *testing.T) {
 		t.Fatalf("expected send failure, got %#v", err)
 	}
 }
+
+func TestSendIMFileReplyInThreadRoutesToThreadWithoutFallback(t *testing.T) {
+	gateway := NewLiveGateway(LiveGatewayConfig{GatewayID: "app-1"})
+	gateway.uploadFilePathFn = func(_ context.Context, path string) (string, string, error) {
+		return "file-key-thread", filepath.Base(path), nil
+	}
+	var gotReplyTo, gotType string
+	createCalled := false
+	gateway.replyMessageInThreadFn = func(_ context.Context, messageID, msgType, _ string) (*larkim.ReplyMessageResp, error) {
+		gotReplyTo = messageID
+		gotType = msgType
+		return &larkim.ReplyMessageResp{
+			ApiResp:   &larkcore.ApiResp{},
+			CodeError: larkcore.CodeError{Code: 0, Msg: "ok"},
+			Data:      &larkim.ReplyMessageRespData{MessageId: stringRef("om-file-thread-1")},
+		}, nil
+	}
+	gateway.createMessageFn = func(_ context.Context, _, _, _, _ string) (*larkim.CreateMessageResp, error) {
+		createCalled = true
+		return nil, errors.New("should not create top-level message")
+	}
+
+	res, err := gateway.SendIMFile(t.Context(), IMFileSendRequest{
+		GatewayID:        "app-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_1",
+		Path:             "/tmp/evidence.tar.gz",
+		ReplyToMessageID: "om_root_1",
+		ReplyInThread:    true,
+	})
+	if err != nil {
+		t.Fatalf("SendIMFile thread error: %v", err)
+	}
+	if createCalled || gotReplyTo != "om_root_1" || gotType != "file" || res.MessageID != "om-file-thread-1" {
+		t.Fatalf("unexpected thread send result: createCalled=%t replyTo=%q type=%q res=%#v", createCalled, gotReplyTo, gotType, res)
+	}
+
+	// Failure in thread must not fall back to top-level createMessageFn.
+	gateway.replyMessageInThreadFn = func(_ context.Context, _, _, _ string) (*larkim.ReplyMessageResp, error) {
+		return nil, errors.New("thread reply failed")
+	}
+	_, err = gateway.SendIMFile(t.Context(), IMFileSendRequest{
+		GatewayID:        "app-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "oc_1",
+		Path:             "/tmp/evidence.tar.gz",
+		ReplyToMessageID: "om_root_1",
+		ReplyInThread:    true,
+	})
+	var sendErr *IMFileSendError
+	if createCalled || !errors.As(err, &sendErr) || sendErr.Code != IMFileSendErrorSendFailed {
+		t.Fatalf("expected typed send failure without fallback, createCalled=%t err=%#v", createCalled, err)
+	}
+}

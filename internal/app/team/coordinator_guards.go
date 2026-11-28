@@ -666,3 +666,147 @@ func (c *Coordinator) checkIdleMemoryCleanup(ctx context.Context, now time.Time)
 		}
 	}
 }
+
+func (c *Coordinator) handleRunTimeoutRecovery(ctx context.Context, run AgentRun) {
+	if c == nil || c.store == nil || run.ProjectID == "" || run.ID == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	proj, err := c.store.GetProject(ctx, run.ProjectID)
+	if err != nil || proj.Status == ProjectPaused {
+		return
+	}
+	leader, hasLeader := c.resolveProjectLeader(ctx, run.ProjectID)
+	isLeaderRun := (hasLeader && leader.ID == run.RoleID) || proj.LeaderRoleID == run.RoleID
+	if !isLeaderRun {
+		if role, rErr := c.store.GetRole(ctx, run.RoleID); rErr == nil && role.IsLeader {
+			isLeaderRun = true
+		}
+	}
+	if isLeaderRun {
+		c.postGuardFeishuNotice(ctx, run.ProjectID, run.RoleID, "⏱ 负责人本轮运行超过 30 分钟已被自动中断，正在自动续接检查进度与收口…", false)
+		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     "run-timeout-recover:" + run.ID,
+			ProjectID:    run.ProjectID,
+			TaskID:       run.TaskID,
+			TargetRoleID: run.RoleID,
+			FromActor:    "system:timeout-guard",
+			Content: "你的上一轮运行因超过 30 分钟被系统自动中断（为防止长时间死等造成“断线感”）。请立即执行 `teamctl task list` 检查项目状态：\n" +
+				"- 若全部任务已进入终态（done），请立刻汇总结果，用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片后结束本轮；\n" +
+				"- 若仍有同事在执行，如有必要简单同步一句话即可**立刻退出本轮**，交给系统在同事交工后再自动唤醒你（严禁 sleep 或原地等待）。",
+		})
+		if enqErr == nil && inserted {
+			c.Wake()
+		}
+		return
+	}
+	if hasLeader && leader.ID != "" {
+		roleName := run.RoleID
+		if role, rErr := c.store.GetRole(ctx, run.RoleID); rErr == nil && strings.TrimSpace(role.Name) != "" {
+			roleName = role.Name
+		}
+		taskHint := ""
+		if run.TaskID != "" {
+			if t, tErr := c.store.GetTask(ctx, run.TaskID); tErr == nil && t.TaskNumber > 0 {
+				taskHint = fmt.Sprintf("（任务 #%d %s）", t.TaskNumber, t.Title)
+			}
+		}
+		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     "member-timeout:" + run.ID,
+			ProjectID:    run.ProjectID,
+			TaskID:       run.TaskID,
+			TargetRoleID: leader.ID,
+			FromActor:    "system:timeout-guard",
+			Content:      fmt.Sprintf("[超时告警] 成员 %s 执行轮次%s已运行满 30 分钟被系统强制中止，请检查其进展、催办或改派，并适时向人类汇报情况。", roleName, taskHint),
+		})
+		if enqErr == nil && inserted {
+			c.Wake()
+		}
+	}
+}
+
+func (c *Coordinator) maybeNudgeLeaderFinalSummary(ctx context.Context, run AgentRun, _ time.Time) {
+	if c == nil || c.store == nil || run.ProjectID == "" || run.RoleID == "" {
+		return
+	}
+	proj, err := c.store.GetProject(ctx, run.ProjectID)
+	if err != nil || proj.Status == ProjectPaused || strings.TrimSpace(proj.ChatID) == "" {
+		return
+	}
+	isLeader := proj.LeaderRoleID == run.RoleID
+	if !isLeader {
+		if role, rErr := c.store.GetRole(ctx, run.RoleID); rErr == nil && role.IsLeader {
+			isLeader = true
+		}
+	}
+	if !isLeader {
+		return
+	}
+	if c.store.CountPendingInboxForRole(ctx, run.ProjectID, run.RoleID) > 0 {
+		return
+	}
+	tasks, err := c.store.ListTasks(ctx, run.ProjectID)
+	if err != nil || len(tasks) == 0 {
+		return
+	}
+	doneCount := 0
+	var latestTaskUpdatedAt time.Time
+	for _, t := range tasks {
+		if !IsTerminalTaskStatus(t.Status) {
+			return
+		}
+		if t.Status == TaskDone {
+			doneCount++
+		}
+		if t.UpdatedAt.After(latestTaskUpdatedAt) {
+			latestTaskUpdatedAt = t.UpdatedAt
+		}
+	}
+	if doneCount == 0 || latestTaskUpdatedAt.IsZero() {
+		return
+	}
+	if decisions, dErr := c.store.ListPendingDecisions(ctx, run.ProjectID); dErr == nil {
+		for _, d := range decisions {
+			if d.DecisionKind != "artifact_review" {
+				return
+			}
+		}
+	}
+	msgs, mErr := c.store.ListMessages(ctx, ListMessagesQuery{
+		ProjectID: run.ProjectID,
+		Target:    "#group",
+		Limit:     30,
+	})
+	if mErr != nil {
+		return
+	}
+	var latestHumanAt time.Time
+	hasLeaderSummary := false
+	cutoff := latestTaskUpdatedAt.Add(-2 * time.Second)
+	for _, m := range msgs {
+		if m.SenderType == "human" && m.CreatedAt.After(latestHumanAt) {
+			latestHumanAt = m.CreatedAt
+		}
+		if m.SenderType == "agent" && m.SenderID == run.RoleID && !m.CreatedAt.Before(cutoff) {
+			hasLeaderSummary = true
+		}
+	}
+	if hasLeaderSummary {
+		return
+	}
+	if !latestHumanAt.IsZero() && latestHumanAt.After(latestTaskUpdatedAt) {
+		return
+	}
+	_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
+		DedupKey:     fmt.Sprintf("final-summary:%s:%s", run.ProjectID, formatTime(latestTaskUpdatedAt)),
+		ProjectID:    run.ProjectID,
+		TargetRoleID: run.RoleID,
+		FromActor:    "system:closure-guard",
+		Content: "【终局总结卡片收口提醒】检测到本项目所有任务均已结束（done），但主群 `#group` 最底部尚无你发出的最终总结。\n" +
+			"请立即调用 `teamctl task list` 核对验收结果，并使用：\n" +
+			"`teamctl msg send --to #group --card --title \"✅ <一句话总标题>\" --subtitle \"<关键结果>\" --theme success --mention-owner [--image <验收通过最终截图>] [--file <最终成品>]`\n" +
+			"在主群最底部向人类发出最终总结卡片后结束本轮。",
+	})
+}

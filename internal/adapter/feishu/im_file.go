@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	gatewaypkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/gateway"
@@ -21,6 +22,8 @@ type IMFileSendRequest struct {
 	ChatID           string
 	ActorUserID      string
 	Path             string
+	ReplyToMessageID string
+	ReplyInThread    bool
 }
 
 type IMFileSendResult struct {
@@ -97,23 +100,12 @@ func (g *LiveGateway) SendIMFile(ctx context.Context, req IMFileSendRequest) (IM
 		}
 	}
 	body, _ := json.Marshal(map[string]string{"file_key": fileKey})
-	resp, err := g.createMessageFn(ctx, receiveIDType, receiveID, "file", string(body))
+	messageID, err := g.sendIMMediaPayload(ctx, result.SurfaceSessionID, req.ReplyToMessageID, req.ReplyInThread, receiveIDType, receiveID, "file", string(body))
 	if err != nil {
 		return result, &IMFileSendError{
 			Code: IMFileSendErrorSendFailed,
 			Err:  fmt.Errorf("send file failed: %w", err),
 		}
-	}
-	if !resp.Success() {
-		return result, &IMFileSendError{
-			Code: IMFileSendErrorSendFailed,
-			Err:  newAPIError("im.v1.message.create", resp.ApiResp, resp.CodeError),
-		}
-	}
-	messageID := ""
-	if resp.Data != nil {
-		messageID = strings.TrimSpace(xutil.StringValue(resp.Data.MessageId))
-		g.recordSurfaceMessage(messageID, result.SurfaceSessionID)
 	}
 	result.ReceiveID = receiveID
 	result.ReceiveIDType = receiveIDType
@@ -121,4 +113,55 @@ func (g *LiveGateway) SendIMFile(ctx context.Context, req IMFileSendRequest) (IM
 	result.FileName = fileName
 	result.MessageID = messageID
 	return result, nil
+}
+
+func (g *LiveGateway) sendIMMediaPayload(ctx context.Context, surfaceSessionID, replyTo string, inThread bool, receiveIDType, receiveID, msgType, content string) (string, error) {
+	replyTo = strings.TrimSpace(replyTo)
+	if replyTo != "" {
+		if inThread {
+			fn := g.replyMessageInThreadFn
+			if fn == nil {
+				fn = g.replyMessageFn
+			}
+			resp, err := fn(ctx, replyTo, msgType, content)
+			if err != nil {
+				return "", err
+			}
+			if resp == nil {
+				return "", fmt.Errorf("feishu reply in thread returned empty response")
+			}
+			if !resp.Success() {
+				return "", newAPIError("im.v1.message.reply", resp.ApiResp, resp.CodeError)
+			}
+			var messageID string
+			if resp.Data != nil {
+				messageID = strings.TrimSpace(xutil.StringValue(resp.Data.MessageId))
+				g.recordSurfaceMessage(messageID, surfaceSessionID)
+			}
+			return messageID, nil
+		}
+		resp, err := g.replyMessageFn(ctx, replyTo, msgType, content)
+		if err == nil && resp != nil && resp.Success() {
+			var messageID string
+			if resp.Data != nil {
+				messageID = strings.TrimSpace(xutil.StringValue(resp.Data.MessageId))
+				g.recordSurfaceMessage(messageID, surfaceSessionID)
+			}
+			return messageID, nil
+		}
+		log.Printf("feishu media reply fallback: surface=%s reply_to=%s type=%s err=%v code=%d msg=%s", surfaceSessionID, replyTo, msgType, err, replyRespCode(resp), replyRespMsg(resp))
+	}
+	resp, err := g.createMessageFn(ctx, receiveIDType, receiveID, msgType, content)
+	if err != nil {
+		return "", err
+	}
+	if !resp.Success() {
+		return "", newAPIError("im.v1.message.create", resp.ApiResp, resp.CodeError)
+	}
+	var messageID string
+	if resp.Data != nil {
+		messageID = strings.TrimSpace(xutil.StringValue(resp.Data.MessageId))
+		g.recordSurfaceMessage(messageID, surfaceSessionID)
+	}
+	return messageID, nil
 }

@@ -63,6 +63,10 @@ type msgSendPayload struct {
 	Target       string `json:"target"`
 	ThreadID     string `json:"thread_id"`
 	Text         string `json:"text"`
+	Card         bool   `json:"card"`
+	Title        string `json:"title"`
+	Subtitle     string `json:"subtitle"`
+	Theme        string `json:"theme"`
 	FilePath     string `json:"file"`
 	ImagePath    string `json:"image"`
 	SendDraft    string `json:"send_draft"`
@@ -85,8 +89,16 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 	}
 	req.ThreadID = strings.TrimSpace(req.ThreadID)
 	req.Text = strings.TrimSpace(req.Text)
+	req.Title = strings.TrimSpace(req.Title)
+	req.Subtitle = strings.TrimSpace(req.Subtitle)
+	req.Theme = strings.TrimSpace(req.Theme)
 	req.FilePath = strings.TrimSpace(req.FilePath)
 	req.ImagePath = strings.TrimSpace(req.ImagePath)
+	useCard := req.Card || req.Title != ""
+	if useCard && req.Text == "" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "card message requires non-empty text")
+		return
+	}
 	if rawTo == "" || (req.Text == "" && req.FilePath == "" && req.ImagePath == "") {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "to/target and text or media file/image are required")
 		return
@@ -177,51 +189,109 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 			threadID = strings.TrimSpace(ref.ThreadRootMsgID)
 		}
 	}
-	var outboxIDs []string
-	if req.Text != "" {
-		payloadMap := map[string]any{
-			"text":      req.Text,
-			"roleId":    caller.Role.ID,
-			"taskId":    taskID,
-			"target":    ref.Canonical,
-			"teamMsgId": savedMsg.ID,
+	mentionOpenID := ""
+	mentionSuppressed := false
+	if req.MentionOwner {
+		if caller.Role.IsLeader {
+			mentionOpenID = validFeishuOpenID(caller.Project.OwnerOpenID)
+		} else {
+			mentionSuppressed = true
 		}
-		if req.MentionOwner {
-			if ownerOpenID := validFeishuOpenID(caller.Project.OwnerOpenID); ownerOpenID != "" {
-				payloadMap["mentionOpenId"] = ownerOpenID
+	}
+
+	enqueuePrimary := func() (string, error) {
+		if req.Text == "" {
+			return "", nil
+		}
+		var (
+			msgKind      OutboxMsgKind
+			payloadBytes []byte
+		)
+		if useCard {
+			msgKind = OutboxKindCard
+			payloadBytes = []byte(marshalOutboxCardPayload(outboxCardPayload{
+				Title:         firstNonEmptyTrimmed(req.Title, caller.Role.Name+" 汇报"),
+				Subtitle:      req.Subtitle,
+				Body:          req.Text,
+				Theme:         firstNonEmptyTrimmed(req.Theme, "final"),
+				RoleID:        caller.Role.ID,
+				RoleName:      caller.Role.Name,
+				TaskID:        taskID,
+				MentionOpenID: mentionOpenID,
+			}))
+		} else {
+			msgKind = OutboxKindText
+			payloadMap := map[string]any{
+				"text":      req.Text,
+				"roleId":    caller.Role.ID,
+				"taskId":    taskID,
+				"target":    ref.Canonical,
+				"teamMsgId": savedMsg.ID,
 			}
+			if mentionOpenID != "" {
+				payloadMap["mentionOpenId"] = mentionOpenID
+			}
+			payloadBytes, _ = json.Marshal(payloadMap)
 		}
-		payloadBytes, _ := json.Marshal(payloadMap)
 		item, outErr := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
 			ThreadID:    threadID,
-			MsgKind:     OutboxKindText,
+			MsgKind:     msgKind,
 			PayloadJSON: string(payloadBytes),
 		})
 		if outErr != nil {
-			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", outErr.Error())
+			return "", outErr
+		}
+		return item.ID, nil
+	}
+
+	var outboxIDs []string
+	// Option A bottom-anchored delivery: when Leader posts a group summary card with
+	// final media, send verified screenshot/package first so the card lands at bottom.
+	if useCard && len(mediaItems) > 0 && ref.Kind == TargetGroup {
+		mediaIDs, mediaOutErr := enqueueTeamOutboxAttachments(r.Context(), coord.store, caller, ref, threadID, taskID, savedMsg.ID, req.Text == "", mediaItems)
+		if mediaOutErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", mediaOutErr.Error())
 			return
 		}
-		outboxIDs = append(outboxIDs, item.ID)
+		outboxIDs = append(outboxIDs, mediaIDs...)
+		if id, outErr := enqueuePrimary(); outErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", outErr.Error())
+			return
+		} else if id != "" {
+			outboxIDs = append(outboxIDs, id)
+		}
+	} else {
+		if id, outErr := enqueuePrimary(); outErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", outErr.Error())
+			return
+		} else if id != "" {
+			outboxIDs = append(outboxIDs, id)
+		}
+		mediaIDs, mediaOutErr := enqueueTeamOutboxAttachments(r.Context(), coord.store, caller, ref, threadID, taskID, savedMsg.ID, req.Text == "", mediaItems)
+		if mediaOutErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "outbox_failed", mediaOutErr.Error())
+			return
+		}
+		outboxIDs = append(outboxIDs, mediaIDs...)
 	}
-	mediaIDs, mediaOutErr := enqueueTeamOutboxAttachments(r.Context(), coord.store, caller, ref, taskID, savedMsg.ID, req.Text == "", mediaItems)
-	if mediaOutErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "outbox_failed", mediaOutErr.Error())
-		return
-	}
-	outboxIDs = append(outboxIDs, mediaIDs...)
 	if coord.outbox != nil {
 		coord.outbox.Wake()
 	}
 	wakeTargetSubscribersAndMentions(r.Context(), coord, caller.Project, caller.Role, ref, savedMsg)
-	writeJSONOK(w, map[string]any{
+	resp := map[string]any{
 		"ok":        true,
 		"outboxId":  outboxIDs[0],
 		"outboxIds": outboxIDs,
 		"message":   savedMsg,
 		"target":    ref.Canonical,
-	})
+	}
+	if mentionSuppressed {
+		resp["mentionSuppressed"] = true
+		resp["mentionHint"] = "中间过程消息默认不直接 @ 人类，请先向总负责人汇报，由总负责人在最终验收后统一汇总 @ 人类交付。"
+	}
+	writeJSONOK(w, resp)
 }
 
 func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, project Project, sender Role, ref TargetRef, msg TeamMessage) {

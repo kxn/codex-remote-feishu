@@ -352,7 +352,7 @@ func firstNonEmptyTrimmed(values ...string) string {
 
 func raftTeamctlUsageLines() string {
 	return `  teamctl inbox check [--view all|mentions]
-  teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | stdin] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
+  teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | stdin] [--card --title <title> [--subtitle <sub>] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
   teamctl msg read --target <target> [--unread] [--around <shortId>] [--limit N]
   teamctl msg search --query <keywords> [--target <target>]
   teamctl msg react --msg <id|shortId|om_...> --emoji <type> [--remove]

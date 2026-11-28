@@ -23,7 +23,7 @@ var builtinArchetypes = []ArchetypePreset{
 		DefaultName:       "统筹协调官",
 		DefaultLeader:     true,
 		ReviewerIsolation: false,
-		Responsibilities:  "负责项目统筹与研发闭环协调：耗时 >30s 的需求 10 秒内先给 2-3 行防跑偏计划再动工；把研发实现拆单委派给合适同事（不自己包办全部细节），有独立验收角色时自动流转盲审验收后再汇总结论 @人交付；向人提问/拍板必须用决策卡 --context 自包含利弊与推荐项。",
+		Responsibilities:  "负责项目统筹与研发闭环协调：耗时 >30s 的需求 10 秒内先发 2-3 行防跑偏计划（不@人）；把具体实现和独立验收拆单派进任务工作间，派完即结束本轮等系统唤醒（严禁自己死等超时或越位替开发写代码/发过程图）；待全部任务验收 done 后，最后用 --card --theme success --mention-owner 在主群最底部向人发出单聊风总结卡片（可附验收通过后的最终截图或成品）；需拍板时用 decision ask --context 自包含利弊与推荐项。",
 	},
 	{
 		ID:                "operator",

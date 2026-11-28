@@ -638,11 +638,12 @@ func enqueueTeamOutboxAttachments(
 	store *Store,
 	caller callerContext,
 	ref TargetRef,
-	taskID, teamMsgID string,
+	threadID, taskID, teamMsgID string,
 	attachTeamMsgIDToFirst bool,
 	media []teamMediaSendItem,
 ) ([]string, error) {
 	var ids []string
+	trimmedThread := strings.TrimSpace(threadID)
 	for idx, m := range media {
 		payload := map[string]any{
 			"localPath": m.Path,
@@ -658,6 +659,7 @@ func enqueueTeamOutboxAttachments(
 		item, err := store.EnqueueOutbox(ctx, OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
+			ThreadID:    trimmedThread,
 			MsgKind:     m.Kind,
 			PayloadJSON: string(payloadBytes),
 		})

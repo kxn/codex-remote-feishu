@@ -1,7 +1,7 @@
 # 飞书手机端 AI 团队可见性与默认协作升级设计
 
 > Type: `inprogress`
-> Updated: `2026-11-27`
+> Updated: `2026-11-28`
 > Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停按钮与 13 天换卡兜底）、决策卡自包含对比与 @人强提醒、主云文档自动挂群 Tab 及协调者默认研发 SOP。
 
 ## 1. 背景与目标场景
@@ -73,3 +73,15 @@
 
 - **Leader / `pa-coordinator` 常驻提示词**（[internal/app/team/standing_prompt.go](../../internal/app/team/standing_prompt.go)）：当同项目存在执行者或独立验收门禁角色时，默认遵循“早回执防跑偏 → 自动分级拆卡派开发 → 带证据交付后转独立测试盲审 → 复核汇总 `@人` 交付”，同时允许人类在群内的偏好指令写入 `MEMORY.md` 覆盖默认。
 - **Web 配置防呆**（[TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)）：勾选“设为团队负责人”但原型非 `pa-coordinator` 时展示一行切换建议提示。
+
+---
+
+## 6. 实测反馈与 v2 体验收口升级
+
+根据首轮实测反馈，补充 5 项体验收口改造（全部采用“过程留话题、终局单聊风卡片压轴在最底”的协同模式）：
+
+1. **附件/图片真正回复进任务话题**：扩展 [im_file.go](../../internal/adapter/feishu/im_file.go) 与 [im_image.go](../../internal/adapter/feishu/im_image.go) 支持 `ReplyToMessageID` + `ReplyInThread`，[enqueueTeamOutboxAttachments](../../internal/app/team/tool_api_wavec.go) 透传 `ThreadID`，不再把过程截图和归档包丢到主群最外层；
+2. **修复任务锚点卡 PATCH `230001` 跨机器人错误**：[enqueueTaskAnchorSync](../../internal/app/team/feishu_workroom.go) 优先按 `external_msg_id` 查原建卡机器人（及 Leader 机器人）执行 `PATCH`，确保主群任务状态卡实时变绿；
+3. **总负责人专属「单聊同款总结卡片」与底部锚定排序**：`teamctl msg send --card --title --subtitle --theme [--mention-owner]` 走 CardKit v2 渲染（支持 `final`/`success`/`progress`/`error`）；终局交付同时附 `--image`/`--file` 时，先发最终成品图再压轴发总结卡，确保总结卡片留在聊天最底部；
+4. **角色分级 `@人` 与过程噪音护栏**：非 Leader 调用 `--mention-owner` 自动抑制强提醒，非 Leader `artifact publish --notify` 存在任务锚点时留在 `#group:#N` 话题内且不覆写群 Doc Tab；
+5. **消除 30 分钟静默断线感与云文档外链缺失**：Leader 派活后即交棒退回事件等待；触发 `run_timeout` 或全部任务完成却漏发终局卡片时自动发回执/收口提醒；[doc_delivery.go](../../internal/app/team/doc_delivery.go) 自动通过 `drive.v1.meta.batch_query`（并兜底 `feishu.cn/docx/<id>`）回填外链。

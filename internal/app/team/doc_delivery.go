@@ -35,6 +35,23 @@ type projectDocumentClient interface {
 	AppendDocumentBlocks(ctx context.Context, req feishu.ProjectAppendDocumentBlocksRequest) (feishu.ProjectDocumentBlocksMutation, error)
 }
 
+type documentURLResolver interface {
+	ResolveDocumentURL(ctx context.Context, id feishu.ProjectDocumentID) (string, error)
+}
+
+func resolveDocumentExternalURL(ctx context.Context, api projectDocumentClient, docID feishu.ProjectDocumentID) string {
+	token := strings.TrimSpace(string(docID))
+	if token == "" {
+		return ""
+	}
+	if resolver, ok := api.(documentURLResolver); ok && resolver != nil {
+		if resolved, err := resolver.ResolveDocumentURL(ctx, docID); err == nil && strings.TrimSpace(resolved) != "" {
+			return strings.TrimSpace(resolved)
+		}
+	}
+	return fmt.Sprintf("https://feishu.cn/docx/%s", token)
+}
+
 type FeishuDocDeliverer struct {
 	lookupAPI func(gatewayID string) (projectDocumentClient, error)
 }
@@ -89,6 +106,7 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 		if err := syncExistingDocBlocks(ctx, api, docID, req.Content); err != nil {
 			return DocPublishResult{}, err
 		}
+		externalURL = resolveDocumentExternalURL(ctx, api, docID)
 		return DocPublishResult{
 			DocToken:    string(docID),
 			ExternalURL: externalURL,
@@ -133,6 +151,10 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 		}); err != nil {
 			return DocPublishResult{}, err
 		}
+	}
+
+	if externalURL == "" {
+		externalURL = resolveDocumentExternalURL(ctx, api, docID)
 	}
 
 	return DocPublishResult{

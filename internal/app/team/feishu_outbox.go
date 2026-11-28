@@ -74,6 +74,7 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 		if err != nil {
 			return "", false, err
 		}
+		replyTo, inThread := resolveOutboxReplyTarget(item)
 		if item.MsgKind == OutboxKindImage {
 			imageSender, ok := s.client.(feishu.IMImageSender)
 			if !ok {
@@ -84,6 +85,8 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 				SurfaceSessionID: surfaceID,
 				ChatID:           item.ChatID,
 				Path:             path,
+				ReplyToMessageID: replyTo,
+				ReplyInThread:    inThread,
 			})
 			if err != nil {
 				return "", ClassifyFeishuOutboxError(err), err
@@ -99,6 +102,8 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 			SurfaceSessionID: surfaceID,
 			ChatID:           item.ChatID,
 			Path:             path,
+			ReplyToMessageID: replyTo,
+			ReplyInThread:    inThread,
 		})
 		if err != nil {
 			return "", ClassifyFeishuOutboxError(err), err
@@ -148,6 +153,7 @@ type outboxCardPayload struct {
 	Title          string   `json:"title,omitempty"`
 	Subtitle       string   `json:"subtitle,omitempty"`
 	Body           string   `json:"body,omitempty"`
+	Theme          string   `json:"theme,omitempty"`
 }
 
 func (p outboxCardPayload) decisionSpec(gatewayID, surfaceID, chatID string) DecisionCardSpec {
@@ -258,8 +264,9 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 				CardTitle:        title,
 				CardSubtitle:     strings.TrimSpace(payload.Subtitle),
 				CardBody:         strings.TrimSpace(payload.Body),
-				CardThemeKey:     "info",
+				CardThemeKey:     firstNonEmptyTrimmed(payload.Theme, "final"),
 				CardUpdateMulti:  true,
+				AttentionUserID:  validFeishuOpenID(payload.MentionOpenID),
 			}
 		}
 		applyOutboxThreadRouting(&op, item)
@@ -283,17 +290,23 @@ func buildOutboxOperation(item OutboxItem, surfaceID string) (feishu.Operation, 
 	}
 }
 
+func resolveOutboxReplyTarget(item OutboxItem) (replyTo string, inThread bool) {
+	if threadID := strings.TrimSpace(item.ThreadID); threadID != "" {
+		return threadID, true
+	}
+	if reply := strings.TrimSpace(item.ReplyToMsgID); reply != "" {
+		return reply, false
+	}
+	return "", false
+}
+
 func applyOutboxThreadRouting(op *feishu.Operation, item OutboxItem) {
 	if op == nil {
 		return
 	}
-	if threadID := strings.TrimSpace(item.ThreadID); threadID != "" {
-		op.ReplyToMessageID = threadID
-		op.ReplyInThread = true
-		return
-	}
-	if replyTo := strings.TrimSpace(item.ReplyToMsgID); replyTo != "" {
+	if replyTo, inThread := resolveOutboxReplyTarget(item); replyTo != "" {
 		op.ReplyToMessageID = replyTo
+		op.ReplyInThread = inThread
 	}
 }
 
