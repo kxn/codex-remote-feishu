@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -22,6 +24,8 @@ type GroupIngress struct {
 	store             *Store
 	coord             *Coordinator
 	membershipChecker ChatMembershipChecker
+	decisionReplyMu   sync.Mutex
+	resolvedReplyMsgs map[string]time.Time
 }
 
 func NewGroupIngress(coord *Coordinator) *GroupIngress {
@@ -585,8 +589,8 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		return
 	}
 
-	// If replying directly to a pending decision card message, resolve it as human input.
-	if handled := g.tryResolveDecisionReply(ctx, project, action, content); handled {
+	// If replying directly to a pending decision card or answering in plain group text, resolve it as human input.
+	if handled := g.tryResolveDecisionReply(ctx, project, action, content, attachmentsJSON); handled {
 		return
 	}
 
@@ -687,45 +691,6 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		}
 		g.coord.Wake()
 	}
-}
-
-func (g *GroupIngress) tryResolveDecisionReply(ctx context.Context, project Project, action control.Action, replyText string) bool {
-	candidates := candidateReplyMessageIDs(action)
-	for _, msgID := range candidates {
-		dec, err := g.store.FindPendingDecisionByCardMsgID(ctx, project.ID, msgID)
-		if err != nil {
-			continue
-		}
-		resolved, err := g.coord.ResolveDecision(ctx, dec.ID, replyText, userActorLabel(action.ActorUserID))
-		if err != nil {
-			return false
-		}
-		gwID := strings.TrimSpace(action.GatewayID)
-		if role, roleErr := g.store.GetRole(ctx, dec.RequestedByRoleID); roleErr == nil && strings.TrimSpace(role.GatewayID) != "" {
-			gwID = strings.TrimSpace(role.GatewayID)
-		}
-		if gwID != "" && dec.CardMsgID != "" {
-			_, _ = g.store.EnqueueOutbox(ctx, OutboxItem{
-				GatewayID: gwID,
-				ChatID:    project.ChatID,
-				MsgKind:   OutboxKindUpdateCard,
-				PayloadJSON: marshalOutboxCardPayload(outboxCardPayload{
-					MessageID:  dec.CardMsgID,
-					DecisionID: resolved.ID,
-					Question:   resolved.Question,
-					Decision:   resolved.Decision,
-					DecidedBy:  resolved.DecidedBy,
-					TaskID:     resolved.TaskID,
-					RoleID:     resolved.RequestedByRoleID,
-				}),
-			})
-			if g.coord.outbox != nil {
-				g.coord.outbox.Wake()
-			}
-		}
-		return true
-	}
-	return false
 }
 
 func (g *GroupIngress) resolveMessageTarget(ctx context.Context, project Project, action control.Action) (roleID string, taskID string, ok bool) {

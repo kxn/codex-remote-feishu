@@ -218,15 +218,22 @@ func TestDecisionAndDeliveryCardsContextReadableLabelsAndMobileMention(t *testin
 		t.Fatalf("decision ask failed: %v (%s)", err, out.String())
 	}
 
+	// Simulate post-decision follow-up turn using a fresh run token (same-turn #group send after decision ask is intentionally blocked with 409).
+	run2, _ := store.CreateRun(ctx, AgentRun{
+		ID: "run-card-2", ProjectID: proj.ID, RoleID: lead.ID, TaskID: task.ID, CarrierInstanceID: "inst-c2", Status: RunRunning,
+	})
+	tok2 := coord.Tokens().Issue(RunAuth{RunID: run2.ID, ProjectID: proj.ID, RoleID: lead.ID, TaskID: task.ID, SpecVersion: task.SpecVersion})
+	env2 := []string{"TEAMCTL_URL=" + srv.URL, "TEAMCTL_TOKEN=" + tok2}
+
 	out.Reset()
-	if err := RunCLIWithIO(ctx, []string{"msg", "read", "--target", "#group"}, env, nil, &out, &out); err != nil {
+	if err := RunCLIWithIO(ctx, []string{"msg", "read", "--target", "#group"}, env2, nil, &out, &out); err != nil {
 		t.Fatalf("msg read failed: %v (%s)", err, out.String())
 	}
 
 	out.Reset()
 	if err := RunCLIWithIO(ctx, []string{
 		"msg", "send", "--to", "#group", "--text", "缓存设计已完成", "--mention-owner",
-	}, env, nil, &out, &out); err != nil {
+	}, env2, nil, &out, &out); err != nil {
 		t.Fatalf("msg send --mention-owner failed: %v (%s)", err, out.String())
 	}
 
@@ -239,7 +246,7 @@ func TestDecisionAndDeliveryCardsContextReadableLabelsAndMobileMention(t *testin
 		"--summary", "含对比与选型结论",
 		"--url-ref", "https://example.feishu.cn/docx/doc_v1",
 		"--notify",
-	}, env, nil, &out, &out); err != nil {
+	}, env2, nil, &out, &out); err != nil {
 		t.Fatalf("artifact publish v1 failed: %v (%s)", err, out.String())
 	}
 	if !strings.Contains(out.String(), `"tabPinned":true`) {
@@ -254,7 +261,7 @@ func TestDecisionAndDeliveryCardsContextReadableLabelsAndMobileMention(t *testin
 		"--title", "缓存架构设计 v2",
 		"--summary", "补充压测数据",
 		"--url-ref", "https://example.feishu.cn/docx/doc_v2",
-	}, env, nil, &out, &out); err != nil {
+	}, env2, nil, &out, &out); err != nil {
 		t.Fatalf("artifact publish v2 failed: %v (%s)", err, out.String())
 	}
 

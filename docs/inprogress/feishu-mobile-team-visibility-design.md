@@ -2,7 +2,7 @@
 
 > Type: `inprogress`
 > Updated: `2026-11-28`
-> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停按钮与 13 天换卡兜底）、决策卡自包含对比与 @人强提醒、主云文档自动挂群 Tab 及协调者默认研发 SOP。
+> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停按钮与 13 天换卡兜底）、决策卡自包含对比/内置补充意见表单/群底纯文本自动闭环/同轮防重发硬拦与 @人强提醒、主云文档自动挂群 Tab 及协调者默认研发 SOP。
 
 ## 1. 背景与目标场景
 
@@ -85,3 +85,14 @@
 3. **总负责人专属「单聊同款总结卡片」与底部锚定排序**：`teamctl msg send --card --title --subtitle --theme [--mention-owner]` 走 CardKit v2 渲染（支持 `final`/`success`/`progress`/`error`）；终局交付同时附 `--image`/`--file` 时，先发最终成品图再压轴发总结卡，确保总结卡片留在聊天最底部；
 4. **角色分级 `@人` 与过程噪音护栏**：非 Leader 调用 `--mention-owner` 自动抑制强提醒，非 Leader `artifact publish --notify` 存在任务锚点时留在 `#group:#N` 话题内且不覆写群 Doc Tab；
 5. **消除 30 分钟静默断线感与云文档外链缺失**：Leader 派活后即交棒退回事件等待；触发 `run_timeout` 或全部任务完成却漏发终局卡片时自动发回执/收口提醒；[doc_delivery.go](../../internal/app/team/doc_delivery.go) 自动通过 `drive.v1.meta.batch_query`（并兜底 `feishu.cn/docx/<id>`）回填外链。
+
+---
+
+## 7. v3 决策卡契约与防卡死升级
+
+针对群内“选项不合适无法原地补充”“直接群底回复不解卡”“先出卡后补重复文本”和“停下等拍板却只发纯文本”四个高频断点，补充闭环：
+
+1. **决策卡内置「补充意见」输入框与 3500 字上下文**：[BuildDecisionCardOperation](../../internal/app/team/feishu_outbox.go) 将 `--context` 上限提至 `3500` 字，并在按钮区下方嵌入 CardKit v2 `form`（`input[name="comment"]` + `提交补充意见` 按钮），复用 `team_decision` 长连接回调，不新增回调协议字段；
+2. **群底纯文本自动闭环 + 多机器人去重**：[feishu_decision_flow.go](../../internal/app/team/feishu_decision_flow.go) 在无显式回复/工作间引用且未 `@` 其他角色时，自动用群底文本解决最新待拍板阻塞决策、原地 `PATCH` 封印旧卡并解锁任务与唤醒请求者，同一条 `MessageID` 在多机器人并发投递下仅处理一次（绝不劫持 `artifact_review` 或工作间回复）；
+3. **项目级新决策自动取代旧待拍板**：通过 [SupersedePendingProjectDecisions](../../internal/app/team/store_workflow.go) 将同项目尚未确认的旧项目级决策置为 `已被新的决策卡取代`（`system:superseded`）并 `PATCH` 旧卡为 `⚪ 已被新方案取代`，清除幽灵 `🟡 待你拍板` 计数且不产生伪唤醒；
+4. **同轮发卡后硬拦重复文本 + 人类拍板契约**：[GuardTracker](../../internal/app/team/guards.go) 与 [tool_api_raft.go](../../internal/app/team/tool_api_raft.go) 记录同轮 `DecisionAsked`，一旦调过 `decision ask` 再向 `#group` 发 `msg send` 直接返回 HTTP `409 decision_already_posted`；同时在 [standing_prompt.go](../../internal/app/team/standing_prompt.go) 与 Leader 响应中强化「停等拍板必发决策卡、长提案用 `--card`」契约。

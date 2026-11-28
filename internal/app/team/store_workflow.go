@@ -498,6 +498,54 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 	return out, err
 }
 
+func (s *Store) SupersedePendingProjectDecisions(ctx context.Context, projectID, excludeDecisionID, reason, decidedBy string) ([]HumanDecision, error) {
+	projectID = strings.TrimSpace(projectID)
+	excludeDecisionID = strings.TrimSpace(excludeDecisionID)
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "已被新的决策卡取代"
+	}
+	decidedBy = strings.TrimSpace(decidedBy)
+	if decidedBy == "" {
+		decidedBy = "system:superseded"
+	}
+	if projectID == "" {
+		return nil, ErrInvalidArgument
+	}
+	now := s.nowUTC()
+	var superseded []HumanDecision
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, err := queryListTx(ctx, tx, scanDecisionRow, `
+			SELECT `+decisionSelectColumns+`
+			FROM human_decisions
+			WHERE project_id = ? AND status = ? AND task_id = '' AND decision_kind != 'artifact_review' AND id != ?
+			ORDER BY rowid ASC
+		`, projectID, string(DecisionPending), excludeDecisionID)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE human_decisions
+			SET status = ?, decision = ?, decided_by = ?, decided_at = ?
+			WHERE project_id = ? AND status = ? AND task_id = '' AND decision_kind != 'artifact_review' AND id != ?
+		`, string(DecisionDecided), reason, decidedBy, formatTime(now), projectID, string(DecisionPending), excludeDecisionID); err != nil {
+			return err
+		}
+		for i := range rows {
+			rows[i].Status = DecisionDecided
+			rows[i].Decision = reason
+			rows[i].DecidedBy = decidedBy
+			rows[i].DecidedAt = now
+		}
+		superseded = rows
+		return nil
+	})
+	return superseded, err
+}
+
 func (s *Store) RecoverOnStartup(ctx context.Context, now time.Time) (RecoveryReport, error) {
 	if now.IsZero() {
 		now = s.nowUTC()

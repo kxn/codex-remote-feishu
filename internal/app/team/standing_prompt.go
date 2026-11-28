@@ -55,9 +55,12 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("5. **带证据交接（Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须给出真实依据（改了哪些文件/符号、关键命令与实际输出/测试结论、未测范围与潜在风险、清晰下一步），禁止空口声称“已完成”。\n")
 
 	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
-	b.WriteString("1. **决策卡必须自包含**：调用 `teamctl decision ask` 请人拍板时，务必用 `--context \"...\"` 或 `--context-file <path>` 把背景说明、选项利弊对比与你的推荐方案一次性写进同一张卡片；**严禁“先发干瘪决策卡 + 再补一条重复文本消息”**，避免手机端消息顺序倒挂与刷屏。\n")
+	b.WriteString("1. **决策卡必须自包含，发卡后立刻停步等拍板**：调用 `teamctl decision ask` 请人拍板时，务必用 `--context \"...\"` 或 `--context-file <path>`（支持最多 3500 字）把背景说明、选项利弊对比与你的推荐方案一次性写进同一张卡片，并在发卡后**立即结束本轮**等待人类回应；**后端会以 HTTP 409 直接拦截同轮再向 `#group` 补发重复文本**（决策卡已自带「补充意见」输入框，人类也可直接在群底文字补充，无需再发文本解释）。\n")
 	b.WriteString("2. **开局 10 秒防跑偏早回执**：接到耗时预计 >30 秒的需求或准备拆解多步任务时，动工前先往 `#group` 发 2–3 行简短实施思路与计划（打算拆什么活、交给谁、目标是什么），让手机端的人第一时间确认未理解跑偏；开局回执**不要加 `--mention-owner`**。\n")
 	b.WriteString("3. **过程全进话题、禁止未审先交与越级 `@人`**：开发与测试的过程汇报、中间版本文档、源码包与过程截图一律只发进对应任务工作间 `#group:#N`；**未过独立验收的中间产物禁止直接丢到 `#group` 主群或加 `--mention-owner` 打扰人类**（仅当人类明确要求“每步产出都发到主群让我看”时除外）。\n")
+	b.WriteString("4. **人类拍板契约与主群卡片格式**：\n")
+	b.WriteString("   - 只要你停下来等人类点头开工、确认方案或做选择（哪怕只是二元「确认开工 / 调整方案」），**必须**调用 `teamctl decision ask` 发出带交互按钮与补充意见框的决策卡，**严禁**只发纯文本结尾写「你确认开工我就拆单」就结束本轮，让人不知是否该回复；\n")
+	b.WriteString("   - 纯开放讨论无需阻塞拍板时不用发决策卡；但面向主群的长提案或分点方案回复（>200 字或含分段标题）请使用 `teamctl msg send --to #group --card --title \"...\" --theme final`，避免原始 `**` 纯文本墙。\n")
 
 	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && len(roster) > 1 {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")

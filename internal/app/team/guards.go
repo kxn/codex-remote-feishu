@@ -37,6 +37,7 @@ type RunTelemetry struct {
 	TaskMutations     int
 	LocalToolCalls    int
 	ReadToolCalls     int
+	DecisionAsked     bool
 	LastAssistantText string
 }
 
@@ -68,8 +69,9 @@ type GuardTracker struct {
 	cfg GuardConfig
 	mu  sync.Mutex
 
-	runs  map[string]*RunTelemetry
-	roles map[string]*roleGuardState
+	runs          map[string]*RunTelemetry
+	roles         map[string]*roleGuardState
+	decisionAsked map[string]bool
 }
 
 func NewGuardTracker(cfg GuardConfig) *GuardTracker {
@@ -87,9 +89,10 @@ func NewGuardTracker(cfg GuardConfig) *GuardTracker {
 		cfg.MaxStallRestarts = def.MaxStallRestarts
 	}
 	return &GuardTracker{
-		cfg:   cfg,
-		runs:  map[string]*RunTelemetry{},
-		roles: map[string]*roleGuardState{},
+		cfg:           cfg,
+		runs:          map[string]*RunTelemetry{},
+		roles:         map[string]*roleGuardState{},
+		decisionAsked: map[string]bool{},
 	}
 }
 
@@ -171,6 +174,38 @@ func (g *GuardTracker) RecordReadToolCall(runID string) {
 		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
 	}
 	g.mu.Unlock()
+}
+
+func (g *GuardTracker) RecordDecisionAsked(runID string) {
+	runID = strings.TrimSpace(runID)
+	if g == nil || runID == "" {
+		return
+	}
+	g.mu.Lock()
+	if g.decisionAsked == nil {
+		g.decisionAsked = map[string]bool{}
+	}
+	g.decisionAsked[runID] = true
+	if rt := g.runs[runID]; rt != nil {
+		rt.DecisionAsked = true
+	}
+	g.mu.Unlock()
+}
+
+func (g *GuardTracker) HasDecisionAsked(runID string) bool {
+	runID = strings.TrimSpace(runID)
+	if g == nil || runID == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.decisionAsked[runID] {
+		return true
+	}
+	if rt := g.runs[runID]; rt != nil {
+		return rt.DecisionAsked
+	}
+	return false
 }
 
 func (g *GuardTracker) RecordAssistantText(runID, text string) {
@@ -307,6 +342,7 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 	defer g.mu.Unlock()
 	rt := g.runs[runID]
 	delete(g.runs, runID)
+	delete(g.decisionAsked, runID)
 	if rt == nil {
 		return RunGuardOutcome{}
 	}

@@ -152,6 +152,10 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		writeJSONError(w, http.StatusBadRequest, "missing_gateway", "role has no configured gatewayId")
 		return
 	}
+	if ref.Kind == TargetGroup && coord.HasDecisionAsked(caller.Auth.RunID) {
+		writeJSONError(w, http.StatusConflict, "decision_already_posted", "本轮已向主群发出决策卡，禁止再往 #group 补发文本消息（避免卡先文字后倒挂刷屏）；请立即结束本轮等待人类拍板，或只往 #group:#N / dm:<role_id> 汇报。")
+		return
+	}
 
 	if enforceWriteHold(r.Context(), w, coord, caller, "msg_send", ref.Canonical, false, req, minBaseline) {
 		return
@@ -291,7 +295,44 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		resp["mentionSuppressed"] = true
 		resp["mentionHint"] = "中间过程消息默认不直接 @ 人类，请先向总负责人汇报，由总负责人在最终验收后统一汇总 @ 人类交付。"
 	}
+	if ref.Kind == TargetGroup && caller.Role.IsLeader && !coord.HasDecisionAsked(caller.Auth.RunID) {
+		if looksLikeWaitingForHumanConfirmation(req.Text) {
+			resp["confirmCardHint"] = "若你本轮要停下等待人类拍板/确认开工，请立刻调用 `teamctl decision ask` 发出带确认按钮与意见框的决策卡，不要只留纯文本让用户猜何时可回。"
+		}
+		if !useCard && len([]rune(req.Text)) >= 300 {
+			resp["formatHint"] = "向主群发送长提案或分点计划时建议使用 `--card --title \"...\" --theme final` 渲染结构化卡片，手机端更清晰。"
+		}
+	}
 	writeJSONOK(w, resp)
+}
+
+func looksLikeWaitingForHumanConfirmation(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	cues := []string{
+		"确认开工",
+		"你确认",
+		"请确认",
+		"是否开工",
+		"等你确认",
+		"等你拍板",
+		"请拍板",
+		"选哪个",
+		"选哪条",
+		"确认一下",
+		"同意吗",
+		"可以开工吗",
+		"你决定",
+		"告诉我选",
+	}
+	for _, cue := range cues {
+		if strings.Contains(trimmed, cue) {
+			return true
+		}
+	}
+	return false
 }
 
 func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, project Project, sender Role, ref TargetRef, msg TeamMessage) {

@@ -596,11 +596,19 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	coord.RecordDecisionAsked(caller.Auth.RunID)
+	if taskID == "" && decisionKind != "artifact_review" {
+		supersedePendingProjectDecisions(r.Context(), coord, caller.Project, dec.ID, caller.Role.GatewayID)
+	}
 	coord.NotifyStatusCard(caller.Project.ID, true)
 	if coord.outbox != nil {
 		coord.outbox.Wake()
 	}
-	writeJSONOK(w, map[string]any{"ok": true, "decision": dec})
+	writeJSONOK(w, map[string]any{
+		"ok":       true,
+		"decision": dec,
+		"nextStep": "决策卡已发送，请立即结束本轮等待人类回应，禁止继续调用 teamctl msg send 向主群补发重复文字。",
+	})
 }
 
 func resolveMemoryScopeID(scope MemoryScope, rawScopeID string, caller callerContext) string {

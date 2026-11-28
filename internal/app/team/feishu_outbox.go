@@ -424,20 +424,22 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 		bodyLines = append(bodyLines, strings.Join(meta, "  |  "))
 	}
 	bodyLines = append(bodyLines, strings.TrimSpace(spec.Question))
-	if ctxText := truncateCardMarkdown(spec.Context, 2000); ctxText != "" {
+	if ctxText := truncateCardMarkdown(spec.Context, 3500); ctxText != "" {
 		bodyLines = append(bodyLines, ctxText)
 	}
 	if prev := strings.TrimSpace(spec.Preview); prev != "" {
 		bodyLines = append(bodyLines, "**待发送/执行内容预览（确认前零发送 `sent=0`）**：\n```text\n"+prev+"\n```")
 	}
 
+	decisionKind := strings.TrimSpace(spec.DecisionKind)
 	options := spec.Options
 	if len(options) == 0 {
-		if strings.TrimSpace(spec.DecisionKind) == "external_commit" {
+		switch decisionKind {
+		case "external_commit":
 			options = []string{"确认执行", "取消"}
-		} else if strings.TrimSpace(spec.DecisionKind) == "artifact_review" {
+		case "artifact_review":
 			options = []string{"验收通过"}
-		} else {
+		default:
 			options = []string{"同意推进", "暂缓/需调整"}
 		}
 	}
@@ -471,13 +473,18 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 	if group := cardkit.ButtonGroupElement(buttons); len(group) > 0 {
 		elements = append(elements, group)
 	}
+	if decisionKind != "artifact_review" {
+		if commentForm := buildDecisionCommentFormElement(spec.DecisionID, surfaceID); len(commentForm) > 0 {
+			elements = append(elements, map[string]any{"tag": "hr"}, commentForm)
+		}
+	}
 	cardTitle := "需要确认决策"
-	cardSub := "点击按钮或直接回复本消息"
+	cardSub := "点击选项、填写补充意见，或直接在群底回复"
 	cardTheme := "approval"
-	switch strings.TrimSpace(spec.DecisionKind) {
+	switch decisionKind {
 	case "external_commit":
 		cardTitle = "外部操作确认（确认前不会发送）"
-		cardSub = "请核对预览内容后点击确认执行或回复调整建议"
+		cardSub = "请核对预览内容后点击确认、填意见，或直接在群底回复"
 		cardTheme = "warn"
 	case "artifact_review":
 		cardTitle = "交付物待验收"
@@ -500,6 +507,61 @@ func BuildDecisionCardOperation(spec DecisionCardSpec) feishu.Operation {
 	}
 }
 
+func buildDecisionCommentFormElement(decisionID, surfaceID string) map[string]any {
+	input := map[string]any{
+		"tag":         "input",
+		"name":        "comment",
+		"input_type":  "multiline_text",
+		"rows":        2,
+		"auto_resize": true,
+		"max_rows":    4,
+		"width":       "fill",
+		"placeholder": cardkit.PlainText("选项不合适？在此输入你的补充或新方案..."),
+	}
+	submitBtn := map[string]any{
+		"tag":              "button",
+		"name":             "decision_comment_submit",
+		"type":             "default",
+		"text":             cardkit.PlainText("提交补充意见"),
+		"disabled":         false,
+		"form_action_type": "submit",
+		"behaviors": []map[string]any{{
+			"type": "callback",
+			"value": map[string]any{
+				frontstagecontract.CardActionPayloadKeyKind:             frontstagecontract.CardActionKindTeamDecision,
+				frontstagecontract.CardActionPayloadKeyDecisionID:       decisionID,
+				frontstagecontract.CardActionPayloadKeySurfaceSessionID: surfaceID,
+			},
+		}},
+	}
+	buttonRow := cardkit.ButtonGroupElement([]map[string]any{submitBtn})
+	if len(buttonRow) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"tag":      "form",
+		"name":     sanitizeDecisionFormName(decisionID),
+		"elements": []map[string]any{input, buttonRow},
+	}
+}
+
+func sanitizeDecisionFormName(decisionID string) string {
+	trimmed := strings.TrimSpace(decisionID)
+	if trimmed == "" {
+		return "decision_comment_form"
+	}
+	var b strings.Builder
+	b.WriteString("decision_comment_form_")
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
 func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, decidedBy string, asUpdate bool) feishu.Operation {
 	surfaceID := strings.TrimSpace(spec.SurfaceSessionID)
 	if surfaceID == "" {
@@ -509,9 +571,18 @@ func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, dec
 	if q := strings.TrimSpace(spec.Question); q != "" {
 		fmt.Fprintf(&b, "**问题**：%s\n\n", q)
 	}
-	fmt.Fprintf(&b, "**已选决定**：%s", strings.TrimSpace(decisionText))
-	if who := strings.TrimSpace(decidedBy); who != "" {
-		fmt.Fprintf(&b, "\n\n确认人：`%s`", who)
+	cardTitle := "✅ 已确认"
+	cardTheme := "success"
+	who := strings.TrimSpace(decidedBy)
+	if who == "system:superseded" {
+		cardTitle = "⚪ 已被新方案取代"
+		cardTheme = "info"
+		fmt.Fprintf(&b, "**状态**：%s", strings.TrimSpace(decisionText))
+	} else {
+		fmt.Fprintf(&b, "**已选决定**：%s", strings.TrimSpace(decisionText))
+		if who != "" {
+			fmt.Fprintf(&b, "\n\n确认人：`%s`", who)
+		}
 	}
 	kind := feishu.OperationSendCard
 	if asUpdate {
@@ -525,9 +596,9 @@ func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, dec
 		ReceiveIDType:    "chat_id",
 		ChatID:           spec.ChatID,
 		MessageID:        spec.MessageID,
-		CardTitle:        "✅ 已确认",
+		CardTitle:        cardTitle,
 		CardBody:         b.String(),
-		CardThemeKey:     "success",
+		CardThemeKey:     cardTheme,
 		CardUpdateMulti:  true,
 	}
 }

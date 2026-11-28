@@ -109,6 +109,20 @@ func (c *Coordinator) RecordReadActivity(runID string) {
 	c.guards.RecordReadToolCall(runID)
 }
 
+func (c *Coordinator) RecordDecisionAsked(runID string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordDecisionAsked(runID)
+}
+
+func (c *Coordinator) HasDecisionAsked(runID string) bool {
+	if c == nil || c.guards == nil {
+		return false
+	}
+	return c.guards.HasDecisionAsked(runID)
+}
+
 func (c *Coordinator) RecordAssistantText(runID, text string) {
 	if c == nil || c.guards == nil {
 		return
