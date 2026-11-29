@@ -3,12 +3,23 @@ import {
   type FormEvent,
   type SetStateAction,
 } from "react";
-import { APIRequestError, formatError, requestVoid, sendJSON, sendJSONWithHeaders } from "../../lib/api";
+import {
+  APIRequestError,
+  formatError,
+  requestVoid,
+  sendJSON,
+  sendJSONWithHeaders,
+} from "../../lib/api";
+import {
+  computeModelCardCapabilitySync,
+  defaultFallbackModelCards,
+} from "../../lib/modelCards";
 import type {
   ClaudeProfileResponse,
   ClaudeProfileSummary,
   ClaudeProfileWriteRequest,
   CodexContextPreferenceResponse,
+  ModelCard,
 } from "../../lib/types";
 import {
   ConfigDeleteConfirmModal,
@@ -17,12 +28,18 @@ import {
   type ConfigEditorSectionState,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
+import { ModelComboInput, type ModelOption } from "./ModelComboInput";
+import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
 import {
   appendOrReplaceProfileItem,
-  maxProfileTextLengthMessage,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
+import {
+  DiscoverModelsButton,
+  ModelCardMatchHint,
+  useModelDiscovery,
+} from "./profileModelUtils";
 
 type ClaudeProfileDraft = {
   name: string;
@@ -31,10 +48,11 @@ type ClaudeProfileDraft = {
   model: string;
   smallModel: string;
   subagentModel: string;
-  instruction: string;
   reasoningEffort: string;
   visionSupported: boolean;
   contextMode: string;
+  contextWindow: number;
+  maxOutputTokens: number;
 };
 
 type ClaudeProfileSectionProps = {
@@ -42,16 +60,21 @@ type ClaudeProfileSectionProps = {
   loadError: string;
   setProfiles: Dispatch<SetStateAction<ClaudeProfileSummary[]>>;
   onReload: () => Promise<void>;
+  modelCards?: ModelCard[];
 };
 
 const newClaudeProfileID = "new-claude-profile";
-const claudeReasoningOptions = ["low", "medium", "high", "max"] as const;
 const claudeContextModeDefault = "default";
 const claudeContextModeExtended = "extended_1m";
-const claudeInstructionMaxChars = 16000;
 
 export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
-  const { profiles, loadError, setProfiles, onReload } = props;
+  const {
+    profiles,
+    loadError,
+    setProfiles,
+    onReload,
+    modelCards = defaultFallbackModelCards,
+  } = props;
   const editor = useConfigEditorSection<ClaudeProfileSummary, ClaudeProfileDraft>({
     items: profiles,
     newItemID: newClaudeProfileID,
@@ -77,6 +100,8 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
     startCreateBlank,
   } = editor;
 
+  const discovery = useModelDiscovery(activeItemID);
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const validationError = validateDraft(draft, editorMode);
@@ -87,15 +112,21 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
 
     setActionBusy("save-claude-profile");
     setDetailNotice(null);
+    const desiredPrefMode = desiredClaudePreferenceMode(draft);
     try {
       if (editorMode === "create") {
-        const response = await sendJSON<ClaudeProfileResponse>(
-          "/api/admin/claude/profiles",
-          "POST",
-          buildCreatePayload(draft),
-        );
-        setProfiles((current) => appendOrReplaceProfileItem(current, response.profile));
-        selectPersistedItem(response.profile);
+        let nextProfile = (
+          await sendJSON<ClaudeProfileResponse>(
+            "/api/admin/claude/profiles",
+            "POST",
+            buildCreatePayload(draft),
+          )
+        ).profile;
+        if (desiredPrefMode !== contextMode(nextProfile)) {
+          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
+        }
+        setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
+        selectPersistedItem(nextProfile);
         setDetailNotice({ tone: "good", message: "Claude 配置已创建。" });
         return;
       }
@@ -117,8 +148,8 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
         );
         nextProfile = response.profile;
       }
-      if (draft.contextMode !== contextMode(nextProfile)) {
-        nextProfile = await saveContextPreference(nextProfile, draft.contextMode);
+      if (desiredPrefMode !== contextMode(nextProfile)) {
+        nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
       }
       setProfiles((current) =>
         appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
@@ -158,9 +189,7 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
     try {
       await requestVoid(
         `/api/admin/claude/profiles/${encodeURIComponent(deleteTargetID)}`,
-        {
-          method: "DELETE",
-        },
+        { method: "DELETE" },
       );
       const nextProfiles = removeProfileItem(profiles, deleteTargetID);
       setProfiles(nextProfiles);
@@ -201,11 +230,22 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
           detailNotice,
           draft,
           editorMode,
+          modelCards,
+          discoveredOptions: discovery.discoveredOptions,
+          discovering: discovery.discovering,
+          discoverError: discovery.discoverError,
+          discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: setDeleteTargetID,
+          onDiscover: () =>
+            void discovery.discover({
+              backend: "claude",
+              baseURL: draft.baseURL,
+              token: draft.authToken,
+              profileID: editorMode === "edit" ? activeProfile?.id : undefined,
+            }),
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
-          onStartCreate: startCreateBlank,
         })}
       />
 
@@ -227,7 +267,11 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
   ): Promise<ClaudeProfileSummary> {
     const preference = profile.contextPreference;
     if (!preference) {
-      throw new APIRequestError(428, "If-Match is required", "profile_preference_revision_required");
+      throw new APIRequestError(
+        428,
+        "If-Match is required",
+        "profile_preference_revision_required",
+      );
     }
     const response = await sendJSONWithHeaders<CodexContextPreferenceResponse>(
       `/api/admin/claude/profiles/${encodeURIComponent(profile.id)}/context-preference`,
@@ -247,11 +291,16 @@ type ClaudeDetailCardProps = Pick<
   "actionBusy" | "deleteTargetID" | "detailNotice" | "draft" | "editorMode"
 > & {
   activeProfile: ClaudeProfileSummary | null;
+  modelCards: ModelCard[];
+  discoveredOptions: ModelOption[];
+  discovering: boolean;
+  discoverError: string;
+  discoverNotice: string;
   onCancelCreate: () => void;
   onDeleteTargetChange: (value: string | null) => void;
+  onDiscover: () => void;
   onDraftChange: Dispatch<SetStateAction<ClaudeProfileDraft>>;
   onSave: (event: FormEvent<HTMLFormElement>) => void;
-  onStartCreate: () => void;
 };
 
 function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
@@ -262,11 +311,16 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
     detailNotice,
     draft,
     editorMode,
+    modelCards,
+    discoveredOptions,
+    discovering,
+    discoverError,
+    discoverNotice,
     onCancelCreate,
     onDeleteTargetChange,
+    onDiscover,
     onDraftChange,
     onSave,
-    onStartCreate,
   } = props;
 
   const title =
@@ -284,12 +338,18 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
         isBuiltIn
           ? "系统默认的 Claude 连接"
           : editorMode === "create"
-            ? "填写连接信息"
+            ? "填写连接与主模型信息"
             : ""
       }
       notice={detailNotice}
       onSave={onSave}
-      submitLabel={isBuiltIn ? "保存上下文偏好" : editorMode === "create" ? "保存配置" : "保存修改"}
+      submitLabel={
+        isBuiltIn
+          ? "保存上下文偏好"
+          : editorMode === "create"
+            ? "保存配置"
+            : "保存修改"
+      }
       submitDisabled={actionBusy === "save-claude-profile"}
       secondaryAction={
         editorMode === "create" ? (
@@ -314,176 +374,160 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
       }
     >
       {isBuiltIn ? (
-        <div className="hero-card">
-          <h3>系统默认配置</h3>
-          <p>内建默认开启后使用 Sonnet 1M。</p>
-        </div>
-      ) : null}
-      {!isBuiltIn ? <div className="form-grid stack-top">
-        <label className="field form-grid-span-2">
-          <span>
-            名称 <em className="field-required">*</em>
-          </span>
-          <input
-            required
-            value={draft.name}
-            placeholder="例如：研发代理"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                name: event.target.value,
-              }))
-            }
-          />
-        </label>
+        <>
+          <div className="hero-card">
+            <h3>系统默认配置</h3>
+            <p>内建默认开启后使用 Sonnet 1M。</p>
+          </div>
+          <label className="field form-grid-span-2 stack-top">
+            <span className="sr-only">上下文大小</span>
+            <span className="checkbox-line">
+              <input
+                aria-label="使用 1M 上下文"
+                checked={draft.contextMode === claudeContextModeExtended}
+                type="checkbox"
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    contextMode: event.target.checked
+                      ? claudeContextModeExtended
+                      : claudeContextModeDefault,
+                    contextWindow: event.target.checked ? 1000000 : 0,
+                  }))
+                }
+              />
+              <span>使用 1M 上下文</span>
+            </span>
+          </label>
+        </>
+      ) : (
+        <>
+          <div className="form-grid stack-top">
+            <label className="field form-grid-span-2">
+              <span>
+                名称 <em className="field-required">*</em>
+              </span>
+              <input
+                required
+                value={draft.name}
+                placeholder="例如：研发代理"
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    name: event.target.value,
+                  }))
+                }
+              />
+            </label>
 
-        <label className="field">
-          <span>端点地址</span>
-          <input
-            value={draft.baseURL}
-            placeholder="例如：https://api.example.com/v1"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                baseURL: event.target.value,
-              }))
-            }
-          />
-        </label>
+            <label className="field">
+              <span>端点地址</span>
+              <input
+                value={draft.baseURL}
+                placeholder="例如：https://api.example.com/v1"
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    baseURL: event.target.value,
+                  }))
+                }
+              />
+            </label>
 
-        <label className="field">
-          <span>认证 Token</span>
-          <input
-            autoComplete="new-password"
-            placeholder="输入认证 Token"
-            type="password"
-            value={draft.authToken}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                authToken: event.target.value,
-              }))
-            }
-          />
-        </label>
+            <label className="field">
+              <span>认证 Token</span>
+              <input
+                autoComplete="new-password"
+                placeholder="输入认证 Token"
+                type="password"
+                value={draft.authToken}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    authToken: event.target.value,
+                  }))
+                }
+              />
+            </label>
 
-        <label className="field">
-          <span>主模型</span>
-          <input
-            value={draft.model}
-            placeholder="留空时跟随 Claude 默认"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                model: event.target.value,
-              }))
+            <div className="form-grid-span-2">
+              <ModelComboInput
+                action={
+                  <DiscoverModelsButton
+                    disabled={actionBusy === "save-claude-profile"}
+                    loading={discovering}
+                    onClick={onDiscover}
+                  />
+                }
+                hint={
+                  <ModelCardMatchHint
+                    discoverError={discoverError}
+                    discoverNotice={discoverNotice}
+                    model={draft.model}
+                    modelCards={modelCards}
+                  />
+                }
+                id="claude-main-model"
+                label="主模型"
+                modelCards={modelCards}
+                options={discoveredOptions}
+                placeholder="留空时跟随 Claude 默认，或下拉选择/手填"
+                value={draft.model}
+                onChange={(nextModel) =>
+                  onDraftChange((current) => {
+                    const sync = computeModelCardCapabilitySync(
+                      "claude",
+                      modelCards,
+                      nextModel,
+                      current.model,
+                    );
+                    if (!sync) {
+                      return { ...current, model: nextModel };
+                    }
+                    return {
+                      ...current,
+                      model: nextModel,
+                      ...sync,
+                    };
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <ProfileAdvancedSection
+            key={activeProfile?.id ?? "new"}
+            auxFields={{
+              smallModel: draft.smallModel,
+              subagentModel: draft.subagentModel,
+            }}
+            backend="claude"
+            contextMode={draft.contextMode}
+            contextWindow={draft.contextWindow}
+            discoveredOptions={discoveredOptions}
+            maxOutputTokens={draft.maxOutputTokens}
+            modelCards={modelCards}
+            primaryModel={draft.model}
+            reasoningEffort={draft.reasoningEffort}
+            visionSupported={draft.visionSupported}
+            onAuxChange={(patch) =>
+              onDraftChange((current) => ({ ...current, ...patch }))
+            }
+            onContextChange={(next) =>
+              onDraftChange((current) => ({ ...current, ...next }))
+            }
+            onMaxOutputChange={(maxOutputTokens) =>
+              onDraftChange((current) => ({ ...current, maxOutputTokens }))
+            }
+            onReasoningChange={(reasoningEffort) =>
+              onDraftChange((current) => ({ ...current, reasoningEffort }))
+            }
+            onVisionChange={(visionSupported) =>
+              onDraftChange((current) => ({ ...current, visionSupported }))
             }
           />
-        </label>
-        <label className="field">
-          <span>轻量模型</span>
-          <input
-            value={draft.smallModel}
-            placeholder="留空时跟随 Claude 默认"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                smallModel: event.target.value,
-              }))
-            }
-          />
-        </label>
-        <label className="field">
-          <span>子代理模型</span>
-          <input
-            value={draft.subagentModel}
-            placeholder="留空时子代理跟随主模型"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                subagentModel: event.target.value,
-              }))
-            }
-          />
-        </label>
-        <label className="field">
-          <span>推理强度</span>
-          <select
-            value={draft.reasoningEffort}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                reasoningEffort: event.target.value,
-              }))
-            }
-          >
-            <option value="">不设置</option>
-            {claudeReasoningOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-            </option>
-          ))}
-        </select>
-        </label>
-        <label className="field">
-          <span className="sr-only">视觉能力</span>
-          <span className="checkbox-line">
-            <input
-              type="checkbox"
-              aria-label="主模型支持直接看图"
-              checked={draft.visionSupported}
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  visionSupported: event.target.checked,
-                }))
-              }
-            />
-            <span>视觉能力</span>
-          </span>
-          <span className="field-hint">
-            如果模型支持看图，可以勾选不注入相关辅助 MCP 以节省上下文
-          </span>
-        </label>
-        <label className="field form-grid-span-2 stack-top">
-          <span>指令 / 角色提示词（可选）</span>
-          <textarea
-            aria-label="指令 / 角色提示词（可选）"
-            maxLength={claudeInstructionMaxChars}
-            placeholder="用于预设代理的角色与行为，留空不注入"
-            rows={6}
-            value={draft.instruction}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                instruction: event.target.value,
-              }))
-            }
-          />
-          <span className="field-hint">
-            {draft.instruction.length}/{claudeInstructionMaxChars}
-          </span>
-        </label>
-      </div> : null}
-      <label className="field form-grid-span-2 stack-top">
-        <span className="sr-only">上下文大小</span>
-        <span className="checkbox-line">
-          <input
-            aria-label="使用 1M 上下文"
-            checked={draft.contextMode === claudeContextModeExtended}
-            type="checkbox"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                contextMode: event.target.checked
-                  ? claudeContextModeExtended
-                  : claudeContextModeDefault,
-              }))
-            }
-          />
-          <span>使用 1M 上下文</span>
-        </span>
-      </label>
+        </>
+      )}
     </ConfigFormDetailCard>
   );
 }
@@ -496,14 +540,26 @@ function createEmptyDraft(): ClaudeProfileDraft {
     model: "",
     smallModel: "",
     subagentModel: "",
-    instruction: "",
     reasoningEffort: "",
     visionSupported: false,
     contextMode: claudeContextModeDefault,
+    contextWindow: 0,
+    maxOutputTokens: 0,
   };
 }
 
 function createDraftFromProfile(profile: ClaudeProfileSummary): ClaudeProfileDraft {
+  const mode = contextMode(profile);
+  const rawWindow = profile.contextWindow ?? 0;
+  let draftMode = claudeContextModeDefault;
+  let draftWindow = 0;
+  if (rawWindow > 0 && !(rawWindow === 1000000 && mode === claudeContextModeExtended)) {
+    draftMode = "custom";
+    draftWindow = rawWindow;
+  } else if (mode === claudeContextModeExtended) {
+    draftMode = claudeContextModeExtended;
+    draftWindow = 1000000;
+  }
   return {
     name: profileTitle(profile),
     baseURL: profile.baseURL?.trim() || "",
@@ -511,10 +567,11 @@ function createDraftFromProfile(profile: ClaudeProfileSummary): ClaudeProfileDra
     model: profile.model?.trim() || "",
     smallModel: profile.smallModel?.trim() || "",
     subagentModel: profile.subagentModel?.trim() || "",
-    instruction: profile.instruction?.trim() || "",
-    reasoningEffort: normalizeClaudeReasoningEffort(profile.reasoningEffort),
+    reasoningEffort: profile.reasoningEffort?.trim().toLowerCase() ?? "",
     visionSupported: profile.visionSupported ?? false,
-    contextMode: contextMode(profile),
+    contextMode: draftMode,
+    contextWindow: draftWindow,
+    maxOutputTokens: profile.maxOutputTokens ?? 0,
   };
 }
 
@@ -526,15 +583,20 @@ function validateDraft(draft: ClaudeProfileDraft, editorMode: string): string {
   if (nameError) {
     return nameError;
   }
-  const instructionError = maxProfileTextLengthMessage(
-    draft.instruction,
-    claudeInstructionMaxChars,
-    "指令",
-  );
-  if (instructionError) {
-    return instructionError;
+  if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
+    return "请填写有效的自定义上下文长度。";
   }
   return "";
+}
+
+function desiredClaudePreferenceMode(draft: ClaudeProfileDraft): string {
+  if (
+    draft.contextMode === claudeContextModeExtended ||
+    (draft.contextMode === "custom" && draft.contextWindow >= 1000000)
+  ) {
+    return claudeContextModeExtended;
+  }
+  return claudeContextModeDefault;
 }
 
 function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteRequest {
@@ -545,9 +607,15 @@ function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
-    reasoningEffort: normalizeClaudeReasoningEffort(draft.reasoningEffort),
+    reasoningEffort: draft.reasoningEffort.trim().toLowerCase(),
     visionSupported: draft.visionSupported,
+    contextWindow:
+      draft.contextMode === "custom"
+        ? draft.contextWindow
+        : draft.contextMode === claudeContextModeExtended
+          ? 1000000
+          : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
 }
 
@@ -558,9 +626,15 @@ function buildUpdatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
-    reasoningEffort: normalizeClaudeReasoningEffort(draft.reasoningEffort),
+    reasoningEffort: draft.reasoningEffort.trim().toLowerCase(),
     visionSupported: draft.visionSupported,
+    contextWindow:
+      draft.contextMode === "custom"
+        ? draft.contextWindow
+        : draft.contextMode === claudeContextModeExtended
+          ? 1000000
+          : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
   const authToken = optionalString(draft.authToken);
   if (authToken) {
@@ -572,13 +646,6 @@ function buildUpdatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
 function optionalString(value: string): string | undefined {
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
-}
-
-function normalizeClaudeReasoningEffort(value: string | undefined): string {
-  const trimmed = value?.trim().toLowerCase() ?? "";
-  return claudeReasoningOptions.includes(trimmed as (typeof claudeReasoningOptions)[number])
-    ? trimmed
-    : "";
 }
 
 function contextMode(profile: ClaudeProfileSummary): string {
@@ -607,8 +674,11 @@ function profileCardSummary(profile: ClaudeProfileSummary): string {
   }
   return [
     profile.baseURL?.trim() || "自定义连接配置",
+    profile.model?.trim() ? `模型 ${profile.model.trim()}` : "",
     contextMode(profile) === claudeContextModeExtended ? "1M" : "",
-  ].filter(Boolean).join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function describeClaudeProfileError(error: unknown): string {

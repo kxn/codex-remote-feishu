@@ -102,12 +102,12 @@ describe("CodexProfileSection", () => {
     await user.clear(screen.getByLabelText(/端点地址/));
     await user.type(screen.getByLabelText(/端点地址/), "https://proxy.second/v1");
     await user.clear(screen.getByLabelText("主模型"));
-    await user.type(screen.getByLabelText("主模型"), "gpt-5.5");
+    await user.type(screen.getByLabelText("主模型"), "gpt-5.6-luna");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.clear(screen.getByLabelText("审阅模型"));
     await user.type(screen.getByLabelText("审阅模型"), "gpt-5.5-review");
-    await user.clear(screen.getByLabelText("推理强度"));
-    await user.type(screen.getByLabelText("推理强度"), "xhigh");
-    await user.selectOptions(screen.getByLabelText("上下文大小"), "extended_1m");
+    await user.selectOptions(screen.getByLabelText("推理强度"), "xhigh");
+    await user.selectOptions(screen.getByLabelText("上下文长度"), "price_guard_272k");
     const apiKeyInput = screen.getByPlaceholderText("输入新的 API Key") as HTMLInputElement;
     await user.type(apiKeyInput, "updated-secret");
     expect(apiKeyInput.value).toBe("updated-secret");
@@ -125,12 +125,13 @@ describe("CodexProfileSection", () => {
       name: "Team Proxy 2",
       baseURL: "https://proxy.second/v1",
       apiKey: "updated-secret",
-      model: "gpt-5.5",
+      model: "gpt-5.6-luna",
       reviewModel: "gpt-5.5-review",
       subagentModel: "",
-      instruction: "",
       reasoningEffort: "xhigh",
-      visionSupported: false,
+      visionSupported: true,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
     const preferenceCall = calls.find(
       (call) =>
@@ -141,7 +142,9 @@ describe("CodexProfileSection", () => {
     expect((preferenceCall?.init?.headers as Record<string, string>)["If-Match"]).toBe(
       '"codex-context-preference:team-proxy:3"',
     );
-    expect(JSON.parse(String(preferenceCall?.init?.body))).toEqual({ mode: "extended_1m" });
+    expect(JSON.parse(String(preferenceCall?.init?.body))).toEqual({
+      mode: "price_guard_272k",
+    });
   });
 
   it("keeps api keys empty on edit and allows readonly profiles to change context", async () => {
@@ -244,9 +247,10 @@ describe("CodexProfileSection", () => {
       model: "gpt-5.5",
       reviewModel: "",
       subagentModel: "",
-      instruction: "",
       reasoningEffort: "high",
       visionSupported: false,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
 
     await user.click(await screen.findByRole("button", { name: /本机默认/ }));
@@ -481,16 +485,43 @@ describe("CodexProfileSection", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /Long Context/ }));
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     expect(
       screen.getByText("新会话开始后确认实际生效值；可能受模型上限影响。"),
     ).toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: /Clamped Context/ }));
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     expect(screen.getByText("目标模型限制为约 258K。")).toBeInTheDocument();
   });
 
-  it("requires model and open reasoning for API profiles", async () => {
+  it("allows optional reasoningEffort, hides 272K for non-GPT models, and saves custom limits", async () => {
     const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/codex/profiles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          status: 201,
+          body: {
+            profile: makeCodexProfile({
+              id: "cp_new",
+              name: body.name,
+              kind: "api",
+              baseURL: body.baseURL,
+              hasAPIKey: true,
+              model: body.model,
+              reasoningEffort: body.reasoningEffort,
+              visionSupported: body.visionSupported,
+              contextWindow: body.contextWindow,
+              maxOutputTokens: body.maxOutputTokens,
+              editable: true,
+              deletable: true,
+              contextEditable: true,
+            }),
+          },
+        };
+      },
+    });
     render(
       <CodexProfileSection
         profiles={[makeCodexProfile()]}
@@ -501,18 +532,39 @@ describe("CodexProfileSection", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    expect(screen.queryByLabelText(/指令/)).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/名称/), "新代理");
     await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
     await user.type(screen.getByLabelText(/API Key/), "new-secret");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
     expect(await screen.findByText("请填写主模型。")).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("主模型"), "gpt-5.5");
-    await user.click(screen.getByRole("button", { name: "保存配置" }));
-    expect(await screen.findByText("请填写推理强度。")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("主模型"), "group/deepseek-v4.1-flash");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
+    const ctxSelect = screen.getByLabelText("上下文长度") as HTMLSelectElement;
+    expect(
+      Array.from(ctxSelect.options).map((opt) => opt.value),
+    ).toEqual(["codex_default", "custom"]);
 
-    await user.type(screen.getByLabelText("推理强度"), "vendor-custom-effort");
-    expect(screen.getByLabelText("推理强度")).toHaveValue("vendor-custom-effort");
+    await user.selectOptions(screen.getByLabelText("推理强度"), "");
+    await user.selectOptions(ctxSelect, "custom");
+    await user.clear(screen.getByLabelText("自定义上下文长度"));
+    await user.type(screen.getByLabelText("自定义上下文长度"), "500K");
+    await user.selectOptions(screen.getByLabelText("最大输出长度"), "131072");
+    await user.click(screen.getByRole("button", { name: "保存配置" }));
+
+    expect(await screen.findByText("Codex 配置已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/codex/profiles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      name: "新代理",
+      model: "group/deepseek-v4.1-flash",
+      reasoningEffort: "",
+      visionSupported: true,
+      contextWindow: 500000,
+      maxOutputTokens: 131072,
+    });
   });
 
   it("saves and restores subagent model for API profiles", async () => {
@@ -586,6 +638,7 @@ describe("CodexProfileSection", () => {
 
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: /Team Proxy/ }));
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
 
     expect(screen.getByLabelText("子代理模型")).toHaveValue("gpt-5.5-nano");
     await user.clear(screen.getByLabelText("子代理模型"));
@@ -599,94 +652,6 @@ describe("CodexProfileSection", () => {
     expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toMatchObject({
       subagentModel: "gpt-5.5-nano-2",
-    });
-  });
-
-  it("saves and restores instruction for API profiles", async () => {
-    const user = userEvent.setup();
-    const initialProfiles = [
-      makeCodexProfile(),
-      makeCodexProfile({
-        id: "team-proxy",
-        name: "Team Proxy",
-        kind: "api",
-        etag: '"codex-profile-definition:team-proxy:7"',
-        baseURL: "https://api.example.com/v1",
-        hasAPIKey: true,
-        model: "gpt-5.5",
-        instruction: "你是一个严谨的工程师。",
-        reasoningEffort: "high",
-        editable: true,
-        deletable: true,
-        contextEditable: true,
-        contextPreference: {
-          profileID: "team-proxy",
-          revision: 3,
-          etag: '"codex-context-preference:team-proxy:3"',
-          mode: "codex_default",
-        },
-      }),
-    ];
-    const { calls } = installMockFetch({
-      "/api/admin/codex/profiles/team-proxy": (call) => {
-        const body = JSON.parse(String(call.init?.body ?? "{}"));
-        return {
-          body: {
-            profile: makeCodexProfile({
-              id: "team-proxy",
-              name: body.name,
-              kind: "api",
-              etag: '"codex-profile-definition:team-proxy:8"',
-              baseURL: body.baseURL,
-              hasAPIKey: true,
-              model: body.model,
-              instruction: body.instruction,
-              reasoningEffort: body.reasoningEffort,
-              editable: true,
-              deletable: true,
-              contextEditable: true,
-              contextPreference: {
-                profileID: "team-proxy",
-                revision: 3,
-                etag: '"codex-context-preference:team-proxy:3"',
-                mode: "codex_default",
-              },
-            }),
-          },
-        };
-      },
-    });
-
-    function Harness() {
-      const [profiles, setProfiles] = useState(initialProfiles);
-      return (
-        <CodexProfileSection
-          profiles={profiles}
-          loadError=""
-          setProfiles={setProfiles}
-          onReload={async () => {}}
-        />
-      );
-    }
-
-    render(<Harness />);
-    await user.click(await screen.findByRole("button", { name: /Team Proxy/ }));
-
-    const instructionInput = screen.getByLabelText(/指令/);
-    expect(instructionInput).toHaveValue("你是一个严谨的工程师。");
-    expect(instructionInput).toHaveAttribute("maxlength", "16000");
-    await user.clear(instructionInput);
-    await user.type(instructionInput, "你是一个乐于助人的助手。");
-    expect(screen.getByText(/\/16000/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "保存修改" }));
-
-    expect(await screen.findByText("Codex 配置已保存。")).toBeInTheDocument();
-    const updateCall = calls.find(
-      (call) => call.method === "PUT" && call.path === "/api/admin/codex/profiles/team-proxy",
-    );
-    expect(updateCall).toBeDefined();
-    expect(JSON.parse(String(updateCall?.init?.body))).toMatchObject({
-      instruction: "你是一个乐于助人的助手。",
     });
   });
 });

@@ -1213,7 +1213,10 @@ describe("AdminRoute", () => {
     await user.type(nameInput, "DevSeek Updated");
     await user.clear(screen.getByLabelText("端点地址"));
     await user.type(screen.getByLabelText("端点地址"), "https://proxy.updated/v1");
-    await user.selectOptions(screen.getByLabelText("推理强度"), "max");
+    expect(screen.queryByLabelText(/指令/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "刷新模型卡" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
+    await user.selectOptions(screen.getByLabelText("推理强度"), "medium");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
     expect(await screen.findByText("Claude 配置已保存。")).toBeInTheDocument();
@@ -1227,9 +1230,10 @@ describe("AdminRoute", () => {
       model: "mimo-v2.5-pro",
       smallModel: "mimo-v2.5-haiku",
       subagentModel: "",
-      instruction: "",
-      reasoningEffort: "max",
+      reasoningEffort: "medium",
       visionSupported: false,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
     expect(await screen.findByRole("button", { name: /DevSeek Updated/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /DevSeek$/ })).not.toBeInTheDocument();
@@ -1247,6 +1251,7 @@ describe("AdminRoute", () => {
 
     await user.type(screen.getByLabelText(/名称/), "测试配置");
     await user.type(screen.getByLabelText("认证 Token"), "new-token");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.selectOptions(screen.getByLabelText("推理强度"), "high");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -1261,10 +1266,33 @@ describe("AdminRoute", () => {
       model: "",
       smallModel: "",
       subagentModel: "",
-      instruction: "",
       reasoningEffort: "high",
       visionSupported: false,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
+  });
+
+  it("refreshes model cards from the backends header and updates status banner", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    installMockFetch(
+      makeSingleRobotAdminRoutes(makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" }), {
+        "/api/admin/modelcards/refresh": {
+          body: {
+            updated: true,
+            schemaVersion: 1,
+            count: 306,
+            cards: [],
+          },
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "对话后端");
+    await user.click(screen.getByRole("button", { name: "刷新模型卡" }));
+    expect(await screen.findByText("模型卡已更新（共 306 条）。")).toBeInTheDocument();
   });
 
   it("opens the AI team area and renders team roles and projects", async () => {

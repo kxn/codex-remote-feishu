@@ -125,6 +125,18 @@ func validateProfileBaseURL(value string) error {
 	return nil
 }
 
+// ValidateProfileTokenLimits verifies optional positive contextWindow / maxOutputTokens
+// overrides stored on a backend profile (0 disables override / uses defaults).
+func ValidateProfileTokenLimits(contextWindow, maxOutputTokens int) error {
+	if contextWindow != 0 && (contextWindow < 4096 || contextWindow > 10000000) {
+		return fmt.Errorf("contextWindow must be between 4096 and 10000000")
+	}
+	if maxOutputTokens != 0 && (maxOutputTokens < 256 || maxOutputTokens > 2000000) {
+		return fmt.Errorf("maxOutputTokens must be between 256 and 2000000")
+	}
+	return nil
+}
+
 // profileNameKey returns the case-folded key used to compare profile names
 // for uniqueness.
 func profileNameKey(name string) string {

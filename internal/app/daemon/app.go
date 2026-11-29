@@ -29,6 +29,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 	"github.com/kxn/codex-remote-feishu/internal/externalaccess"
+	"github.com/kxn/codex-remote-feishu/internal/modelcard"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
@@ -167,6 +168,9 @@ type App struct {
 
 	adminAuth                  *adminauth.Manager
 	admin                      adminRuntimeState
+	modelCardMu                sync.RWMutex
+	modelCardStore             *modelcard.Store
+	modelDiscoverClient        *http.Client
 	persistedCatalog           *daemonPersistedThreadCatalog
 	externalAccess             *externalaccess.Service
 	externalAccessRuntime      ExternalAccessRuntimeConfig
@@ -350,6 +354,7 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	a.syncFeishuRoomStateLocked()
 	a.syncSurfaceResumeStateLocked(nil)
 	a.mu.Unlock()
+	a.configureModelCardStore(cfg.Paths.StateDir)
 	a.reconcileProfileCatalogMigration()
 }
 
@@ -451,6 +456,7 @@ func (a *App) Run(ctx context.Context) error {
 	defer cancelManagedUpdates()
 	a.warmManagedCodex(managedUpdateCtx, true, nil)
 	go a.runManagedCodexUpdates(managedUpdateCtx)
+	go a.runModelCardUpdates(managedUpdateCtx)
 	a.ensureCodexRuntimeCapability(ctx)
 	a.ensureCodexNativeConnectionEvidence(ctx)
 	a.startIngressPump(ctx, errCh)

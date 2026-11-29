@@ -129,11 +129,12 @@ describe("ClaudeProfileSection", () => {
     await user.type(authTokenInput, "updated-token");
     expect(authTokenInput.value).toBe("updated-token");
     await user.clear(screen.getByLabelText("主模型"));
-    await user.type(screen.getByLabelText("主模型"), "mimo-v2.6");
+    await user.type(screen.getByLabelText("主模型"), "claude-sonnet-4-6");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.clear(screen.getByLabelText("轻量模型"));
     await user.type(screen.getByLabelText("轻量模型"), "mimo-v2.6-mini");
     await user.selectOptions(screen.getByLabelText("推理强度"), "max");
-    await user.click(screen.getByLabelText("使用 1M 上下文"));
+    await user.selectOptions(screen.getByLabelText("上下文长度"), "extended_1m");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
     expect(await screen.findByText("Claude 配置已保存。")).toBeInTheDocument();
@@ -145,12 +146,13 @@ describe("ClaudeProfileSection", () => {
       name: "DevSeek 2",
       baseURL: "https://proxy.second/v1",
       authToken: "updated-token",
-      model: "mimo-v2.6",
+      model: "claude-sonnet-4-6",
       smallModel: "mimo-v2.6-mini",
       subagentModel: "",
-      instruction: "",
       reasoningEffort: "max",
-      visionSupported: false,
+      visionSupported: true,
+      contextWindow: 1000000,
+      maxOutputTokens: 0,
     });
     const preferenceCall = calls.find(
       (call) =>
@@ -172,6 +174,7 @@ describe("ClaudeProfileSection", () => {
     await user.type(screen.getByLabelText("端点地址"), "https://proxy.new/v1");
     await user.type(screen.getByLabelText("认证 Token"), "new-token");
     await user.type(screen.getByLabelText("主模型"), "sonnet-4");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.type(screen.getByLabelText("轻量模型"), "haiku-4");
     await user.selectOptions(screen.getByLabelText("推理强度"), "medium");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
@@ -187,9 +190,10 @@ describe("ClaudeProfileSection", () => {
       model: "sonnet-4",
       smallModel: "haiku-4",
       subagentModel: "",
-      instruction: "",
       reasoningEffort: "medium",
       visionSupported: false,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
   });
 
@@ -315,6 +319,8 @@ describe("ClaudeProfileSection", () => {
 
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: /DevSeek/ }));
+    expect(screen.queryByLabelText(/指令/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
 
     expect(screen.getByLabelText("子代理模型")).toHaveValue("mimo-v2.5-mini");
     await user.clear(screen.getByLabelText("子代理模型"));
@@ -331,7 +337,7 @@ describe("ClaudeProfileSection", () => {
     });
   });
 
-  it("saves and restores instruction for Claude profiles", async () => {
+  it("discovers models from endpoint, auto-syncs all capabilities on model switch, and saves custom limits", async () => {
     const user = userEvent.setup();
     const initialProfiles = [
       makeClaudeProfile(),
@@ -341,9 +347,9 @@ describe("ClaudeProfileSection", () => {
         authMode: "auth_token",
         baseURL: "https://api.example.com/v1",
         hasAuthToken: true,
-        model: "mimo-v2.5-pro",
-        instruction: "你是一个严谨的工程师。",
-        reasoningEffort: "high",
+        model: "claude-haiku-4-5",
+        reasoningEffort: "medium",
+        visionSupported: true,
         builtIn: false,
         persisted: true,
         readOnly: false,
@@ -356,6 +362,14 @@ describe("ClaudeProfileSection", () => {
       }),
     ];
     const { calls } = installMockFetch({
+      "/api/admin/models/discover": {
+        body: {
+          models: [
+            { id: "group/deepseek-v4.1-flash", matched: true },
+            { id: "claude-sonnet-4-6", matched: true },
+          ],
+        },
+      },
       "/api/admin/claude/profiles/devseek": (call) => {
         const body = JSON.parse(String(call.init?.body ?? "{}"));
         return {
@@ -367,18 +381,35 @@ describe("ClaudeProfileSection", () => {
               baseURL: body.baseURL,
               hasAuthToken: true,
               model: body.model,
-              instruction: body.instruction,
+              smallModel: body.smallModel,
+              subagentModel: body.subagentModel,
               reasoningEffort: body.reasoningEffort,
+              visionSupported: body.visionSupported,
+              contextWindow: body.contextWindow,
+              maxOutputTokens: body.maxOutputTokens,
               builtIn: false,
               persisted: true,
               readOnly: false,
               contextPreference: {
                 profileID: "devseek",
-                revision: 3,
-                etag: '"claude-context-preference:devseek:3"',
+                revision: 2,
+                etag: '"claude-context-preference:devseek:2"',
                 mode: "default",
               },
             }),
+          },
+        };
+      },
+      "/api/admin/claude/profiles/devseek/context-preference": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            contextPreference: {
+              profileID: "devseek",
+              revision: 3,
+              etag: '"claude-context-preference:devseek:3"',
+              mode: body.mode,
+            },
           },
         };
       },
@@ -398,22 +429,33 @@ describe("ClaudeProfileSection", () => {
 
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: /DevSeek/ }));
+    await user.click(screen.getByRole("button", { name: "↻ 拉取模型" }));
+    expect(await screen.findByText("已拉取 2 个模型")).toBeInTheDocument();
 
-    const instructionInput = screen.getByLabelText(/指令/);
-    expect(instructionInput).toHaveValue("你是一个严谨的工程师。");
-    expect(instructionInput).toHaveAttribute("maxlength", "16000");
-    await user.clear(instructionInput);
-    await user.type(instructionInput, "你是一个乐于助人的助手。");
-    expect(screen.getByText(/\/16000/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "展开主模型列表" }));
+    await user.pointer({
+      keys: "[MouseLeft]",
+      target: screen.getByRole("button", { name: /group\/deepseek-v4\.1-flash/ }),
+    });
+
+    expect(await screen.findByText(/匹配 DeepSeek V4\.1 Flash/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
+    expect(screen.getByLabelText("推理强度")).toHaveValue("high");
+    expect(screen.getByLabelText("上下文长度")).toHaveValue("extended_1m");
+    expect(screen.getByRole("checkbox")).toBeChecked();
+
+    await user.selectOptions(screen.getByLabelText("最大输出长度"), "65536");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
-    expect(await screen.findByText("Claude 配置已保存。")).toBeInTheDocument();
     const updateCall = calls.find(
       (call) => call.method === "PUT" && call.path === "/api/admin/claude/profiles/devseek",
     );
-    expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toMatchObject({
-      instruction: "你是一个乐于助人的助手。",
+      model: "group/deepseek-v4.1-flash",
+      reasoningEffort: "high",
+      visionSupported: true,
+      contextWindow: 1000000,
+      maxOutputTokens: 65536,
     });
   });
 

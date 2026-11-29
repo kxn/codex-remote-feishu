@@ -281,8 +281,8 @@ func TestRuntimeResolverProjectsInstructionThreadPolicyWithoutManagedCatalog(t *
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if projection.Thread.DeveloperInstruction != profile.Instruction {
-		t.Fatalf("thread policy developer instruction = %q, want %q", projection.Thread.DeveloperInstruction, profile.Instruction)
+	if projection.Thread.DeveloperInstruction != "" {
+		t.Fatalf("thread policy developer instruction = %q, want empty", projection.Thread.DeveloperInstruction)
 	}
 	if containsCLIOverrideKey(projection.Launch.CLIOverrides, "model_catalog_json") {
 		t.Fatalf("generic GPT instruction must not inject managed catalog: %#v", projection.Launch.CLIOverrides)
@@ -327,8 +327,8 @@ func TestRuntimeResolverProjectsGenericSubagentAndInstructionAsFirstClassOverrid
 	if !containsCLIOverride(projection.Launch.CLIOverrides, codexOverride("agents.default_subagent_model", profile.SubagentModel)) {
 		t.Fatalf("launch overrides missing subagent model: %#v", projection.Launch.CLIOverrides)
 	}
-	if projection.Thread.DeveloperInstruction != profile.Instruction {
-		t.Fatalf("thread policy developer instruction = %q, want %q", projection.Thread.DeveloperInstruction, profile.Instruction)
+	if projection.Thread.DeveloperInstruction != "" {
+		t.Fatalf("thread policy developer instruction = %q, want empty", projection.Thread.DeveloperInstruction)
 	}
 	if containsCLIOverrideKey(projection.Launch.CLIOverrides, "model_catalog_json") {
 		t.Fatalf("generic GPT subagent+instruction must not inject managed catalog: %#v", projection.Launch.CLIOverrides)
@@ -373,8 +373,8 @@ func TestRuntimeResolverProjectsDeepSeekInstructionManagedCatalog(t *testing.T) 
 	if len(projection.Launch.ManagedFiles) != 1 || projection.Launch.ManagedFiles[0].Path != catalogPath {
 		t.Fatalf("expected one DeepSeek instruction catalog file, got %#v", projection.Launch.ManagedFiles)
 	}
-	if projection.Thread.DeveloperInstruction != profile.Instruction {
-		t.Fatalf("thread policy developer instruction = %q, want %q", projection.Thread.DeveloperInstruction, profile.Instruction)
+	if projection.Thread.DeveloperInstruction != "" {
+		t.Fatalf("thread policy developer instruction = %q, want empty", projection.Thread.DeveloperInstruction)
 	}
 	content := string(projection.Launch.ManagedFiles[0].Content)
 	for _, want := range []string{"deepseek-v4-flash", "deepseek-v4-pro"} {
@@ -413,8 +413,8 @@ func TestRuntimeResolverAllowsGenericInstructionWithoutManagedModelCatalogDir(t 
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if projection.Thread.DeveloperInstruction != profile.Instruction {
-		t.Fatalf("thread policy developer instruction = %q, want %q", projection.Thread.DeveloperInstruction, profile.Instruction)
+	if projection.Thread.DeveloperInstruction != "" {
+		t.Fatalf("thread policy developer instruction = %q, want empty", projection.Thread.DeveloperInstruction)
 	}
 	if len(projection.Launch.ManagedFiles) != 0 || containsCLIOverrideKey(projection.Launch.CLIOverrides, "model_catalog_json") {
 		t.Fatalf("generic instruction must not require or inject managed catalog: %#v %#v", projection.Launch.CLIOverrides, projection.Launch.ManagedFiles)
@@ -981,8 +981,8 @@ func TestRuntimeResolverProjectsMimoInstructionManagedCatalog(t *testing.T) {
 	if len(projection.Launch.ManagedFiles) != 1 || projection.Launch.ManagedFiles[0].Path != catalogPath {
 		t.Fatalf("expected one MiMo instruction catalog file, got %#v", projection.Launch.ManagedFiles)
 	}
-	if projection.Thread.DeveloperInstruction != profile.Instruction {
-		t.Fatalf("thread policy developer instruction = %q, want %q", projection.Thread.DeveloperInstruction, profile.Instruction)
+	if projection.Thread.DeveloperInstruction != "" {
+		t.Fatalf("thread policy developer instruction = %q, want empty", projection.Thread.DeveloperInstruction)
 	}
 	content := string(projection.Launch.ManagedFiles[0].Content)
 	for _, want := range []string{`"slug": "mimo-v2.5"`} {
@@ -995,5 +995,48 @@ func TestRuntimeResolverProjectsMimoInstructionManagedCatalog(t *testing.T) {
 	}
 	if strings.Contains(content, profile.APIKey) {
 		t.Fatal("MiMo instruction catalog leaked API key")
+	}
+}
+
+func TestRuntimeResolverPrefixedDeepSeekModelCardOverridesAndOptionalReasoning(t *testing.T) {
+	profile := config.CodexAPIProfileSecretConfig{
+		ID:                   "cp_prefixed_deepseek",
+		Revision:             1,
+		CredentialGeneration: 1,
+		ConnectionGeneration: 1,
+		Kind:                 state.CodexProfileKindAPI,
+		Name:                 "Magpie DeepSeek",
+		BaseURL:              "https://magpie.example/v1",
+		APIKey:               "secret",
+		Model:                "group/deepseek-v4.1-flash",
+		VisionSupported:      true,
+		ContextWindow:        1048576,
+	}
+	managedDir := filepath.Join(t.TempDir(), "catalogs")
+	resolver := RuntimeResolver{
+		APIProfiles: []config.CodexAPIProfileRecord{{
+			ID: profile.ID, CurrentRevision: 1, Revisions: []config.CodexAPIProfileSecretConfig{profile},
+		}},
+		Preference:             fixedPreferenceLookup(state.ProfileContextPreference{ProfileID: profile.ID, Revision: 1, Mode: state.CodexContextModeDefault}),
+		CapabilitySet:          CodexProfileCapabilitySetV1,
+		ManagedModelCatalogDir: managedDir,
+	}
+
+	projection, err := resolver.Resolve(admissionRef(profile.ID, 1, 1))
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if projection.Thread.ReasoningMode != state.CodexThreadValueDefault || projection.Thread.ReasoningEffort != "" {
+		t.Fatalf("empty profile ReasoningEffort should keep default mode, got mode=%q effort=%q", projection.Thread.ReasoningMode, projection.Thread.ReasoningEffort)
+	}
+	if projection.Thread.ContextWindow != 1048576 || projection.Thread.AutoCompactLimit != 1048576*90/100 {
+		t.Fatalf("expected explicit context window 1048576, got window=%d compact=%d", projection.Thread.ContextWindow, projection.Thread.AutoCompactLimit)
+	}
+	if len(projection.Launch.ManagedFiles) != 1 {
+		t.Fatalf("expected patched DeepSeek catalog for prefixed model, got %#v", projection.Launch.ManagedFiles)
+	}
+	content := string(projection.Launch.ManagedFiles[0].Content)
+	if !strings.Contains(content, `"slug":"group/deepseek-v4.1-flash"`) || !strings.Contains(content, `"image"`) {
+		t.Fatalf("patched catalog missing prefixed slug or image modality: %s", content)
 	}
 }

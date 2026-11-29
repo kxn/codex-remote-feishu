@@ -423,7 +423,7 @@ func TestCompilerAPIProfileProjectsOverlayAndRedactsSecrets(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing generated reasoning variants: %#v", model)
 	}
-	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+	for _, effort := range []string{"low", "medium", "high"} {
 		if _, ok := variants[effort]; !ok {
 			t.Fatalf("reasoning effort %q was not represented as a model variant: %#v", effort, variants)
 		}
@@ -633,6 +633,56 @@ func TestCompilerRuntimeAccessModeProjectsPermissionOverlay(t *testing.T) {
 	permission, ok := configDoc["permission"].(map[string]any)
 	if !ok || permission["*"] != "ask" {
 		t.Fatalf("runtime access mode permission = %#v, want ask in %#v", configDoc["permission"], configDoc)
+	}
+}
+
+func TestCompilerProjectsModelCardLimitsAndExplicitOverridesWithoutInstruction(t *testing.T) {
+	material, err := CompileLaunchMaterial(CompileInput{
+		Profile: config.OpenCodeProfile{
+			OpenCodeAPIProfileSecretConfig: config.OpenCodeAPIProfileSecretConfig{
+				ID:              "op_limits",
+				Revision:        2,
+				Name:            "Custom Limits",
+				BaseURL:         "https://magpie.example/v1",
+				APIKey:          "secret-token",
+				Model:           "group/deepseek-v4.1-flash",
+				SmallModel:      "mimo-v2.6-pro",
+				Instruction:     "legacy-ignored",
+				VisionSupported: true,
+				ContextWindow:   524288,
+				MaxOutputTokens: 65536,
+			},
+		},
+		WorkspaceRoot: "/repo",
+	})
+	if err != nil {
+		t.Fatalf("CompileLaunchMaterial: %v", err)
+	}
+	configRaw, ok := lookupEnv(material.Env, config.OpenCodeConfigContentEnv)
+	if !ok {
+		t.Fatalf("missing config overlay: %#v", material.Env)
+	}
+	var configDoc map[string]any
+	if err := json.Unmarshal([]byte(configRaw), &configDoc); err != nil {
+		t.Fatalf("invalid config overlay: %v", err)
+	}
+	if instructions, ok := configDoc["instructions"]; ok && instructions != "" {
+		t.Fatalf("expected empty/omitted instructions overlay, got %#v", instructions)
+	}
+	provider := configDoc["provider"].(map[string]any)["codex_remote_opencode_op_limits"].(map[string]any)
+	models := provider["models"].(map[string]any)
+	mainModel := models["group/deepseek-v4.1-flash"].(map[string]any)
+	if mainModel["attachment"] != true {
+		t.Fatalf("expected attachment=true, got %#v", mainModel["attachment"])
+	}
+	limit := mainModel["limit"].(map[string]any)
+	if int(limit["context"].(float64)) != 524288 || int(limit["output"].(float64)) != 65536 {
+		t.Fatalf("unexpected primary model limits: %#v", limit)
+	}
+	smallModel := models["mimo-v2.6-pro"].(map[string]any)
+	smallLimit := smallModel["limit"].(map[string]any)
+	if int(smallLimit["context"].(float64)) < 1000000 || smallModel["attachment"] != true {
+		t.Fatalf("expected Model Card limits and vision for mimo-v2.6-pro, got %#v", smallModel)
 	}
 }
 

@@ -12,6 +12,10 @@ import {
   sendJSON,
   sendJSONWithHeaders,
 } from "../../lib/api";
+import {
+  computeModelCardCapabilitySync,
+  defaultFallbackModelCards,
+} from "../../lib/modelCards";
 import type {
   CodexContextPreferenceResponse,
   CodexProfileReference,
@@ -19,6 +23,7 @@ import type {
   CodexProfileResponse,
   CodexProfileSummary,
   CodexProfileWriteRequest,
+  ModelCard,
 } from "../../lib/types";
 import {
   ConfigDeleteConfirmModal,
@@ -28,13 +33,19 @@ import {
   type EditorMode,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
+import { ModelComboInput, type ModelOption } from "./ModelComboInput";
+import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
 import {
   appendOrReplaceProfileItem,
   formatProfileReferenceLabel,
-  maxProfileTextLengthMessage,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
+import {
+  DiscoverModelsButton,
+  ModelCardMatchHint,
+  useModelDiscovery,
+} from "./profileModelUtils";
 
 type CodexProfileDraft = {
   name: string;
@@ -43,10 +54,11 @@ type CodexProfileDraft = {
   model: string;
   reviewModel: string;
   subagentModel: string;
-  instruction: string;
   reasoningEffort: string;
   visionSupported: boolean;
   contextMode: string;
+  contextWindow: number;
+  maxOutputTokens: number;
 };
 
 type CodexProfileSectionProps = {
@@ -54,15 +66,20 @@ type CodexProfileSectionProps = {
   loadError: string;
   setProfiles: Dispatch<SetStateAction<CodexProfileSummary[]>>;
   onReload: () => Promise<void>;
+  modelCards?: ModelCard[];
 };
 
 const newCodexProfileID = "new-codex-profile";
-const codexReasoningOptions = ["low", "medium", "high", "xhigh"] as const;
 const codexContextModeDefault = "codex_default";
-const codexInstructionMaxChars = 16000;
 
 export function CodexProfileSection(props: CodexProfileSectionProps) {
-  const { profiles, loadError, setProfiles, onReload } = props;
+  const {
+    profiles,
+    loadError,
+    setProfiles,
+    onReload,
+    modelCards = defaultFallbackModelCards,
+  } = props;
   const [deleteReferences, setDeleteReferences] = useState<CodexProfileReference[]>([]);
   const editor = useConfigEditorSection<CodexProfileSummary, CodexProfileDraft>({
     items: profiles,
@@ -89,6 +106,8 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
     startCreateBlank,
   } = editor;
 
+  const discovery = useModelDiscovery(activeItemID);
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const validationError = validateDraft(draft, editorMode, activeProfile);
@@ -99,6 +118,8 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
 
     setActionBusy("save-codex-profile");
     setDetailNotice(null);
+    const desiredPrefMode =
+      draft.contextMode === "custom" ? codexContextModeDefault : draft.contextMode;
     try {
       if (editorMode === "create") {
         const response = await sendJSON<CodexProfileResponse>(
@@ -107,8 +128,8 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
           buildCreatePayload(draft),
         );
         let nextProfile = response.profile;
-        if (draft.contextMode !== codexContextModeDefault) {
-          nextProfile = await saveContextPreference(nextProfile, draft.contextMode);
+        if (desiredPrefMode !== codexContextModeDefault) {
+          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
         }
         setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
         selectPersistedItem(nextProfile);
@@ -136,8 +157,8 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
           )
         ).profile;
       }
-      if (activeProfile.contextEditable && draft.contextMode !== contextMode(activeProfile)) {
-        nextProfile = await saveContextPreference(nextProfile, draft.contextMode);
+      if (activeProfile.contextEditable && desiredPrefMode !== contextMode(activeProfile)) {
+        nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
       }
       setProfiles((current) =>
         appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
@@ -168,11 +189,14 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
         `/api/admin/codex/profiles/${encodeURIComponent(profileID)}/references`,
       );
       setDeleteReferences(response.references || []);
-    } catch {
-      setDeleteReferences([]);
+      setDeleteTargetID(profileID);
+    } catch (error) {
+      setDetailNotice({
+        tone: "danger",
+        message: `当前还不能检查这个配置的引用关系：${describeCodexProfileError(error)}`,
+      });
     } finally {
       setActionBusy("");
-      setDeleteTargetID(profileID);
     }
   }
 
@@ -180,14 +204,10 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
     if (!deleteTargetID) {
       return;
     }
-
-    const profile = profiles.find((item) => item.id === deleteTargetID) ?? null;
-    if (!profile || !profile.deletable) {
+    const target = profiles.find((profile) => profile.id === deleteTargetID) ?? null;
+    if (!target || !target.deletable) {
       setDeleteTargetID(null);
-      setDetailNotice({
-        tone: "warn",
-        message: "这个配置不能删除。",
-      });
+      setDeleteReferences([]);
       return;
     }
 
@@ -195,19 +215,32 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
     setDetailNotice(null);
     try {
       await requestVoid(
-        `/api/admin/codex/profiles/${encodeURIComponent(deleteTargetID)}`,
+        `/api/admin/codex/profiles/${encodeURIComponent(target.id)}`,
         {
           method: "DELETE",
-          headers: { "If-Match": profile.etag ?? "" },
+          headers: {
+            "If-Match": target.etag ?? "",
+          },
         },
       );
-      const nextProfiles = removeProfileItem(profiles, deleteTargetID);
+      const nextProfiles = removeProfileItem(profiles, target.id);
       setProfiles(nextProfiles);
       setDeleteTargetID(null);
       setDeleteReferences([]);
       applyNextItems(nextProfiles);
       setDetailNotice({ tone: "good", message: "Codex 配置已删除。" });
     } catch (error) {
+      if (
+        error instanceof APIRequestError &&
+        error.code === "codex_profile_in_use"
+      ) {
+        const details = error.details as
+          | { references?: CodexProfileReference[] }
+          | undefined;
+        if (details?.references) {
+          setDeleteReferences(details.references);
+        }
+      }
       setDetailNotice({
         tone: "danger",
         message: `删除没有完成：${describeCodexProfileError(error)}`,
@@ -242,11 +275,22 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
           detailNotice,
           draft,
           editorMode,
+          modelCards,
+          discoveredOptions: discovery.discoveredOptions,
+          discovering: discovery.discovering,
+          discoverError: discovery.discoverError,
+          discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (value) => void handleStartDelete(value),
+          onDiscover: () =>
+            void discovery.discover({
+              backend: "codex",
+              baseURL: draft.baseURL,
+              token: draft.apiKey,
+              profileID: editorMode === "edit" ? activeProfile?.id : undefined,
+            }),
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
-          onStartCreate: startCreateBlank,
         })}
       />
 
@@ -301,11 +345,16 @@ type CodexDetailCardProps = Pick<
   "actionBusy" | "deleteTargetID" | "detailNotice" | "draft" | "editorMode"
 > & {
   activeProfile: CodexProfileSummary | null;
+  modelCards: ModelCard[];
+  discoveredOptions: ModelOption[];
+  discovering: boolean;
+  discoverError: string;
+  discoverNotice: string;
   onCancelCreate: () => void;
   onDeleteTargetChange: (value: string | null) => void;
+  onDiscover: () => void;
   onDraftChange: Dispatch<SetStateAction<CodexProfileDraft>>;
   onSave: (event: FormEvent<HTMLFormElement>) => void;
-  onStartCreate: () => void;
 };
 
 function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
@@ -316,13 +365,20 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
     detailNotice,
     draft,
     editorMode,
+    modelCards,
+    discoveredOptions,
+    discovering,
+    discoverError,
+    discoverNotice,
     onCancelCreate,
     onDeleteTargetChange,
+    onDiscover,
     onDraftChange,
     onSave,
   } = props;
 
-  const isConnectionEditable = editorMode === "create" || Boolean(activeProfile?.editable);
+  const isConnectionEditable =
+    editorMode === "create" || Boolean(activeProfile?.editable);
   const canSave = isConnectionEditable || Boolean(activeProfile?.contextEditable);
   const title =
     editorMode === "create"
@@ -330,10 +386,7 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
         ? `新增配置：${draft.name.trim()}`
         : "新增 Codex 配置"
       : profileTitle(activeProfile);
-  const description =
-    editorMode === "create"
-      ? "填写 API 连接信息"
-      : "";
+  const description = editorMode === "create" ? "填写 API 连接与主模型信息" : "";
 
   return (
     <ConfigFormDetailCard
@@ -372,193 +425,171 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
       }
     >
       {isConnectionEditable ? (
-        <div className="form-grid stack-top">
-          <label className="field form-grid-span-2">
-            <span>
-              名称 <em className="field-required">*</em>
-            </span>
-            <input
-              required
-              value={draft.name}
-              placeholder="例如：研发代理"
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  name: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>
-              端点地址 <em className="field-required">*</em>
-            </span>
-            <input
-              required
-              value={draft.baseURL}
-              placeholder="例如：https://api.example.com/v1"
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  baseURL: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>
-              API Key{" "}
-              {editorMode === "create" ? <em className="field-required">*</em> : null}
-            </span>
-            <input
-              autoComplete="new-password"
-              placeholder="输入新的 API Key"
-              type="password"
-              value={draft.apiKey}
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  apiKey: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>主模型</span>
-            <input
-              value={draft.model}
-              placeholder="例如：gpt-5.5"
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  model: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>审阅模型</span>
-            <input
-              value={draft.reviewModel}
-              placeholder="留空时跟随主模型"
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  reviewModel: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>子代理模型</span>
-            <input
-              value={draft.subagentModel}
-              placeholder="留空时子代理跟随主模型"
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  subagentModel: event.target.value,
-                }))
-              }
-            />
-          </label>
-
-          <label className="field">
-            <span>
-              推理强度 <em className="field-required">*</em>
-            </span>
-            <input
-              aria-label="推理强度"
-              list="codex-reasoning-options"
-              placeholder="例如：high"
-              value={draft.reasoningEffort}
-              onChange={(event) =>
-                onDraftChange((current) => ({
-                  ...current,
-                  reasoningEffort: event.target.value,
-                }))
-              }
-            />
-            <datalist id="codex-reasoning-options">
-              {codexReasoningOptions.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </datalist>
-          </label>
-          <label className="field">
-            <span className="sr-only">视觉能力</span>
-            <span className="checkbox-line">
+        <>
+          <div className="form-grid stack-top">
+            <label className="field form-grid-span-2">
+              <span>
+                名称 <em className="field-required">*</em>
+              </span>
               <input
-                type="checkbox"
-                aria-label="主模型支持直接看图"
-                checked={draft.visionSupported}
+                required
+                value={draft.name}
+                placeholder="例如：研发代理"
                 onChange={(event) =>
                   onDraftChange((current) => ({
                     ...current,
-                    visionSupported: event.target.checked,
+                    name: event.target.value,
                   }))
                 }
               />
-              <span>视觉能力</span>
-            </span>
-            <span className="field-hint">
-              如果模型支持看图，可以勾选不注入相关辅助 MCP 以节省上下文
-            </span>
-          </label>
+            </label>
+
+            <label className="field">
+              <span>
+                端点地址 <em className="field-required">*</em>
+              </span>
+              <input
+                required
+                value={draft.baseURL}
+                placeholder="例如：https://api.example.com/v1"
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    baseURL: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label className="field">
+              <span>
+                API Key{" "}
+                {editorMode === "create" ? (
+                  <em className="field-required">*</em>
+                ) : null}
+              </span>
+              <input
+                autoComplete="new-password"
+                placeholder="输入新的 API Key"
+                type="password"
+                value={draft.apiKey}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    apiKey: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <div className="form-grid-span-2">
+              <ModelComboInput
+                action={
+                  <DiscoverModelsButton
+                    disabled={actionBusy === "save-codex-profile"}
+                    loading={discovering}
+                    onClick={onDiscover}
+                  />
+                }
+                hint={
+                  <ModelCardMatchHint
+                    discoverError={discoverError}
+                    discoverNotice={discoverNotice}
+                    model={draft.model}
+                    modelCards={modelCards}
+                  />
+                }
+                id="codex-main-model"
+                label="主模型"
+                modelCards={modelCards}
+                options={discoveredOptions}
+                placeholder="例如：gpt-5.6-luna 或下拉选择/手填"
+                required
+                value={draft.model}
+                onChange={(nextModel) =>
+                  onDraftChange((current) => {
+                    const sync = computeModelCardCapabilitySync(
+                      "codex",
+                      modelCards,
+                      nextModel,
+                      current.model,
+                    );
+                    if (!sync) {
+                      return { ...current, model: nextModel };
+                    }
+                    return {
+                      ...current,
+                      model: nextModel,
+                      ...sync,
+                    };
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <ProfileAdvancedSection
+            key={activeProfile?.id ?? "new"}
+            auxFields={{
+              reviewModel: draft.reviewModel,
+              subagentModel: draft.subagentModel,
+            }}
+            backend="codex"
+            contextFooterNote={contextStatusDescription(draft.contextMode, activeProfile)}
+            contextMode={draft.contextMode}
+            contextWindow={draft.contextWindow}
+            discoveredOptions={discoveredOptions}
+            maxOutputTokens={draft.maxOutputTokens}
+            modelCards={modelCards}
+            primaryModel={draft.model}
+            reasoningEffort={draft.reasoningEffort}
+            visionSupported={draft.visionSupported}
+            onAuxChange={(patch) =>
+              onDraftChange((current) => ({ ...current, ...patch }))
+            }
+            onContextChange={(next) =>
+              onDraftChange((current) => ({ ...current, ...next }))
+            }
+            onMaxOutputChange={(maxOutputTokens) =>
+              onDraftChange((current) => ({ ...current, maxOutputTokens }))
+            }
+            onReasoningChange={(reasoningEffort) =>
+              onDraftChange((current) => ({ ...current, reasoningEffort }))
+            }
+            onVisionChange={(visionSupported) =>
+              onDraftChange((current) => ({ ...current, visionSupported }))
+            }
+          />
+        </>
+      ) : (
+        <>
+          <div className="hero-card">
+            <h3>{profileKindLabel(activeProfile)}</h3>
+            <p>{readOnlyProfileDescription(activeProfile)}</p>
+          </div>
           <label className="field form-grid-span-2 stack-top">
-            <span>指令 / 角色提示词（可选）</span>
-            <textarea
-              aria-label="指令 / 角色提示词（可选）"
-              maxLength={codexInstructionMaxChars}
-              placeholder="用于预设代理的角色与行为，留空不注入"
-              rows={6}
-              value={draft.instruction}
+            <span className="sr-only">上下文大小</span>
+            <select
+              aria-label="上下文大小"
+              disabled={!activeProfile?.contextEditable}
+              value={draft.contextMode}
               onChange={(event) =>
                 onDraftChange((current) => ({
                   ...current,
-                  instruction: event.target.value,
+                  contextMode: event.target.value,
                 }))
               }
-            />
+            >
+              <option value="codex_default">跟随 Codex</option>
+              <option value="price_guard_272k">272K（费用优先）</option>
+              <option value="extended_1m">1M（长上下文）</option>
+            </select>
             <span className="field-hint">
-              {draft.instruction.length}/{codexInstructionMaxChars}
+              {contextStatusDescription(draft.contextMode, activeProfile)}
             </span>
           </label>
-        </div>
-      ) : (
-        <div className="hero-card">
-          <h3>{profileKindLabel(activeProfile)}</h3>
-          <p>{readOnlyProfileDescription(activeProfile)}</p>
-        </div>
+        </>
       )}
-      <label className="field form-grid-span-2 stack-top">
-        <span className="sr-only">上下文大小</span>
-        <select
-          aria-label="上下文大小"
-          disabled={editorMode !== "create" && !activeProfile?.contextEditable}
-          value={draft.contextMode}
-          onChange={(event) =>
-            onDraftChange((current) => ({
-              ...current,
-              contextMode: event.target.value,
-            }))
-          }
-        >
-          <option value="codex_default">跟随 Codex</option>
-          <option value="price_guard_272k">272K（费用优先）</option>
-          <option value="extended_1m">1M（长上下文）</option>
-        </select>
-        <span className="field-hint">
-          {contextStatusDescription(draft.contextMode, activeProfile)}
-        </span>
-      </label>
     </ConfigFormDetailCard>
   );
 }
@@ -571,14 +602,16 @@ function createEmptyDraft(): CodexProfileDraft {
     model: "",
     reviewModel: "",
     subagentModel: "",
-    instruction: "",
     reasoningEffort: "",
     visionSupported: false,
     contextMode: codexContextModeDefault,
+    contextWindow: 0,
+    maxOutputTokens: 0,
   };
 }
 
 function createDraftFromProfile(profile: CodexProfileSummary): CodexProfileDraft {
+  const rawWindow = profile.contextWindow ?? 0;
   return {
     name: profileTitle(profile),
     baseURL: profile.baseURL?.trim() || "",
@@ -586,10 +619,11 @@ function createDraftFromProfile(profile: CodexProfileSummary): CodexProfileDraft
     model: profile.model?.trim() || "",
     reviewModel: profile.reviewModel?.trim() || "",
     subagentModel: profile.subagentModel?.trim() || "",
-    instruction: profile.instruction?.trim() || "",
     reasoningEffort: normalizeCodexReasoningEffort(profile.reasoningEffort),
     visionSupported: profile.visionSupported ?? false,
-    contextMode: contextMode(profile),
+    contextMode: rawWindow > 0 ? "custom" : contextMode(profile),
+    contextWindow: rawWindow,
+    maxOutputTokens: profile.maxOutputTokens ?? 0,
   };
 }
 
@@ -618,17 +652,8 @@ function validateDraft(
   if (modelError) {
     return modelError;
   }
-  const reasoningError = requiredProfileFieldMessage(draft.reasoningEffort, "推理强度");
-  if (reasoningError) {
-    return reasoningError;
-  }
-  const instructionError = maxProfileTextLengthMessage(
-    draft.instruction,
-    codexInstructionMaxChars,
-    "指令",
-  );
-  if (instructionError) {
-    return instructionError;
+  if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
+    return "请填写有效的自定义上下文长度。";
   }
   return "";
 }
@@ -641,9 +666,10 @@ function buildCreatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest 
     model: draft.model.trim(),
     reviewModel: draft.reviewModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
     reasoningEffort: normalizeCodexReasoningEffort(draft.reasoningEffort),
     visionSupported: draft.visionSupported,
+    contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
 }
 
@@ -654,9 +680,10 @@ function buildUpdatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest 
     model: draft.model.trim(),
     reviewModel: draft.reviewModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
     reasoningEffort: normalizeCodexReasoningEffort(draft.reasoningEffort),
     visionSupported: draft.visionSupported,
+    contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
   if (draft.apiKey) {
     payload.apiKey = draft.apiKey;
@@ -680,7 +707,9 @@ function profileCardSummary(profile: CodexProfileSummary): string {
     normalizeCodexReasoningEffort(profile.reasoningEffort)
       ? `推理 ${normalizeCodexReasoningEffort(profile.reasoningEffort)}`
       : "",
-    contextLabel(contextMode(profile)),
+    profile.contextWindow
+      ? formatContextWindow(profile.contextWindow)
+      : contextLabel(contextMode(profile)),
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -741,8 +770,11 @@ function contextStatusDescription(
   mode: string,
   profile: CodexProfileSummary | null,
 ): string {
+  if (mode === "custom") {
+    return "按指定自定义上下文上限覆盖模型默认值。";
+  }
   if (mode === "codex_default") {
-    return "不覆盖 Codex 默认上下文。";
+    return "用满模型上限（跟随 Codex / 模型卡）。";
   }
   if (mode === "price_guard_272k") {
     return "按费用优先请求 272K；这不是单次请求费用硬上限。";

@@ -12,7 +12,12 @@ import {
   sendJSON,
   sendJSONWithHeaders,
 } from "../../lib/api";
+import {
+  computeModelCardCapabilitySync,
+  defaultFallbackModelCards,
+} from "../../lib/modelCards";
 import type {
+  ModelCard,
   OpenCodeProfileReference,
   OpenCodeProfileReferencesResponse,
   OpenCodeProfileResponse,
@@ -28,13 +33,19 @@ import {
   type EditorMode,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
+import { ModelComboInput, type ModelOption } from "./ModelComboInput";
+import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
 import {
   appendOrReplaceProfileItem,
   formatProfileReferenceLabel,
-  maxProfileTextLengthMessage,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
+import {
+  DiscoverModelsButton,
+  ModelCardMatchHint,
+  useModelDiscovery,
+} from "./profileModelUtils";
 
 type OpenCodeProfileDraft = {
   name: string;
@@ -44,9 +55,11 @@ type OpenCodeProfileDraft = {
   model: string;
   smallModel: string;
   subagentModel: string;
-  instruction: string;
   reasoningEffort: string;
   visionSupported: boolean;
+  contextMode: string;
+  contextWindow: number;
+  maxOutputTokens: number;
 };
 
 type OpenCodeProfileSectionProps = {
@@ -54,17 +67,24 @@ type OpenCodeProfileSectionProps = {
   loadError: string;
   setProfiles: Dispatch<SetStateAction<OpenCodeProfileSummary[]>>;
   onReload: () => Promise<void>;
+  modelCards?: ModelCard[];
 };
 
 const newOpenCodeProfileID = "new-opencode-profile";
 const openCodeProviderTypeOpenAICompatibleChat = "openai_compatible_chat";
 const openCodeProviderTypeGoogleGemini = "google_gemini";
-const openCodeReasoningOptions = ["low", "medium", "high", "xhigh"] as const;
-const openCodeInstructionMaxChars = 16000;
 
 export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
-  const { profiles, loadError, setProfiles, onReload } = props;
-  const [deleteReferences, setDeleteReferences] = useState<OpenCodeProfileReference[]>([]);
+  const {
+    profiles,
+    loadError,
+    setProfiles,
+    onReload,
+    modelCards = defaultFallbackModelCards,
+  } = props;
+  const [deleteReferences, setDeleteReferences] = useState<OpenCodeProfileReference[]>(
+    [],
+  );
   const editor = useConfigEditorSection<OpenCodeProfileSummary, OpenCodeProfileDraft>({
     items: profiles,
     newItemID: newOpenCodeProfileID,
@@ -90,6 +110,8 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
     startCreateBlank,
   } = editor;
 
+  const discovery = useModelDiscovery(activeItemID);
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const validationError = validateDraft(draft, editorMode);
@@ -113,10 +135,10 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
         return;
       }
 
-      if (!activeProfile || activeProfile.readOnly || activeProfile.builtIn) {
+      if (!activeProfile || activeProfile.readOnly) {
         setDetailNotice({
-          tone: "warn",
-          message: "这个配置不能直接编辑。",
+          tone: "danger",
+          message: "这个配置不能直接修改，请重新选择后再试。",
         });
         return;
       }
@@ -127,11 +149,10 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
         buildUpdatePayload(draft),
         { "If-Match": activeProfile.etag ?? "" },
       );
-      const nextProfile = response.profile;
       setProfiles((current) =>
-        appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
+        appendOrReplaceProfileItem(current, response.profile, activeProfile.id),
       );
-      selectPersistedItem(nextProfile);
+      selectPersistedItem(response.profile);
       setDetailNotice({ tone: "good", message: "OpenCode 配置已保存。" });
     } catch (error) {
       setDetailNotice({
@@ -154,11 +175,14 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
         `/api/admin/opencode/profiles/${encodeURIComponent(profileID)}/references`,
       );
       setDeleteReferences(response.references || []);
-    } catch {
-      setDeleteReferences([]);
+      setDeleteTargetID(profileID);
+    } catch (error) {
+      setDetailNotice({
+        tone: "danger",
+        message: `当前还不能检查这个配置的引用关系：${describeOpenCodeProfileError(error)}`,
+      });
     } finally {
       setActionBusy("");
-      setDeleteTargetID(profileID);
     }
   }
 
@@ -166,14 +190,10 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
     if (!deleteTargetID) {
       return;
     }
-
-    const profile = profiles.find((item) => item.id === deleteTargetID) ?? null;
-    if (!profile || profile.builtIn || profile.readOnly) {
+    const target = profiles.find((profile) => profile.id === deleteTargetID) ?? null;
+    if (!target || target.readOnly) {
       setDeleteTargetID(null);
-      setDetailNotice({
-        tone: "warn",
-        message: "这个配置不能删除。",
-      });
+      setDeleteReferences([]);
       return;
     }
 
@@ -181,13 +201,15 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
     setDetailNotice(null);
     try {
       await requestVoid(
-        `/api/admin/opencode/profiles/${encodeURIComponent(deleteTargetID)}`,
+        `/api/admin/opencode/profiles/${encodeURIComponent(target.id)}`,
         {
           method: "DELETE",
-          headers: { "If-Match": profile.etag ?? "" },
+          headers: {
+            "If-Match": target.etag ?? "",
+          },
         },
       );
-      const nextProfiles = removeProfileItem(profiles, deleteTargetID);
+      const nextProfiles = removeProfileItem(profiles, target.id);
       setProfiles(nextProfiles);
       setDeleteTargetID(null);
       setDeleteReferences([]);
@@ -228,8 +250,21 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
           detailNotice,
           draft,
           editorMode,
+          modelCards,
+          discoveredOptions: discovery.discoveredOptions,
+          discovering: discovery.discovering,
+          discoverError: discovery.discoverError,
+          discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (value) => void handleStartDelete(value),
+          onDiscover: () =>
+            void discovery.discover({
+              backend: "opencode",
+              providerType: normalizeOpenCodeProviderType(draft.providerType),
+              baseURL: draft.baseURL,
+              token: draft.apiKey,
+              profileID: editorMode === "edit" ? activeProfile?.id : undefined,
+            }),
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
           onStartCreate: startCreateBlank,
@@ -270,8 +305,14 @@ type OpenCodeDetailCardProps = Pick<
   "actionBusy" | "deleteTargetID" | "detailNotice" | "draft" | "editorMode"
 > & {
   activeProfile: OpenCodeProfileSummary | null;
+  modelCards: ModelCard[];
+  discoveredOptions: ModelOption[];
+  discovering: boolean;
+  discoverError: string;
+  discoverNotice: string;
   onCancelCreate: () => void;
   onDeleteTargetChange: (value: string | null) => void;
+  onDiscover: () => void;
   onDraftChange: Dispatch<SetStateAction<OpenCodeProfileDraft>>;
   onSave: (event: FormEvent<HTMLFormElement>) => void;
   onStartCreate: () => void;
@@ -285,8 +326,14 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
     detailNotice,
     draft,
     editorMode,
+    modelCards,
+    discoveredOptions,
+    discovering,
+    discoverError,
+    discoverNotice,
     onCancelCreate,
     onDeleteTargetChange,
+    onDiscover,
     onDraftChange,
     onSave,
     onStartCreate,
@@ -312,7 +359,7 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
         ? `新增配置：${draft.name.trim()}`
         : "新增 OpenCode 配置"
       : profileTitle(activeProfile);
-  const description = editorMode === "create" ? "填写 API 连接信息" : "";
+  const description = editorMode === "create" ? "填写 API 连接与主模型信息" : "";
 
   return (
     <ConfigFormDetailCard
@@ -377,7 +424,9 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
               }))
             }
           >
-            <option value={openCodeProviderTypeOpenAICompatibleChat}>OpenAI 兼容</option>
+            <option value={openCodeProviderTypeOpenAICompatibleChat}>
+              OpenAI 兼容
+            </option>
             <option value={openCodeProviderTypeGoogleGemini}>Gemini</option>
           </select>
         </label>
@@ -426,115 +475,83 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
           />
         </label>
 
-        <label className="field">
-          <span>
-            主模型 <em className="field-required">*</em>
-          </span>
-          <input
-            aria-label="主模型"
+        <div className="form-grid-span-2">
+          <ModelComboInput
+            action={
+              <DiscoverModelsButton
+                disabled={actionBusy === "save-opencode-profile"}
+                loading={discovering}
+                onClick={onDiscover}
+              />
+            }
+            hint={
+              <ModelCardMatchHint
+                discoverError={discoverError}
+                discoverNotice={discoverNotice}
+                model={draft.model}
+                modelCards={modelCards}
+              />
+            }
+            id="opencode-main-model"
+            label="主模型"
+            modelCards={modelCards}
+            options={discoveredOptions}
+            placeholder="例如：kimi-k3.1-pro 或下拉选择/手填"
             required
             value={draft.model}
-            placeholder="例如：kimi-k2"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                model: event.target.value,
-              }))
-            }
-          />
-        </label>
-
-        <label className="field">
-          <span>轻量模型</span>
-          <input
-            value={draft.smallModel}
-            placeholder="留空时跟随主模型"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                smallModel: event.target.value,
-              }))
-            }
-          />
-        </label>
-
-        <label className="field">
-          <span>子代理模型</span>
-          <input
-            value={draft.subagentModel}
-            placeholder="留空时子代理跟随主模型"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                subagentModel: event.target.value,
-              }))
-            }
-          />
-        </label>
-
-        <label className="field">
-          <span>推理强度</span>
-          <input
-            aria-label="推理强度"
-            list="opencode-reasoning-options"
-            placeholder="例如：high"
-            value={draft.reasoningEffort}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                reasoningEffort: event.target.value,
-              }))
-            }
-          />
-          <datalist id="opencode-reasoning-options">
-            {openCodeReasoningOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </datalist>
-        </label>
-
-        <label className="field">
-          <span className="sr-only">视觉能力</span>
-          <span className="checkbox-line">
-            <input
-              type="checkbox"
-              aria-label="主模型支持直接看图"
-              checked={draft.visionSupported}
-              onChange={(event) =>
-                onDraftChange((current) => ({
+            onChange={(nextModel) =>
+              onDraftChange((current) => {
+                const sync = computeModelCardCapabilitySync(
+                  "opencode",
+                  modelCards,
+                  nextModel,
+                  current.model,
+                );
+                if (!sync) {
+                  return { ...current, model: nextModel };
+                }
+                return {
                   ...current,
-                  visionSupported: event.target.checked,
-                }))
-              }
-            />
-            <span>视觉能力</span>
-          </span>
-          <span className="field-hint">
-            如果模型支持看图，可以勾选不注入相关辅助 MCP 以节省上下文
-          </span>
-        </label>
-        <label className="field form-grid-span-2 stack-top">
-          <span>指令 / 角色提示词（可选）</span>
-          <textarea
-            aria-label="指令 / 角色提示词（可选）"
-            maxLength={openCodeInstructionMaxChars}
-            placeholder="用于预设代理的角色与行为，留空不注入"
-            rows={6}
-            value={draft.instruction}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                instruction: event.target.value,
-              }))
+                  model: nextModel,
+                  ...sync,
+                };
+              })
             }
           />
-          <span className="field-hint">
-            {draft.instruction.length}/{openCodeInstructionMaxChars}
-          </span>
-        </label>
+        </div>
       </div>
+
+      <ProfileAdvancedSection
+        key={activeProfile?.id ?? "new"}
+        auxFields={{
+          smallModel: draft.smallModel,
+          subagentModel: draft.subagentModel,
+        }}
+        backend="opencode"
+        contextMode={draft.contextMode}
+        contextWindow={draft.contextWindow}
+        discoveredOptions={discoveredOptions}
+        maxOutputTokens={draft.maxOutputTokens}
+        modelCards={modelCards}
+        primaryModel={draft.model}
+        reasoningEffort={draft.reasoningEffort}
+        visionSupported={draft.visionSupported}
+        onAuxChange={(patch) =>
+          onDraftChange((current) => ({ ...current, ...patch }))
+        }
+        onContextChange={(next) =>
+          onDraftChange((current) => ({ ...current, ...next }))
+        }
+        onMaxOutputChange={(maxOutputTokens) =>
+          onDraftChange((current) => ({ ...current, maxOutputTokens }))
+        }
+        onReasoningChange={(reasoningEffort) =>
+          onDraftChange((current) => ({ ...current, reasoningEffort }))
+        }
+        onVisionChange={(visionSupported) =>
+          onDraftChange((current) => ({ ...current, visionSupported }))
+        }
+      />
     </ConfigFormDetailCard>
   );
 }
@@ -548,13 +565,16 @@ function createEmptyDraft(): OpenCodeProfileDraft {
     model: "",
     smallModel: "",
     subagentModel: "",
-    instruction: "",
     reasoningEffort: "",
     visionSupported: false,
+    contextMode: "default",
+    contextWindow: 0,
+    maxOutputTokens: 0,
   };
 }
 
 function createDraftFromProfile(profile: OpenCodeProfileSummary): OpenCodeProfileDraft {
+  const rawWindow = profile.contextWindow ?? 0;
   return {
     name: profileTitle(profile),
     providerType: normalizeOpenCodeProviderType(profile.providerType),
@@ -563,9 +583,11 @@ function createDraftFromProfile(profile: OpenCodeProfileSummary): OpenCodeProfil
     model: profile.model?.trim() || "",
     smallModel: profile.smallModel?.trim() || "",
     subagentModel: profile.subagentModel?.trim() || "",
-    instruction: profile.instruction?.trim() || "",
     reasoningEffort: normalizeOpenCodeReasoningEffort(profile.reasoningEffort),
     visionSupported: profile.visionSupported ?? false,
+    contextMode: rawWindow > 0 ? "custom" : "default",
+    contextWindow: rawWindow,
+    maxOutputTokens: profile.maxOutputTokens ?? 0,
   };
 }
 
@@ -594,13 +616,8 @@ function validateDraft(draft: OpenCodeProfileDraft, editorMode: EditorMode): str
   if (modelError) {
     return modelError;
   }
-  const instructionError = maxProfileTextLengthMessage(
-    draft.instruction,
-    openCodeInstructionMaxChars,
-    "指令",
-  );
-  if (instructionError) {
-    return instructionError;
+  if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
+    return "请填写有效的自定义上下文长度。";
   }
   return "";
 }
@@ -614,9 +631,10 @@ function buildCreatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRe
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
     reasoningEffort: normalizeOpenCodeReasoningEffort(draft.reasoningEffort),
     visionSupported: draft.visionSupported,
+    contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
 }
 
@@ -628,9 +646,10 @@ function buildUpdatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRe
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
-    instruction: draft.instruction.trim(),
     reasoningEffort: normalizeOpenCodeReasoningEffort(draft.reasoningEffort),
     visionSupported: draft.visionSupported,
+    contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
+    maxOutputTokens: draft.maxOutputTokens || 0,
   };
   const apiKey = optionalString(draft.apiKey);
   if (apiKey) {

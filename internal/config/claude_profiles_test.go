@@ -212,10 +212,11 @@ func TestClaudeSubagentModelLaunchEnv(t *testing.T) {
 func TestClaudeInstructionLaunchEnv(t *testing.T) {
 	profile := ClaudeProfile{
 		ClaudeProfileConfig: ClaudeProfileConfig{
-			ID:          "devseek",
-			Name:        "DevSeek",
-			AuthMode:    ClaudeAuthModeAuthToken,
-			Instruction: "你是一个乐于助人的助手。",
+			ID:              "devseek",
+			Name:            "DevSeek",
+			AuthMode:        ClaudeAuthModeAuthToken,
+			Instruction:     "legacy-instruction",
+			MaxOutputTokens: 64000,
 		},
 	}
 	baseEnv := []string{ClaudeAppendSystemPromptEnv + "=old-instruction"}
@@ -224,17 +225,20 @@ func TestClaudeInstructionLaunchEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyClaudeProfileLaunchEnv(set): %v", err)
 	}
-	if value, ok := envutil.Lookup(updatedEnv, ClaudeAppendSystemPromptEnv); !ok || value != "你是一个乐于助人的助手。" {
-		t.Fatalf("instruction env = %q, %t; want role prompt", value, ok)
+	if _, ok := envutil.Lookup(updatedEnv, ClaudeAppendSystemPromptEnv); ok {
+		t.Fatalf("legacy instruction env should not be injected, got %#v", updatedEnv)
+	}
+	if value, ok := envutil.Lookup(updatedEnv, ClaudeMaxOutputTokensEnv); !ok || value != "64000" {
+		t.Fatalf("max output tokens env = %q, %t; want 64000", value, ok)
 	}
 
-	profile.Instruction = ""
-	clearedEnv, err := ApplyClaudeProfileLaunchEnv(baseEnv, profile)
+	profile.MaxOutputTokens = 0
+	clearedEnv, err := ApplyClaudeProfileLaunchEnv(updatedEnv, profile)
 	if err != nil {
 		t.Fatalf("ApplyClaudeProfileLaunchEnv(clear): %v", err)
 	}
-	if _, ok := envutil.Lookup(clearedEnv, ClaudeAppendSystemPromptEnv); ok {
-		t.Fatalf("expected empty instruction to clear env, got %#v", clearedEnv)
+	if _, ok := envutil.Lookup(clearedEnv, ClaudeMaxOutputTokensEnv); ok {
+		t.Fatalf("expected zero max output tokens to clear env, got %#v", clearedEnv)
 	}
 }
 

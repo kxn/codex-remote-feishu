@@ -24,6 +24,7 @@ const (
 	ClaudeDefaultHaikuModelEnv   = "ANTHROPIC_DEFAULT_HAIKU_MODEL"
 	ClaudeSubagentModelEnv       = "CLAUDE_CODE_SUBAGENT_MODEL"
 	ClaudeEffortLevelEnv         = "CLAUDE_CODE_EFFORT_LEVEL"
+	ClaudeMaxOutputTokensEnv     = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
 	ClaudeDisableAdaptiveEnv     = "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"
 	ClaudeDisableThinkingEnv     = "CLAUDE_CODE_DISABLE_THINKING"
 	ClaudeRuntimeProfileIDEnv    = "CODEX_REMOTE_CLAUDE_PROFILE_ID"
@@ -37,6 +38,7 @@ var claudeProfileLaunchEnvKeys = []string{
 	ClaudeModelEnv,
 	ClaudeDefaultHaikuModelEnv,
 	ClaudeSubagentModelEnv,
+	ClaudeMaxOutputTokensEnv,
 	ClaudeAppendSystemPromptEnv,
 }
 
@@ -56,6 +58,8 @@ type ClaudeProfileConfig struct {
 	Instruction     string `json:"instruction,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	VisionSupported bool   `json:"visionSupported,omitempty"`
+	ContextWindow   int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
 }
 
 type ClaudeProfile struct {
@@ -140,6 +144,8 @@ func NormalizeClaudeProfiles(profiles []ClaudeProfileConfig) []ClaudeProfileConf
 			Instruction:     strings.TrimSpace(profile.Instruction),
 			ReasoningEffort: NormalizeClaudeReasoningEffort(profile.ReasoningEffort),
 			VisionSupported: profile.VisionSupported,
+			ContextWindow:   profile.ContextWindow,
+			MaxOutputTokens: profile.MaxOutputTokens,
 		}
 		current.ID = nextClaudeProfileID(current.ID, current.Name, used)
 		if strings.TrimSpace(current.Name) == "" {
@@ -191,9 +197,6 @@ func ApplyClaudeProfileLaunchEnv(baseEnv []string, profile ClaudeProfile) ([]str
 	}
 	env = envutil.Remove(env, claudeProfileLaunchEnvKeys...)
 	env = ApplyClaudeRuntimeSettingsEnv(env, ClaudeProfileRuntimeSettings(profile))
-	if value := strings.TrimSpace(profile.Instruction); value != "" {
-		env = envutil.Upsert(env, ClaudeAppendSystemPromptEnv, value)
-	}
 	return env, nil
 }
 

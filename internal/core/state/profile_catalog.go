@@ -52,19 +52,21 @@ type OpenCodeAdmissionRef struct {
 }
 
 type OpenCodeProfileSummary struct {
-	ID           string `json:"id"`
-	Revision     uint64 `json:"revision,omitempty"`
-	ETag         string `json:"etag,omitempty"`
-	Name         string `json:"name"`
-	ProviderType string `json:"providerType,omitempty"`
-	BaseURL      string `json:"baseURL,omitempty"`
-	Model        string `json:"model,omitempty"`
-	StatusCode   string `json:"statusCode,omitempty"`
-	Available    bool   `json:"available"`
-	BuiltIn      bool   `json:"builtIn,omitempty"`
-	Editable     bool   `json:"editable"`
-	Deletable    bool   `json:"deletable"`
-	HasAPIKey    bool   `json:"hasAPIKey,omitempty"`
+	ID              string `json:"id"`
+	Revision        uint64 `json:"revision,omitempty"`
+	ETag            string `json:"etag,omitempty"`
+	Name            string `json:"name"`
+	ProviderType    string `json:"providerType,omitempty"`
+	BaseURL         string `json:"baseURL,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ContextWindow   int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
+	StatusCode      string `json:"statusCode,omitempty"`
+	Available       bool   `json:"available"`
+	BuiltIn         bool   `json:"builtIn,omitempty"`
+	Editable        bool   `json:"editable"`
+	Deletable       bool   `json:"deletable"`
+	HasAPIKey       bool   `json:"hasAPIKey,omitempty"`
 }
 
 func NormalizeCodexAdmissionRef(value *CodexAdmissionRef) *CodexAdmissionRef {
@@ -151,6 +153,8 @@ type CodexProfileSummary struct {
 	Instruction            string                   `json:"instruction,omitempty"`
 	ReasoningEffort        string                   `json:"reasoningEffort,omitempty"`
 	VisionSupported        bool                     `json:"visionSupported,omitempty"`
+	ContextWindow          int                      `json:"contextWindow,omitempty"`
+	MaxOutputTokens        int                      `json:"maxOutputTokens,omitempty"`
 	StatusCode             string                   `json:"statusCode,omitempty"`
 	Available              bool                     `json:"available"`
 	HasAPIKey              bool                     `json:"hasAPIKey,omitempty"`

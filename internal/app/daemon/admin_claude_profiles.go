@@ -25,9 +25,10 @@ type adminClaudeProfileView struct {
 	Model             string                         `json:"model,omitempty"`
 	SmallModel        string                         `json:"smallModel,omitempty"`
 	SubagentModel     string                         `json:"subagentModel,omitempty"`
-	Instruction       string                         `json:"instruction,omitempty"`
 	ReasoningEffort   string                         `json:"reasoningEffort,omitempty"`
 	VisionSupported   bool                           `json:"visionSupported,omitempty"`
+	ContextWindow     int                            `json:"contextWindow,omitempty"`
+	MaxOutputTokens   int                            `json:"maxOutputTokens,omitempty"`
 	BuiltIn           bool                           `json:"builtIn,omitempty"`
 	Persisted         bool                           `json:"persisted"`
 	ReadOnly          bool                           `json:"readOnly,omitempty"`
@@ -53,9 +54,10 @@ type claudeProfileWriteRequest struct {
 	Model           *string `json:"model"`
 	SmallModel      *string `json:"smallModel"`
 	SubagentModel   *string `json:"subagentModel"`
-	Instruction     *string `json:"instruction"`
 	ReasoningEffort *string `json:"reasoningEffort"`
 	VisionSupported *bool   `json:"visionSupported"`
+	ContextWindow   *int    `json:"contextWindow"`
+	MaxOutputTokens *int    `json:"maxOutputTokens"`
 }
 
 func (a *App) handleClaudeProfilesList(w http.ResponseWriter, _ *http.Request) {
@@ -135,15 +137,16 @@ func (a *App) handleClaudeProfileCreate(w http.ResponseWriter, r *http.Request) 
 		Model:           optionalStringValue(req.Model),
 		SmallModel:      optionalStringValue(req.SmallModel),
 		SubagentModel:   optionalStringValue(req.SubagentModel),
-		Instruction:     optionalStringValue(req.Instruction),
 		ReasoningEffort: config.NormalizeClaudeReasoningEffort(optionalStringValue(req.ReasoningEffort)),
 		VisionSupported: optionalBoolValue(req.VisionSupported),
+		ContextWindow:   optionalIntValue(req.ContextWindow),
+		MaxOutputTokens: optionalIntValue(req.MaxOutputTokens),
 	}
-	if err := config.ValidateInstruction(profile.Instruction); err != nil {
+	if err := config.ValidateProfileTokenLimits(profile.ContextWindow, profile.MaxOutputTokens); err != nil {
 		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "claude_profile_instruction_invalid",
-			Message: "claude profile instruction is invalid",
+			Code:    "claude_profile_limits_invalid",
+			Message: "claude profile token limits are invalid",
 			Details: err.Error(),
 		})
 		return
@@ -158,6 +161,12 @@ func (a *App) handleClaudeProfileCreate(w http.ResponseWriter, r *http.Request) 
 		}
 		if req.VisionSupported == nil {
 			profile.VisionSupported = current.VisionSupported
+		}
+		if req.ContextWindow == nil {
+			profile.ContextWindow = current.ContextWindow
+		}
+		if req.MaxOutputTokens == nil {
+			profile.MaxOutputTokens = current.MaxOutputTokens
 		}
 		updated.Claude.Profiles[index] = profile
 	} else {
@@ -304,9 +313,6 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 	if req.SubagentModel != nil {
 		current.SubagentModel = optionalStringValue(req.SubagentModel)
 	}
-	if req.Instruction != nil {
-		current.Instruction = optionalStringValue(req.Instruction)
-	}
 	if req.AuthToken != nil {
 		current.AuthToken = optionalStringValue(req.AuthToken)
 	}
@@ -316,11 +322,17 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 	if req.VisionSupported != nil {
 		current.VisionSupported = *req.VisionSupported
 	}
-	if err := config.ValidateInstruction(current.Instruction); err != nil {
+	if req.ContextWindow != nil {
+		current.ContextWindow = *req.ContextWindow
+	}
+	if req.MaxOutputTokens != nil {
+		current.MaxOutputTokens = *req.MaxOutputTokens
+	}
+	if err := config.ValidateProfileTokenLimits(current.ContextWindow, current.MaxOutputTokens); err != nil {
 		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "claude_profile_instruction_invalid",
-			Message: "claude profile instruction is invalid",
+			Code:    "claude_profile_limits_invalid",
+			Message: "claude profile token limits are invalid",
 			Details: err.Error(),
 		})
 		return
@@ -569,13 +581,21 @@ func adminClaudeProfileViewFromConfig(profile config.ClaudeProfile) adminClaudeP
 		Model:           strings.TrimSpace(profile.Model),
 		SmallModel:      strings.TrimSpace(profile.SmallModel),
 		SubagentModel:   strings.TrimSpace(profile.SubagentModel),
-		Instruction:     strings.TrimSpace(profile.Instruction),
 		ReasoningEffort: config.NormalizeClaudeReasoningEffort(profile.ReasoningEffort),
 		VisionSupported: profile.VisionSupported,
+		ContextWindow:   profile.ContextWindow,
+		MaxOutputTokens: profile.MaxOutputTokens,
 		BuiltIn:         profile.BuiltIn,
 		Persisted:       !profile.BuiltIn,
 		ReadOnly:        profile.BuiltIn,
 	}
+}
+
+func optionalIntValue(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func optionalStringValue(value *string) string {

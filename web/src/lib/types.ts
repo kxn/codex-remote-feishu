@@ -114,9 +114,10 @@ export interface ClaudeProfileSummary {
   model?: string;
   smallModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
   builtIn?: boolean;
   persisted: boolean;
   readOnly?: boolean;
@@ -138,9 +139,10 @@ export interface ClaudeProfileWriteRequest {
   model?: string;
   smallModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
 }
 
 export interface ProfileContextPreference {
@@ -160,9 +162,10 @@ export interface CodexProfileSummary {
   model?: string;
   reviewModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
   statusCode?: string;
   available: boolean;
   hasAPIKey?: boolean;
@@ -205,9 +208,10 @@ export interface CodexProfileWriteRequest {
   model?: string;
   reviewModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
 }
 
 export interface OpenCodeProfileSummary {
@@ -223,9 +227,10 @@ export interface OpenCodeProfileSummary {
   smallModel?: string;
   reviewModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
   projectConfigMode?: string;
   dataIsolationMode?: string;
   permissionMode?: string;
@@ -262,10 +267,12 @@ export interface OpenCodeProfileWriteRequest {
   apiKey?: string;
   model?: string;
   smallModel?: string;
+  reviewModel?: string;
   subagentModel?: string;
-  instruction?: string;
   reasoningEffort?: string;
   visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
 }
 
 export interface FeishuAppMutation {
@@ -746,4 +753,52 @@ export interface TeamRoleResponse {
 
 export interface TeamProjectResponse {
   project: TeamProjectSummary;
+}
+
+export interface ModelCard {
+  id: string;
+  displayName: string;
+  family: string;
+  aliases?: string[];
+  prefixes?: string[];
+  contextWindow: number;
+  maxOutputTokens: number;
+  vision: boolean;
+  reasoning: boolean;
+  reasoningEfforts?: string[];
+  defaultReasoningEffort?: string;
+  supportsPriceGuard272K?: boolean;
+}
+
+export interface ModelCardsResponse {
+  schemaVersion: number;
+  updatedAt?: string;
+  source?: string;
+  count: number;
+  cards: ModelCard[];
+}
+
+export interface ModelCardsRefreshResponse extends ModelCardsResponse {
+  updated: boolean;
+}
+
+export interface ModelDiscoverRequest {
+  backend: "claude" | "codex" | "opencode";
+  providerType?: string;
+  baseURL: string;
+  token: string;
+  profileID?: string;
+}
+
+export interface DiscoveredModel {
+  id: string;
+  ownedBy?: string;
+  matched: boolean;
+  matchKind?: string;
+  card?: ModelCard;
+}
+
+export interface ModelDiscoverResponse {
+  models: DiscoveredModel[];
+  endpoint?: string;
 }

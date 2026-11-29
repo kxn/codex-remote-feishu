@@ -46,7 +46,7 @@ func (a *App) applyClaudeHeadlessProfileEnv(baseEnv []string, backend agentproto
 	if !ok {
 		return nil, config.ClaudeRuntimeSettings{}, fmt.Errorf("claude profile %q context preference not found", profile.ID)
 	}
-	if preference.Mode == state.ClaudeContextModeExtended {
+	if preference.Mode == state.ClaudeContextModeExtended || (!profile.BuiltIn && profile.ContextWindow >= 1000000) {
 		model, _ := config.SplitClaudeExtendedContextSuffix(profile.Model)
 		if profile.BuiltIn {
 			model = "sonnet"

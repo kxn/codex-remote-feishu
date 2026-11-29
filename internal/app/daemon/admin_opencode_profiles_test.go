@@ -111,7 +111,7 @@ func TestAdminOpenCodeProfileUpdatePreservesOmittedHiddenFields(t *testing.T) {
 	writeExecutableFile(t, binaryPath, "wrapper-binary")
 	app, configPath, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
 
-	createBody := `{"name":"Team OpenCode","providerType":"google_gemini","apiKey":"secret-v1","model":"gemini-2.5-pro","smallModel":"gemini-2.5-flash","reviewModel":"kimi-review","subagentModel":"gemini-agent","instruction":"be precise","reasoningEffort":"high","projectConfigMode":"disable","dataIsolationMode":"process","permissionMode":"ask"}`
+	createBody := `{"name":"Team OpenCode","providerType":"google_gemini","apiKey":"secret-v1","model":"gemini-2.5-pro","smallModel":"gemini-2.5-flash","reviewModel":"kimi-review","subagentModel":"gemini-agent","instruction":"be precise","reasoningEffort":"high","contextWindow":1048576,"maxOutputTokens":65536,"projectConfigMode":"disable","dataIsolationMode":"process","permissionMode":"ask"}`
 	rec := performAdminRequest(t, app, http.MethodPost, "/api/admin/opencode/profiles", createBody)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d body=%s", rec.Code, rec.Body.String())
@@ -124,7 +124,7 @@ func TestAdminOpenCodeProfileUpdatePreservesOmittedHiddenFields(t *testing.T) {
 		t.Fatalf("decode create: %v", err)
 	}
 
-	updateBody := `{"name":"Team OpenCode","model":"gemini-2.5-pro-latest","smallModel":"gemini-2.5-flash-2","subagentModel":"gemini-agent-2","instruction":"be exact","reasoningEffort":"medium"}`
+	updateBody := `{"name":"Team OpenCode","model":"gemini-2.5-pro-latest","smallModel":"gemini-2.5-flash-2","subagentModel":"gemini-agent-2","reasoningEffort":"medium","contextWindow":500000,"maxOutputTokens":32768}`
 	rec = performAdminRequestWithIfMatch(t, app, http.MethodPut, "/api/admin/opencode/profiles/"+createPayload.Profile.ID, updateBody, createETag)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update status = %d body=%s", rec.Code, rec.Body.String())
@@ -160,9 +160,9 @@ func TestAdminOpenCodeProfileUpdatePreservesOmittedHiddenFields(t *testing.T) {
 		t.Fatalf("PermissionMode = %q, want preserved ask", current.PermissionMode)
 	}
 	if current.Model != "gemini-2.5-pro-latest" || current.SmallModel != "gemini-2.5-flash-2" ||
-		current.SubagentModel != "gemini-agent-2" || current.Instruction != "be exact" ||
-		current.ReasoningEffort != "medium" {
-		t.Fatalf("visible fields were not updated: %#v", current)
+		current.SubagentModel != "gemini-agent-2" || current.Instruction != "" ||
+		current.ReasoningEffort != "medium" || current.ContextWindow != 500000 || current.MaxOutputTokens != 32768 {
+		t.Fatalf("visible fields were not updated properly: %#v", current)
 	}
 }
 

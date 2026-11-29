@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
@@ -80,6 +81,9 @@ func ClaudeProfileRuntimeSettings(profile ClaudeProfile) ClaudeRuntimeSettings {
 	}
 	if value := strings.TrimSpace(profile.SubagentModel); value != "" {
 		settings.Env[ClaudeSubagentModelEnv] = value
+	}
+	if profile.MaxOutputTokens > 0 {
+		settings.Env[ClaudeMaxOutputTokensEnv] = strconv.Itoa(profile.MaxOutputTokens)
 	}
 	return MergeClaudeRuntimeSettings(settings, ClaudeReasoningRuntimeSettings(profile.ReasoningEffort))
 }

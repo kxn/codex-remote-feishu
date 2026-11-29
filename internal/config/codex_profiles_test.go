@@ -97,14 +97,28 @@ func TestMigrateLegacyCodexProvidersKeepsIncompleteProfileVisible(t *testing.T) 
 	}
 }
 
-func TestPrepareCodexAPIProfileCreateRequiresModelAndReasoning(t *testing.T) {
-	for _, input := range []CodexAPIProfileInput{
-		{Name: "Missing Model", BaseURL: "https://proxy.example/v1", APIKey: "secret", ReasoningEffort: "high"},
-		{Name: "Missing Reasoning", BaseURL: "https://proxy.example/v1", APIKey: "secret", Model: "gpt-5.5"},
-	} {
-		if _, err := PrepareCodexAPIProfileCreate(nil, input); err == nil {
-			t.Fatalf("PrepareCodexAPIProfileCreate(%#v) expected validation error", input)
-		}
+func TestPrepareCodexAPIProfileCreateRequiresModelAndAllowsOptionalReasoning(t *testing.T) {
+	if _, err := PrepareCodexAPIProfileCreate(nil, CodexAPIProfileInput{
+		Name: "Missing Model", BaseURL: "https://proxy.example/v1", APIKey: "secret", ReasoningEffort: "high",
+	}); err == nil {
+		t.Fatal("expected validation error when model is missing")
+	}
+	created, err := PrepareCodexAPIProfileCreate(nil, CodexAPIProfileInput{
+		Name: "Optional Reasoning", BaseURL: "https://proxy.example/v1", APIKey: "secret", Model: "gpt-5.5",
+		ContextWindow: 500000, MaxOutputTokens: 64000,
+	})
+	if err != nil {
+		t.Fatalf("PrepareCodexAPIProfileCreate with empty reasoningEffort failed: %v", err)
+	}
+	cur, ok := CurrentCodexAPIProfile(created)
+	if !ok || cur.ContextWindow != 500000 || cur.MaxOutputTokens != 64000 || cur.ReasoningEffort != "" {
+		t.Fatalf("unexpected created profile: %#v (ok=%v)", cur, ok)
+	}
+	if _, err := PrepareCodexAPIProfileCreate(nil, CodexAPIProfileInput{
+		Name: "Bad Limit", BaseURL: "https://proxy.example/v1", APIKey: "secret", Model: "gpt-5.5",
+		ContextWindow: -1,
+	}); err == nil {
+		t.Fatal("expected negative ContextWindow to fail validation")
 	}
 }
 

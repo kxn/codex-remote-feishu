@@ -23,7 +23,6 @@ describe("OpenCodeProfileSection", () => {
         smallModel: "gemini-2.5-flash",
         reviewModel: "hidden-review",
         subagentModel: "gemini-agent",
-        instruction: "be precise",
         reasoningEffort: "high",
         projectConfigMode: "disable",
         dataIsolationMode: "process",
@@ -49,8 +48,10 @@ describe("OpenCodeProfileSection", () => {
               model: body.model,
               smallModel: body.smallModel,
               subagentModel: body.subagentModel,
-              instruction: body.instruction,
               reasoningEffort: body.reasoningEffort,
+              visionSupported: body.visionSupported,
+              contextWindow: body.contextWindow,
+              maxOutputTokens: body.maxOutputTokens,
               builtIn: false,
               persisted: true,
               readOnly: false,
@@ -74,8 +75,10 @@ describe("OpenCodeProfileSection", () => {
               model: body.model,
               smallModel: body.smallModel,
               subagentModel: body.subagentModel,
-              instruction: body.instruction,
               reasoningEffort: body.reasoningEffort,
+              visionSupported: body.visionSupported,
+              contextWindow: body.contextWindow,
+              maxOutputTokens: body.maxOutputTokens,
               builtIn: false,
               persisted: true,
               readOnly: false,
@@ -109,6 +112,7 @@ describe("OpenCodeProfileSection", () => {
     expect(screen.queryByText("permissionMode")).not.toBeInTheDocument();
     expect(screen.queryByText("OPENCODE_CONFIG_CONTENT")).not.toBeInTheDocument();
     expect(screen.queryByText("ACP")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/指令/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/协议类型/)).toHaveValue("google_gemini");
     expect(screen.getByPlaceholderText("输入新的 API Key")).toHaveValue("");
 
@@ -119,14 +123,12 @@ describe("OpenCodeProfileSection", () => {
     await user.type(screen.getByLabelText(/端点地址/), "https://proxy.second/v1");
     await user.clear(screen.getByLabelText("主模型"));
     await user.type(screen.getByLabelText("主模型"), "kimi-k2-pro");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.clear(screen.getByLabelText("轻量模型"));
     await user.type(screen.getByLabelText("轻量模型"), "kimi-small-2");
     await user.clear(screen.getByLabelText("子代理模型"));
     await user.type(screen.getByLabelText("子代理模型"), "kimi-agent-2");
-    await user.clear(screen.getByLabelText("推理强度"));
-    await user.type(screen.getByLabelText("推理强度"), "medium");
-    await user.clear(screen.getByLabelText(/指令/));
-    await user.type(screen.getByLabelText(/指令/), "be exact");
+    await user.selectOptions(screen.getByLabelText("推理强度"), "medium");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
     expect(await screen.findByText("OpenCode 配置已保存。")).toBeInTheDocument();
@@ -144,9 +146,10 @@ describe("OpenCodeProfileSection", () => {
       model: "kimi-k2-pro",
       smallModel: "kimi-small-2",
       subagentModel: "kimi-agent-2",
-      instruction: "be exact",
       reasoningEffort: "medium",
       visionSupported: false,
+      contextWindow: 0,
+      maxOutputTokens: 0,
     });
 
     await user.click(screen.getByRole("button", { name: /新增配置/ }));
@@ -154,11 +157,12 @@ describe("OpenCodeProfileSection", () => {
     expect(screen.getByLabelText(/协议类型/)).toHaveValue("openai_compatible_chat");
     await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
     await user.type(screen.getByLabelText(/API Key/), "new-secret");
-    await user.type(screen.getByLabelText("主模型"), "kimi-k2");
+    await user.type(screen.getByLabelText("主模型"), "auto/kimi-k3.1-pro");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.type(screen.getByLabelText("轻量模型"), "kimi-small");
     await user.type(screen.getByLabelText("子代理模型"), "kimi-agent");
-    await user.type(screen.getByLabelText("推理强度"), "high");
-    await user.type(screen.getByLabelText(/指令/), "be useful");
+    await user.selectOptions(screen.getByLabelText("推理强度"), "high");
+    await user.selectOptions(screen.getByLabelText("最大输出长度"), "131072");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
 
     expect(await screen.findByText("OpenCode 配置已创建。")).toBeInTheDocument();
@@ -171,12 +175,13 @@ describe("OpenCodeProfileSection", () => {
       providerType: "openai_compatible_chat",
       baseURL: "https://proxy.new/v1",
       apiKey: "new-secret",
-      model: "kimi-k2",
+      model: "auto/kimi-k3.1-pro",
       smallModel: "kimi-small",
       subagentModel: "kimi-agent",
-      instruction: "be useful",
       reasoningEffort: "high",
-      visionSupported: false,
+      visionSupported: true,
+      contextWindow: 0,
+      maxOutputTokens: 131072,
     });
   });
 

@@ -1,0 +1,4432 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-29T00:00:00Z",
+  "source": "models.dev+overrides",
+  "cards": [
+    {
+      "id": "gpt-5-family",
+      "displayName": "OpenAI GPT-5 系列（家族回退）",
+      "family": "OpenAI GPT",
+      "aliases": [
+        "gpt-5.5"
+      ],
+      "prefixes": [
+        "gpt-5"
+      ],
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-4-family",
+      "displayName": "OpenAI GPT-4 系列（家族回退）",
+      "family": "OpenAI GPT",
+      "prefixes": [
+        "gpt-4.1",
+        "gpt-4o",
+        "gpt-4"
+      ],
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "openai-o-family",
+      "displayName": "OpenAI o3 / o4 系列（家族回退）",
+      "family": "OpenAI o-series",
+      "prefixes": [
+        "o3",
+        "o4"
+      ],
+      "contextWindow": 200000,
+      "maxOutputTokens": 100000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "claude-opus-4-6",
+      "displayName": "Claude Opus 4.6",
+      "family": "Anthropic Claude",
+      "aliases": [
+        "claude-opus-4.6"
+      ],
+      "prefixes": [
+        "claude-opus-4",
+        "claude-4-opus"
+      ],
+      "contextWindow": 200000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "family": "Anthropic Claude",
+      "aliases": [
+        "claude-sonnet-4.6"
+      ],
+      "prefixes": [
+        "claude-sonnet-4",
+        "claude-4-sonnet",
+        "claude-"
+      ],
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "displayName": "Claude Haiku 4.5",
+      "family": "Anthropic Claude",
+      "aliases": [
+        "claude-haiku-4.5"
+      ],
+      "prefixes": [
+        "claude-haiku-4",
+        "claude-3-5-haiku"
+      ],
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "gemini-family",
+      "displayName": "Google Gemini 3 / 2.5（家族回退）",
+      "family": "Google Gemini",
+      "prefixes": [
+        "gemini-3",
+        "gemini-2.5",
+        "gemini-"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "displayName": "DeepSeek V4 Flash",
+      "family": "DeepSeek V4",
+      "aliases": [
+        "deepseek-v4"
+      ],
+      "prefixes": [
+        "deepseek-v4"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-family",
+      "displayName": "DeepSeek V3 / R1（家族回退）",
+      "family": "DeepSeek",
+      "prefixes": [
+        "deepseek-v3",
+        "deepseek-r1",
+        "deepseek-"
+      ],
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mimo-v2.5",
+      "displayName": "Xiaomi MiMo V2",
+      "family": "Xiaomi MiMo",
+      "prefixes": [
+        "mimo-v2",
+        "mimo-"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3-family",
+      "displayName": "Moonshot Kimi K3 / K2.5（家族回退）",
+      "family": "Moonshot Kimi",
+      "prefixes": [
+        "kimi-k3",
+        "kimi-k2.5",
+        "kimi-k2.6",
+        "kimi-k2.7",
+        "kimi-k2.8"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2-family",
+      "displayName": "Moonshot Kimi K2（家族回退）",
+      "family": "Moonshot Kimi",
+      "prefixes": [
+        "kimi-k2",
+        "kimi-"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "glm-5-family",
+      "displayName": "Zhipu GLM-5（家族回退）",
+      "family": "Zhipu GLM",
+      "prefixes": [
+        "glm-5"
+      ],
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4v-family",
+      "displayName": "Zhipu GLM-4 Vision（家族回退）",
+      "family": "Zhipu GLM",
+      "prefixes": [
+        "glm-4v",
+        "glm-4.5v",
+        "glm-4.6v",
+        "glm-5v"
+      ],
+      "contextWindow": 131072,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "glm-4-family",
+      "displayName": "Zhipu GLM-4（家族回退）",
+      "family": "Zhipu GLM",
+      "prefixes": [
+        "glm-4",
+        "glm-"
+      ],
+      "contextWindow": 200000,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-family",
+      "displayName": "MiniMax M2（家族回退）",
+      "family": "MiniMax",
+      "prefixes": [
+        "minimax-m2",
+        "minimax-"
+      ],
+      "contextWindow": 204800,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen-vl-family",
+      "displayName": "Qwen VL（家族回退）",
+      "family": "Alibaba Qwen",
+      "prefixes": [
+        "qwen3-vl",
+        "qwen2.5-vl"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "qwen-family",
+      "displayName": "Qwen3 / QwQ（家族回退）",
+      "family": "Alibaba Qwen",
+      "prefixes": [
+        "qwen3",
+        "qwq",
+        "qwen"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-family",
+      "displayName": "xAI Grok（家族回退）",
+      "family": "xAI Grok",
+      "prefixes": [
+        "grok-4",
+        "grok-3",
+        "grok-"
+      ],
+      "contextWindow": 256000,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-family",
+      "displayName": "ByteDance Doubao / Seed（家族回退）",
+      "family": "ByteDance Seed",
+      "prefixes": [
+        "doubao-seed",
+        "seed-code",
+        "doubao-"
+      ],
+      "contextWindow": 256000,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-family",
+      "displayName": "Mistral / Devstral / Codestral（家族回退）",
+      "family": "Mistral",
+      "prefixes": [
+        "devstral",
+        "codestral",
+        "mistral-"
+      ],
+      "contextWindow": 256000,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "llama-4-family",
+      "displayName": "Meta Llama 4（家族回退）",
+      "family": "Meta Llama",
+      "prefixes": [
+        "llama-4"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "claude-fable-5",
+      "displayName": "Claude Fable 5",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-fable-5-1",
+      "displayName": "Claude Fable 5.1",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-fable-5-1@default",
+      "displayName": "Claude Fable 5.1",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-fable-5-2",
+      "displayName": "Claude Fable 5.2",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-fable-5-2@default",
+      "displayName": "Claude Fable 5.2",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-fable-5@default",
+      "displayName": "Claude Fable 5",
+      "family": "claude-fable",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-haiku-4-5-20251001",
+      "displayName": "Claude Haiku 4.5",
+      "family": "claude-haiku",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "claude-haiku-4-5@20251001",
+      "displayName": "Claude Haiku 4.5",
+      "family": "claude-haiku",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5",
+      "family": "claude-haiku",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "claude-haiku-5-5@default",
+      "displayName": "Claude Haiku 5.5",
+      "family": "claude-haiku",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "claude-opus-4-1@20250805",
+      "displayName": "Claude Opus 4.1",
+      "family": "claude-opus",
+      "contextWindow": 200000,
+      "maxOutputTokens": 32000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-5",
+      "displayName": "Claude Opus 4.5 (latest)",
+      "family": "claude-opus",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-5-20251101",
+      "displayName": "Claude Opus 4.5",
+      "family": "claude-opus",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-5@20251101",
+      "displayName": "Claude Opus 4.5",
+      "family": "claude-opus",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-6@default",
+      "displayName": "Claude Opus 4.6",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-7",
+      "displayName": "Claude Opus 4.7",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-7@default",
+      "displayName": "Claude Opus 4.7",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-8",
+      "displayName": "Claude Opus 4.8",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4-8@default",
+      "displayName": "Claude Opus 4.8",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-4@20250514",
+      "displayName": "Claude Opus 4",
+      "family": "claude-opus",
+      "contextWindow": 200000,
+      "maxOutputTokens": 32000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-5",
+      "displayName": "Claude Opus 5",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-5-5@default",
+      "displayName": "Claude Opus 5.5",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-5@default",
+      "displayName": "Claude Opus 5",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "displayName": "Claude Sonnet 4.5 (latest)",
+      "family": "claude-sonnet",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4-5-20250929",
+      "displayName": "Claude Sonnet 4.5",
+      "family": "claude-sonnet",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4-5@20250929",
+      "displayName": "Claude Sonnet 4.5",
+      "family": "claude-sonnet",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4-6@default",
+      "displayName": "Claude Sonnet 4.6",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-4@20250514",
+      "displayName": "Claude Sonnet 4",
+      "family": "claude-sonnet",
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5",
+      "displayName": "Claude Sonnet 5",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5-5@default",
+      "displayName": "Claude Sonnet 5.5",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5@default",
+      "displayName": "Claude Sonnet 5",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "codestral-2",
+      "displayName": "Codestral 2",
+      "family": "codestral",
+      "contextWindow": 128000,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "codestral-2508",
+      "displayName": "Codestral 25.08",
+      "family": "codestral",
+      "contextWindow": 256000,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "codestral-latest",
+      "displayName": "Codestral (latest)",
+      "family": "codestral",
+      "contextWindow": 256000,
+      "maxOutputTokens": 4096,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "deep-research-max-preview-04-2026",
+      "displayName": "Deep Research Max Preview (Apr-21-2026)",
+      "family": "gemini-deep-research-max",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deep-research-preview-04-2026",
+      "displayName": "Deep Research Preview (Apr-21-2026)",
+      "family": "gemini-deep-research",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-flash",
+      "displayName": "DeepSeek V4.1 Flash 1017",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1",
+      "displayName": "DeepSeek R1",
+      "family": "deepseek-r",
+      "contextWindow": 131072,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-0528",
+      "displayName": "siliconflow/deepseek-r1-0528",
+      "family": "deepseek-r",
+      "contextWindow": 163840,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-llama-70b",
+      "displayName": "DeepSeek R1 Distill Llama 70B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-llama-8b",
+      "displayName": "DeepSeek R1 Distill Llama 8B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-1-5b",
+      "displayName": "DeepSeek R1 Distill Qwen 1.5B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-14b",
+      "displayName": "DeepSeek R1 Distill Qwen 14B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-32b",
+      "displayName": "DeepSeek R1 Distill Qwen 32B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-r1-distill-qwen-7b",
+      "displayName": "DeepSeek R1 Distill Qwen 7B",
+      "family": "deepseek-r",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v3",
+      "displayName": "DeepSeek V3",
+      "family": "deepseek",
+      "contextWindow": 65536,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "deepseek-v3-0324",
+      "displayName": "siliconflow/deepseek-v3-0324",
+      "family": "deepseek",
+      "contextWindow": 163840,
+      "maxOutputTokens": 163840,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "deepseek-v3-1",
+      "displayName": "DeepSeek V3.1",
+      "family": "deepseek",
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "deepseek-v3-2-exp",
+      "displayName": "DeepSeek V3.2 Exp",
+      "family": "deepseek",
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "deepseek-v3.1-terminus",
+      "displayName": "siliconflow/deepseek-v3.1-terminus",
+      "family": "deepseek",
+      "contextWindow": 163840,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-1017",
+      "displayName": "DeepSeek V4.1 Flash 1017",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-260910",
+      "displayName": "DeepSeek V4.1 Flash",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-261017",
+      "displayName": "DeepSeek V4.1 Flash 1017",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-economy-261017",
+      "displayName": "DeepSeek V4.1 Flash 1017 Economy",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-flash-0731",
+      "displayName": "DeepSeek V4 Flash 0731",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-flash-ga-260731",
+      "displayName": "DeepSeek V4 Flash 0731",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-flash-vision-exp",
+      "displayName": "DeepSeek V4 Flash Vision Exp",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "displayName": "DeepSeek V4 Pro",
+      "family": "deepseek-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-pro-0813",
+      "displayName": "DeepSeek V4 Pro 0813",
+      "family": "deepseek-pro",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-pro-ga-260813",
+      "displayName": "DeepSeek V4 Pro 0813",
+      "family": "deepseek-pro",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4.1-flash-1017",
+      "displayName": "DeepSeek V4.1 Flash 1017",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4.1-flash-1017-maas",
+      "displayName": "DeepSeek V4.1 Flash 1017",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4.1-flash-economy",
+      "displayName": "DeepSeek V4.1 Flash",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-0-lite-260428",
+      "displayName": "Seed 2.0 Lite",
+      "family": "seed-lite",
+      "contextWindow": 256000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-0-mini-260428",
+      "displayName": "Seed 2.0 Mini",
+      "family": "seed-mini",
+      "contextWindow": 256000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-0-pro-260215",
+      "displayName": "Seed 2.0 Pro",
+      "family": "seed-pro",
+      "contextWindow": 256000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-1-lite-260915",
+      "displayName": "Seed 2.1 Lite",
+      "family": "seed-lite",
+      "contextWindow": 1024000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260628",
+      "displayName": "Seed 2.1 Pro",
+      "family": "seed-pro",
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260915",
+      "displayName": "Seed 2.1 Pro",
+      "family": "seed-pro",
+      "contextWindow": 1024000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-1-turbo-260628",
+      "displayName": "Seed 2.1 Turbo",
+      "family": "seed-turbo",
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2.0-mini",
+      "displayName": "Seed 2.0 Mini",
+      "family": "seed-mini",
+      "contextWindow": 256000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2.1-lite",
+      "displayName": "Seed 2.1 Lite",
+      "family": "seed-lite",
+      "contextWindow": 1024000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2.1-pro",
+      "displayName": "Seed 2.1 Pro",
+      "family": "seed-pro",
+      "contextWindow": 1024000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-character-260628",
+      "displayName": "Seed Character",
+      "family": "seed",
+      "contextWindow": 128000,
+      "maxOutputTokens": 32000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "displayName": "Seed Evolving",
+      "family": "seed",
+      "contextWindow": 1024000,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "displayName": "Gemini 2.5 Flash",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-2.5-flash-image",
+      "displayName": "Nano Banana",
+      "family": "nano-banana",
+      "contextWindow": 65536,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-2.5-flash-lite",
+      "displayName": "Gemini 2.5 Flash-Lite",
+      "family": "gemini-flash-lite",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-2.5-flash-preview-tts",
+      "displayName": "Gemini 2.5 Flash Preview TTS",
+      "family": "gemini-tts-flash",
+      "contextWindow": 8192,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-2.5-flash-tts",
+      "displayName": "Gemini 2.5 Flash TTS",
+      "family": "gemini-tts-flash",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "displayName": "Gemini 2.5 Pro",
+      "family": "gemini-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-2.5-pro-preview-tts",
+      "displayName": "Gemini 2.5 Pro Preview TTS",
+      "family": "gemini-tts-pro",
+      "contextWindow": 8192,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-2.5-pro-tts",
+      "displayName": "Gemini 2.5 Pro TTS",
+      "family": "gemini-tts-pro",
+      "contextWindow": 32768,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "displayName": "Gemini 3 Flash Preview",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3-pro-image",
+      "displayName": "Nano Banana Pro",
+      "family": "nano-banana-pro",
+      "contextWindow": 65536,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-flash-image",
+      "displayName": "Nano Banana 2",
+      "family": "nano-banana",
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "displayName": "Gemini 3.1 Flash Lite",
+      "family": "gemini-flash-lite",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-flash-lite-image",
+      "displayName": "Nano Banana 2 Lite",
+      "family": "nano-banana-lite",
+      "contextWindow": 65536,
+      "maxOutputTokens": 4096,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-flash-live-preview",
+      "displayName": "Gemini 3.1 Flash Live Preview",
+      "family": "gemini-live",
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-flash-tts-preview",
+      "displayName": "Gemini 3.1 Flash TTS Preview",
+      "family": "gemini-tts-flash",
+      "contextWindow": 8192,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "displayName": "Gemini 3.1 Pro Preview",
+      "family": "gemini-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.1-pro-preview-customtools",
+      "displayName": "Gemini 3.1 Pro Preview Custom Tools",
+      "family": "gemini-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "displayName": "Gemini 3.5 Flash",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "displayName": "Gemini 3.5 Flash Lite",
+      "family": "gemini-flash-lite",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.5-live-translate-preview",
+      "displayName": "Gemini 3.5 Live Translate Preview",
+      "family": "gemini-live-translate",
+      "contextWindow": 16384,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "displayName": "Gemini 3.6 Flash",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "displayName": "Gemini 3.7 Flash",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "displayName": "Gemini 3.8 Flash",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-4-argon",
+      "displayName": "Gemini 4 Argon",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "displayName": "Gemini 4 Carbon",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "displayName": "Gemini 4 Hydrogen",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-4-neon",
+      "displayName": "Gemini 4 Neon",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-flash-latest",
+      "displayName": "Gemini Flash Latest",
+      "family": "gemini-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-flash-lite-latest",
+      "displayName": "Gemini Flash-Lite Latest",
+      "family": "gemini-flash-lite",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-nano-banana-2.1",
+      "displayName": "Nano Banana 2.1",
+      "family": "nano-banana",
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-pro-latest",
+      "displayName": "Gemini Pro Latest",
+      "family": "gemini-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemma-4-26b-a4b-it",
+      "displayName": "Gemma 4 26B A4B IT",
+      "family": "gemma",
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemma-4-26b-a4b-it-maas",
+      "displayName": "Gemma 4 26B A4B IT",
+      "family": "gemma",
+      "contextWindow": 262144,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemma-4-31b-it",
+      "displayName": "Gemma 4 31B IT",
+      "family": "gemma",
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4-32b-0414-128k",
+      "displayName": "GLM-4-32B-0414-128K",
+      "family": "glm",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "glm-4.5",
+      "displayName": "GLM-4.5",
+      "family": "glm",
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.5-air",
+      "displayName": "GLM-4.5-Air",
+      "family": "glm-air",
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.5-flash",
+      "displayName": "GLM-4.5-Flash",
+      "family": "glm-flash",
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.5v",
+      "displayName": "GLM-4.5V",
+      "family": "glmv",
+      "contextWindow": 64000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.6",
+      "displayName": "GLM-4.6",
+      "family": "glm",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.6v-flash",
+      "displayName": "GLM-4.6V-Flash",
+      "family": "glmv-flash",
+      "contextWindow": 128000,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.7-flash",
+      "displayName": "GLM-4.7-Flash",
+      "family": "glm-flash",
+      "contextWindow": 200000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.7-flashx",
+      "displayName": "GLM-4.7-FlashX",
+      "family": "glm-flash",
+      "contextWindow": 200000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5",
+      "displayName": "GLM-5",
+      "family": "glm",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5-2",
+      "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5-2-260617",
+      "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5-3-flash-260828",
+      "displayName": "GLM-5.3-Flash",
+      "family": "glm-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5-turbo",
+      "displayName": "GLM-5-Turbo",
+      "family": "glm-turbo",
+      "contextWindow": 200000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.1",
+      "displayName": "GLM-5.1",
+      "family": "glm",
+      "contextWindow": 202752,
+      "maxOutputTokens": 128000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.2",
+      "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.2-highspeed",
+      "displayName": "GLM-5.2 Highspeed",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.2-maas",
+      "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 64000,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3",
+      "displayName": "GLM-5.3",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "displayName": "GLM-5.3-Flash",
+      "family": "glm-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "displayName": "GLM-5.3-FlashX",
+      "family": "glm-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3-flashx-legal",
+      "displayName": "GLM-5.3-FlashX-Legal",
+      "family": "glm-flash-legal",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3-highspeed",
+      "displayName": "GLM-5.3 Highspeed",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.3-prime",
+      "displayName": "GLM-5.3 Prime",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.4",
+      "displayName": "GLM-5.4",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5v-turbo",
+      "displayName": "GLM-5V-Turbo",
+      "family": "glmv-turbo",
+      "contextWindow": 200000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-4.1-mini",
+      "displayName": "GPT-4.1 mini",
+      "family": "gpt-mini",
+      "contextWindow": 1047576,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-4o-2024-08-06",
+      "displayName": "GPT-4o (2024-08-06)",
+      "family": "gpt",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-4o-2024-11-20",
+      "displayName": "GPT-4o (2024-11-20)",
+      "family": "gpt",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-4o-mini",
+      "displayName": "GPT-4o mini",
+      "family": "gpt-mini",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5",
+      "displayName": "GPT-5",
+      "family": "gpt",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5-mini",
+      "displayName": "GPT-5 Mini",
+      "family": "gpt-mini",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5-nano",
+      "displayName": "GPT-5 Nano",
+      "family": "gpt-nano",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5-pro",
+      "displayName": "GPT-5 Pro",
+      "family": "gpt-pro",
+      "contextWindow": 400000,
+      "maxOutputTokens": 272000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.1",
+      "displayName": "GPT-5.1",
+      "family": "gpt",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.2",
+      "displayName": "GPT-5.2",
+      "family": "gpt",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.2-pro",
+      "displayName": "GPT-5.2 Pro",
+      "family": "gpt-pro",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "displayName": "GPT-5.3 Codex",
+      "family": "gpt-codex",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "displayName": "GPT-5.4 mini",
+      "family": "gpt-mini",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "displayName": "GPT-5.4 nano",
+      "family": "gpt-nano",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "displayName": "GPT-5.4 Pro",
+      "family": "gpt-pro",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.5",
+      "displayName": "GPT-5.5",
+      "family": "gpt",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.5-pro",
+      "displayName": "GPT-5.5 Pro",
+      "family": "gpt-pro",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.6",
+      "displayName": "GPT-5.6",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "displayName": "GPT-5.6 Luna",
+      "family": "gpt-luna",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "displayName": "GPT-5.6 Sol",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "displayName": "GPT-5.6 Terra",
+      "family": "gpt-terra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-6-astra",
+      "displayName": "GPT-6 Astra",
+      "family": "gpt-astra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6-astra-healthcare",
+      "displayName": "GPT-6 Astra Healthcare",
+      "family": "gpt-astra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "family": "gpt-luna",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6-sol",
+      "displayName": "GPT-6 Sol",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "displayName": "GPT-6.1 Sol",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.1-sol-healthcare",
+      "displayName": "GPT-6.1 Sol Healthcare",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "family": "gpt-terra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "displayName": "GPT-6.2 Astra",
+      "family": "gpt-astra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.2-astra-healthcare",
+      "displayName": "GPT-6.2 Astra Healthcare",
+      "family": "gpt-astra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "displayName": "GPT-6.2 Sol",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.2-sol-healthcare",
+      "displayName": "GPT-6.2 Sol Healthcare",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-daybreak-blue-latest",
+      "displayName": "Daybreak Blue",
+      "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-daybreak-red-latest",
+      "displayName": "Daybreak Red",
+      "family": "gpt",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-oss-120b-maas",
+      "displayName": "GPT OSS 120B",
+      "family": "gpt-oss",
+      "contextWindow": 131072,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.1-fast-non-reasoning",
+      "displayName": "Grok 4.1 Fast",
+      "family": "grok",
+      "contextWindow": 128000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "grok-4.1-fast-reasoning",
+      "displayName": "Grok 4.1 Fast (Reasoning)",
+      "family": "grok",
+      "contextWindow": 128000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.20-0309-non-reasoning",
+      "displayName": "Grok 4.20 (Non-Reasoning)",
+      "family": "grok",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "grok-4.20-0309-reasoning",
+      "displayName": "Grok 4.20 (Reasoning)",
+      "family": "grok",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.20-multi-agent-0309",
+      "displayName": "Grok 4.20 Multi-Agent",
+      "family": "grok",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.20-non-reasoning",
+      "displayName": "Grok 4.20 (Non-Reasoning)",
+      "family": "grok",
+      "contextWindow": 2000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "grok-4.20-reasoning",
+      "displayName": "Grok 4.20 (Reasoning)",
+      "family": "grok",
+      "contextWindow": 2000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.3",
+      "displayName": "Grok 4.3",
+      "family": "grok",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 30000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.5",
+      "displayName": "Grok 4.5",
+      "family": "grok",
+      "contextWindow": 500000,
+      "maxOutputTokens": 500000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.6",
+      "displayName": "Grok 4.6",
+      "family": "grok",
+      "contextWindow": 524288,
+      "maxOutputTokens": 500000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "grok-4.7",
+      "displayName": "Grok 4.7",
+      "family": "grok",
+      "contextWindow": 524288,
+      "maxOutputTokens": 500000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2-thinking",
+      "displayName": "Moonshot Kimi K2 Thinking",
+      "family": "kimi",
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2.5",
+      "displayName": "Moonshot Kimi K2.5",
+      "family": "kimi",
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2.6",
+      "displayName": "Moonshot Kimi K2.6",
+      "family": "kimi",
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "displayName": "Kimi K2.7 Code",
+      "family": "kimi-code",
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "displayName": "Kimi K2.7 Code HighSpeed",
+      "family": "kimi-code",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k2.8-preview",
+      "displayName": "Kimi K2.8 Preview",
+      "family": "kimi",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3",
+      "displayName": "Kimi K3",
+      "family": "kimi",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3-1-pro-261024",
+      "displayName": "Kimi K3.1 Pro",
+      "family": "kimi-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "displayName": "Kimi K3.1 Pro",
+      "family": "kimi-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "displayName": "Kimi K3.1 Pro Highspeed",
+      "family": "kimi-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3.1-pro-prime",
+      "displayName": "Kimi K3.1 Pro Prime",
+      "family": "kimi-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "ling-3.1-flash",
+      "displayName": "Ling 3.1 Flash",
+      "family": "ling-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "llama-4-maverick-17b-128e-instruct-maas",
+      "displayName": "Llama 4 Maverick 17B 128E Instruct",
+      "family": "llama",
+      "contextWindow": 524288,
+      "maxOutputTokens": 8192,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "llama-4-scout-17b-16e-instruct-maas",
+      "displayName": "Llama 4 Scout 17B Instruct",
+      "family": "llama",
+      "contextWindow": 1310720,
+      "maxOutputTokens": 8192,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "lyria-3-clip-preview",
+      "displayName": "Lyria 3 Clip Preview",
+      "family": "lyria-clip",
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "lyria-3-pro-preview",
+      "displayName": "Lyria 3 Pro Preview",
+      "family": "lyria-pro",
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "macaron-v1-tall",
+      "displayName": "Macaron V1 Tall",
+      "family": "macaron-tall",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "macaron-v1.1-coding-venti",
+      "displayName": "Macaron V1.1 Coding Venti",
+      "family": "macaron-venti",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "macaron-v1.1-venti",
+      "displayName": "Macaron V1.1 Venti",
+      "family": "macaron-venti",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "macaron-v1.1-venti-pro",
+      "displayName": "Macaron V1.1 Venti Pro",
+      "family": "macaron-venti",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "magistral-medium-latest",
+      "displayName": "Magistral Medium (latest)",
+      "family": "magistral-medium",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "displayName": "MiMo-V2.6-Flash",
+      "family": "mimo-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "displayName": "MiMo-V2.6-Pro",
+      "family": "mimo-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "displayName": "MiMo-V2.6-Pro-UltraSpeed",
+      "family": "mimo-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m2",
+      "displayName": "MiniMax-M2",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m2.1",
+      "displayName": "MiniMax-M2.1",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m2.5-highspeed",
+      "displayName": "MiniMax-M2.5-highspeed",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m2.7",
+      "displayName": "MiniMax-M2.7",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m2.7-highspeed",
+      "displayName": "MiniMax-M2.7-highspeed",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m3",
+      "displayName": "MiniMax-M3",
+      "family": "minimax-m",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m3.1-flash",
+      "displayName": "MiniMax-M3.1-Flash",
+      "family": "minimax-m-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m3.1-flash-preview",
+      "displayName": "MiniMax-M3.1-Flash-Preview",
+      "family": "minimax-m-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 512000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "ministral-14b-2512",
+      "displayName": "Ministral 3 14B",
+      "family": "ministral",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "ministral-14b-latest",
+      "displayName": "Ministral 3 14B (latest)",
+      "family": "ministral",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "ministral-3b-2512",
+      "displayName": "Ministral 3 3B",
+      "family": "ministral",
+      "contextWindow": 131072,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "ministral-3b-latest",
+      "displayName": "Ministral 3 3B (latest)",
+      "family": "ministral",
+      "contextWindow": 131072,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "ministral-8b-2512",
+      "displayName": "Ministral 3 8B",
+      "family": "ministral",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "ministral-8b-latest",
+      "displayName": "Ministral 3 8B (latest)",
+      "family": "ministral",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "mistral-embed",
+      "displayName": "Mistral Embed",
+      "family": "mistral-embed",
+      "contextWindow": 8000,
+      "maxOutputTokens": 3072,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "mistral-large-2512",
+      "displayName": "Mistral Large 3",
+      "family": "mistral-large",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "mistral-large-4",
+      "displayName": "Mistral Large 4",
+      "family": "mistral-large",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-large-latest",
+      "displayName": "Mistral Large (latest)",
+      "family": "mistral-large",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-medium-2604",
+      "displayName": "Mistral Medium 3.5",
+      "family": "mistral-medium",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-medium-3",
+      "displayName": "Mistral Medium 3",
+      "family": "mistral-medium",
+      "contextWindow": 131072,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "mistral-medium-latest",
+      "displayName": "Mistral Medium (latest)",
+      "family": "mistral-medium",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-small-2503",
+      "displayName": "Mistral Small 3.1 24B",
+      "family": "mistral-small",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "mistral-small-2603",
+      "displayName": "Mistral Small 4",
+      "family": "mistral-small",
+      "contextWindow": 262144,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-small-latest",
+      "displayName": "Mistral Small (latest)",
+      "family": "mistral-small",
+      "contextWindow": 262144,
+      "maxOutputTokens": 256000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "moonshot-kimi-k2-instruct",
+      "displayName": "Moonshot Kimi K2 Instruct",
+      "family": "kimi",
+      "contextWindow": 131072,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "muse-ember-1.0",
+      "displayName": "Muse Ember",
+      "family": "muse-ember",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 524288,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-spark-1.1",
+      "displayName": "Muse Spark 1.1",
+      "family": "muse-spark",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-spark-1.2",
+      "displayName": "Muse Spark 1.2",
+      "family": "muse-spark",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-spark-1.2-contributor",
+      "displayName": "Muse Spark 1.2 Contributor",
+      "family": "muse-spark",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-spark-1.3",
+      "displayName": "Muse Spark 1.3",
+      "family": "muse-spark",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-spark-1.3-contributor",
+      "displayName": "Muse Spark 1.3 Contributor",
+      "family": "muse-spark",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "displayName": "Muse Wonder",
+      "family": "muse-wonder",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "o3-pro",
+      "displayName": "o3-pro",
+      "family": "o-pro",
+      "contextWindow": 200000,
+      "maxOutputTokens": 100000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "qwen-deep-research",
+      "displayName": "Qwen Deep Research",
+      "family": "qwen-plus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-doc-turbo",
+      "displayName": "Qwen Doc Turbo",
+      "family": "qwen-turbo",
+      "contextWindow": 131072,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-flash",
+      "displayName": "Qwen Flash",
+      "family": "qwen-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen-long",
+      "displayName": "Qwen Long",
+      "family": "qwen-plus",
+      "contextWindow": 10000000,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-math-turbo",
+      "displayName": "Qwen Math Turbo",
+      "family": "qwen-math-turbo",
+      "contextWindow": 4096,
+      "maxOutputTokens": 3072,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-max",
+      "displayName": "Qwen Max",
+      "family": "qwen-max",
+      "contextWindow": 131072,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-mt-plus",
+      "displayName": "Qwen-MT Plus",
+      "family": "qwen-mt-plus",
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-plus",
+      "displayName": "Qwen Plus",
+      "family": "qwen-plus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen-plus-character",
+      "displayName": "Qwen Plus Character",
+      "family": "qwen-plus",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-plus-character-ja",
+      "displayName": "Qwen Plus Character (Japanese)",
+      "family": "qwen-plus",
+      "contextWindow": 8192,
+      "maxOutputTokens": 512,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-vl-ocr",
+      "displayName": "Qwen-VL OCR",
+      "family": "qwen-vl",
+      "contextWindow": 38192,
+      "maxOutputTokens": 8192,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "qwen3-asr-flash",
+      "displayName": "Qwen3-ASR Flash",
+      "family": "qwen-asr-flash",
+      "contextWindow": 53248,
+      "maxOutputTokens": 4096,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen3-coder-flash",
+      "displayName": "Qwen3 Coder Flash",
+      "family": "qwen-coder-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen3-omni-flash",
+      "displayName": "Qwen3-Omni Flash",
+      "family": "qwen-omni-flash",
+      "contextWindow": 65536,
+      "maxOutputTokens": 16384,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3-vl-30b-a3b",
+      "displayName": "Qwen3-VL 30B-A3B",
+      "family": "qwen-vl",
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3-vl-plus",
+      "displayName": "Qwen3-VL Plus",
+      "family": "qwen-vl-plus",
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-122b-a10b",
+      "displayName": "Qwen3.5 122B-A10B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-27b",
+      "displayName": "Qwen3.5 27B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-35b-a3b",
+      "displayName": "Qwen3.5 35B-A3B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-397b-a17b",
+      "displayName": "Qwen3.5 397B-A17B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-flash",
+      "displayName": "Qwen3.5 Flash",
+      "family": "qwen-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-plus",
+      "displayName": "Qwen3.5 Plus",
+      "family": "qwen-plus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.6-27b",
+      "displayName": "Qwen3.6 27B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "displayName": "Qwen3.6 35B-A3B",
+      "family": "qwen",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.6-flash",
+      "displayName": "Qwen3.6 Flash",
+      "family": "qwen-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.6-plus",
+      "displayName": "Qwen3.6 Plus",
+      "family": "qwen-plus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.7-flash",
+      "displayName": "Qwen3.7 Flash",
+      "family": "qwen-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.7-max",
+      "displayName": "Qwen3.7 Max",
+      "family": "qwen-max",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.7-plus",
+      "displayName": "Qwen3.7 Plus",
+      "family": "qwen-plus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "displayName": "Qwen3.8 Flash",
+      "family": "qwen-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.8-max",
+      "displayName": "Qwen3.8 Max",
+      "family": "qwen-max",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "displayName": "Qwen3.8 Omni Flash",
+      "family": "qwen-omni-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen4-max",
+      "displayName": "Qwen4 Max",
+      "family": "qwen-max",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "text-embedding-3-large",
+      "displayName": "text-embedding-3-large",
+      "family": "text-embedding",
+      "contextWindow": 8191,
+      "maxOutputTokens": 3072,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "text-embedding-3-small",
+      "displayName": "text-embedding-3-small",
+      "family": "text-embedding",
+      "contextWindow": 8191,
+      "maxOutputTokens": 1536,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "text-embedding-ada-002",
+      "displayName": "text-embedding-ada-002",
+      "family": "text-embedding",
+      "contextWindow": 8192,
+      "maxOutputTokens": 1536,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "tongyi-intent-detect-v3",
+      "displayName": "Tongyi Intent Detect V3",
+      "family": "tongyi",
+      "contextWindow": 8192,
+      "maxOutputTokens": 1024,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "voxtral-small-2507",
+      "displayName": "Voxtral Small",
+      "family": "voxtral-small",
+      "contextWindow": 32768,
+      "maxOutputTokens": 32000,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "voxtral-small-latest",
+      "displayName": "Voxtral Small (latest)",
+      "family": "voxtral-small",
+      "contextWindow": 32768,
+      "maxOutputTokens": 32000,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "zai-glm-5-2",
+      "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "zai-glm-5-3",
+      "displayName": "GLM-5.3",
+      "family": "glm",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "zai-glm-5-3-flash",
+      "displayName": "GLM-5.3-Flash",
+      "family": "glm-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    }
+  ]
+}

@@ -233,13 +233,26 @@ func (r RuntimeResolver) resolveAPI(ref state.CodexAdmissionRef, preference stat
 	if known {
 		var catalogPath string
 		var catalogJSON []byte
+		needsPatchedCatalog := subagentModel != "" ||
+			profile.ContextWindow > 0 ||
+			!codexcatalog.HasEmbeddedSlug(catalog, profile.Model) ||
+			profile.VisionSupported
 		switch {
-		case known && subagentModel == "":
+		case known && !needsPatchedCatalog:
 			catalogPath = catalog.CatalogPath(r.ManagedModelCatalogDir)
 			catalogJSON = catalog.CatalogJSON()
 		default:
 			catalogPath = catalog.CatalogPath(r.ManagedModelCatalogDir)
-			catalogJSON = codexcatalog.BuildEmbeddedModelCatalog(catalog, []string{profile.Model, profile.ReviewModel, profile.SubagentModel})
+			visionSupported := profile.VisionSupported
+			catalogJSON = codexcatalog.BuildEmbeddedModelCatalogWithOverrides(
+				catalog,
+				[]string{profile.Model, profile.ReviewModel, profile.SubagentModel},
+				codexcatalog.ModelCatalogOverrides{
+					ContextWindow:   profile.ContextWindow,
+					VisionSupported: &visionSupported,
+					ReasoningEffort: profile.ReasoningEffort,
+				},
+			)
 		}
 		if catalogPath == "" || len(catalogJSON) == 0 {
 			return RuntimeProjection{}, runtimeError(ErrorManagedModelCatalogMissing)
@@ -353,18 +366,28 @@ func explicitAPIThreadPolicy(profile config.CodexAPIProfileSecretConfig, prefere
 	if strings.TrimSpace(profile.ReviewModel) != "" {
 		reviewMode = state.CodexReviewModelExplicit
 	}
+	reasoningMode := state.CodexThreadValueDefault
+	reasoningEffort := ""
+	if strings.TrimSpace(profile.ReasoningEffort) != "" {
+		reasoningMode = state.CodexThreadValueExplicit
+		reasoningEffort = strings.TrimSpace(profile.ReasoningEffort)
+	}
 	policy := state.CodexThreadPolicy{
 		ModelMode:            state.CodexThreadValueExplicit,
 		Model:                profile.Model,
 		ReviewModelMode:      reviewMode,
 		ReviewModel:          profile.ReviewModel,
-		ReasoningMode:        state.CodexThreadValueExplicit,
-		ReasoningEffort:      profile.ReasoningEffort,
-		DeveloperInstruction: strings.TrimSpace(profile.Instruction),
+		ReasoningMode:        reasoningMode,
+		ReasoningEffort:      reasoningEffort,
+		DeveloperInstruction: "",
 		ContextMode:          preference.Mode,
 		PreferenceRevision:   preference.Revision,
 	}
 	applyContextPreference(&policy)
+	if profile.ContextWindow > 0 {
+		policy.ContextWindow = int64(profile.ContextWindow)
+		policy.AutoCompactLimit = int64(profile.ContextWindow) * 90 / 100
+	}
 	return policy
 }
 

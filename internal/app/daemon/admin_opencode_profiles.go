@@ -26,12 +26,13 @@ type adminOpenCodeProfileView struct {
 	SmallModel        string `json:"smallModel,omitempty"`
 	ReviewModel       string `json:"reviewModel,omitempty"`
 	SubagentModel     string `json:"subagentModel,omitempty"`
-	Instruction       string `json:"instruction,omitempty"`
 	ReasoningEffort   string `json:"reasoningEffort,omitempty"`
 	ProjectConfigMode string `json:"projectConfigMode,omitempty"`
 	DataIsolationMode string `json:"dataIsolationMode,omitempty"`
 	PermissionMode    string `json:"permissionMode,omitempty"`
 	VisionSupported   bool   `json:"visionSupported,omitempty"`
+	ContextWindow     int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens   int    `json:"maxOutputTokens,omitempty"`
 	Available         bool   `json:"available"`
 	StatusCode        string `json:"statusCode,omitempty"`
 	BuiltIn           bool   `json:"builtIn,omitempty"`
@@ -60,12 +61,13 @@ type opencodeProfileWriteRequest struct {
 	SmallModel        *string `json:"smallModel"`
 	ReviewModel       *string `json:"reviewModel"`
 	SubagentModel     *string `json:"subagentModel"`
-	Instruction       *string `json:"instruction"`
 	ReasoningEffort   *string `json:"reasoningEffort"`
 	ProjectConfigMode *string `json:"projectConfigMode"`
 	DataIsolationMode *string `json:"dataIsolationMode"`
 	PermissionMode    *string `json:"permissionMode"`
 	VisionSupported   *bool   `json:"visionSupported"`
+	ContextWindow     *int    `json:"contextWindow"`
+	MaxOutputTokens   *int    `json:"maxOutputTokens"`
 }
 
 func (a *App) handleOpenCodeProfilesList(w http.ResponseWriter, _ *http.Request) {
@@ -294,12 +296,13 @@ func adminOpenCodeProfileViewFromProfile(profile config.OpenCodeProfile) adminOp
 		SmallModel:        profile.SmallModel,
 		ReviewModel:       profile.ReviewModel,
 		SubagentModel:     profile.SubagentModel,
-		Instruction:       profile.Instruction,
 		ReasoningEffort:   profile.ReasoningEffort,
 		ProjectConfigMode: profile.ProjectConfigMode,
 		DataIsolationMode: profile.DataIsolationMode,
 		PermissionMode:    profile.PermissionMode,
 		VisionSupported:   profile.VisionSupported,
+		ContextWindow:     profile.ContextWindow,
+		MaxOutputTokens:   profile.MaxOutputTokens,
 		Available:         available,
 		StatusCode:        status,
 		BuiltIn:           profile.BuiltIn,
@@ -319,12 +322,13 @@ func openCodeAPIProfileInputFromRequest(req opencodeProfileWriteRequest) config.
 		SmallModel:        optionalStringValue(req.SmallModel),
 		ReviewModel:       optionalStringValue(req.ReviewModel),
 		SubagentModel:     optionalStringValue(req.SubagentModel),
-		Instruction:       optionalStringValue(req.Instruction),
 		ReasoningEffort:   optionalStringValue(req.ReasoningEffort),
 		ProjectConfigMode: optionalStringValue(req.ProjectConfigMode),
 		DataIsolationMode: optionalStringValue(req.DataIsolationMode),
 		PermissionMode:    optionalStringValue(req.PermissionMode),
 		VisionSupported:   optionalBoolValue(req.VisionSupported),
+		ContextWindow:     optionalIntValue(req.ContextWindow),
+		MaxOutputTokens:   optionalIntValue(req.MaxOutputTokens),
 	}
 }
 
@@ -338,12 +342,13 @@ func openCodeAPIProfileUpdateInputFromRequest(current config.OpenCodeAPIProfileS
 		SmallModel:        current.SmallModel,
 		ReviewModel:       current.ReviewModel,
 		SubagentModel:     current.SubagentModel,
-		Instruction:       current.Instruction,
 		ReasoningEffort:   current.ReasoningEffort,
 		ProjectConfigMode: current.ProjectConfigMode,
 		DataIsolationMode: current.DataIsolationMode,
 		PermissionMode:    current.PermissionMode,
 		VisionSupported:   current.VisionSupported,
+		ContextWindow:     current.ContextWindow,
+		MaxOutputTokens:   current.MaxOutputTokens,
 	}
 	if req.Name != nil {
 		input.Name = *req.Name
@@ -369,9 +374,6 @@ func openCodeAPIProfileUpdateInputFromRequest(current config.OpenCodeAPIProfileS
 	if req.SubagentModel != nil {
 		input.SubagentModel = *req.SubagentModel
 	}
-	if req.Instruction != nil {
-		input.Instruction = *req.Instruction
-	}
 	if req.ReasoningEffort != nil {
 		input.ReasoningEffort = *req.ReasoningEffort
 	}
@@ -386,6 +388,12 @@ func openCodeAPIProfileUpdateInputFromRequest(current config.OpenCodeAPIProfileS
 	}
 	if req.VisionSupported != nil {
 		input.VisionSupported = *req.VisionSupported
+	}
+	if req.ContextWindow != nil {
+		input.ContextWindow = *req.ContextWindow
+	}
+	if req.MaxOutputTokens != nil {
+		input.MaxOutputTokens = *req.MaxOutputTokens
 	}
 	return input
 }

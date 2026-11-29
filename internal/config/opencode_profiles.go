@@ -61,6 +61,8 @@ type OpenCodeAPIProfileSecretConfig struct {
 	DataIsolationMode    string `json:"dataIsolationMode,omitempty"`
 	PermissionMode       string `json:"permissionMode,omitempty"`
 	VisionSupported      bool   `json:"visionSupported,omitempty"`
+	ContextWindow        int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens      int    `json:"maxOutputTokens,omitempty"`
 }
 
 type OpenCodeAPIProfileInput struct {
@@ -78,6 +80,8 @@ type OpenCodeAPIProfileInput struct {
 	DataIsolationMode string
 	PermissionMode    string
 	VisionSupported   bool
+	ContextWindow     int
+	MaxOutputTokens   int
 }
 
 type OpenCodeProfile struct {
@@ -186,6 +190,8 @@ func PrepareOpenCodeAPIProfileCreate(existing []OpenCodeAPIProfileRecord, input 
 		DataIsolationMode:    input.DataIsolationMode,
 		PermissionMode:       input.PermissionMode,
 		VisionSupported:      input.VisionSupported,
+		ContextWindow:        input.ContextWindow,
+		MaxOutputTokens:      input.MaxOutputTokens,
 	}
 	return OpenCodeAPIProfileRecord{ID: id, CurrentRevision: 1, Revisions: []OpenCodeAPIProfileSecretConfig{profile}}, nil
 }
@@ -208,7 +214,8 @@ func PrepareOpenCodeAPIProfileUpdate(record OpenCodeAPIProfileRecord, input Open
 		current.SubagentModel == input.SubagentModel && current.Instruction == input.Instruction &&
 		current.ReasoningEffort == input.ReasoningEffort && current.ProjectConfigMode == input.ProjectConfigMode &&
 		current.DataIsolationMode == input.DataIsolationMode && current.PermissionMode == input.PermissionMode &&
-		current.VisionSupported == input.VisionSupported {
+		current.VisionSupported == input.VisionSupported &&
+		current.ContextWindow == input.ContextWindow && current.MaxOutputTokens == input.MaxOutputTokens {
 		return record, false, nil
 	}
 	next := current
@@ -223,6 +230,8 @@ func PrepareOpenCodeAPIProfileUpdate(record OpenCodeAPIProfileRecord, input Open
 	next.Instruction = input.Instruction
 	next.ReasoningEffort = input.ReasoningEffort
 	next.VisionSupported = input.VisionSupported
+	next.ContextWindow = input.ContextWindow
+	next.MaxOutputTokens = input.MaxOutputTokens
 	next.ProjectConfigMode = input.ProjectConfigMode
 	next.DataIsolationMode = input.DataIsolationMode
 	next.PermissionMode = input.PermissionMode
@@ -417,6 +426,9 @@ func validateOpenCodeAPIProfileInput(input OpenCodeAPIProfileInput, requireKey b
 	}
 	if err := ValidateInstruction(input.Instruction); err != nil {
 		return input, fmt.Errorf("opencode profile instruction is invalid: %w", err)
+	}
+	if err := ValidateProfileTokenLimits(input.ContextWindow, input.MaxOutputTokens); err != nil {
+		return input, fmt.Errorf("opencode profile token limit is invalid: %w", err)
 	}
 	if requireKey && input.APIKey == "" {
 		return input, fmt.Errorf("opencode profile apiKey is required")

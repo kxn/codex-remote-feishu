@@ -42,9 +42,10 @@ type codexProfileWriteRequest struct {
 	Model           *string `json:"model"`
 	ReviewModel     *string `json:"reviewModel"`
 	SubagentModel   *string `json:"subagentModel"`
-	Instruction     *string `json:"instruction"`
 	ReasoningEffort *string `json:"reasoningEffort"`
 	VisionSupported *bool   `json:"visionSupported"`
+	ContextWindow   *int    `json:"contextWindow"`
+	MaxOutputTokens *int    `json:"maxOutputTokens"`
 }
 
 type codexContextPreferenceWriteRequest struct {
@@ -561,9 +562,10 @@ func codexAPIProfileSummary(profile config.CodexAPIProfileSecretConfig, preferen
 		Model:             profile.Model,
 		ReviewModel:       profile.ReviewModel,
 		SubagentModel:     profile.SubagentModel,
-		Instruction:       profile.Instruction,
 		ReasoningEffort:   profile.ReasoningEffort,
 		VisionSupported:   profile.VisionSupported,
+		ContextWindow:     profile.ContextWindow,
+		MaxOutputTokens:   profile.MaxOutputTokens,
 		StatusCode:        statusCode,
 		Available:         statusCode == "" && profile.APIKey != "",
 		HasAPIKey:         profile.APIKey != "",
@@ -582,9 +584,10 @@ func codexAPIProfileInputFromRequest(req codexProfileWriteRequest) config.CodexA
 		Model:           optionalStringValue(req.Model),
 		ReviewModel:     optionalStringValue(req.ReviewModel),
 		SubagentModel:   optionalStringValue(req.SubagentModel),
-		Instruction:     optionalStringValue(req.Instruction),
 		ReasoningEffort: optionalStringValue(req.ReasoningEffort),
 		VisionSupported: optionalBoolValue(req.VisionSupported),
+		ContextWindow:   optionalIntValue(req.ContextWindow),
+		MaxOutputTokens: optionalIntValue(req.MaxOutputTokens),
 	}
 }
 

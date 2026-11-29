@@ -11,6 +11,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/modelcard"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 )
 
@@ -133,10 +134,15 @@ func CompileLaunchMaterial(input CompileInput) (LaunchMaterial, error) {
 	}
 	providerOptions := openCodeProviderOptions(profile.BaseURL)
 	models := make(map[string]modelOverlay)
-	addModelOverlay(models, profile.Model, profile.ReasoningEffort)
-	addModelOverlay(models, profile.SmallModel, "")
-	addModelOverlay(models, profile.ReviewModel, "")
-	addModelOverlay(models, profile.SubagentModel, "")
+	visionSupported := profile.VisionSupported
+	addModelOverlay(models, profile.Model, profile.ReasoningEffort, modelOverlayOptions{
+		ContextWindow:   profile.ContextWindow,
+		MaxOutputTokens: profile.MaxOutputTokens,
+		VisionSupported: &visionSupported,
+	})
+	addModelOverlay(models, profile.SmallModel, "", modelOverlayOptions{})
+	addModelOverlay(models, profile.ReviewModel, "", modelOverlayOptions{})
+	addModelOverlay(models, profile.SubagentModel, "", modelOverlayOptions{})
 	configRaw, err := json.Marshal(configOverlay{
 		Provider: map[string]providerOverlay{
 			providerID: {
@@ -151,7 +157,7 @@ func CompileLaunchMaterial(input CompileInput) (LaunchMaterial, error) {
 		Model:        providerID + "/" + strings.TrimSpace(profile.Model),
 		SmallModel:   prefixedModel(providerID, profile.SmallModel),
 		Agent:        openCodeAgentOverrides(providerID, profile.ReviewModel, profile.SubagentModel),
-		Instructions: strings.TrimSpace(profile.Instruction),
+		Instructions: "",
 		Permission:   openCodePermissionMode(input.RuntimeAccessMode),
 	})
 	if err != nil {
@@ -229,7 +235,13 @@ func generatedProviderID(profileID string) string {
 	return "codex_remote_opencode_" + hex.EncodeToString(sum[:8])
 }
 
-func addModelOverlay(models map[string]modelOverlay, model, reasoningEffort string) {
+type modelOverlayOptions struct {
+	ContextWindow   int
+	MaxOutputTokens int
+	VisionSupported *bool
+}
+
+func addModelOverlay(models map[string]modelOverlay, model, reasoningEffort string, opts modelOverlayOptions) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return
@@ -237,17 +249,49 @@ func addModelOverlay(models map[string]modelOverlay, model, reasoningEffort stri
 	if _, exists := models[model]; exists {
 		return
 	}
+	lookup := modelcard.DefaultLookup(model)
+	card := lookup.Card
+	matched := lookup.Matched
+	attachment := matched && card.Vision
+	if opts.VisionSupported != nil {
+		attachment = *opts.VisionSupported
+	}
+	contextLimit := 100000
+	outputLimit := 10000
+	if matched {
+		if card.ContextWindow > 0 {
+			contextLimit = card.ContextWindow
+		}
+		if card.MaxOutputTokens > 0 {
+			outputLimit = card.MaxOutputTokens
+		}
+	}
+	if opts.ContextWindow > 0 {
+		contextLimit = opts.ContextWindow
+	}
+	if opts.MaxOutputTokens > 0 {
+		outputLimit = opts.MaxOutputTokens
+	}
+	var levels []string
+	if matched && len(card.ReasoningEfforts) > 0 {
+		levels = card.ReasoningEfforts
+	}
+	reasoningEnabled := strings.TrimSpace(reasoningEffort) != "" || (matched && card.Reasoning)
+	var variants map[string]map[string]any
+	if reasoningEnabled {
+		variants = openCodeReasoningVariants(reasoningEffort, levels)
+	}
 	models[model] = modelOverlay{
 		ID:          model,
 		Name:        model,
-		Attachment:  false,
-		Reasoning:   strings.TrimSpace(reasoningEffort) != "",
+		Attachment:  attachment,
+		Reasoning:   reasoningEnabled,
 		Temperature: false,
 		ToolCall:    true,
 		ReleaseDate: "2025-01-01",
-		Limit:       map[string]int{"context": 100000, "output": 10000},
+		Limit:       map[string]int{"context": contextLimit, "output": outputLimit},
 		Cost:        map[string]float64{"input": 0, "output": 0},
-		Variants:    openCodeReasoningVariants(reasoningEffort),
+		Variants:    variants,
 		Options:     map[string]any{},
 	}
 }
@@ -303,16 +347,27 @@ func openCodePermissionMode(value string) map[string]string {
 	}
 }
 
-func openCodeReasoningVariants(value string) map[string]map[string]any {
+func openCodeReasoningVariants(value string, cardLevels []string) map[string]map[string]any {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
+	if value == "" && len(cardLevels) == 0 {
 		return nil
 	}
-	return map[string]map[string]any{
-		"low":    {},
-		"medium": {},
-		"high":   {},
-		"xhigh":  {},
-		"max":    {},
+	levels := cardLevels
+	if len(levels) == 0 {
+		levels = []string{"low", "medium", "high", "xhigh", "max"}
 	}
+	variants := make(map[string]map[string]any, len(levels)+1)
+	for _, level := range levels {
+		level = strings.ToLower(strings.TrimSpace(level))
+		if level != "" {
+			variants[level] = map[string]any{}
+		}
+	}
+	if value != "" {
+		variants[value] = map[string]any{}
+	}
+	if len(variants) == 0 {
+		return nil
+	}
+	return variants
 }

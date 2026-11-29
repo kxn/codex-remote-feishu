@@ -27,12 +27,16 @@ import type {
   ImageStagingStatusResponse,
   LogsStorageCleanupResponse,
   LogsStorageStatusResponse,
+  ModelCard,
+  ModelCardsRefreshResponse,
+  ModelCardsResponse,
   OpenCodeProfilesResponse,
   OpenCodeProfileSummary,
   PreviewDriveCleanupResponse,
   PreviewDriveStatusResponse,
   VisionAssistResponse,
 } from "../lib/types";
+import { defaultFallbackModelCards } from "../lib/modelCards";
 import {
   blankToUndefined,
   loadAutostartState,
@@ -123,6 +127,9 @@ export function AdminRoute() {
   const [claudeProfilesError, setClaudeProfilesError] = useState("");
   const [openCodeProfiles, setOpenCodeProfiles] = useState<OpenCodeProfileSummary[]>([]);
   const [openCodeProfilesError, setOpenCodeProfilesError] = useState("");
+  const [modelCards, setModelCards] = useState<ModelCard[]>(defaultFallbackModelCards);
+  const [modelCardsRefreshing, setModelCardsRefreshing] = useState(false);
+  const [modelCardsNotice, setModelCardsNotice] = useState<DetailNotice | null>(null);
   const [antigravitySettings, setAntigravitySettings] =
     useState<AntigravitySettingsResponse | null>(null);
   const [antigravitySettingsLoading, setAntigravitySettingsLoading] = useState(false);
@@ -207,6 +214,7 @@ export function AdminRoute() {
       setLoadError("当前页面暂时无法读取状态，请刷新后重试。");
       setLoading(false);
     });
+    void loadModelCardsSilently();
   }, []);
 
   useEffect(() => {
@@ -1342,7 +1350,22 @@ export function AdminRoute() {
   function renderBackendsArea() {
     return (
       <>
-        <h1 className="area-title">对话后端</h1>
+        <div className="backend-header-row">
+          <h1 className="area-title">对话后端</h1>
+          <button
+            className="secondary-button"
+            disabled={modelCardsRefreshing}
+            type="button"
+            onClick={() => void refreshModelCards()}
+          >
+            {modelCardsRefreshing ? "刷新模型卡..." : "刷新模型卡"}
+          </button>
+        </div>
+        {modelCardsNotice ? (
+          <div className={`notice-banner ${modelCardsNotice.tone}`} role="status">
+            {modelCardsNotice.message}
+          </div>
+        ) : null}
         <div className="tab-bar">
           <button
             className={backendTab === "claude" ? "on" : ""}
@@ -1393,6 +1416,7 @@ export function AdminRoute() {
         {backendTab === "claude" ? (
           <ClaudeProfileSection
             loadError={claudeProfilesError}
+            modelCards={modelCards}
             profiles={claudeProfiles}
             setProfiles={setClaudeProfiles}
             onReload={async () => {
@@ -1402,6 +1426,7 @@ export function AdminRoute() {
         ) : backendTab === "codex" ? (
           <CodexProfileSection
             loadError={codexProfilesError}
+            modelCards={modelCards}
             profiles={codexProfiles}
             setProfiles={setCodexProfiles}
             onReload={async () => {
@@ -1411,6 +1436,7 @@ export function AdminRoute() {
         ) : backendTab === "opencode" ? (
           <OpenCodeProfileSection
             loadError={openCodeProfilesError}
+            modelCards={modelCards}
             profiles={openCodeProfiles}
             setProfiles={setOpenCodeProfiles}
             onReload={async () => {
@@ -1431,6 +1457,47 @@ export function AdminRoute() {
         )}
       </>
     );
+  }
+
+  async function loadModelCardsSilently() {
+    try {
+      const data = await requestJSON<ModelCardsResponse>("/api/admin/modelcards", {
+        method: "GET",
+      });
+      if (Array.isArray(data?.cards) && data.cards.length > 0) {
+        setModelCards(data.cards);
+      }
+    } catch {
+      // Keep defaultFallbackModelCards when offline or in isolated UI test mocks.
+    }
+  }
+
+  async function refreshModelCards() {
+    setModelCardsRefreshing(true);
+    setModelCardsNotice(null);
+    try {
+      const data = await sendJSON<ModelCardsRefreshResponse>(
+        "/api/admin/modelcards/refresh",
+        "POST",
+        {},
+      );
+      if (Array.isArray(data.cards) && data.cards.length > 0) {
+        setModelCards(data.cards);
+      }
+      setModelCardsNotice({
+        tone: "good",
+        message: data.updated
+          ? `模型卡已更新（共 ${data.count} 条）。`
+          : `已是最新模型卡（共 ${data.count} 条）。`,
+      });
+    } catch (error) {
+      setModelCardsNotice({
+        tone: "warn",
+        message: formatError(error),
+      });
+    } finally {
+      setModelCardsRefreshing(false);
+    }
   }
 
   async function loadAntigravitySettings() {

@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/modelcard"
 )
 
 // EmbeddedCatalog 描述一个内置模型目录的 provider：端点集合 + 模型名前缀
@@ -52,8 +54,9 @@ var embeddedCatalogs = []EmbeddedCatalog{DeepSeekCatalog, MimoCatalog}
 // 模型名未知但端点明确是官方网关的场景）。未命中返回 (零值, false)。
 func IdentifyEmbeddedCatalog(baseURL, model string) (EmbeddedCatalog, bool) {
 	model = strings.ToLower(strings.TrimSpace(model))
+	normalized := modelcard.NormalizeSlug(model)
 	for _, catalog := range embeddedCatalogs {
-		if catalog.ModelPrefix != "" && strings.HasPrefix(model, catalog.ModelPrefix) {
+		if catalog.ModelPrefix != "" && (strings.HasPrefix(model, catalog.ModelPrefix) || (normalized != "" && strings.HasPrefix(normalized, catalog.ModelPrefix))) {
 			return catalog, true
 		}
 	}

@@ -185,3 +185,45 @@ func TestBuildEmbeddedModelCatalogReusesMimoEntry(t *testing.T) {
 		t.Fatalf("expected embedded MiMo entry reuse, got %#v", catalog.Models)
 	}
 }
+
+func TestIdentifyEmbeddedCatalogWithProxyPrefix(t *testing.T) {
+	catalog, ok := IdentifyEmbeddedCatalog("https://magpie.example/v1", "group/deepseek-v4.1-flash")
+	if !ok || catalog.Kind != DeepSeekCatalog.Kind {
+		t.Fatalf("IdentifyEmbeddedCatalog(proxy prefixed deepseek) = %s/%v, want deepseek", catalog.Kind, ok)
+	}
+	mimoCatalog, ok := IdentifyEmbeddedCatalog("https://magpie.example/v1", "auto/mimo-v2.6-pro")
+	if !ok || mimoCatalog.Kind != MimoCatalog.Kind {
+		t.Fatalf("IdentifyEmbeddedCatalog(proxy prefixed mimo) = %s/%v, want mimo", mimoCatalog.Kind, ok)
+	}
+}
+
+func TestBuildEmbeddedModelCatalogWithOverridesAndVision(t *testing.T) {
+	vision := true
+	raw := BuildEmbeddedModelCatalogWithOverrides(DeepSeekCatalog, []string{"group/deepseek-v4.1-flash"}, ModelCatalogOverrides{
+		ContextWindow:   524288,
+		VisionSupported: &vision,
+		ReasoningEffort: "medium",
+	})
+	var parsed struct {
+		Models []struct {
+			Slug                  string   `json:"slug"`
+			ContextWindow         int      `json:"context_window"`
+			MaxContextWindow      int      `json:"max_context_window"`
+			InputModalities       []string `json:"input_modalities"`
+			DefaultReasoningLevel string   `json:"default_reasoning_level"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("BuildEmbeddedModelCatalogWithOverrides invalid JSON: %v", err)
+	}
+	if len(parsed.Models) != 1 {
+		t.Fatalf("expected 1 model, got %#v", parsed.Models)
+	}
+	m := parsed.Models[0]
+	if m.Slug != "group/deepseek-v4.1-flash" || m.ContextWindow != 524288 || m.MaxContextWindow != 524288 || m.DefaultReasoningLevel != "medium" {
+		t.Fatalf("unexpected model overrides: %#v", m)
+	}
+	if len(m.InputModalities) != 2 || m.InputModalities[0] != "text" || m.InputModalities[1] != "image" {
+		t.Fatalf("expected image modality enabled, got %#v", m.InputModalities)
+	}
+}

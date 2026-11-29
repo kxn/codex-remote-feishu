@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -288,7 +287,7 @@ func TestAdminCodexProfilesSubagentModelRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAdminCodexProfilesInstructionRoundTripAndLimit(t *testing.T) {
+func TestAdminCodexProfilesTokenLimitsOptionalReasoningAndIgnoresInstruction(t *testing.T) {
 	app, configPath := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
 
 	create := performAdminRequest(t, app, http.MethodPost, "/api/admin/codex/profiles", `{
@@ -296,18 +295,19 @@ func TestAdminCodexProfilesInstructionRoundTripAndLimit(t *testing.T) {
   "baseURL":"https://proxy.example/v1",
   "apiKey":"secret",
   "model":"gpt-5.5",
-  "reasoningEffort":"high",
-  "instruction":"你是一个严谨的工程师。"
+  "contextWindow":500000,
+  "maxOutputTokens":65536,
+  "instruction":"legacy-ignored"
 }`)
 	if create.Code != http.StatusCreated {
-		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())
+		t.Fatalf("create with optional reasoningEffort status = %d body=%s", create.Code, create.Body.String())
 	}
 	var created codexProfileResponse
 	if err := json.NewDecoder(create.Body).Decode(&created); err != nil {
 		t.Fatalf("decode create: %v", err)
 	}
-	if created.Profile.Instruction != "你是一个严谨的工程师。" {
-		t.Fatalf("created Instruction = %q, want role prompt", created.Profile.Instruction)
+	if created.Profile.ContextWindow != 500000 || created.Profile.MaxOutputTokens != 65536 || created.Profile.Instruction != "" {
+		t.Fatalf("unexpected created profile: %#v", created.Profile)
 	}
 
 	update := performAdminRequestWithIfMatch(t, app, http.MethodPut, "/api/admin/codex/profiles/"+created.Profile.ID, `{
@@ -315,7 +315,8 @@ func TestAdminCodexProfilesInstructionRoundTripAndLimit(t *testing.T) {
   "baseURL":"https://proxy.example/v1",
   "model":"gpt-5.5",
   "reasoningEffort":"high",
-  "instruction":"你是一个乐于助人的助手。"
+  "contextWindow":1048576,
+  "maxOutputTokens":131072
 }`, created.Profile.ETag)
 	if update.Code != http.StatusOK {
 		t.Fatalf("update status = %d body=%s", update.Code, update.Body.String())
@@ -324,26 +325,8 @@ func TestAdminCodexProfilesInstructionRoundTripAndLimit(t *testing.T) {
 	if err := json.NewDecoder(update.Body).Decode(&updated); err != nil {
 		t.Fatalf("decode update: %v", err)
 	}
-	if updated.Profile.Instruction != "你是一个乐于助人的助手。" {
-		t.Fatalf("updated Instruction = %q, want new role prompt", updated.Profile.Instruction)
-	}
-
-	clear := performAdminRequestWithIfMatch(t, app, http.MethodPut, "/api/admin/codex/profiles/"+created.Profile.ID, `{
-  "name":"Team Proxy",
-  "baseURL":"https://proxy.example/v1",
-  "model":"gpt-5.5",
-  "reasoningEffort":"high",
-  "instruction":""
-}`, updated.Profile.ETag)
-	if clear.Code != http.StatusOK {
-		t.Fatalf("clear status = %d body=%s", clear.Code, clear.Body.String())
-	}
-	var cleared codexProfileResponse
-	if err := json.NewDecoder(clear.Body).Decode(&cleared); err != nil {
-		t.Fatalf("decode clear: %v", err)
-	}
-	if cleared.Profile.Instruction != "" {
-		t.Fatalf("cleared Instruction = %q, want empty", cleared.Profile.Instruction)
+	if updated.Profile.ContextWindow != 1048576 || updated.Profile.MaxOutputTokens != 131072 || updated.Profile.ReasoningEffort != "high" {
+		t.Fatalf("updated profile mismatch: %#v", updated.Profile)
 	}
 
 	loaded, err := config.LoadAppConfigAtPath(configPath)
@@ -354,21 +337,19 @@ func TestAdminCodexProfilesInstructionRoundTripAndLimit(t *testing.T) {
 	if !ok {
 		t.Fatal("CurrentCodexAPIProfile() did not return profile")
 	}
-	if secret.Instruction != "" {
-		t.Fatalf("persisted Instruction = %q, want empty after clear", secret.Instruction)
+	if secret.Instruction != "" || secret.ContextWindow != 1048576 || secret.MaxOutputTokens != 131072 {
+		t.Fatalf("persisted secret = %#v", secret)
 	}
 
-	oversized := strings.Repeat("a", config.InstructionMaxChars+1)
 	rejected := performAdminRequest(t, app, http.MethodPost, "/api/admin/codex/profiles", `{
-  "name":"Too Long",
+  "name":"Bad Limit",
   "baseURL":"https://proxy.example/v1",
   "apiKey":"secret",
   "model":"gpt-5.5",
-  "reasoningEffort":"high",
-  "instruction":`+strconv.Quote(oversized)+`
+  "contextWindow":-1
 }`)
 	if rejected.Code != http.StatusBadRequest {
-		t.Fatalf("oversized create status = %d body=%s", rejected.Code, rejected.Body.String())
+		t.Fatalf("negative limit create status = %d body=%s", rejected.Code, rejected.Body.String())
 	}
 	assertAdminAPIErrorCode(t, rejected, "invalid_codex_profile")
 }
@@ -715,12 +696,16 @@ func TestAdminCodexProfilesRejectIncompleteNewDefinition(t *testing.T) {
 	app, _ := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
 	for _, body := range []string{
 		`{"name":"No Model","baseURL":"https://proxy.example/v1","apiKey":"secret","reasoningEffort":"high"}`,
-		`{"name":"No Reasoning","baseURL":"https://proxy.example/v1","apiKey":"secret","model":"gpt-5.5"}`,
+		`{"name":"No BaseURL","apiKey":"secret","model":"gpt-5.5"}`,
 	} {
 		rec := performAdminRequest(t, app, http.MethodPost, "/api/admin/codex/profiles", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("incomplete create status = %d body=%s", rec.Code, rec.Body.String())
 		}
+	}
+	optionalReasoningRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/codex/profiles", `{"name":"No Reasoning","baseURL":"https://proxy.example/v1","apiKey":"secret","model":"gpt-5.5"}`)
+	if optionalReasoningRec.Code != http.StatusCreated {
+		t.Fatalf("optional reasoning create status = %d body=%s", optionalReasoningRec.Code, optionalReasoningRec.Body.String())
 	}
 }
 

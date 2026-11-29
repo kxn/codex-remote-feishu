@@ -36,6 +36,8 @@ type CodexAPIProfileSecretConfig struct {
 	Instruction          string           `json:"instruction,omitempty"`
 	ReasoningEffort      string           `json:"reasoningEffort,omitempty"`
 	VisionSupported      bool             `json:"visionSupported,omitempty"`
+	ContextWindow        int              `json:"contextWindow,omitempty"`
+	MaxOutputTokens      int              `json:"maxOutputTokens,omitempty"`
 }
 
 type CodexAPIProfileRecord struct {
@@ -54,6 +56,8 @@ type CodexAPIProfileInput struct {
 	Instruction     string
 	ReasoningEffort string
 	VisionSupported bool
+	ContextWindow   int
+	MaxOutputTokens int
 }
 
 type CodexProfileMigrationDiagnostic struct {
@@ -72,7 +76,7 @@ func CurrentCodexAPIProfile(record CodexAPIProfileRecord) (CodexAPIProfileSecret
 
 func CodexAPIProfileStatus(profile CodexAPIProfileSecretConfig) string {
 	if strings.TrimSpace(profile.BaseURL) == "" || validateProfileBaseURL(strings.TrimSpace(profile.BaseURL)) != nil ||
-		strings.TrimSpace(profile.Model) == "" || strings.TrimSpace(profile.ReasoningEffort) == "" {
+		strings.TrimSpace(profile.Model) == "" {
 		return "profile_definition_incomplete"
 	}
 	if profile.APIKey == "" {
@@ -159,6 +163,8 @@ func PrepareCodexAPIProfileCreate(existing []CodexAPIProfileRecord, input CodexA
 		Instruction:          input.Instruction,
 		ReasoningEffort:      input.ReasoningEffort,
 		VisionSupported:      input.VisionSupported,
+		ContextWindow:        input.ContextWindow,
+		MaxOutputTokens:      input.MaxOutputTokens,
 	}
 	return CodexAPIProfileRecord{ID: id, CurrentRevision: 1, Revisions: []CodexAPIProfileSecretConfig{profile}}, nil
 }
@@ -178,7 +184,8 @@ func PrepareCodexAPIProfileUpdate(record CodexAPIProfileRecord, input CodexAPIPr
 	if current.Name == input.Name && current.BaseURL == input.BaseURL && current.APIKey == input.APIKey &&
 		current.Model == input.Model && current.ReviewModel == input.ReviewModel && current.SubagentModel == input.SubagentModel &&
 		current.Instruction == input.Instruction && current.ReasoningEffort == input.ReasoningEffort &&
-		current.VisionSupported == input.VisionSupported {
+		current.VisionSupported == input.VisionSupported &&
+		current.ContextWindow == input.ContextWindow && current.MaxOutputTokens == input.MaxOutputTokens {
 		return record, false, nil
 	}
 	next := current
@@ -191,6 +198,8 @@ func PrepareCodexAPIProfileUpdate(record CodexAPIProfileRecord, input CodexAPIPr
 	next.Instruction = input.Instruction
 	next.ReasoningEffort = input.ReasoningEffort
 	next.VisionSupported = input.VisionSupported
+	next.ContextWindow = input.ContextWindow
+	next.MaxOutputTokens = input.MaxOutputTokens
 	if current.APIKey != input.APIKey {
 		next.APIKey = input.APIKey
 		next.CredentialGeneration++
@@ -358,8 +367,11 @@ func validateCodexAPIProfileInput(input CodexAPIProfileInput, requireKey bool) (
 	if err := ValidateInstruction(input.Instruction); err != nil {
 		return input, fmt.Errorf("codex profile instruction is invalid: %w", err)
 	}
-	if input.ReasoningEffort == "" || len(input.ReasoningEffort) > 64 || hasUnsafeProfileText(input.ReasoningEffort) {
+	if len(input.ReasoningEffort) > 64 || hasUnsafeProfileText(input.ReasoningEffort) {
 		return input, fmt.Errorf("codex profile reasoningEffort is invalid")
+	}
+	if err := ValidateProfileTokenLimits(input.ContextWindow, input.MaxOutputTokens); err != nil {
+		return input, fmt.Errorf("codex profile token limit is invalid: %w", err)
 	}
 	if requireKey && input.APIKey == "" {
 		return input, fmt.Errorf("codex profile apiKey is required")

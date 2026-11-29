@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -313,14 +312,16 @@ func TestAdminClaudeProfilesSubagentModelRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAdminClaudeProfilesInstructionRoundTripAndLimit(t *testing.T) {
+func TestAdminClaudeProfilesTokenLimitsAndIgnoresLegacyInstruction(t *testing.T) {
 	app, configPath := newFeishuAdminTestApp(t, config.DefaultAppConfig(), defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
 
 	create := performAdminRequest(t, app, http.MethodPost, "/api/admin/claude/profiles", `{
   "name":"DevSeek",
   "baseURL":"https://proxy.internal/v1",
   "model":"mimo-v2.5-pro",
-  "instruction":"你是一个严谨的工程师。"
+  "contextWindow":1048576,
+  "maxOutputTokens":65536,
+  "instruction":"legacy-ignored"
 }`)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())
@@ -329,66 +330,46 @@ func TestAdminClaudeProfilesInstructionRoundTripAndLimit(t *testing.T) {
 	if err := json.NewDecoder(create.Body).Decode(&created); err != nil {
 		t.Fatalf("decode create: %v", err)
 	}
-	if created.Profile.Instruction != "你是一个严谨的工程师。" {
-		t.Fatalf("created Instruction = %q, want role prompt", created.Profile.Instruction)
+	if created.Profile.ContextWindow != 1048576 || created.Profile.MaxOutputTokens != 65536 {
+		t.Fatalf("unexpected token limits: %#v", created.Profile)
 	}
 
-	list := performAdminRequest(t, app, http.MethodGet, "/api/admin/claude/profiles", "")
-	if list.Code != http.StatusOK {
-		t.Fatalf("list status = %d body=%s", list.Code, list.Body.String())
-	}
-	var listed claudeProfilesResponse
-	if err := json.NewDecoder(list.Body).Decode(&listed); err != nil {
-		t.Fatalf("decode list: %v", err)
-	}
-	found := false
-	for _, profile := range listed.Profiles {
-		if profile.ID == created.Profile.ID {
-			found = true
-			if profile.Instruction != "你是一个严谨的工程师。" {
-				t.Fatalf("listed Instruction = %q, want role prompt", profile.Instruction)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("listed profiles missing created profile: %#v", listed.Profiles)
-	}
-
-	clear := performAdminRequest(t, app, http.MethodPut, "/api/admin/claude/profiles/"+created.Profile.ID, `{
+	update := performAdminRequest(t, app, http.MethodPut, "/api/admin/claude/profiles/"+created.Profile.ID, `{
   "name":"DevSeek",
   "baseURL":"https://proxy.internal/v1",
   "model":"mimo-v2.5-pro",
-  "instruction":""
+  "contextWindow":200000,
+  "maxOutputTokens":32768
 }`)
-	if clear.Code != http.StatusOK {
-		t.Fatalf("clear status = %d body=%s", clear.Code, clear.Body.String())
+	if update.Code != http.StatusOK {
+		t.Fatalf("update status = %d body=%s", update.Code, update.Body.String())
 	}
-	var cleared claudeProfileResponse
-	if err := json.NewDecoder(clear.Body).Decode(&cleared); err != nil {
-		t.Fatalf("decode clear: %v", err)
+	var updated claudeProfileResponse
+	if err := json.NewDecoder(update.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode update: %v", err)
 	}
-	if cleared.Profile.Instruction != "" {
-		t.Fatalf("cleared Instruction = %q, want empty", cleared.Profile.Instruction)
+	if updated.Profile.ContextWindow != 200000 || updated.Profile.MaxOutputTokens != 32768 {
+		t.Fatalf("updated token limits = %#v", updated.Profile)
 	}
 
 	loaded, err := config.LoadAppConfigAtPath(configPath)
 	if err != nil {
 		t.Fatalf("LoadAppConfigAtPath: %v", err)
 	}
-	if len(loaded.Config.Claude.Profiles) != 1 || loaded.Config.Claude.Profiles[0].Instruction != "" {
-		t.Fatalf("persisted profiles = %#v, want cleared instruction", loaded.Config.Claude.Profiles)
+	if len(loaded.Config.Claude.Profiles) != 1 || loaded.Config.Claude.Profiles[0].Instruction != "" ||
+		loaded.Config.Claude.Profiles[0].ContextWindow != 200000 || loaded.Config.Claude.Profiles[0].MaxOutputTokens != 32768 {
+		t.Fatalf("persisted profiles = %#v", loaded.Config.Claude.Profiles)
 	}
 
-	oversized := strings.Repeat("a", config.InstructionMaxChars+1)
 	rejected := performAdminRequest(t, app, http.MethodPost, "/api/admin/claude/profiles", `{
-  "name":"Too Long",
+  "name":"Bad Limits",
   "baseURL":"https://proxy.internal/v1",
-  "instruction":`+strconv.Quote(oversized)+`
+  "contextWindow":-10
 }`)
 	if rejected.Code != http.StatusBadRequest {
-		t.Fatalf("oversized create status = %d body=%s", rejected.Code, rejected.Body.String())
+		t.Fatalf("negative limit create status = %d body=%s", rejected.Code, rejected.Body.String())
 	}
-	assertAdminAPIErrorCode(t, rejected, "claude_profile_instruction_invalid")
+	assertAdminAPIErrorCode(t, rejected, "claude_profile_limits_invalid")
 }
 
 func TestAdminClaudeProfileNameRequired(t *testing.T) {
