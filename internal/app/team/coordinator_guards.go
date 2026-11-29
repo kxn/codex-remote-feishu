@@ -228,12 +228,12 @@ func (c *Coordinator) resolveStateDir() string {
 	return stateDir
 }
 
-func (c *Coordinator) roleTeamHomeDir(roleID string) string {
+func (c *Coordinator) projectRoleTeamHomeDir(projectID, roleID string) string {
 	stateDir := c.resolveStateDir()
 	if stateDir == "" || strings.TrimSpace(roleID) == "" {
 		return ""
 	}
-	return RoleHomeDir(stateDir, roleID)
+	return ProjectRoleHomeDir(stateDir, projectID, roleID)
 }
 
 func (c *Coordinator) releaseWarmRole(projectID, roleID string) {

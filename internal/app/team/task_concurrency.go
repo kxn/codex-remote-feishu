@@ -80,7 +80,7 @@ func (c *Coordinator) prepareRunExecutionContext(
 	}, nil
 }
 
-func (c *Coordinator) releaseRunToken(handle *activeRunHandle, roleID string) {
+func (c *Coordinator) releaseRunToken(handle *activeRunHandle, projectID, roleID string) {
 	if handle != nil {
 		if strings.TrimSpace(handle.tokenFilePath) != "" {
 			ClearTokenFile(handle.tokenFilePath)
@@ -91,7 +91,7 @@ func (c *Coordinator) releaseRunToken(handle *activeRunHandle, roleID string) {
 		}
 		return
 	}
-	if th := c.roleTeamHomeDir(roleID); th != "" {
+	if th := c.projectRoleTeamHomeDir(projectID, roleID); th != "" {
 		ClearRoleTokenFile(th)
 	}
 }

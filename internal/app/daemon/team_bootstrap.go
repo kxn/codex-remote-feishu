@@ -77,11 +77,13 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	}
 
 	var surfaceClient team.ProjectChatSurfaceClient
+	var memberInviter team.ChatMemberInviter
 	chatProvider, hasChatProvider := a.gateway.(interface {
 		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
 	})
 	if hasChatProvider {
 		surfaceClient = feishuChatSurfaceAdapter{lookup: chatProvider.ProjectChatAPI}
+		memberInviter = feishuChatMemberInviter{lookup: chatProvider.ProjectChatAPI}
 	}
 
 	carrier := NewTeamCarrierRuntime(a, nil)
@@ -97,6 +99,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		ReactionClient:   a.gateway,
 		StatusCardClient: a.gateway,
 		SurfaceClient:    surfaceClient,
+		MemberInviter:    memberInviter,
 		SideAskExecutor:  sideAskExec,
 	})
 	carrier.SetCoordinator(coord)
@@ -340,4 +343,29 @@ func (a feishuChatSurfaceAdapter) UpdateDocChatTab(ctx context.Context, gatewayI
 		return feishu.ProjectChatTab{}, err
 	}
 	return api.UpdateDocChatTab(ctx, chatID, tabID, tabName, docURL)
+}
+
+type feishuChatMemberInviter struct {
+	lookup func(gatewayID string) (*feishu.ProjectChatAPI, error)
+}
+
+func (a feishuChatMemberInviter) AddChatBots(ctx context.Context, gatewayID, chatID string, botAppIDs []string) (team.ChatInviteResult, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return team.ChatInviteResult{}, err
+	}
+	res, err := api.AddChatMembers(ctx, feishu.ProjectChatMembersRequest{
+		ChatID:       chatID,
+		MemberIDType: "app_id",
+		IDs:          botAppIDs,
+		SucceedType:  1,
+	})
+	if err != nil {
+		return team.ChatInviteResult{}, err
+	}
+	return team.ChatInviteResult{
+		InvalidIDs:         res.InvalidIDs,
+		NotExistedIDs:      res.NotExistedIDs,
+		PendingApprovalIDs: res.PendingApprovalIDs,
+	}, nil
 }

@@ -87,14 +87,13 @@ var builtinManualRecipes = []ManualRecipe{
 	},
 	{
 		Slug:     "memory-hygiene",
-		Title:    "长期记忆卫生规范（Memory Hygiene）",
+		Title:    "分层记忆卫生规范（Memory Hygiene）",
 		Category: "memory",
-		Summary:  "保持 <TEAM_HOME>/MEMORY.md <= 200 行作为导航索引，长文档与细节放 notes/。",
+		Summary:  "<TEAM_HOME>/MEMORY.md 仅存本项目 notes 索引（≤200行）；跨项目长期经验走 teamctl memory。",
 		Tags:     []string{"memory", "notes", "cache", "记忆"},
-		Body: strings.TrimSpace(`你的持久个人目录位于环境变量 CODEX_REMOTE_TEAM_HOME：
-- MEMORY.md 仅保留高价值目录索引、持久偏好与关键约定（严守 200 行 / 16KB 上限）；
-- 详尽调研记录、调试笔记、长清单放到 notes/<topic>.md，并在 MEMORY.md 写一行指向该文件的索引；
-- 会话仅在冷启/轮换首轮自动注入 <memory-index> 以保护 Prompt Cache，重要结论请顺手在任务收尾后整理落盘。`),
+		Body: strings.TrimSpace(`记忆分为两层，严禁混写导致跨群串味：
+- 跨项目通用经验/偏好/铁律：调用 teamctl memory put --scope role|global --key "<名>" --content "..."（短小精悍、可撤销）；
+- 当前项目专属笔记（位于按项目隔离的 CODEX_REMOTE_TEAM_HOME）：MEMORY.md 仅保留本项目高价值索引、关键约定与 Active Context（严守 200 行 / 16KB 上限）；详尽调研记录与调试清单放 notes/<topic>.md，并在 MEMORY.md 写一行指向。`),
 	},
 	{
 		Slug:     "sent-zero",
@@ -132,9 +131,9 @@ var builtinManualRecipes = []ManualRecipe{
 		Slug:     "archetype/pa-coordinator",
 		Title:    "原型指南：统筹协调官（PA）",
 		Category: "archetype",
-		Summary:  "按专长与并发度拆解任务、协调专家、处理打回仲裁并为人把控全局结果。",
+		Summary:  "按需自主组队拉人、按专长与并发度拆解任务、处理打回仲裁并为人把控全局结果。",
 		Tags:     []string{"pa-coordinator", "leader"},
-		Body:     "收到新需求后先确认工作目录或澄清模糊点；按花名册专长与并发度派单（硬架构与分支合流给强模型，边界清晰且带测试命令的小活可并发派多单给普通开发；新页面先锁视觉基准）；遇连续 3 轮打回仲裁时评估换将/重修/放行/发决策卡请人类拍板；最终发结构化总结卡片。",
+		Body:     "收到新需求后先确认当前群成员与后台候选池，若缺所需专长角色立即通过 teamctl channel invite --role <角色名或ID> 按需全自动拉入（遵循最小化原则；受限时简短提示人类手动拉入）。先确认工作目录或澄清模糊点；按专长与并发度派单（硬架构与分支合流给强模型，边界清晰且带测试命令的小活可并发派多单给普通开发；新页面先锁视觉基准）；遇连续 3 轮打回仲裁时评估换将/重修/放行/发决策卡请人类拍板；最终发结构化总结卡片。",
 	},
 	{
 		Slug:     "archetype/operator",

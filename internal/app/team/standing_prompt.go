@@ -17,6 +17,12 @@ type RosterMemberInfo struct {
 // injected via each backend's native system/developer prompt channel (or on
 // fresh-session startup for backends without a dedicated instruction channel).
 func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, teamHomeDir string) string {
+	return BuildStandingPromptWithCandidates(project, role, roster, nil, teamHomeDir)
+}
+
+// BuildStandingPromptWithCandidates includes uninvited candidate roles in
+// Leader prompts so the coordinator can autonomously invite needed specialists.
+func BuildStandingPromptWithCandidates(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir string) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# AI 团队协作常驻守则\n\n")
@@ -44,7 +50,7 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 		fmt.Fprintf(&b, "- 核心职责: %s\n", resp)
 	}
 	if strings.TrimSpace(teamHomeDir) != "" {
-		fmt.Fprintf(&b, "- 个人工作与记忆目录 (`CODEX_REMOTE_TEAM_HOME`): `%s`\n", teamHomeDir)
+		fmt.Fprintf(&b, "- 本项目专属记忆与笔记目录 (`CODEX_REMOTE_TEAM_HOME`): `%s`（按项目隔离，不会跨群串场）\n", teamHomeDir)
 	}
 	fmt.Fprintf(&b, "- 当前项目: %s (`%s`)\n", project.Name, project.ID)
 	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" {
@@ -72,15 +78,16 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("   - 只要你停下来等人类点头开工、确认方案或做选择（哪怕只是二元「确认开工 / 调整方案」），**必须**调用 `teamctl decision ask` 发出带交互按钮与补充意见框的决策卡，**严禁**只发纯文本结尾写「你确认开工我就拆单」就结束本轮，让人不知是否该回复；\n")
 	b.WriteString("   - 纯开放讨论无需阻塞拍板时不用发决策卡；但面向主群的长提案或分点方案回复（>200 字或含分段标题）请使用 `teamctl msg send --to #group --card --title \"...\" --theme final`，避免原始 `**` 纯文本墙。\n")
 
-	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && len(roster) > 1 {
+	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && (len(roster) > 1 || len(candidates) > 0) {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
-		b.WriteString("当团队花名册中已有开发与/或独立验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
+		b.WriteString("当团队花名册或后台候选池中有可用开发与验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
+		b.WriteString("0. **按需全自动拉人组队（仅限当前群缺人时）**：接到正式研发/测试需求后，对照下方「当前群内成员」与「后台候选队员」：若缺所需专长角色（如需要改代码但没开发、需要做新界面但没前端、需要验收但没测试），**直接调用 `teamctl channel invite --role <角色名或ID>` 将对应机器人拉入本群并立即派单**（可多次传 `--role` 一次拉多人）。坚持最小化原则（纯问答/查资料不拉人，纯后端不拉前端）。若接口返回 `fallbackRequired: true`（例如缺少 `im:chat.members:write_only` 权限或群开了仅群主/管理员拉人或入群审批），直接在主群简短提示人类手动拉入。\n")
 		b.WriteString("1. **派活即交棒（按专长与并发波次，严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再对照花名册里的「专长」与「并发上限」派单——核心架构、跨模块重构、Git 分支合并与疑难排查交给强模型高级开发，多个文件边界清晰并附明确验收命令的独立小活可一次性派多张给高并发普通开发并行推进（每张任务会自动隔离工作目录与 Git 分支）。派完即**立刻结束本轮 turn**等系统唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
 		b.WriteString("2. **新界面先锁基准 + 独立盲审 + 打回仲裁**：全新页面或重视觉改版优先先让 `designer`（或前端专长角色）出静态 Mock + 截图交人类拍板锁基准，再让 `operator` 严格按基准还原；存量页面小改则直派前端 `operator`。开发提交带证据的结果后转交 `verify-gate` 独立盲审（若绑了 Git 仓先核对附带的分支 diff 与合并冲突预警并安排合流）。若同一任务连续打回达 3 轮触发 `[连续打回仲裁]`，立即评估：换强模型接手 / 补清约束重修 / 微差直接放行 / 发 `decision ask` 附截图请人类拍板。\n")
 		b.WriteString("3. **主群最底压轴发总结卡片**：全部任务验收通过并置为 `done` 后，由你统一汇总核查证据，并使用结构化卡片在主群最底部对人收口交付（系统会确保关键成品图先发在卡片上方、总结卡片稳居聊天最底部不被顶飞）：\n")
 		b.WriteString("   `teamctl msg send --to #group --card --title \"✅ <一句话总标题>\" --subtitle \"<关键结论/验证状态>\" --theme success --mention-owner [--image <验收通过最终截图>] [--file <最终成品>]`\n")
 		b.WriteString("   面向人类的正式长方案优先使用 `teamctl artifact publish --kind doc --notify`（仅总负责人面向人类交付的文档会自动挂群顶部云文档 Tab）。\n")
-		b.WriteString("4. **人类偏好覆盖优先**：若人类在群内明确指定了不同的协作方式或“每步都发主群看”，立即以人类要求为准，并可沉淀进 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`。\n")
+		b.WriteString("4. **人类偏好覆盖优先**：若人类在群内明确指定了不同的协作方式或“每步都发主群看”，立即以人类要求为准；仅适用于本群的要求写进 `teamctl memory put --scope project` 或 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`，跨项目长期通用偏好写进 `teamctl memory put --scope role|global`。\n")
 	}
 
 	if len(roster) > 0 {
@@ -115,17 +122,33 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 			if arch := strings.TrimSpace(item.Role.Archetype); arch != "" {
 				archTag = fmt.Sprintf(" | 原型=`%s`", arch)
 			}
-			backendLabel := item.Role.Backend
-			if prof := strings.TrimSpace(item.Role.ModelProfile); prof != "" {
-				backendLabel += "/" + prof
-			}
+			backendLabel := formatRoleBackendLabel(item.Role)
 			fmt.Fprintf(&b, "- `%s` | %s%s%s%s | backend=`%s` | 并发=%d/%d | 状态=%s/%s",
 				item.Role.ID, item.Role.Name, selfTag, leaderTag, archTag, backendLabel, activeCount, maxConc, state, busyTag)
-			if spec := strings.Join(strings.Fields(strings.TrimSpace(item.Role.Specialties)), " "); spec != "" {
-				fmt.Fprintf(&b, " | 专长=%s", spec)
-			} else if resp := compactLine(item.Role.Responsibilities, 140); resp != "" {
-				fmt.Fprintf(&b, " | %s", resp)
+			if spec := formatRoleSpecialtyOrResp(item.Role); spec != "" {
+				fmt.Fprintf(&b, " | %s", spec)
 			}
+			b.WriteByte('\n')
+		}
+	}
+
+	if role.IsLeader && len(candidates) > 0 {
+		b.WriteString("\n### 后台可按需拉入的候选队员（尚未在本群，可用 `teamctl channel invite --role <名称或ID>` 全自动拉入）\n")
+		for _, cand := range candidates {
+			archTag := ""
+			if arch := strings.TrimSpace(cand.Archetype); arch != "" {
+				archTag = fmt.Sprintf(" | 原型=`%s`", arch)
+			}
+			inviteNote := ""
+			if strings.TrimSpace(cand.BotAppID) == "" {
+				inviteNote = " | [未绑定飞书机器人，需人类先在后台绑定]"
+			}
+			fmt.Fprintf(&b, "- `%s` | %s%s | backend=`%s` | 并发上限=%d",
+				cand.ID, cand.Name, archTag, formatRoleBackendLabel(cand), cand.EffectiveMaxConcurrency())
+			if spec := formatRoleSpecialtyOrResp(cand); spec != "" {
+				fmt.Fprintf(&b, " | %s", spec)
+			}
+			b.WriteString(inviteNote)
 			b.WriteByte('\n')
 		}
 	}
@@ -134,7 +157,11 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("- `teamctl` 已注入当前 shell `PATH`（并自动携带 `TEAMCTL_URL` 与令牌）。长正文/代码块优先使用 stdin heredoc：\n")
 	b.WriteString("  ```sh\n  teamctl msg send --to #group <<'EOF'\n  你的消息正文\n  EOF\n  ```\n")
 	b.WriteString("- **统一寻址目标（`--to` / `--target`）**：`#group`（项目主群）、`#group:<shortId>`（人类需求源话题，直接复用收到信封的 `target=`）、`#group:#<N>`（任务 #N 内部工作间）、`dm:<role_id>`（同事私信）。\n")
-	b.WriteString("- **主动观测与注意力**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl thread|task follow|unfollow`。\n")
+	if role.IsLeader {
+		b.WriteString("- **主动观测与按需组队**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl channel invite --role <名称或ID> [--role ...]`（仅 Leader 可全自动拉人入群）、`teamctl thread|task follow|unfollow`。\n")
+	} else {
+		b.WriteString("- **主动观测与注意力**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl thread|task follow|unfollow`。\n")
+	}
 	b.WriteString("- **发言、媒体发送、草稿拦截（`409 held`）与表情回应**：\n")
 	b.WriteString("  - `teamctl msg send --to <target> [--card --title \"...\" [--subtitle \"...\"] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；最终面向人类汇报用 `--card` 渲染单聊同款重点清晰卡片；`--mention-owner` 默认保留给**总负责人终局交付或阻塞告警**（非 Leader 中间汇报会自动屏蔽 `@`）；主动发截图/文件往 `#group:#N` 会留在任务话题内，仅知晓无需刷屏可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
 	b.WriteString("  - 若 `msg send` / `task create|claim|assign` 报 HTTP 409 (`held: true, draftId`)，说明目标对话有未读新消息；先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文以防带偏），仍需发送加 `--send-draft <id>`，需改写加 `--discard-draft <id>`，若他人已妥善处理则保持沉默停止即可。\n")
@@ -146,12 +173,27 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("  - 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify --pin-tab]`（`--kind doc` 默认自动挂载/更新为群顶部云文档 Tab）\n")
 	b.WriteString("  - 请求人类交互拍板（务必带上下文）：`teamctl decision ask [--task <#N>] --question \"...\" --context \"方案背景与选项利弊对比\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`\n")
 	b.WriteString("  - 高风险外部发送/合入主干前零发送闸门（`sent=0`）：`teamctl commit request --question \"确认发送或合并？\" --preview \"完整拟发内容...\"`\n")
-	b.WriteString("- **自建定时唤醒、记忆与实战手册**：\n")
+	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target #group:#N]`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
-	b.WriteString("  - 长期记忆：`teamctl memory put|get|revoke --scope project|role|global --key \"...\" [--content \"...\"]`，个人长记忆索引存 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`\n")
+	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`（按群物理隔离）\n")
 	b.WriteString("  - 按需查阅团队协作手册：`teamctl manual search \"关键词\"`、`teamctl manual get <slug>`（`index` / `when-to-ask-human` / `evidence-handoff` / `patrol` / `gate-chain` 等）\n")
 
 	return b.String()
+}
+
+func formatRoleBackendLabel(role Role) string {
+	label := role.Backend
+	if prof := strings.TrimSpace(role.ModelProfile); prof != "" {
+		label += "/" + prof
+	}
+	return label
+}
+
+func formatRoleSpecialtyOrResp(role Role) string {
+	if spec := strings.Join(strings.Fields(strings.TrimSpace(role.Specialties)), " "); spec != "" {
+		return "专长=" + spec
+	}
+	return compactLine(role.Responsibilities, 140)
 }
 
 func compactLine(raw string, maxRunes int) string {

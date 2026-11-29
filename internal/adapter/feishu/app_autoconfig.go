@@ -166,6 +166,8 @@ func (s *autoConfigService) buildPlan(snapshot autoConfigSnapshot) AutoConfigPla
 			ConfiguredScopes:            configuredScopes,
 			ConfiguredEvents:            configuredEvents,
 			ConfiguredCallbacks:         configuredCallbacks,
+			EventsVerifiable:            eventsVerifiable,
+			CallbacksVerifiable:         callbacksVerifiable,
 			CallbackType:                strings.TrimSpace(xutil.StringValue(callbackField(snapshot.app, "type"))),
 			CallbackRequestURL:          strings.TrimSpace(xutil.StringValue(callbackField(snapshot.app, "url"))),
 			OnlineVersionID:             versionID(snapshot.onlineVersion),

@@ -68,6 +68,7 @@ export interface FeishuAppSummary {
     events?: string;
     callback?: string;
     bot?: string;
+    version?: string;
   };
   hasSecret: boolean;
   enabled: boolean;
@@ -321,6 +322,8 @@ export interface FeishuAppAutoConfigObservedState {
   configuredScopes?: FeishuAppAutoConfigScopeRef[];
   configuredEvents?: string[];
   configuredCallbacks?: string[];
+  eventsVerifiable?: boolean;
+  callbacksVerifiable?: boolean;
   callbackType?: string;
   callbackRequestUrl?: string;
   onlineVersionId?: string;

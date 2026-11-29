@@ -21,13 +21,19 @@ type standingPromptRecord struct {
 // BuildStableStandingPromptForHash strips volatile roster fields (`ActiveBusy`, `ActiveRunCount`)
 // so live busy/idle churn never triggers spurious standing-prompt refreshes.
 func BuildStableStandingPromptForHash(project Project, role Role, roster []RosterMemberInfo, teamHomeDir string) (stablePrompt string, hash string) {
+	return BuildStableStandingPromptForHashWithCandidates(project, role, roster, nil, teamHomeDir)
+}
+
+// BuildStableStandingPromptForHashWithCandidates computes the stable standing
+// prompt and hash while preserving uninvited candidate roles for Leaders.
+func BuildStableStandingPromptForHashWithCandidates(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir string) (stablePrompt string, hash string) {
 	stableRoster := make([]RosterMemberInfo, len(roster))
 	for i, item := range roster {
 		item.ActiveBusy = false
 		item.ActiveRunCount = 0
 		stableRoster[i] = item
 	}
-	stablePrompt = BuildStandingPrompt(project, role, stableRoster, teamHomeDir)
+	stablePrompt = BuildStandingPromptWithCandidates(project, role, stableRoster, candidates, teamHomeDir)
 	sum := sha256.Sum256([]byte(stablePrompt))
 	return stablePrompt, hex.EncodeToString(sum[:16])
 }

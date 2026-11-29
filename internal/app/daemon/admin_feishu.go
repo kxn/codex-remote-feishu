@@ -79,6 +79,7 @@ type feishuAppConsoleLinks struct {
 	Events   string `json:"events,omitempty"`
 	Callback string `json:"callback,omitempty"`
 	Bot      string `json:"bot,omitempty"`
+	Version  string `json:"version,omitempty"`
 }
 
 type feishuAppMutationView struct {

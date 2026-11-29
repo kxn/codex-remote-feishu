@@ -159,12 +159,7 @@ func (g *GroupIngress) handleBotAdded(ctx context.Context, action control.Action
 		if joinCandidate.ID != "" {
 			if mem, mErr := g.store.GetProjectMember(ctx, project.ID, joinCandidate.ID); mErr == nil && mem.Status == MemberActive {
 				replyGW := firstNonEmptyTrimmed(joinCandidate.GatewayID, action.GatewayID, leader.GatewayID)
-				extra := ""
-				if spec := strings.TrimSpace(joinCandidate.Specialties); spec != "" {
-					extra = "｜专长：" + spec
-				}
-				g.enqueueTextNotice(ctx, replyGW, chatID, "",
-					fmt.Sprintf("➕ **%s** 已加入本项目协作（并发上限 %d%s）。", joinCandidate.Name, joinCandidate.EffectiveMaxConcurrency(), extra))
+				g.enqueueTextNotice(ctx, replyGW, chatID, "", formatMemberJoinedNotice(joinCandidate))
 				if g.coord != nil {
 					g.coord.NotifyStatusCard(project.ID, true)
 				}

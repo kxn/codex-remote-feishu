@@ -20,6 +20,8 @@ func dispatchRaftCLI(ctx context.Context, group, action string, args []string, b
 		return true, runMsgSearch(ctx, args, baseURL, token, stdout, stderr)
 	case group == "channel" && action == "members":
 		return true, runChannelMembers(ctx, args, baseURL, token, stdout, stderr)
+	case group == "channel" && action == "invite":
+		return true, runChannelInvite(ctx, args, baseURL, token, stdout, stderr)
 	case (group == "thread" || group == "task") && (action == "follow" || action == "unfollow"):
 		return true, runTargetFollow(ctx, group, action == "follow", args, baseURL, token, stdout, stderr)
 	case group == "task" && action == "list":
@@ -135,6 +137,26 @@ func runChannelMembers(ctx context.Context, args []string, baseURL, token string
 		return err
 	}
 	return callToolJSON(ctx, http.MethodGet, baseURL, token, "/api/team/v1/channel/members", nil, stdout)
+}
+
+func runChannelInvite(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl channel invite", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	var roleFlags stringListFlag
+	fs.Var(&roleFlags, "role", "Role name or ID to invite (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	roles := append([]string(nil), roleFlags...)
+	for _, arg := range fs.Args() {
+		if t := strings.TrimSpace(arg); t != "" {
+			roles = append(roles, t)
+		}
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/channel/invite", map[string]any{
+		"roles": roles,
+	}, stdout)
 }
 
 func runTargetFollow(ctx context.Context, group string, follow bool, args []string, baseURL, token string, stdout, stderr io.Writer) error {
@@ -357,6 +379,7 @@ func raftTeamctlUsageLines() string {
   teamctl msg search --query <keywords> [--target <target>]
   teamctl msg react --msg <id|shortId|om_...> --emoji <type> [--remove]
   teamctl channel members
+  teamctl channel invite --role <name|id> [--role ...]
   teamctl thread|task follow|unfollow [--target <target> | --task <#N>]
   teamctl task list|view|create|claim|unclaim|assign|unassign|update|amend|delete|reply|read|history|convert|receipt ...
   teamctl reminder schedule|list|snooze|update|cancel|log ...`

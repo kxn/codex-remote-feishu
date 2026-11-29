@@ -123,6 +123,9 @@ func TestPlanAppAutoConfigReportsDiffAndRequirementState(t *testing.T) {
 	if !reflect.DeepEqual(plan.Diff.MissingCallbacks, []string{"card.action.trigger"}) {
 		t.Fatalf("missing callbacks = %#v", plan.Diff.MissingCallbacks)
 	}
+	if !plan.Current.EventsVerifiable || !plan.Current.CallbacksVerifiable {
+		t.Fatalf("expected events and callbacks verifiable when published version and callback info exist, got %+v", plan.Current)
+	}
 	if len(plan.BlockingRequirements) != 3 {
 		t.Fatalf("blocking requirements = %#v", plan.BlockingRequirements)
 	}
@@ -325,6 +328,9 @@ func TestPlanAppAutoConfigEventsSkippedWhenNoVersionReadable(t *testing.T) {
 	}
 	if len(plan.Diff.MissingEvents) != 0 {
 		t.Fatalf("missing events = %#v, want none when no version is readable", plan.Diff.MissingEvents)
+	}
+	if plan.Current.EventsVerifiable {
+		t.Fatalf("expected EventsVerifiable=false when no published version is readable")
 	}
 	for _, item := range plan.BlockingRequirements {
 		if item.Kind == AutoConfigRequirementKindEvent {
@@ -1034,6 +1040,12 @@ func assertAppManagementPermissionPlan(t *testing.T, plan AutoConfigPlan) {
 	}
 	if len(plan.Diff.MissingEvents) != 0 || len(plan.Diff.MissingCallbacks) != 0 {
 		t.Fatalf("read permission fallback must not infer events/callbacks: %#v", plan.Diff)
+	}
+	if plan.Current.EventsVerifiable || plan.Current.CallbacksVerifiable {
+		t.Fatalf("read permission fallback must report EventsVerifiable=false and CallbacksVerifiable=false: %+v", plan.Current)
+	}
+	if len(plan.Target.ScopeRequirements) < 10 {
+		t.Fatalf("read permission fallback must keep full target manifest scopes for one-shot export, got %d", len(plan.Target.ScopeRequirements))
 	}
 }
 

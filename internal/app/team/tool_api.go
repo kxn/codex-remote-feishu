@@ -90,6 +90,7 @@ func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
 	switch path {
 	case "/api/team/v1/msg/send",
 		"/api/team/v1/msg/react",
+		"/api/team/v1/channel/invite",
 		"/api/team/v1/task/reply",
 		"/api/team/v1/decision/ask",
 		"/api/team/v1/artifact/publish",

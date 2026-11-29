@@ -40,26 +40,72 @@ export function describeAutoConfigSummary(status: string): string {
   }
 }
 
-export function buildMissingScopesImportJSON(
+export const selfManageScopeKey = "application:application:self_manage";
+
+export function hasMissingSelfManageScope(
+  plan: FeishuAppAutoConfigPlan | undefined | null,
+): boolean {
+  const missing = plan?.diff?.missingScopes || [];
+  if (missing.some((item) => item.scope?.trim() === selfManageScopeKey)) {
+    return true;
+  }
+  const blocking = plan?.blockingRequirements || [];
+  return blocking.some(
+    (item) =>
+      item.kind === "scope" && item.key?.trim() === selfManageScopeKey && !item.present,
+  );
+}
+
+export function buildFullScopesImportJSON(
   plan: FeishuAppAutoConfigPlan | undefined | null,
 ): string {
   const missing = plan?.diff?.missingScopes || [];
+  if (missing.length === 0) {
+    return JSON.stringify({ scopes: { tenant: [], user: [] } }, null, 2);
+  }
   const tenant: string[] = [];
   const user: string[] = [];
   const seen = new Set<string>();
-  for (const item of missing) {
-    const scope = item.scope?.trim();
+  const appendScope = (rawScope?: string, rawScopeType?: string) => {
+    const scope = rawScope?.trim();
     if (!scope || seen.has(scope)) {
-      continue;
+      return;
     }
     seen.add(scope);
-    if (item.scopeType === "user") {
+    if (rawScopeType === "user") {
       user.push(scope);
     } else {
       tenant.push(scope);
     }
+  };
+  for (const item of plan?.target?.scopeRequirements || []) {
+    appendScope(item.scope, item.scopeType);
+  }
+  for (const item of missing) {
+    appendScope(item.scope, item.scopeType);
   }
   return JSON.stringify({ scopes: { tenant, user } }, null, 2);
+}
+
+export function buildMissingScopesImportJSON(
+  plan: FeishuAppAutoConfigPlan | undefined | null,
+): string {
+  return buildFullScopesImportJSON(plan);
+}
+
+export function describeEventCheckHint(
+  plan: FeishuAppAutoConfigPlan | undefined | null,
+): string {
+  if (!plan) {
+    return "";
+  }
+  if (hasMissingSelfManageScope(plan)) {
+    return "当前缺少自管理权限（application:application:self_manage），暂无法读取飞书已有权限和事件。请复制下方全量权限 JSON 到飞书后台一次性导入并发布版本，再回来点「重新检查配置」即可自动拉出缺失事件。";
+  }
+  if (plan.current?.eventsVerifiable === false) {
+    return "飞书暂未检测到已发布版本，因此还无法校验事件订阅。请先到飞书「版本管理与发布」发布一个版本，再点「重新检查配置」自动拉出缺失事件。";
+  }
+  return "";
 }
 
 export function describeAutoConfigRefreshFeedback(status: string): string {

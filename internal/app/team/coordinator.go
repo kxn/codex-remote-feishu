@@ -54,6 +54,7 @@ type CoordinatorConfig struct {
 	ReactionClient   ReactionClient
 	StatusCardClient FeishuOutboxClient
 	SurfaceClient    ProjectChatSurfaceClient
+	MemberInviter    ChatMemberInviter
 	StatusCard       StatusCardConfig
 	SideAskExecutor  SideAskExecutor
 	RecyclePolicy    SessionRecyclePolicy
@@ -365,10 +366,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	teamBinDir, _ := EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
 	var teamHomeDir string
 	if stateDir != "" {
-		teamHomeDir, _ = EnsureRoleHome(stateDir, role.ID)
+		teamHomeDir, _ = EnsureProjectRoleHome(stateDir, project.ID, role.ID)
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
-	standingPrompt, stableHash := BuildStableStandingPromptForHash(project, role, roster, teamHomeDir)
+	var candidates []Role
+	if role.IsLeader {
+		candidates = c.buildCandidateRoles(ctx, project.ID)
+	}
+	standingPrompt, stableHash := BuildStableStandingPromptForHashWithCandidates(project, role, roster, candidates, teamHomeDir)
 	var standingRefreshPrompt string
 	if !execCtx.taskIsolated && teamHomeDir != "" {
 		if CheckStandingPromptRefresh(teamHomeDir, sessionID, stableHash, now) && !isFreshSession {
@@ -521,7 +526,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	now := c.cfg.Now().UTC()
 	c.tokens.RevokeByRun(handle.run.ID, reason)
-	c.releaseRunToken(handle, handle.run.RoleID)
+	c.releaseRunToken(handle, handle.run.ProjectID, handle.run.RoleID)
 	c.sendIntents.ClearTyping(ctx, handle.run.ID)
 	_ = c.guards.FinishRun(handle.run.ID, RunFailed, now)
 	if pid > 0 {
@@ -585,7 +590,7 @@ func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, ses
 		}
 	}
 	startedAt := run.StartedAt
-	c.releaseRunToken(handle, run.RoleID)
+	c.releaseRunToken(handle, run.ProjectID, run.RoleID)
 	if handle != nil {
 		if !handle.startedAt.IsZero() {
 			startedAt = handle.startedAt
@@ -813,7 +818,7 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 	c.sendIntents.ClearTyping(ctx, run.ID)
 	_ = c.guards.FinishRun(run.ID, finalStatus, c.cfg.Now().UTC())
 	removed := c.removeActiveRun(run.ID)
-	c.releaseRunToken(removed, run.RoleID)
+	c.releaseRunToken(removed, run.ProjectID, run.RoleID)
 	if removed != nil {
 		if removed.inboxID != "" {
 			if requeueInbox {

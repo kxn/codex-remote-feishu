@@ -123,7 +123,7 @@ func (m *MemoryCleaner) Evaluate(
 					continue
 				}
 			}
-			homeDir := RoleHomeDir(stateDir, member.RoleID)
+			homeDir := ProjectRoleHomeDir(stateDir, proj.ID, member.RoleID)
 			lines, byteLen, exists := InspectMemoryFile(homeDir)
 			if !exists || (lines <= m.cfg.MaxLines && byteLen <= m.cfg.MaxBytes) {
 				continue

@@ -134,5 +134,6 @@ func buildFeishuAppConsoleLinks(appID string) feishuAppConsoleLinks {
 		Events:   base + "/event?tab=event",
 		Callback: base + "/event?tab=callback",
 		Bot:      base + "/bot",
+		Version:  base + "/version/manage",
 	}
 }

@@ -335,7 +335,7 @@ func TestR5RFC070ColdCacheRecycleAndStandingPromptRefresh(t *testing.T) {
 	}
 
 	// Flip only ActiveBusy -> hash stays identical, turn 2 has NO refresh tag.
-	homeDir := RoleHomeDir(stateDir, eng.ID)
+	homeDir := ProjectRoleHomeDir(stateDir, proj.ID, eng.ID)
 	rosterA := []RosterMemberInfo{{Role: leader, MemberStatus: MemberActive, ActiveBusy: false}, {Role: eng, MemberStatus: MemberActive, ActiveBusy: false}}
 	rosterBusy := []RosterMemberInfo{{Role: leader, MemberStatus: MemberActive, ActiveBusy: true}, {Role: eng, MemberStatus: MemberActive, ActiveBusy: true}}
 	_, h1 := BuildStableStandingPromptForHash(proj, eng, rosterA, homeDir)
@@ -538,8 +538,11 @@ func TestR5MsgReactHTTPAndCLI(t *testing.T) {
 }
 
 func TestR5IdleMemoryCleanerAndFactualIndexFooter(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	proj, _, eng := seedTestProject(t, store)
 	stateDir := t.TempDir()
-	homeDir, err := EnsureRoleHome(stateDir, "eng")
+	homeDir, err := EnsureProjectRoleHome(stateDir, proj.ID, eng.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,9 +561,6 @@ func TestR5IdleMemoryCleanerAndFactualIndexFooter(t *testing.T) {
 		t.Fatalf("memory-index footer must stay purely factual without instructions, got:\n%s", idx)
 	}
 
-	store := openTestStore(t)
-	ctx := context.Background()
-	proj, _, eng := seedTestProject(t, store)
 	now := time.Date(2026, 11, 26, 13, 0, 0, 0, time.UTC)
 	muNow := sync.Mutex{}
 	coord := NewCoordinator(store, nil, NewWorkspaceManager(stateDir), NewTokenRegistry(), &fakeCarrierRuntime{}, CoordinatorConfig{

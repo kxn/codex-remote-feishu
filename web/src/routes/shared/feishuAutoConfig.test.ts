@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildFullScopesImportJSON,
   buildMissingScopesImportJSON,
   describeAutoConfigBlockingReason,
   describeAutoConfigRequirementDisplay,
+  describeEventCheckHint,
   groupAutoConfigRequirements,
+  hasMissingSelfManageScope,
   noticeFromAutoConfigView,
   onboardingAutoConfigNoticeTone,
+  selfManageScopeKey,
 } from "./feishuAutoConfig";
 import { makeAutoConfigPlan } from "../../test/fixtures";
 
@@ -184,5 +188,72 @@ describe("feishu auto-config shared helpers", () => {
     expect(
       noticeFromAutoConfigView({ plan: makeAutoConfigPlan(), error: "ignored" }),
     ).toBeNull();
+  });
+
+  it("exports full target manifest scopes whenever any scope is missing and builds event hints", () => {
+    const plan = makeAutoConfigPlan({
+      target: {
+        scopeRequirements: [
+          { scope: selfManageScopeKey, scopeType: "tenant", required: true },
+          { scope: "im:message", scopeType: "tenant", required: true },
+          { scope: "im:chat.members:write_only", scopeType: "tenant", required: false },
+          { scope: "calendar:calendar:read", scopeType: "user", required: false },
+        ],
+        events: [],
+        callbacks: [],
+        policy: {},
+      },
+      diff: {
+        configPatchRequired: true,
+        abilityPatchRequired: false,
+        missingScopes: [{ scope: selfManageScopeKey, scopeType: "tenant" }],
+        extraScopes: [],
+        missingEvents: [],
+        extraEvents: [],
+        missingCallbacks: [],
+        extraCallbacks: [],
+        callbackTypeMismatch: false,
+        callbackRequestUrlMismatch: false,
+        publishRequired: true,
+      },
+      current: {
+        configuredScopes: [],
+        configuredEvents: [],
+        configuredCallbacks: [],
+        eventsVerifiable: false,
+        callbacksVerifiable: false,
+      },
+    });
+    expect(hasMissingSelfManageScope(plan)).toBe(true);
+    expect(buildFullScopesImportJSON(plan)).toBe(
+      JSON.stringify(
+        {
+          scopes: {
+            tenant: [
+              selfManageScopeKey,
+              "im:message",
+              "im:chat.members:write_only",
+            ],
+            user: ["calendar:calendar:read"],
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    expect(describeEventCheckHint(plan)).toContain("缺少自管理权限");
+
+    const unpublishedPlan = makeAutoConfigPlan({
+      current: {
+        configuredScopes: [{ scope: selfManageScopeKey, scopeType: "tenant" }],
+        configuredEvents: [],
+        configuredCallbacks: [],
+        eventsVerifiable: false,
+        callbacksVerifiable: true,
+      },
+    });
+    expect(hasMissingSelfManageScope(unpublishedPlan)).toBe(false);
+    expect(describeEventCheckHint(unpublishedPlan)).toContain("未检测到已发布版本");
+    expect(describeEventCheckHint(makeAutoConfigPlan())).toBe("");
   });
 });

@@ -45,9 +45,11 @@ import {
 } from "./shared/feishuFlow";
 import {
   autoConfigClipboardFailureMessage,
-  buildMissingScopesImportJSON,
+  buildFullScopesImportJSON,
   describeAutoConfigRefreshFeedback,
   describeAutoConfigSummary,
+  describeEventCheckHint,
+  hasMissingSelfManageScope,
   type AutoConfigRequirementRow,
   autoConfigNoticeTone,
   noticeFromAutoConfigView,
@@ -667,7 +669,7 @@ export function AdminRoute() {
   async function copyMissingScopesImportJSON(
     plan: FeishuAppAutoConfigPlan | undefined | null,
   ) {
-    const content = buildMissingScopesImportJSON(plan);
+    const content = buildFullScopesImportJSON(plan);
     if (!content || !navigator.clipboard?.writeText) {
       setAutoConfigCopyNotice({
         tone: "warn",
@@ -677,7 +679,7 @@ export function AdminRoute() {
     }
     try {
       await navigator.clipboard.writeText(content);
-      setAutoConfigCopyNotice({ tone: "good", message: "导入 JSON 已复制。" });
+      setAutoConfigCopyNotice({ tone: "good", message: "全量权限 JSON 已复制。" });
     } catch {
       setAutoConfigCopyNotice({
         tone: "warn",
@@ -976,6 +978,8 @@ export function AdminRoute() {
     const autoConfigPlan =
       selectedAutoConfig.status === "ready" ? selectedAutoConfig.data.plan : null;
     const missingScopes = autoConfigPlan?.diff?.missingScopes || [];
+    const eventCheckHint = describeEventCheckHint(autoConfigPlan);
+    const missingSelfManage = hasMissingSelfManageScope(autoConfigPlan);
     const checkedAt = autoConfigCheckedAt[selectedApp.id] || "";
     return (
       <section className="card">
@@ -1015,6 +1019,24 @@ export function AdminRoute() {
             <div className={`notice-banner ${autoConfigNoticeTone(autoConfigPlan.status)}`}>
               {autoConfigPlan.summary?.trim() || describeAutoConfigSummary(autoConfigPlan.status)}
             </div>
+            {eventCheckHint ? (
+              <div className="notice-banner warn">
+                {eventCheckHint}
+                {!missingSelfManage && selectedApp.consoleLinks?.version ? (
+                  <>
+                    {" "}
+                    <a
+                      className="inline-link"
+                      href={selectedApp.consoleLinks.version}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      去版本管理发布
+                    </a>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
             {autoConfigCopyNotice ? (
               <Toast tone={autoConfigCopyNotice.tone} message={autoConfigCopyNotice.message} />
             ) : null}
@@ -1037,11 +1059,11 @@ export function AdminRoute() {
                 <textarea
                   className="permission-json"
                   readOnly
-                  value={buildMissingScopesImportJSON(autoConfigPlan)}
-                  aria-label="权限导入 JSON"
+                  value={buildFullScopesImportJSON(autoConfigPlan)}
+                  aria-label="全量权限导入 JSON"
                 />
                 <p className="support-copy">
-                  到飞书后台导入后，回到这里重新检查。
+                  直接复制全量权限 JSON 到飞书后台「批量导入/导出权限」一次性导入（已开通的权限飞书会自动跳过）并发布版本，再回到这里点「重新检查配置」即可拉出缺失事件。
                 </p>
                 <div className="button-row">
                   <button
@@ -1050,10 +1072,44 @@ export function AdminRoute() {
                     disabled={disabled}
                     onClick={() => void copyMissingScopesImportJSON(autoConfigPlan)}
                   >
-                    复制导入 JSON
+                    复制全量权限 JSON
                   </button>
+                  {selectedApp.consoleLinks?.auth ? (
+                    <a
+                      className="ghost-button"
+                      href={selectedApp.consoleLinks.auth}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      去权限管理导入
+                    </a>
+                  ) : null}
+                  {selectedApp.consoleLinks?.version ? (
+                    <a
+                      className="ghost-button"
+                      href={selectedApp.consoleLinks.version}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      去版本管理发布
+                    </a>
+                  ) : null}
                 </div>
               </>
+            ) : (autoConfigPlan.diff?.missingEvents?.length ||
+                autoConfigPlan.diff?.missingCallbacks?.length ||
+                autoConfigPlan.publish?.needsPublish) &&
+              selectedApp.consoleLinks?.version ? (
+              <div className="button-row">
+                <a
+                  className="ghost-button"
+                  href={selectedApp.consoleLinks.version}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  去版本管理发布
+                </a>
+              </div>
             ) : null}
             {checkedAt ? (
               <p className="support-copy">最近检查：{formatTimestamp(checkedAt)}</p>

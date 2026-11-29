@@ -292,14 +292,14 @@ describe("SetupRoute", () => {
     expect(await screen.findByRole("heading", { name: "配置飞书机器人" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "自动补齐" })).not.toBeInTheDocument();
     expect(screen.getByText("权限 im:message")).toBeInTheDocument();
-    expect(screen.getByLabelText("权限导入 JSON")).toHaveValue(
+    expect(screen.getByLabelText("全量权限导入 JSON")).toHaveValue(
       JSON.stringify(
         { scopes: { tenant: ["im:message"], user: [] } },
         null,
         2,
       ),
     );
-    expect(screen.getByRole("button", { name: "复制导入 JSON" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制全量权限 JSON" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重新检查" })).toBeInTheDocument();
   });
 
@@ -650,7 +650,7 @@ describe("SetupRoute", () => {
         await screen.findByText("存在尚未补齐的飞书配置差异。"),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "先按降级继续" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "复制导入 JSON" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "复制全量权限 JSON" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "自动补齐" })).not.toBeInTheDocument();
       vi.useRealTimers();
       await userEvent.setup().click(screen.getByRole("button", { name: "重新检查" }));

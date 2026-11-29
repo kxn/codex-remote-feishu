@@ -13,7 +13,7 @@ const (
 	MaxMemoryIndexBytes = 16 * 1024
 )
 
-// RoleHomeDir computes the persistent per-role directory under `<stateDir>/team-homes/<role>`
+// RoleHomeDir computes the base persistent per-role directory under `<stateDir>/team-homes/<role>`
 // without creating directories or files on disk.
 func RoleHomeDir(stateDir, roleID string) string {
 	base := strings.TrimSpace(stateDir)
@@ -23,6 +23,35 @@ func RoleHomeDir(stateDir, roleID string) string {
 	return filepath.Join(filepath.Clean(base), "team-homes", sanitizePathToken(roleID, "role"))
 }
 
+// ProjectRoleHomeDir computes the project-isolated TEAM_HOME directory under
+// `<stateDir>/team-homes/<role>/projects/<project>` so project notes, runtime
+// tokens, and standing-prompt ledgers never leak or overwrite across groups.
+func ProjectRoleHomeDir(stateDir, projectID, roleID string) string {
+	roleDir := RoleHomeDir(stateDir, roleID)
+	if roleDir == "" {
+		return ""
+	}
+	proj := strings.TrimSpace(projectID)
+	if proj == "" {
+		return roleDir
+	}
+	return filepath.Join(roleDir, "projects", sanitizePathToken(proj, "project"))
+}
+
+func initTeamHomeDir(homeDir, initialHeader string) (string, error) {
+	notesDir := filepath.Join(homeDir, "notes")
+	if err := os.MkdirAll(notesDir, 0o755); err != nil {
+		return "", fmt.Errorf("create team home: %w", err)
+	}
+	memPath := filepath.Join(homeDir, "MEMORY.md")
+	if _, err := os.Stat(memPath); os.IsNotExist(err) {
+		if wErr := os.WriteFile(memPath, []byte(initialHeader), 0o644); wErr != nil {
+			return "", fmt.Errorf("init MEMORY.md: %w", wErr)
+		}
+	}
+	return homeDir, nil
+}
+
 // EnsureRoleHome prepares a persistent per-role TEAM_HOME directory containing
 // `MEMORY.md` and a `notes/` subdirectory under `<stateDir>/team-homes/<role>`.
 func EnsureRoleHome(stateDir, roleID string) (string, error) {
@@ -30,19 +59,18 @@ func EnsureRoleHome(stateDir, roleID string) (string, error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	homeDir := RoleHomeDir(base, roleID)
-	notesDir := filepath.Join(homeDir, "notes")
-	if err := os.MkdirAll(notesDir, 0o755); err != nil {
-		return "", fmt.Errorf("create team home: %w", err)
+	return initTeamHomeDir(RoleHomeDir(base, roleID), "# MEMORY.md（持久记忆索引，保持 ≤ 200 行）\n\n<!-- 将重要约定、踩坑结论与长期上下文索引记录于此；细节拆入 notes/<topic>.md -->\n")
+}
+
+// EnsureProjectRoleHome prepares a project-isolated TEAM_HOME directory under
+// `<stateDir>/team-homes/<role>/projects/<project>` containing `MEMORY.md` and `notes/`.
+func EnsureProjectRoleHome(stateDir, projectID, roleID string) (string, error) {
+	base := strings.TrimSpace(stateDir)
+	if base == "" {
+		base = os.TempDir()
 	}
-	memPath := filepath.Join(homeDir, "MEMORY.md")
-	if _, err := os.Stat(memPath); os.IsNotExist(err) {
-		initial := "# MEMORY.md（持久记忆索引，保持 ≤ 200 行）\n\n<!-- 将重要约定、踩坑结论与长期上下文索引记录于此；细节拆入 notes/<topic>.md -->\n"
-		if wErr := os.WriteFile(memPath, []byte(initial), 0o644); wErr != nil {
-			return "", fmt.Errorf("init MEMORY.md: %w", wErr)
-		}
-	}
-	return homeDir, nil
+	homeDir := ProjectRoleHomeDir(base, projectID, roleID)
+	return initTeamHomeDir(homeDir, "# MEMORY.md（本项目专属持久笔记索引，保持 ≤ 200 行）\n\n<!-- 仅记录当前项目的上下文索引、踩坑与约定；跨项目通用偏好请用 teamctl memory put --scope role|global -->\n")
 }
 
 // WriteRoleTokenFile updates the dynamic run bearer token file inside TEAM_HOME

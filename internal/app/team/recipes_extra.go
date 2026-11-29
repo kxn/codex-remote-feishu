@@ -60,7 +60,7 @@ var extraManualRecipes = []ManualRecipe{
 		Summary:  "跨小时或依赖外部构建/测试的长任务用 reminder 断点自检。",
 		Tags:     []string{"recovery", "long-running", "reminder", "恢复", "断点"},
 		Body: strings.TrimSpace(`1. 不在当前会话里用 sleep 死等几十分钟。先同步现状到工作间，再用 teamctl reminder schedule --in 15m 安排回检闹钟后正常结束本轮。
-2. 在 MEMORY.md 的「Active Context」段落记录任务编号、当前步骤与验收命令。
+2. 在本项目隔离的 CODEX_REMOTE_TEAM_HOME/MEMORY.md 的「Active Context」段落记录任务编号、当前步骤与验收命令（不要污染全局 memory）。
 3. 若重启/压缩恢复，先跑 teamctl task history --task <#N> 与 teamctl msg read --target #group:#N 核对实时状态再继续。`),
 	},
 	{

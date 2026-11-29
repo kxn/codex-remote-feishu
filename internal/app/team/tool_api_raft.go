@@ -23,6 +23,9 @@ func registerRaftToolRoutes(mux *http.ServeMux, withCaller func(func(http.Respon
 	mux.HandleFunc("GET /api/team/v1/channel/members", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
 		handleChannelMembers(w, r, coord, caller)
 	}))
+	mux.HandleFunc("POST /api/team/v1/channel/invite", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
+		handleChannelInvite(w, r, coord, caller)
+	}))
 	mux.HandleFunc("POST /api/team/v1/target/follow", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
 		handleTargetFollow(w, r, coord, caller, true)
 	}))
@@ -552,7 +555,13 @@ func handleChannelMembers(w http.ResponseWriter, r *http.Request, coord *Coordin
 			ActiveRunCount:    cnt,
 		})
 	}
-	writeJSONOK(w, map[string]any{"ok": true, "projectId": caller.Project.ID, "members": out})
+	available := buildCandidateRoleViews(coord.buildCandidateRoles(r.Context(), caller.Project.ID))
+	writeJSONOK(w, map[string]any{
+		"ok":             true,
+		"projectId":      caller.Project.ID,
+		"members":        out,
+		"availableRoles": available,
+	})
 }
 
 func handleTargetFollow(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext, following bool) {

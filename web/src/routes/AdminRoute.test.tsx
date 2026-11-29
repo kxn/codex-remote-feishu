@@ -325,9 +325,9 @@ describe("AdminRoute", () => {
     expect(writeText).toHaveBeenCalledWith("im:message.group_msg");
     expect(await screen.findByText("权限 im:message.group_msg 已复制。")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "复制导入 JSON" }));
+    await user.click(screen.getByRole("button", { name: "复制全量权限 JSON" }));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"im:message.group_msg"'));
-    expect(await screen.findByText("导入 JSON 已复制。")).toBeInTheDocument();
+    expect(await screen.findByText("全量权限 JSON 已复制。")).toBeInTheDocument();
 
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -577,7 +577,7 @@ describe("AdminRoute", () => {
 
     expect(await screen.findByText("飞书配置已就绪。")).toBeInTheDocument();
     expect(screen.queryByText(/还缺少/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("权限导入 JSON")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("全量权限导入 JSON")).not.toBeInTheDocument();
   });
 
   it("shows an actionable auto-config read failure without raw backend text", async () => {
@@ -1360,5 +1360,125 @@ describe("AdminRoute", () => {
     expect(JSON.parse(String(putCall?.init?.body))).toEqual({
       promptInjectionMode: "system_prompt_append",
     });
+  });
+
+  it("exports full-manifest scopes when self_manage is missing and hints when events require publishing first", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    const app = makeApp({
+      id: "bot-self-manage",
+      name: "缺自管理机器人",
+      appId: "cli_self_manage",
+      consoleLinks: {
+        auth: "https://open.feishu.cn/app/cli_self_manage/auth",
+        version: "https://open.feishu.cn/app/cli_self_manage/version/manage",
+      },
+    });
+    let step = 0;
+
+    installMockFetch(makeSingleRobotAdminRoutes(app, {
+      "/api/admin/feishu/apps/bot-self-manage/auto-config/plan": () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            body: makeAdminAutoConfigPlan(app, {
+              status: "apply_required",
+              summary: "存在尚未补齐的飞书配置差异。",
+              current: {
+                configuredScopes: [],
+                configuredEvents: [],
+                configuredCallbacks: [],
+                eventsVerifiable: false,
+                callbacksVerifiable: false,
+              },
+              target: {
+                scopeRequirements: [
+                  { scope: "application:application:self_manage", scopeType: "tenant", required: true },
+                  { scope: "im:message", scopeType: "tenant", required: true },
+                  { scope: "im:chat.members:write_only", scopeType: "tenant", required: false },
+                ],
+                events: [],
+                callbacks: [],
+                policy: {},
+              },
+              diff: {
+                configPatchRequired: true,
+                abilityPatchRequired: false,
+                missingScopes: [{ scope: "application:application:self_manage", scopeType: "tenant" }],
+                extraScopes: [],
+                missingEvents: [],
+                extraEvents: [],
+                missingCallbacks: [],
+                extraCallbacks: [],
+                callbackTypeMismatch: false,
+                callbackRequestUrlMismatch: false,
+                publishRequired: true,
+              },
+            }),
+          };
+        }
+        return {
+          body: makeAdminAutoConfigPlan(app, {
+            status: "apply_required",
+            summary: "存在尚未补齐的飞书配置差异。",
+            current: {
+              configuredScopes: [{ scope: "application:application:self_manage", scopeType: "tenant" }],
+              configuredEvents: [],
+              configuredCallbacks: [],
+              eventsVerifiable: false,
+              callbacksVerifiable: true,
+            },
+            blockingRequirements: [],
+            diff: {
+              configPatchRequired: false,
+              abilityPatchRequired: false,
+              missingScopes: [],
+              extraScopes: [],
+              missingEvents: [],
+              extraEvents: [],
+              missingCallbacks: [],
+              extraCallbacks: [],
+              callbackTypeMismatch: false,
+              callbackRequestUrlMismatch: false,
+              publishRequired: true,
+            },
+          }),
+        };
+      },
+    }));
+
+    render(<AdminRoute />);
+
+    await openAdminArea(user, "机器人");
+    await user.click(await screen.findByRole("button", { name: "重新检查配置" }));
+    expect(await screen.findByText(/缺少自管理权限/)).toBeInTheDocument();
+    expect(screen.getByLabelText("全量权限导入 JSON")).toHaveValue(
+      JSON.stringify(
+        {
+          scopes: {
+            tenant: [
+              "application:application:self_manage",
+              "im:message",
+              "im:chat.members:write_only",
+            ],
+            user: [],
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    expect(screen.getByRole("link", { name: "去权限管理导入" })).toHaveAttribute(
+      "href",
+      "https://open.feishu.cn/app/cli_self_manage/auth",
+    );
+
+    await user.click(screen.getByRole("button", { name: "重新检查配置" }));
+    expect(await screen.findByText(/未检测到已发布版本/)).toBeInTheDocument();
+    const versionLinks = screen.getAllByRole("link", { name: "去版本管理发布" });
+    expect(versionLinks[0]).toHaveAttribute(
+      "href",
+      "https://open.feishu.cn/app/cli_self_manage/version/manage",
+    );
   });
 });

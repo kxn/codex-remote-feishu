@@ -21,10 +21,12 @@ import type {
 import { blankToUndefined } from "./shared/helpers";
 import {
   autoConfigClipboardFailureMessage,
-  buildMissingScopesImportJSON,
+  buildFullScopesImportJSON,
   describeAutoConfigBlockingReason,
   describeAutoConfigRefreshFeedback,
   describeAutoConfigSummary,
+  describeEventCheckHint,
+  hasMissingSelfManageScope,
   type AutoConfigRequirementRow,
   noticeFromAutoConfigView,
   onboardingAutoConfigNoticeTone,
@@ -351,7 +353,7 @@ export function SetupRoute() {
     if (!plan) {
       return;
     }
-    const content = buildMissingScopesImportJSON(plan);
+    const content = buildFullScopesImportJSON(plan);
     if (!navigator.clipboard?.writeText) {
       setNotice({
         tone: "warn",
@@ -361,7 +363,7 @@ export function SetupRoute() {
     }
     try {
       await navigator.clipboard.writeText(content);
-      setNotice({ tone: "good", message: "导入 JSON 已复制。" });
+      setNotice({ tone: "good", message: "全量权限 JSON 已复制。" });
     } catch {
       setNotice({
         tone: "warn",
@@ -924,6 +926,8 @@ export function SetupRoute() {
       actionBusy === "auto-config-reset" ||
       actionBusy === "auto-config-refresh";
     const missingScopes = plan?.diff?.missingScopes || [];
+    const eventCheckHint = describeEventCheckHint(plan);
+    const missingSelfManage = hasMissingSelfManageScope(plan);
 
     return (
       <section className="step-section">
@@ -942,6 +946,24 @@ export function SetupRoute() {
             <p className="support-copy">
               {describeAutoConfigBlockingReason(plan.blockingReason)}
             </p>
+          ) : null}
+          {eventCheckHint ? (
+            <div className="notice-banner warn">
+              {eventCheckHint}
+              {!missingSelfManage && activeConsoleLinks?.version ? (
+                <>
+                  {" "}
+                  <a
+                    className="inline-link"
+                    href={activeConsoleLinks.version}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    去版本管理发布
+                  </a>
+                </>
+              ) : null}
+            </div>
           ) : null}
 
           <AutoConfigRequirementList
@@ -964,11 +986,11 @@ export function SetupRoute() {
               <textarea
                 className="permission-json"
                 readOnly
-                value={buildMissingScopesImportJSON(plan)}
-                aria-label="权限导入 JSON"
+                value={buildFullScopesImportJSON(plan)}
+                aria-label="全量权限导入 JSON"
               />
               <p className="support-copy">
-                到飞书后台导入后，回到这里重新检查。
+                直接复制全量权限 JSON 到飞书后台「批量导入/导出权限」一次性导入（已开通的权限飞书会自动跳过）并发布版本，再回到这里点「重新检查配置」即可拉出缺失事件。
               </p>
               <div className="button-row">
                 <button
@@ -977,7 +999,7 @@ export function SetupRoute() {
                   disabled={busy}
                   onClick={() => void copyMissingScopesImportJSON(plan)}
                 >
-                  复制导入 JSON
+                  复制全量权限 JSON
                 </button>
               </div>
             </>
@@ -1030,6 +1052,16 @@ export function SetupRoute() {
                 target="_blank"
               >
                 打开飞书后台
+              </a>
+            ) : null}
+            {activeConsoleLinks?.version ? (
+              <a
+                className="ghost-button"
+                href={activeConsoleLinks.version}
+                rel="noreferrer"
+                target="_blank"
+              >
+                去版本管理发布
               </a>
             ) : null}
           </div>

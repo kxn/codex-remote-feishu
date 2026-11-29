@@ -22,9 +22,9 @@ func TestMemoryHomeStartupInjectionAndPromptCacheRule(t *testing.T) {
 	proj, _, eng := seedTestProject(t, store)
 
 	stateDir := t.TempDir()
-	homeDir, err := EnsureRoleHome(stateDir, eng.ID)
+	homeDir, err := EnsureProjectRoleHome(stateDir, proj.ID, eng.ID)
 	if err != nil {
-		t.Fatalf("EnsureRoleHome: %v", err)
+		t.Fatalf("EnsureProjectRoleHome: %v", err)
 	}
 	var lines []string
 	for i := 1; i <= 230; i++ {
@@ -207,7 +207,7 @@ func TestWakeSessionRecycleAndCoalescedInbox(t *testing.T) {
 	ctx := context.Background()
 	proj, _, eng := seedTestProject(t, store)
 	stateDir := t.TempDir()
-	_, _ = EnsureRoleHome(stateDir, eng.ID)
+	_, _ = EnsureProjectRoleHome(stateDir, proj.ID, eng.ID)
 
 	rt := &warmAwareFakeRuntime{}
 	coord := NewCoordinator(store, nil, NewWorkspaceManager(stateDir), NewTokenRegistry(), rt, CoordinatorConfig{
