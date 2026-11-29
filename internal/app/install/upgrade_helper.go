@@ -6,13 +6,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/netutil"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -75,6 +78,7 @@ func RunUpgradeHelperWithStatePath(ctx context.Context, statePath string) error 
 	if err := WriteState(statePath, stateValue); err != nil {
 		return err
 	}
+	defer cleanupWindowsUpgradeHelperTask(stateValue)
 
 	if err := stopCurrentDaemon(ctx, stateValue, paths); err != nil {
 		return rollbackUpgradeState(ctx, statePath, stateValue, cfg, paths, fmt.Errorf("stop current service: %w", err))
@@ -88,41 +92,90 @@ func RunUpgradeHelperWithStatePath(ctx context.Context, statePath string) error 
 		return err
 	}
 
-	if _, err := startUpgradeDaemon(ctx, cfg, stateValue, paths); err != nil {
+	if _, err := startUpgradeDaemon(ctx, cfg, &stateValue, paths, true); err != nil {
 		return rollbackUpgradeState(ctx, statePath, stateValue, cfg, paths, fmt.Errorf("start upgraded service: %w", err))
 	}
-	if err := upgradeHelperObserveFunc(ctx, cfg); err != nil {
+	if err := observeUpgradeEntry(ctx, cfg, stateValue); err != nil {
 		return rollbackUpgradeState(ctx, statePath, stateValue, cfg, paths, err)
 	}
 
 	stateValue.CurrentVersion = stateValue.PendingUpgrade.TargetVersion
 	stateValue.CurrentSlot = xutil.FirstNonEmpty(strings.TrimSpace(stateValue.PendingUpgrade.TargetSlot), strings.TrimSpace(stateValue.PendingUpgrade.TargetVersion))
-	if stateValue.PendingUpgrade.Source != UpgradeSourceLocal {
+	if stateValue.PendingUpgrade.Source == UpgradeSourceRelease || stateValue.PendingUpgrade.Source == "" {
 		stateValue.InstallSource = InstallSourceRelease
 	}
 	stateValue.LastKnownLatestVersion = stateValue.PendingUpgrade.TargetVersion
 	stateValue.PendingUpgrade.Phase = PendingUpgradePhaseCommitted
-	return WriteState(statePath, stateValue)
+	if err := WriteState(statePath, stateValue); err != nil {
+		return err
+	}
+	pruneUpgradeArtifacts(stateValue)
+	return nil
 }
 
 type upgradeHelperBootstrapState struct {
 	SetupRequired bool `json:"setupRequired"`
-	Gateways      []struct {
+	Product       struct {
+		Version          string `json:"version"`
+		BuildFingerprint string `json:"buildFingerprint"`
+	} `json:"product"`
+	Gateways []struct {
 		State string `json:"state"`
 	} `json:"gateways"`
 }
 
+type permanentObserveError struct {
+	err error
+}
+
+func (e *permanentObserveError) Error() string { return e.err.Error() }
+func (e *permanentObserveError) Unwrap() error { return e.err }
+
+func observeUpgradeEntry(ctx context.Context, cfg config.LoadedAppConfig, stateValue InstallState) error {
+	if upgradeHelperObserveFunc == nil {
+		return nil
+	}
+	if reflect.ValueOf(upgradeHelperObserveFunc).Pointer() != reflect.ValueOf(observeUpgrade).Pointer() {
+		return upgradeHelperObserveFunc(ctx, cfg)
+	}
+	return observeUpgradeForState(ctx, cfg, stateValue)
+}
+
 func observeUpgrade(ctx context.Context, cfg config.LoadedAppConfig) error {
-	adminURL := fallbackAdminURL(cfg.Config)
-	healthURL := strings.TrimRight(adminURL, "/") + "/healthz"
-	bootstrapURL := strings.TrimRight(adminURL, "/") + "/api/admin/bootstrap-state"
-	runtimeStatusURL := strings.TrimRight(adminURL, "/") + "/api/admin/runtime-status"
-	statusURL := strings.TrimRight(adminURL, "/") + "/v1/status"
+	return observeUpgradeForState(ctx, cfg, InstallState{})
+}
+
+func observeUpgradeForState(ctx context.Context, cfg config.LoadedAppConfig, stateValue InstallState) error {
+	baseURL := fallbackAdminBaseURL(cfg.Config)
+	healthURL := baseURL + "/healthz"
+	bootstrapURL := baseURL + "/api/admin/bootstrap-state"
+	runtimeStatusURL := baseURL + "/api/admin/runtime-status"
+	statusURL := baseURL + "/v1/status"
+
+	expectedVersion := ""
+	expectedFingerprint := ""
+	checkVersion := false
+	if stateValue.PendingUpgrade != nil && stateValue.PendingUpgrade.Source != UpgradeSourceLocal {
+		checkVersion = true
+		expectedVersion = strings.TrimSpace(stateValue.PendingUpgrade.TargetVersion)
+	}
+	if strings.TrimSpace(stateValue.CurrentBinaryPath) != "" {
+		verHint := expectedVersion
+		if id, err := relayruntime.BinaryIdentityForPath(stateValue.CurrentBinaryPath, verHint); err == nil {
+			expectedFingerprint = strings.TrimSpace(id.BuildFingerprint)
+		}
+	}
 
 	deadline := time.Now().Add(upgradeHelperStartupTimeout)
 	var coreHealthyAt time.Time
 	for time.Now().Before(deadline) {
-		coreHealthy, gatewayReady, err := probeUpgradeHealth(ctx, healthURL, bootstrapURL, runtimeStatusURL, statusURL)
+		coreHealthy, gatewayReady, err := probeUpgradeHealthForState(ctx, healthURL, bootstrapURL, runtimeStatusURL, statusURL, cfg.Config.Admin.ListenHost, expectedVersion, expectedFingerprint, checkVersion)
+		if err != nil {
+			var permErr *permanentObserveError
+			if errors.As(err, &permErr) {
+				return permErr.err
+			}
+		}
 		if err == nil && coreHealthy {
 			if coreHealthyAt.IsZero() {
 				coreHealthyAt = time.Now()
@@ -143,16 +196,45 @@ func observeUpgrade(ctx context.Context, cfg config.LoadedAppConfig) error {
 	return errors.New("timed out waiting for upgraded service to become healthy")
 }
 
-func probeUpgradeHealth(ctx context.Context, healthURL, bootstrapURL, runtimeStatusURL, statusURL string) (bool, bool, error) {
+func isExplicitNonLoopbackListenHost(host string) bool {
+	trimmed := strings.TrimSpace(strings.Trim(host, "[]"))
+	return trimmed != "" && trimmed != "0.0.0.0" && trimmed != "::" && !netutil.IsLoopbackHost(trimmed)
+}
+
+func sameNormalizedUpgradeVersion(left, right string) bool {
+	l := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(left)), "v")
+	r := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(right)), "v")
+	return l != "" && r != "" && l == r
+}
+
+func probeUpgradeHealthForState(ctx context.Context, healthURL, bootstrapURL, runtimeStatusURL, statusURL, listenHost, expectedVersion, expectedFingerprint string, checkVersion bool) (bool, bool, error) {
 	if err := expectHTTPStatus(ctx, healthURL, 200); err != nil {
 		return false, false, err
 	}
-	var bootstrapState upgradeHelperBootstrapState
-	if err := fetchJSON(ctx, bootstrapURL, &bootstrapState); err != nil {
+	status, body, err := probeHTTPGet(ctx, bootstrapURL)
+	if err != nil {
 		return false, false, err
 	}
+	if status == http.StatusUnauthorized && isExplicitNonLoopbackListenHost(listenHost) {
+		return true, true, nil
+	}
+	if status != http.StatusOK {
+		return false, false, fmt.Errorf("%s returned http %d", bootstrapURL, status)
+	}
+	var bootstrapState upgradeHelperBootstrapState
+	if err := decodeJSONBytes(body, &bootstrapState); err != nil {
+		return false, false, fmt.Errorf("decode %s: %w", bootstrapURL, err)
+	}
 	if bootstrapState.SetupRequired {
-		return false, false, errors.New("upgraded service unexpectedly returned to setup-required state")
+		return false, false, &permanentObserveError{err: errors.New("upgraded service unexpectedly returned to setup-required state")}
+	}
+	if checkVersion && expectedVersion != "" && strings.TrimSpace(bootstrapState.Product.Version) != "" &&
+		!sameNormalizedUpgradeVersion(bootstrapState.Product.Version, expectedVersion) {
+		return false, false, &permanentObserveError{err: fmt.Errorf("upgraded daemon reported version %s, expected %s", strings.TrimSpace(bootstrapState.Product.Version), expectedVersion)}
+	}
+	if expectedFingerprint != "" && strings.TrimSpace(bootstrapState.Product.BuildFingerprint) != "" &&
+		strings.TrimSpace(bootstrapState.Product.BuildFingerprint) != expectedFingerprint {
+		return false, false, &permanentObserveError{err: fmt.Errorf("upgraded daemon reported build fingerprint %s, expected %s", strings.TrimSpace(bootstrapState.Product.BuildFingerprint), expectedFingerprint)}
 	}
 	if err := expectHTTPStatus(ctx, runtimeStatusURL, 200); err != nil {
 		return false, false, err
@@ -196,7 +278,7 @@ func switchUpgradeBinary(stateValue *InstallState) error {
 	if canonicalDir, needsMigration := canonicalInstallBinDirForMigration(runtime.GOOS, *stateValue); needsMigration {
 		stateValue.CurrentBinaryPath = filepath.Join(canonicalDir, filepath.Base(stateValue.CurrentBinaryPath))
 	}
-	if err := copyFile(targetBinary, stateValue.CurrentBinaryPath); err != nil {
+	if err := copyFileWithRetry(targetBinary, stateValue.CurrentBinaryPath); err != nil {
 		return fmt.Errorf("copy upgrade binary %s -> %s: %w", targetBinary, stateValue.CurrentBinaryPath, err)
 	}
 	if stateValue.PendingUpgrade.Source != UpgradeSourceLocal {
@@ -218,20 +300,23 @@ func stopCurrentDaemon(ctx context.Context, stateValue InstallState, paths relay
 	})
 }
 
-func startUpgradeDaemon(ctx context.Context, cfg config.LoadedAppConfig, stateValue InstallState, paths relayruntime.Paths) (int, error) {
-	if isManagedServiceManager(stateValue) {
-		driver, ok := managedServiceDriverForManager(effectiveServiceManager(stateValue))
+func startUpgradeDaemon(ctx context.Context, cfg config.LoadedAppConfig, stateValue *InstallState, paths relayruntime.Paths, reinstallUnit bool) (int, error) {
+	if stateValue == nil {
+		return 0, errors.New("install state is required")
+	}
+	if isManagedServiceManager(*stateValue) {
+		driver, ok := managedServiceDriverForManager(effectiveServiceManager(*stateValue))
 		if !ok {
-			return 0, fmt.Errorf("unsupported managed service manager %q", effectiveServiceManager(stateValue))
+			return 0, fmt.Errorf("unsupported managed service manager %q", effectiveServiceManager(*stateValue))
 		}
-		if driver.InstallBeforeUpgradeRun {
-			updated, err := driver.Install(ctx, stateValue)
+		if reinstallUnit && driver.InstallBeforeUpgradeRun {
+			updated, err := driver.Install(ctx, *stateValue)
 			if err != nil {
 				return 0, err
 			}
-			stateValue = updated
+			*stateValue = updated
 		}
-		return 0, driver.Start(ctx, stateValue)
+		return 0, driver.Start(ctx, *stateValue)
 	}
 	env := config.FilterEnvWithoutProxy(os.Environ())
 	if cfg.Config.Feishu.UseSystemProxy {
@@ -261,7 +346,7 @@ func rollbackUpgradeState(ctx context.Context, statePath string, stateValue Inst
 		}
 	}
 	if stateValue.RollbackCandidate != nil && strings.TrimSpace(stateValue.RollbackCandidate.BinaryPath) != "" {
-		if err := copyFile(stateValue.RollbackCandidate.BinaryPath, stateValue.CurrentBinaryPath); err != nil {
+		if err := copyFileWithRetry(stateValue.RollbackCandidate.BinaryPath, stateValue.CurrentBinaryPath); err != nil {
 			stateValue.PendingUpgrade.Phase = PendingUpgradePhaseFailed
 			_ = WriteState(statePath, stateValue)
 			return fmt.Errorf("rollback copy %s -> %s failed after %v: %w", stateValue.RollbackCandidate.BinaryPath, stateValue.CurrentBinaryPath, cause, err)
@@ -271,16 +356,42 @@ func rollbackUpgradeState(ctx context.Context, statePath string, stateValue Inst
 		stateValue.CurrentVersion = stateValue.RollbackCandidate.Version
 		stateValue.CurrentSlot = stateValue.RollbackCandidate.Version
 	}
+	if err := reloadRestoredServiceUnit(ctx, stateValue); err != nil {
+		stateValue.PendingUpgrade.Phase = PendingUpgradePhaseFailed
+		_ = WriteState(statePath, stateValue)
+		return fmt.Errorf("rollback unit reload failed after %v: %w", cause, err)
+	}
 	stateValue.PendingUpgrade.Phase = PendingUpgradePhaseRolledBack
 	if err := WriteState(statePath, stateValue); err != nil {
 		return err
 	}
-	if _, err := startUpgradeDaemon(ctx, cfg, stateValue, paths); err != nil {
+	if _, err := startUpgradeDaemon(ctx, cfg, &stateValue, paths, false); err != nil {
 		stateValue.PendingUpgrade.Phase = PendingUpgradePhaseFailed
 		_ = WriteState(statePath, stateValue)
 		return fmt.Errorf("restart rollback service failed after %v: %w", cause, err)
 	}
 	return cause
+}
+
+func reloadRestoredServiceUnit(ctx context.Context, stateValue InstallState) error {
+	switch effectiveServiceManager(stateValue) {
+	case ServiceManagerSystemdUser:
+		if serviceRuntimeGOOS == "linux" {
+			_, err := systemctlUserRunner(ctx, "daemon-reload")
+			return err
+		}
+	case ServiceManagerTaskSchedulerLogon:
+		if serviceRuntimeGOOS == "windows" {
+			xmlPath := strings.TrimSpace(stateValue.ServiceUnitPath)
+			if xmlPath != "" {
+				if info, err := os.Stat(xmlPath); err == nil && !info.IsDir() {
+					_, err := taskSchedulerRunner(ctx, "/Create", "/TN", taskSchedulerTaskNameForInstance(stateValue.InstanceID), "/XML", xmlPath, "/F")
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func loadUpgradeHelperConfig(stateValue InstallState) (config.LoadedAppConfig, error) {

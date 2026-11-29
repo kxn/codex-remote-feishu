@@ -183,12 +183,16 @@ func discoverDaemonStatus(paths relayruntime.Paths, cfg config.AppConfig) Daemon
 	return status
 }
 
+func fallbackAdminBaseURL(cfg config.AppConfig) string {
+	return "http://" + net.JoinHostPort(displayAdminHost(cfg.Admin.ListenHost), adminPort(cfg))
+}
+
 func fallbackAdminURL(cfg config.AppConfig) string {
-	return "http://" + net.JoinHostPort(displayAdminHost(cfg.Admin.ListenHost), adminPort(cfg)) + "/admin/"
+	return fallbackAdminBaseURL(cfg) + "/admin/"
 }
 
 func fallbackSetupURL(cfg config.AppConfig) string {
-	return "http://" + net.JoinHostPort(displayAdminHost(cfg.Admin.ListenHost), adminPort(cfg)) + "/setup"
+	return fallbackAdminBaseURL(cfg) + "/setup"
 }
 
 func displayAdminHost(host string) string {

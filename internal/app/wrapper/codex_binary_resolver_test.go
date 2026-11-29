@@ -191,6 +191,63 @@ func TestResolveNormalCodexBinarySkipsHealingForExplicitOverride(t *testing.T) {
 	}
 }
 
+func TestResolveNormalCodexBinaryHealsLegacyManagedPathEvenWhenBinaryExists(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	pathDir := filepath.Join(home, "bin")
+	wantCodex := filepath.Join(pathDir, "codex")
+	if runtime.GOOS == "windows" {
+		wantCodex += ".exe"
+	}
+	writeResolverExecutable(t, wantCodex)
+	t.Setenv("PATH", pathDir)
+	defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+		return pathDir, nil
+	})()
+
+	legacyManaged := filepath.Join(home, ".local", "state", "codex-remote", "codex-runtime", "versions", "0.1.0", filepath.Base(wantCodex))
+	writeResolverExecutable(t, legacyManaged)
+	configPath := writeResolverConfig(t, home, legacyManaged)
+
+	got, err := resolveNormalCodexBinary(configPath, legacyManaged)
+	if err != nil {
+		t.Fatalf("resolveNormalCodexBinary: %v", err)
+	}
+	if filepath.Clean(got) != filepath.Clean(wantCodex) {
+		t.Fatalf("resolved codex binary = %q, want %q", got, wantCodex)
+	}
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	if loaded.Config.Wrapper.CodexRealBinary != "codex" {
+		t.Fatalf("config codex real binary = %q, want codex", loaded.Config.Wrapper.CodexRealBinary)
+	}
+}
+
+func TestResolveNormalCodexBinaryDefaultsEmptyConfiguredToCodex(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	pathDir := filepath.Join(home, "bin")
+	wantCodex := filepath.Join(pathDir, "codex")
+	if runtime.GOOS == "windows" {
+		wantCodex += ".exe"
+	}
+	writeResolverExecutable(t, wantCodex)
+	t.Setenv("PATH", pathDir)
+	defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+		return pathDir, nil
+	})()
+
+	resolved, err := ResolveNormalCodexBinaryPreviewWithEnv([]string{"HOME=" + home, "USERPROFILE=" + home, "PATH=" + pathDir}, "")
+	if err != nil {
+		t.Fatalf("ResolveNormalCodexBinaryPreviewWithEnv: %v", err)
+	}
+	if filepath.Clean(resolved.Path) != filepath.Clean(wantCodex) {
+		t.Fatalf("resolved.Path = %q, want %q", resolved.Path, wantCodex)
+	}
+}
+
 func writeResolverConfig(t *testing.T, home, codexRealBinary string) string {
 	t.Helper()
 	configPath := filepath.Join(home, ".config", "codex-remote", "config.json")

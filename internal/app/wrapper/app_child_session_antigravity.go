@@ -122,6 +122,6 @@ func (a *App) resolveAntigravityBinary(env []string) (string, error) {
 		agentproto.ErrCodeAntigravityBinaryNotFound,
 		"wrapper 找不到 Antigravity (agy) 可执行文件。",
 		func(cfg config.AppConfig) string { return cfg.Antigravity.BinaryPath },
-		config.ResolveAntigravityBinaryDetailed,
+		config.ResolveAntigravityBinaryWithStaleFallback,
 	)
 }

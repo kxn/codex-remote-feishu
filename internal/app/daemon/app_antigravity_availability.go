@@ -8,11 +8,11 @@ import (
 )
 
 func resolveAntigravityAvailability(baseEnv []string, configuredBinaryPath string) state.AntigravityAvailability {
-	resolved, err := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, strings.TrimSpace(configuredBinaryPath))
+	resolved, err := resolveAntigravityForRequirements(baseEnv, strings.TrimSpace(configuredBinaryPath))
 	avail := state.AntigravityAvailability{
 		Checked:        true,
-		BinaryResolved: err == nil && strings.TrimSpace(resolved) != "",
-		BinaryPath:     strings.TrimSpace(resolved),
+		BinaryResolved: err == nil && strings.TrimSpace(resolved.Path) != "",
+		BinaryPath:     strings.TrimSpace(resolved.Path),
 	}
 	if err != nil {
 		avail.ErrorMessage = err.Error()

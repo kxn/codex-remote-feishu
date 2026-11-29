@@ -15,6 +15,7 @@ import (
 )
 
 type Options struct {
+	Argv0   string
 	Args    []string
 	Stdin   io.Reader
 	Stdout  io.Writer
@@ -45,7 +46,7 @@ func Main(opts Options) int {
 	install.RegisterEditorHooks(editor.DetectBundleEntrypoints)
 	install.RegisterUpgradeHelperShimHook(installshim.PrepareUpgradeHelperShim)
 
-	decision, err := Detect(opts.Args)
+	decision, err := DetectWithArgv0(opts.Argv0, opts.Args)
 	if err != nil {
 		_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n\n%s", err, usageText())
 		return 2

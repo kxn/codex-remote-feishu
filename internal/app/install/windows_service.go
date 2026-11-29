@@ -70,15 +70,23 @@ func serviceCurrentUser() (string, error) {
 // PowerShell single-quote quoting so paths with spaces, $, or backticks are
 // passed through literally. The written XML owns the entire task definition;
 // rebuilding task objects here would discard its settings and user binding.
+func psSingleQuote(value string) string {
+	escaped := strings.NewReplacer(
+		"'", "''",
+		"\u2018", "\u2018\u2018",
+		"\u2019", "\u2019\u2019",
+		"\u201a", "\u201a\u201a",
+		"\u201b", "\u201b\u201b",
+	).Replace(value)
+	return "'" + escaped + "'"
+}
+
 func buildTaskSchedulerRegisterScript(state InstallState) (string, error) {
 	state, err := taskSchedulerLogonServiceState(state)
 	if err != nil {
 		return "", err
 	}
 	taskName := taskSchedulerTaskNameForInstance(state.InstanceID)
-	psSingleQuote := func(value string) string {
-		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-	}
 	script := fmt.Sprintf(
 		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; "+
 			"try { "+
@@ -104,6 +112,9 @@ func decodeTaskSchedulerOutput(output []byte) string {
 	}
 	if utf8.Valid(output) {
 		return string(output)
+	}
+	if decoded := execlaunch.DecodeConsoleOutput(output); decoded != "" && utf8.ValidString(decoded) && decoded != string(output) {
+		return decoded
 	}
 	if decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(output); err == nil && utf8.Valid(decoded) {
 		return string(decoded)
@@ -335,21 +346,40 @@ func uninstallTaskSchedulerLogonTask(ctx context.Context, state InstallState) er
 }
 
 func taskSchedulerLogonEnable(ctx context.Context, state InstallState) error {
-	state, err := taskSchedulerLogonServiceState(state)
-	if err != nil {
-		return err
-	}
-	_, err = taskSchedulerRunner(ctx, "/Change", "/TN", taskSchedulerTaskNameForInstance(state.InstanceID), "/ENABLE")
-	return err
+	return setTaskSchedulerLogonEnabled(ctx, state, true)
 }
 
 func taskSchedulerLogonDisable(ctx context.Context, state InstallState) error {
+	return setTaskSchedulerLogonEnabled(ctx, state, false)
+}
+
+func setTaskSchedulerLogonEnabled(ctx context.Context, state InstallState, enabled bool) error {
 	state, err := taskSchedulerLogonServiceState(state)
 	if err != nil {
 		return err
 	}
-	_, err = taskSchedulerRunner(ctx, "/Change", "/TN", taskSchedulerTaskNameForInstance(state.InstanceID), "/DISABLE")
-	return err
+	taskName := taskSchedulerTaskNameForInstance(state.InstanceID)
+	cmdlet := "Disable-ScheduledTask"
+	schtasksFlag := "/DISABLE"
+	if enabled {
+		cmdlet = "Enable-ScheduledTask"
+		schtasksFlag = "/ENABLE"
+	}
+	script := fmt.Sprintf(
+		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; "+
+			"%s -TaskName %s -ErrorAction Stop | Out-Null",
+		cmdlet,
+		psSingleQuote(strings.TrimPrefix(taskName, `\`)),
+	)
+	if _, psErr := taskSchedulerPowerShellRunner(ctx, script); psErr == nil {
+		return nil
+	} else {
+		// Fall back to schtasks /Change when ScheduledTasks PowerShell module is unavailable.
+		if _, schErr := taskSchedulerRunner(ctx, "/Change", "/TN", taskName, schtasksFlag); schErr == nil {
+			return nil
+		}
+		return psErr
+	}
 }
 
 func taskSchedulerLogonStart(ctx context.Context, state InstallState) error {
@@ -388,7 +418,7 @@ func taskSchedulerLogonStopAndWait(ctx context.Context, state InstallState, time
 }
 
 func taskSchedulerLogonRestart(ctx context.Context, state InstallState) error {
-	if err := taskSchedulerLogonStop(ctx, state); err != nil {
+	if err := taskSchedulerLogonStopAndWait(ctx, state, 10*time.Second, 200*time.Millisecond); err != nil {
 		return err
 	}
 	return taskSchedulerLogonStart(ctx, state)
@@ -403,7 +433,27 @@ func taskSchedulerLogonStatus(ctx context.Context, state InstallState) (string, 
 }
 
 func taskSchedulerLogonIsRunning(ctx context.Context, state InstallState) (bool, error) {
-	output, err := taskSchedulerLogonStatus(ctx, state)
+	state, err := taskSchedulerLogonServiceState(state)
+	if err != nil {
+		return false, err
+	}
+	taskName := taskSchedulerTaskNameForInstance(state.InstanceID)
+	script := fmt.Sprintf(
+		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; "+
+			"$t = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue; if ($null -eq $t) { 'MISSING' } else { [string]$t.State }",
+		psSingleQuote(strings.TrimPrefix(taskName, `\`)),
+	)
+	if out, psErr := taskSchedulerPowerShellRunner(ctx, script); psErr == nil {
+		trimmed := strings.TrimSpace(out)
+		switch strings.ToLower(trimmed) {
+		case "running", "4":
+			return true, nil
+		case "missing", "ready", "disabled", "queued", "unknown", "0", "1", "2", "3":
+			return false, nil
+		}
+	}
+
+	output, err := taskSchedulerRunner(ctx, "/Query", "/TN", taskName, "/FO", "LIST", "/V")
 	if err != nil {
 		if isTaskSchedulerMissingErr(err) {
 			return false, nil
@@ -412,10 +462,15 @@ func taskSchedulerLogonIsRunning(ctx context.Context, state InstallState) (bool,
 	}
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
 		key, value, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(strings.ToLower(key)) != "status" {
+		if !ok {
 			continue
 		}
-		return strings.EqualFold(strings.TrimSpace(value), "running"), nil
+		k := strings.TrimSpace(strings.ToLower(key))
+		if k != "status" && k != "状态" && k != "狀態" {
+			continue
+		}
+		v := strings.TrimSpace(value)
+		return strings.EqualFold(v, "running") || strings.Contains(v, "正在运行") || strings.Contains(v, "執行中"), nil
 	}
 	return false, nil
 }
@@ -504,5 +559,12 @@ func isTaskSchedulerNotRunningErr(err error) bool {
 	}
 	text := strings.ToLower(strings.TrimSpace(err.Error()))
 	return strings.Contains(text, "not currently running") ||
-		strings.Contains(text, "not running")
+		strings.Contains(text, "not running") ||
+		strings.Contains(text, "当前未运行") ||
+		strings.Contains(text, "尚未运行") ||
+		strings.Contains(text, "未在运行") ||
+		strings.Contains(text, "沒有執行") ||
+		strings.Contains(text, "尚未執行") ||
+		strings.Contains(text, "0x00041301") ||
+		strings.Contains(text, "0x00041303")
 }

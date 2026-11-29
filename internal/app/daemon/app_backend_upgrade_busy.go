@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/backendupgrade"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -252,84 +252,67 @@ func (a *App) cachedUpgradeVisibleLocked(backend agentproto.Backend) bool {
 		return entry.Upgradeable
 	}
 	baseEnv := a.effectiveHeadlessBaseEnvLocked()
-	var configured string
-	switch backend {
-	case agentproto.BackendCodex:
-		configured = strings.TrimSpace(a.headlessRuntime.CodexRealBinary)
-	}
+	configured := a.fastConfiguredBackendBinaryLocked(backend)
 	visible := fastZeroSubprocessUpgradeVisible(backend, configured, baseEnv)
-	go a.refreshUpgradeVisibilityCache()
+	if !a.codexUpgradeRuntime.VisibilityCacheRefreshing {
+		a.codexUpgradeRuntime.VisibilityCacheRefreshing = true
+		go a.refreshUpgradeVisibilityCache()
+	}
 	return visible
 }
 
+func (a *App) fastConfiguredBackendBinaryLocked(backend agentproto.Backend) string {
+	if a == nil {
+		return ""
+	}
+	configured, err := a.loadConfiguredBackendBinary(backend)
+	if err == nil && strings.TrimSpace(configured) != "" {
+		return strings.TrimSpace(configured)
+	}
+	if normalizeDaemonBackend(backend) == agentproto.BackendCodex {
+		return strings.TrimSpace(a.headlessRuntime.CodexRealBinary)
+	}
+	return ""
+}
+
 func fastZeroSubprocessUpgradeVisible(backend agentproto.Backend, configured string, baseEnv []string) bool {
-	var names []string
-	var extraDirs []string
-	home := lookupEnvOrDefaultHome(baseEnv)
 	switch normalizeDaemonBackend(backend) {
 	case agentproto.BackendCodex:
-		trimmed := strings.TrimSpace(configured)
-		if trimmed != "" && trimmed != "codex" && trimmed != "codex.exe" && trimmed != "codex.cmd" {
-			if strings.Contains(strings.ToLower(filepath.ToSlash(trimmed)), "/openai.chatgpt-") {
-				return false
-			}
-			if _, err := os.Stat(trimmed); err == nil {
-				return true
-			}
+		resolved, err := config.ResolveCodexBinaryWithStaleFallback(baseEnv, configured, nil)
+		if err != nil {
 			return false
 		}
-		names = []string{"codex", "codex.exe", "codex.cmd"}
+		if isVSCodeBundleBinaryPath(resolved.Path) || isVSCodeBundleBinaryPath(resolved.RealPath) {
+			return false
+		}
+		return true
 	case agentproto.BackendClaude:
-		names = []string{"claude", "claude.exe", "claude.cmd"}
-		if home != "" {
-			extraDirs = append(extraDirs, filepath.Join(home, ".local", "bin"))
-		}
+		_, err := config.ResolveClaudeBinaryWithStaleFallback(baseEnv, configured)
+		return err == nil
 	case agentproto.BackendOpenCode:
-		names = []string{"opencode", "opencode.exe", "opencode.cmd"}
-		if home != "" {
-			extraDirs = append(extraDirs, filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".local", "bin"))
-		}
+		_, err := config.ResolveOpenCodeBinaryWithStaleFallback(baseEnv, configured)
+		return err == nil
 	case agentproto.BackendAntigravity:
-		names = []string{"agy", "agy.exe", "agy.cmd"}
-		if home != "" {
-			extraDirs = append(extraDirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".antigravity", "bin"))
-		}
+		_, err := config.ResolveAntigravityBinaryWithStaleFallback(baseEnv, configured)
+		return err == nil
 	default:
 		return false
 	}
-	pathVal := lookupEnvPATH(baseEnv)
-	dirs := append(filepath.SplitList(pathVal), extraDirs...)
-	for _, dir := range dirs {
-		dir = strings.TrimSpace(dir)
-		if dir == "" || dir == "." || !filepath.IsAbs(dir) {
-			continue
-		}
-		for _, name := range names {
-			info, err := os.Stat(filepath.Join(dir, name))
-			if err == nil && !info.IsDir() {
-				return true
-			}
-		}
-	}
-	return false
 }
 
-func lookupEnvOrDefaultHome(env []string) string {
-	for _, entry := range env {
-		if k, v, ok := strings.Cut(entry, "="); ok && (k == "HOME" || strings.EqualFold(k, "USERPROFILE")) && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return strings.TrimSpace(home)
-	}
-	return ""
+func isVSCodeBundleBinaryPath(path string) bool {
+	return strings.Contains(strings.ToLower(filepath.ToSlash(strings.TrimSpace(path))), "/openai.chatgpt-")
 }
 
 func (a *App) refreshUpgradeVisibilityCache() {
 	if a == nil {
 		return
 	}
+	defer func() {
+		a.mu.Lock()
+		a.codexUpgradeRuntime.VisibilityCacheRefreshing = false
+		a.mu.Unlock()
+	}()
 	backends := []agentproto.Backend{
 		agentproto.BackendCodex,
 		agentproto.BackendClaude,

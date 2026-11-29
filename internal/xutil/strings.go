@@ -1,9 +1,11 @@
 package xutil
 
 import (
+	"bytes"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // BoolString renders value as "true" or "false", consolidating the copies
@@ -120,4 +122,69 @@ func TruncateRunes(text string, limit int, opts TruncateOptions) string {
 		result = strings.TrimSpace(result)
 	}
 	return result + opts.Ellipsis
+}
+
+// TruncateUTF8Bytes truncates s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func TruncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || s == "" {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// TailUTF8Bytes returns the trailing suffix of s within maxBytes without
+// leaving orphan UTF-8 continuation bytes at the start of the returned slice.
+func TailUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || s == "" {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+// LimitedUTF8Buffer collects up to maxBytes of prefix output without splitting multi-byte UTF-8 runes.
+type LimitedUTF8Buffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+// NewLimitedUTF8Buffer constructs a LimitedUTF8Buffer capped at maxBytes.
+func NewLimitedUTF8Buffer(maxBytes int) *LimitedUTF8Buffer {
+	return &LimitedUTF8Buffer{max: maxBytes}
+}
+
+func (w *LimitedUTF8Buffer) Write(p []byte) (int, error) {
+	if w == nil || w.max <= 0 {
+		return len(p), nil
+	}
+	capLimit := w.max + utf8.UTFMax
+	remaining := capLimit - w.buf.Len()
+	if remaining > 0 {
+		chunk := p
+		if len(chunk) > remaining {
+			chunk = chunk[:remaining]
+		}
+		_, _ = w.buf.Write(chunk)
+	}
+	return len(p), nil
+}
+
+func (w *LimitedUTF8Buffer) String() string {
+	if w == nil {
+		return ""
+	}
+	return TruncateUTF8Bytes(w.buf.String(), w.max)
 }

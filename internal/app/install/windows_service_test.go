@@ -190,6 +190,14 @@ func TestTaskSchedulerLifecycleCommands(t *testing.T) {
 		}
 		return "", nil
 	})
+	var psCalls []string
+	withMockTaskSchedulerPowerShell(t, func(_ context.Context, script string) (string, error) {
+		psCalls = append(psCalls, script)
+		if strings.Contains(script, "Get-ScheduledTask") {
+			return "Ready", nil
+		}
+		return "", nil
+	})
 
 	if err := taskSchedulerLogonEnable(context.Background(), state); err != nil {
 		t.Fatalf("enable: %v", err)
@@ -212,8 +220,6 @@ func TestTaskSchedulerLifecycleCommands(t *testing.T) {
 
 	taskName := taskSchedulerTaskNameForInstance("debug")
 	want := []string{
-		"/Change /TN " + taskName + " /ENABLE",
-		"/Change /TN " + taskName + " /DISABLE",
 		"/Run /TN " + taskName,
 		"/End /TN " + taskName,
 		"/End /TN " + taskName,
@@ -222,6 +228,9 @@ func TestTaskSchedulerLifecycleCommands(t *testing.T) {
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("task scheduler calls = %#v, want %#v", calls, want)
+	}
+	if len(psCalls) != 3 || !strings.Contains(psCalls[0], "Enable-ScheduledTask") || !strings.Contains(psCalls[1], "Disable-ScheduledTask") || !strings.Contains(psCalls[2], "Get-ScheduledTask") {
+		t.Fatalf("PowerShell calls = %#v, want Enable/Disable/Get-ScheduledTask", psCalls)
 	}
 }
 
@@ -294,13 +303,20 @@ func TestRunServiceWindowsLifecycleCommandsUseTaskScheduler(t *testing.T) {
 		return "", nil
 	})
 
-	var psCalls int
+	var regPSCalls int
 	withMockTaskSchedulerPowerShell(t, func(_ context.Context, script string) (string, error) {
-		if !strings.Contains(script, "Register-ScheduledTask") || !strings.Contains(script, "-Xml (Get-Content -LiteralPath") {
-			t.Errorf("PowerShell script missing Register-ScheduledTask or XML input: %s", script)
+		switch {
+		case strings.Contains(script, "Register-ScheduledTask") && strings.Contains(script, "-Xml (Get-Content -LiteralPath"):
+			regPSCalls++
+			return "", nil
+		case strings.Contains(script, "Enable-ScheduledTask"), strings.Contains(script, "Disable-ScheduledTask"):
+			return "", nil
+		case strings.Contains(script, "Get-ScheduledTask"):
+			return "Ready", nil
+		default:
+			t.Errorf("unexpected PowerShell script: %s", script)
+			return "", nil
 		}
-		psCalls++
-		return "", nil
 	})
 
 	for _, subcommand := range []string{"enable", "disable", "start", "stop", "restart", "status"} {
@@ -312,8 +328,6 @@ func TestRunServiceWindowsLifecycleCommandsUseTaskScheduler(t *testing.T) {
 
 	taskName := taskSchedulerTaskNameForInstance("stable")
 	want := []string{
-		"/Change /TN " + taskName + " /ENABLE",
-		"/Change /TN " + taskName + " /DISABLE",
 		"/Run /TN " + taskName,
 		"/End /TN " + taskName,
 		"/End /TN " + taskName,
@@ -323,8 +337,8 @@ func TestRunServiceWindowsLifecycleCommandsUseTaskScheduler(t *testing.T) {
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("task scheduler calls = %#v, want %#v", calls, want)
 	}
-	if psCalls != 3 { // enable, start, restart each call installManagedService
-		t.Fatalf("PowerShell task registration calls = %d, want 3", psCalls)
+	if regPSCalls != 3 { // enable, start, restart each call installManagedService
+		t.Fatalf("PowerShell task registration calls = %d, want 3", regPSCalls)
 	}
 }
 
@@ -634,6 +648,17 @@ func TestDecodeTaskSchedulerOutputHandlesLocalizedEncodings(t *testing.T) {
 	utf16Raw := append([]byte{0xff, 0xfe}, utf16LETestBytes("错误: 系统找不到指定的文件。")...)
 	if got := decodeTaskSchedulerOutput(utf16Raw); !strings.Contains(got, "系统找不到指定的文件") {
 		t.Fatalf("utf16 decoded as %q", got)
+	}
+
+	for _, errMsg := range []string{
+		"错误: 该任务当前未运行。",
+		"ERROR: The task is not currently running.",
+		"錯誤: 系統尚未執行此工作。",
+		"0x00041301",
+	} {
+		if !isTaskSchedulerNotRunningErr(fmt.Errorf("%s", errMsg)) {
+			t.Fatalf("isTaskSchedulerNotRunningErr(%q) = false, want true", errMsg)
+		}
 	}
 }
 

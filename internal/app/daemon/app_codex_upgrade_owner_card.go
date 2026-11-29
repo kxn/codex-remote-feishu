@@ -440,6 +440,9 @@ func (a *App) openCodexUpgradeOwnerFlowLocked(command control.DaemonCommand) []e
 
 func (a *App) openBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, backend agentproto.Backend) []eventcontract.Event {
 	backend = normalizeDaemonBackend(backend)
+	if a.isSelfUpgradeActiveLocked() {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_blocked_by_self_upgrade", "当前正在执行系统自升级，暂时不能发起后台 CLI 升级。")}
+	}
 	if tx := a.codexUpgradeRuntime.Active; tx != nil {
 		txDisplayName := backendupgrade.DisplayName(normalizeDaemonBackend(tx.Backend))
 		if strings.TrimSpace(tx.InitiatorSurface) == strings.TrimSpace(command.SurfaceSessionID) {
@@ -530,6 +533,9 @@ func (a *App) startCodexUpgradeOwnerCheckLocked(command control.DaemonCommand) [
 	if blocked != nil {
 		return blocked
 	}
+	if a.isSelfUpgradeActiveLocked() {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_blocked_by_self_upgrade", "当前正在执行系统自升级，暂时不能检查后台 CLI 升级。")}
+	}
 	if flow.Stage == codexupgraderuntime.OwnerFlowStageChecking || flow.Stage == codexupgraderuntime.OwnerFlowStageRunning {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_check_busy", fmt.Sprintf("正在检查或升级 %s，请稍候。", ownerFlowDisplayName(flow)))}
 	}
@@ -616,6 +622,9 @@ func (a *App) confirmBackendUpgradeOwnerFlowLocked(command control.DaemonCommand
 	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, actorUserID)
 	if blocked != nil {
 		return blocked
+	}
+	if a.isSelfUpgradeActiveLocked() {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_blocked_by_self_upgrade", "当前正在执行系统自升级，暂时不能确认后台 CLI 升级。")}
 	}
 	if flow.Stage != codexupgraderuntime.OwnerFlowStageReady || !flow.Checked || !flow.HasUpdate || !flow.CanUpgrade {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_owner_invalid_stage", fmt.Sprintf("当前这张 %s 升级卡片还不在可确认状态，请先重新检查。", ownerFlowDisplayName(flow)))}

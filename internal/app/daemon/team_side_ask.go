@@ -147,14 +147,25 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	_, _ = promptFile.WriteString(standing)
 	_ = promptFile.Close()
 
-	args := buildClaudeSideAskArgs(sessionID, promptFilePath)
-	cmd := execlaunch.CommandContext(forkCtx, claudeBin, args...)
+	settingsFilePath, cleanupSettings, err := writeTempSideAskJSONFile("team-side-ask-settings-*.json", sideAskSettingsJSON)
+	if err != nil {
+		return "", err
+	}
+	defer cleanupSettings()
+
+	mcpConfigFilePath, cleanupMCPConfig, err := writeTempSideAskJSONFile("team-side-ask-mcp-*.json", sideAskEmptyMCPConfigJSON)
+	if err != nil {
+		return "", err
+	}
+	defer cleanupMCPConfig()
+
+	args := buildClaudeSideAskArgs(sessionID, settingsFilePath, mcpConfigFilePath, promptFilePath)
+	cmd := execlaunch.CommandContextWithEnv(forkCtx, claudeBin, env, args...)
 	if cwd := strings.TrimSpace(req.CWD); cwd != "" {
 		cmd.Dir = cwd
 	} else if ws := strings.TrimSpace(req.Project.WorkspaceRoot); ws != "" {
 		cmd.Dir = ws
 	}
-	cmd.Env = env
 	cmd.Stdin = strings.NewReader(buildSideAskPrompt(req.Role, question))
 
 	var stdout, stderr bytes.Buffer
@@ -170,15 +181,33 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	return ans, nil
 }
 
-func buildClaudeSideAskArgs(sessionID, standingPromptFilePath string) []string {
+func writeTempSideAskJSONFile(pattern, content string) (string, func(), error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", func() {}, err
+	}
+	path := f.Name()
+	if _, writeErr := f.WriteString(content); writeErr != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", func() {}, writeErr
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		_ = os.Remove(path)
+		return "", func() {}, closeErr
+	}
+	return path, func() { _ = os.Remove(path) }, nil
+}
+
+func buildClaudeSideAskArgs(sessionID, settingsFilePath, mcpConfigFilePath, standingPromptFilePath string) []string {
 	return []string{
 		"-p",
 		"--resume", sessionID,
 		"--fork-session",
 		"--no-session-persistence",
-		"--settings", sideAskSettingsJSON,
+		"--settings", settingsFilePath,
 		"--strict-mcp-config",
-		"--mcp-config", sideAskEmptyMCPConfigJSON,
+		"--mcp-config", mcpConfigFilePath,
 		"--tools", sideAskToolsAllowed,
 		"--permission-mode", "dontAsk",
 		"--allowedTools",

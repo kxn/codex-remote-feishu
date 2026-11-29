@@ -189,6 +189,7 @@ fi
 mkdir -p "$(dirname "${output_path}")"
 
 "${makensis_bin}" \
+  "-INPUTCHARSET" "UTF8" \
   "-DAPP_VERSION=${version}" \
   "-DRELEASE_TRACK=${track}" \
   "-DPAYLOAD_BINARY=${payload_binary}" \

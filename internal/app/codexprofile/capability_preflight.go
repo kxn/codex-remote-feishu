@@ -108,9 +108,8 @@ func RunCapabilityPreflight(ctx context.Context, options CapabilityPreflightOpti
 	material := CapabilityPreflightLaunchMaterial(options.Env, codexHome)
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := execlaunch.CommandContext(childCtx, binaryPath, material.Args...)
+	cmd := execlaunch.CommandContextWithEnv(childCtx, binaryPath, material.Env, material.Args...)
 	cmd.Dir = codexHome
-	cmd.Env = material.Env
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

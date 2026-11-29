@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -27,7 +29,7 @@ func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.
 	}
 	claudeBinary := resolved.Path
 	log.Printf("wrapper: launching backend=claude binary=%s realpath=%s source=%s", claudeBinary, resolved.RealPath, resolved.Source)
-	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(claudeBinary)
+	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsWithEnv(claudeBinary, childEnv)
 	return a.spawnBootstrappedChildSession(ctx, "claude child", claudeBinary, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapClaude(childStdin, childStdout, rawLogger, reportProblem, enablePromptSuggestions)
 	})
@@ -62,20 +64,35 @@ var (
 	claudePromptSuggestionSupportCache sync.Map
 )
 
+func claudeSupportsPromptSuggestionsWithEnv(binary string, env []string) bool {
+	if reflect.ValueOf(claudeSupportsPromptSuggestionsFn).Pointer() != reflect.ValueOf(probeClaudeSupportsPromptSuggestions).Pointer() {
+		return claudeSupportsPromptSuggestionsFn(binary)
+	}
+	return probeClaudeSupportsPromptSuggestionsWithEnv(binary, env)
+}
+
 func probeClaudeSupportsPromptSuggestions(binary string) bool {
+	return probeClaudeSupportsPromptSuggestionsWithEnv(binary, nil)
+}
+
+func probeClaudeSupportsPromptSuggestionsWithEnv(binary string, env []string) bool {
 	binary = strings.TrimSpace(binary)
 	if binary == "" {
 		return false
 	}
-	if cached, ok := claudePromptSuggestionSupportCache.Load(binary); ok {
+	pathKey := envutil.LookupFoldOrEmpty(env, "PATH")
+	cacheKey := binary + "\x00" + pathKey
+	if cached, ok := claudePromptSuggestionSupportCache.Load(cacheKey); ok {
 		supported, _ := cached.(bool)
 		return supported
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := execlaunch.CommandContext(ctx, binary, "--help").Output()
+	cmd := execlaunch.CommandContextWithEnv(ctx, binary, env, "--help")
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
 	supported := err == nil && strings.Contains(string(out), "--prompt-suggestions")
-	claudePromptSuggestionSupportCache.Store(binary, supported)
+	claudePromptSuggestionSupportCache.Store(cacheKey, supported)
 	return supported
 }
 
@@ -102,7 +119,7 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 		"--permission-prompt-tool", "stdio",
 	}
 	if a.claudePromptSuggestionsEligible(resume) {
-		if resolved, err := a.resolveClaudeBinaryStrictWithEnv(env); err == nil && claudeSupportsPromptSuggestionsFn(resolved.Path) {
+		if resolved, err := a.resolveClaudeBinaryStrictWithEnv(env); err == nil && claudeSupportsPromptSuggestionsWithEnv(resolved.Path, env) {
 			args = append(args, "--prompt-suggestions")
 		}
 	}
@@ -136,6 +153,7 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 	}
 	args, env = a.applyClaudeRuntimeSettingsOverlay(args, env)
 	args, env = a.applyClaudeFeishuMCPPublication(args, env)
+	env = envutil.RemoveFold(env, config.ClaudeAppendSystemPromptEnv)
 	return args, env
 }
 

@@ -96,7 +96,7 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 		if _, err := ResolveNormalCodexBinaryDetailedWithEnv(loaded.ConfigPath, loaded.CodexRealBinary, env, true); err != nil {
 			return Config{}, err
 		}
-		if looksLikeVSCodeBundleCodexPath(loaded.CodexRealBinary) && strings.TrimSpace(os.Getenv(config.CodexRealBinaryEnv)) == "" {
+		if (looksLikeVSCodeBundleCodexPath(loaded.CodexRealBinary) || LooksLikeLegacyManagedCodexPath(loaded.CodexRealBinary)) && strings.TrimSpace(os.Getenv(config.CodexRealBinaryEnv)) == "" {
 			loaded.CodexRealBinary = "codex"
 		}
 	}

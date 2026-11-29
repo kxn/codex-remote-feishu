@@ -49,6 +49,7 @@ type State struct {
 	ResultScanEvery time.Duration
 	CheckInFlight   bool
 	StartInFlight   bool
+	StartStartedAt  time.Time
 	NextCheckAt     time.Time
 	NextPromptScan  time.Time
 	NextResultScan  time.Time

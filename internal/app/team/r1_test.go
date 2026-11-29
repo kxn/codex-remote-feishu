@@ -202,7 +202,14 @@ func TestStoreMigrateFromLegacyTenTableDB(t *testing.T) {
 
 func TestEnsureTeamctlWrapperHeredocAndTaskCompletionAutoWake(t *testing.T) {
 	stateDir := t.TempDir()
-	binDir, err := EnsureTeamctlWrapper(stateDir, "/opt/bin/codex-remote")
+	binaryPath := "/opt/bin/codex-remote"
+	if runtime.GOOS == "windows" {
+		binaryPath = filepath.Join(stateDir, "codex-remote.exe")
+		if err := os.WriteFile(binaryPath, []byte("MZ-fixture"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binDir, err := EnsureTeamctlWrapper(stateDir, binaryPath)
 	if err != nil {
 		t.Fatal(err)
 	}

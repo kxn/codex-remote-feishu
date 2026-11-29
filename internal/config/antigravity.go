@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -73,13 +74,29 @@ func antigravityBinaryResolveSpec(configuredBinary string) backendBinaryResolveS
 		SymbolicDefaultNames: []string{"agy", "agy.exe", "agy.cmd", "antigravity", "antigravity.exe", "antigravity.cmd"},
 		ExtraFallbackDirs: func(env []string) string {
 			home := homeDirFromEnv(env)
-			if home == "" {
-				return ""
+			var dirs []string
+			if home != "" {
+				dirs = append(dirs,
+					filepath.Join(home, ".local", "bin"),
+					filepath.Join(home, ".antigravity", "bin"),
+					filepath.Join(home, ".antigravity", "antigravity", "bin"),
+				)
 			}
-			return strings.Join([]string{
-				filepath.Join(home, ".local", "bin"),
-				filepath.Join(home, ".antigravity", "bin"),
-			}, string(os.PathListSeparator))
+			if runtime.GOOS == "windows" {
+				if localAppData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "LOCALAPPDATA")); localAppData != "" {
+					dirs = append(dirs, filepath.Join(localAppData, "Programs", "Antigravity", "bin"))
+				}
+			} else if runtime.GOOS == "darwin" && home != "" {
+				dirs = append(dirs, filepath.Join(home, "Applications", "Antigravity.app", "Contents", "Resources", "app", "bin"))
+				if !isTempTestHome(home) {
+					dirs = append(dirs,
+						"/Applications/Antigravity.app/Contents/Resources/app/bin",
+						"/opt/homebrew/bin",
+						"/usr/local/bin",
+					)
+				}
+			}
+			return strings.Join(dirs, string(os.PathListSeparator))
 		},
 		NotFoundMessage: "antigravity (agy) executable not found",
 	}

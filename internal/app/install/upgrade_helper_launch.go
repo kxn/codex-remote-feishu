@@ -16,6 +16,7 @@ type UpgradeHelperLaunchOptions struct {
 	HelperBinary string
 	StatePath    string
 	LogPath      string
+	UnitName     string
 	Env          []string
 	WorkDir      string
 	DirectExec   bool
@@ -54,7 +55,10 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 		args = nil
 	}
 	if effectiveServiceManager(opts.State) == ServiceManagerSystemdUser && serviceRuntimeGOOS == "linux" {
-		unitName := uniqueUpgradeHelperUnitName()
+		unitName := strings.TrimSpace(opts.UnitName)
+		if unitName == "" {
+			unitName = uniqueUpgradeHelperUnitName()
+		}
 		_, err := upgradeHelperStartSystemdUserTransientFunc(ctx, systemdUserTransientCommandOptions{
 			UnitName:   unitName,
 			BinaryPath: helperBinary,
@@ -64,6 +68,21 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 			LogPath:    logPath,
 		})
 		if err != nil {
+			return UpgradeHelperLaunchResult{}, err
+		}
+		return UpgradeHelperLaunchResult{UnitName: unitName}, nil
+	}
+	if effectiveServiceManager(opts.State) == ServiceManagerTaskSchedulerLogon && serviceRuntimeGOOS == "windows" {
+		unitName := strings.TrimSpace(opts.UnitName)
+		if unitName == "" {
+			unitName = uniqueWindowsUpgradeHelperTaskName()
+		}
+		if _, err := upgradeHelperStartWindowsTaskTransientFunc(ctx, windowsTaskTransientCommandOptions{
+			TaskName:   unitName,
+			BinaryPath: helperBinary,
+			Args:       args,
+			WorkDir:    workDir,
+		}); err != nil {
 			return UpgradeHelperLaunchResult{}, err
 		}
 		return UpgradeHelperLaunchResult{UnitName: unitName}, nil
@@ -124,6 +143,22 @@ func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTrans
 		return trimmed, fmt.Errorf("%w: %s", err, trimmed)
 	}
 	return trimmed, nil
+}
+
+// NextUpgradeHelperUnitName returns a pre-assigned transient service/task name
+// for platforms where the upgrade helper runs in a supervisor-managed unit.
+func NextUpgradeHelperUnitName(state InstallState) string {
+	switch effectiveServiceManager(state) {
+	case ServiceManagerSystemdUser:
+		if serviceRuntimeGOOS == "linux" {
+			return uniqueUpgradeHelperUnitName()
+		}
+	case ServiceManagerTaskSchedulerLogon:
+		if serviceRuntimeGOOS == "windows" {
+			return uniqueWindowsUpgradeHelperTaskName()
+		}
+	}
+	return ""
 }
 
 func uniqueUpgradeHelperUnitName() string {

@@ -17,6 +17,10 @@ func adminUsageEvents(surfaceID, message string) []eventcontract.Event {
 	return commandPageEvents(surfaceID, view)
 }
 
+func (a *App) upgradeUsageEventsLocked(surfaceID, formDefault, message string) []eventcontract.Event {
+	return commandPageEvents(surfaceID, buildUpgradeRootPageViewForBackends(install.InstallState{}, a.visibleUpgradeRootBackendButtonsLocked(), formDefault, "error", message))
+}
+
 func upgradeUsageEvents(surfaceID, formDefault, message string) []eventcontract.Event {
 	return commandPageEvents(surfaceID, buildUpgradeRootPageView(install.InstallState{}, false, formDefault, "error", message))
 }

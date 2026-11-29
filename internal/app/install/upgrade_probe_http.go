@@ -169,6 +169,10 @@ func expectHTTPStatus(ctx context.Context, rawURL string, want int) error {
 	return nil
 }
 
+func decodeJSONBytes(raw []byte, out any) error {
+	return json.Unmarshal(raw, out)
+}
+
 // fetchJSON issues a probe GET and decodes the response body as JSON.
 func fetchJSON(ctx context.Context, rawURL string, out any) error {
 	status, body, err := probeHTTPGet(ctx, rawURL)
@@ -178,7 +182,7 @@ func fetchJSON(ctx context.Context, rawURL string, out any) error {
 	if status != 200 {
 		return fmt.Errorf("%s returned http %d", rawURL, status)
 	}
-	if err := json.Unmarshal(body, out); err != nil {
+	if err := decodeJSONBytes(body, out); err != nil {
 		return fmt.Errorf("decode %s: %w", rawURL, err)
 	}
 	return nil

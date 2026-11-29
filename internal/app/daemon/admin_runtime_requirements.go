@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +21,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const (
@@ -164,51 +164,10 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		return
 	}
 	nextPath := sanitizeConfiguredBinaryPathInput(*req.BinaryPath)
-	if nextPath != "" && !filepath.IsAbs(nextPath) {
-		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "binary_path_relative",
-			Message: "指定的 CLI 路径必须是绝对路径",
-			Details: nextPath,
-		})
-		return
-	}
-
 	baseEnv := a.effectiveHeadlessBaseEnv()
-	if nextPath != "" {
-		resolved, err := resolveConfiguredBackendForValidation(backend, baseEnv, nextPath)
-		if errors.Is(err, config.ErrSelfExecutableLoop) {
-			writeAPIError(w, http.StatusBadRequest, apiError{
-				Code:    "binary_path_self_loop",
-				Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
-				Details: err.Error(),
-			})
-			return
-		}
-		if err != nil {
-			writeAPIError(w, http.StatusBadRequest, apiError{
-				Code:    "binary_path_invalid",
-				Message: "指定的 CLI 路径不可执行或不存在",
-				Details: err.Error(),
-			})
-			return
-		}
-		if currentBinary, binErr := a.currentBinaryPath(); binErr == nil && strings.TrimSpace(currentBinary) != "" &&
-			(sameExecutablePath(currentBinary, resolved.Path) || sameExecutablePath(currentBinary, resolved.RealPath)) {
-			writeAPIError(w, http.StatusBadRequest, apiError{
-				Code:    "binary_path_self_loop",
-				Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
-				Details: resolved.Path,
-			})
-			return
-		}
-		if backend == agentproto.BackendCodex && (wrapper.LooksLikeVSCodeBundleCodexPath(resolved.Path) || wrapper.LooksLikeVSCodeBundleCodexPath(resolved.RealPath)) {
-			writeAPIError(w, http.StatusBadRequest, apiError{
-				Code:    "binary_path_vscode_bundle",
-				Message: "不能把独立 Codex 路径手动指向 VS Code 扩展内置二进制",
-				Details: resolved.Path,
-			})
-			return
-		}
+	if apiErr := a.validateConfiguredBackendBinaryInput(backend, baseEnv, nextPath); apiErr != nil {
+		writeAPIError(w, http.StatusBadRequest, *apiErr)
+		return
 	}
 
 	if a.isBackendUpgradeActive(backend) {
@@ -490,7 +449,10 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	}
 
 	codexConfigured := codexRealBinary
-	if source == "default" || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex") || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.exe") {
+	if source == "default" ||
+		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex") ||
+		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.exe") ||
+		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.cmd") {
 		codexConfigured = ""
 	}
 	specs := []backendRuntimeProbeSpec{
@@ -656,35 +618,16 @@ func probeCLIVersionString(ctx context.Context, binaryPath string, baseEnv []str
 	if binaryPath == "" {
 		return ""
 	}
-	cmd := execlaunch.CommandContext(ctx, binaryPath, "--version")
+	cmd := execlaunch.CommandContextWithEnv(ctx, binaryPath, baseEnv, "--version")
 	cmd.Stdin = nil
-	if len(baseEnv) > 0 {
-		cmd.Env = append([]string{}, baseEnv...)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &limitedVersionWriter{buf: &stdout, max: 512}
-	cmd.Stderr = &limitedVersionWriter{buf: &stderr, max: 512}
+	stdout := xutil.NewLimitedUTF8Buffer(512)
+	stderr := xutil.NewLimitedUTF8Buffer(512)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		return ""
 	}
 	return parseCLIVersionString(stdout.String() + "\n" + stderr.String())
-}
-
-type limitedVersionWriter struct {
-	buf *bytes.Buffer
-	max int
-}
-
-func (w *limitedVersionWriter) Write(p []byte) (int, error) {
-	remaining := w.max - w.buf.Len()
-	if remaining > 0 {
-		chunk := p
-		if len(chunk) > remaining {
-			chunk = chunk[:remaining]
-		}
-		_, _ = w.buf.Write(chunk)
-	}
-	return len(p), nil
 }
 
 func parseCLIVersionString(raw string) string {
@@ -754,6 +697,59 @@ func resolveAntigravityForRequirements(baseEnv []string, configured string) (con
 		}, nil
 	}
 	return config.ResolveAntigravityBinaryWithStaleFallback(baseEnv, configured)
+}
+
+func (a *App) validateConfiguredBackendBinaryInput(backend agentproto.Backend, baseEnv []string, nextPath string) *apiError {
+	if nextPath == "" {
+		return nil
+	}
+	if !filepath.IsAbs(nextPath) {
+		return &apiError{
+			Code:    "binary_path_relative",
+			Message: "指定的 CLI 路径必须是绝对路径",
+			Details: nextPath,
+		}
+	}
+	resolved, err := resolveConfiguredBackendForValidation(backend, baseEnv, nextPath)
+	if errors.Is(err, config.ErrSelfExecutableLoop) {
+		return &apiError{
+			Code:    "binary_path_self_loop",
+			Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
+			Details: err.Error(),
+		}
+	}
+	if err != nil {
+		return &apiError{
+			Code:    "binary_path_invalid",
+			Message: "指定的 CLI 路径不可执行或不存在",
+			Details: err.Error(),
+		}
+	}
+	if currentBinary, binErr := a.currentBinaryPath(); binErr == nil && strings.TrimSpace(currentBinary) != "" &&
+		(sameExecutablePath(currentBinary, resolved.Path) || sameExecutablePath(currentBinary, resolved.RealPath)) {
+		return &apiError{
+			Code:    "binary_path_self_loop",
+			Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
+			Details: resolved.Path,
+		}
+	}
+	if backend == agentproto.BackendCodex {
+		if wrapper.LooksLikeVSCodeBundleCodexPath(resolved.Path) || wrapper.LooksLikeVSCodeBundleCodexPath(resolved.RealPath) {
+			return &apiError{
+				Code:    "binary_path_vscode_bundle",
+				Message: "不能把独立 Codex 路径手动指向 VS Code 扩展内置二进制",
+				Details: resolved.Path,
+			}
+		}
+		if wrapper.LooksLikeLegacyManagedCodexPath(nextPath) || wrapper.LooksLikeLegacyManagedCodexPath(resolved.Path) || wrapper.LooksLikeLegacyManagedCodexPath(resolved.RealPath) {
+			return &apiError{
+				Code:    "binary_path_legacy_managed",
+				Message: "不能把独立 Codex 路径手动指向已废弃的托管运行时目录",
+				Details: nextPath,
+			}
+		}
+	}
+	return nil
 }
 
 func checkBackendBinaryRequirement(id, title, subject, resolved string, resolveErr error) (runtimeRequirementCheck, bool) {

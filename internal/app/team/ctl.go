@@ -11,11 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/netutil"
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
+	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
 func resolveCLIMediaPath(raw string) string {
@@ -53,10 +55,10 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	baseURL := envutil.LookupOrEmpty(env, "TEAMCTL_URL")
+	baseURL := lookupTeamCTLEnv(env, "TEAMCTL_URL")
 	token := readTokenFromFileEnv(env)
 	if token == "" {
-		token = envutil.LookupOrEmpty(env, "TEAMCTL_TOKEN")
+		token = lookupTeamCTLEnv(env, "TEAMCTL_TOKEN")
 	}
 
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -442,11 +444,11 @@ func readOptionalStdinText(stdin io.Reader) string {
 	if err != nil {
 		return ""
 	}
-	return string(data)
+	return execlaunch.DecodeConsoleOutput(data)
 }
 
 func readTokenFromFileEnv(env []string) string {
-	path := strings.TrimSpace(envutil.LookupOrEmpty(env, "TEAMCTL_TOKEN_FILE"))
+	path := strings.TrimSpace(lookupTeamCTLEnv(env, "TEAMCTL_TOKEN_FILE"))
 	if path == "" {
 		return ""
 	}
@@ -455,6 +457,13 @@ func readTokenFromFileEnv(env []string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+func lookupTeamCTLEnv(env []string, key string) string {
+	if runtime.GOOS == "windows" {
+		return envutil.LookupFoldOrEmpty(env, key)
+	}
+	return envutil.LookupOrEmpty(env, key)
 }
 
 func teamctlUsage() string {

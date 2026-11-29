@@ -79,12 +79,11 @@ func (a *App) spawnBootstrappedChildSession(
 	bootstrap func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error),
 ) (*childSession, error) {
 	childCtx, childCancel := context.WithCancel(ctx)
-	cmd := execlaunch.CommandContext(childCtx, binaryPath, childArgs...)
+	cmd := execlaunch.CommandContextWithEnv(childCtx, binaryPath, childEnv, childArgs...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.Dir = pathcanon.Native(a.config.WorkspaceRoot)
-	cmd.Env = childEnv
 
 	childStdin, childStdout, childStderr, err := startChild(cmd)
 	if err != nil {

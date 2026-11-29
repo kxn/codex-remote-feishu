@@ -45,7 +45,8 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 		configuredBinary = strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
 	}
 	baseEnv := a.effectiveHeadlessBaseEnv()
-	binaryPath, resolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, configuredBinary)
+	resolvedBinary, resolveErr := resolveAntigravityForRequirements(baseEnv, configuredBinary)
+	binaryPath := strings.TrimSpace(resolvedBinary.Path)
 	if resolveErr != nil || strings.TrimSpace(binaryPath) == "" {
 		errText := "antigravity (agy) executable not found"
 		if resolveErr != nil {
@@ -119,9 +120,8 @@ func probeAntigravityModelsACPWithEnv(parentCtx context.Context, binaryPath stri
 	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 	defer cancel()
 
-	cmd := execlaunch.CommandContext(ctx, binaryPath, acpadapter.AntigravityBaseACPArgs()...)
+	cmd := execlaunch.CommandContextWithEnv(ctx, binaryPath, env, acpadapter.AntigravityBaseACPArgs()...)
 	cmd.Dir = os.TempDir()
-	cmd.Env = env
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

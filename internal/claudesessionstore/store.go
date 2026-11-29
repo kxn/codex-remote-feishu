@@ -533,7 +533,7 @@ func normalizeSessionSnippet(value string, limit int) string {
 		return ""
 	}
 	if limit > 0 && len(value) > limit {
-		value = strings.TrimSpace(value[:limit]) + "..."
+		value = strings.TrimSpace(xutil.TruncateUTF8Bytes(value, limit)) + "..."
 	}
 	return value
 }

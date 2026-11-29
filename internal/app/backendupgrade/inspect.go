@@ -1,13 +1,11 @@
 package backendupgrade
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,6 +55,11 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 	ins.RealBinary = xutil.FirstNonEmpty(strings.TrimSpace(resolved.RealPath), ins.ResolvedBinary)
 	ins.Source = string(resolved.Source)
 	ins.PackageRoot = inferNodePackageRoot(ins.RealBinary)
+	if ins.PackageRoot == "" && strings.EqualFold(filepath.Ext(ins.ResolvedBinary), ".cmd") {
+		if unwrapped, ok := execlaunch.ResolveWindowsCmdShimTarget(ins.ResolvedBinary, env); ok && unwrapped.ScriptPath != "" {
+			ins.PackageRoot = inferNodePackageRoot(unwrapped.ScriptPath)
+		}
+	}
 	version, versionErr := readCLIVersion(ctx, ins.ResolvedBinary, env)
 	ins.CurrentVersion = version
 
@@ -108,7 +111,14 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 			ins.Problem = fmt.Sprintf("读取 Codex 当前版本失败：%v", versionErr)
 			return ins
 		}
-		if !supportsCodexSelfUpdate(ctx, ins.ResolvedBinary, env) {
+		if problem, summary, managed := detectPackageManagedBackendInstall(backend, ins.ResolvedBinary, ins.RealBinary); managed {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = problem
+			ins.CommandSummary = summary
+			return ins
+		}
+		if !supportsCLISelfUpdateSubcommand(ctx, ins.ResolvedBinary, env, "update") {
 			ins.Strategy = StrategyUnsupported
 			ins.Upgradeable = false
 			ins.Problem = "当前独立 Codex 二进制不支持 `codex update`，请通过其包管理器或手动更新。"
@@ -127,6 +137,13 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 			ins.Problem = fmt.Sprintf("读取 Claude 当前版本失败：%v", versionErr)
 			return ins
 		}
+		if problem, summary, managed := detectPackageManagedBackendInstall(backend, ins.ResolvedBinary, ins.RealBinary); managed {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = problem
+			ins.CommandSummary = summary
+			return ins
+		}
 		ins.Strategy = StrategyCLISelfUpdate
 		ins.Upgradeable = true
 		ins.HasUpdate = true
@@ -140,6 +157,13 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 			ins.Problem = fmt.Sprintf("读取 OpenCode 当前版本失败：%v", versionErr)
 			return ins
 		}
+		if problem, summary, managed := detectPackageManagedBackendInstall(backend, ins.ResolvedBinary, ins.RealBinary); managed {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = problem
+			ins.CommandSummary = summary
+			return ins
+		}
 		ins.Strategy = StrategyCLISelfUpdate
 		ins.Upgradeable = true
 		ins.HasUpdate = true
@@ -151,6 +175,19 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 		if versionErr != nil {
 			ins.Upgradeable = false
 			ins.Problem = fmt.Sprintf("读取 Antigravity 当前版本失败：%v", versionErr)
+			return ins
+		}
+		if problem, summary, managed := detectPackageManagedBackendInstall(backend, ins.ResolvedBinary, ins.RealBinary); managed {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = problem
+			ins.CommandSummary = summary
+			return ins
+		}
+		if !supportsCLISelfUpdateSubcommand(ctx, ins.ResolvedBinary, env, "update") {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = "当前 Antigravity (agy) 二进制不支持 `agy update`，请通过桌面应用或包管理器更新。"
 			return ins
 		}
 		ins.Strategy = StrategyCLISelfUpdate
@@ -178,26 +215,29 @@ func resolveBackendExecutable(backend Backend, env []string, configured string) 
 }
 
 func supportsCodexSelfUpdate(ctx context.Context, binaryPath string, env []string) bool {
+	return supportsCLISelfUpdateSubcommand(ctx, binaryPath, env, "update")
+}
+
+func supportsCLISelfUpdateSubcommand(ctx context.Context, binaryPath string, env []string, subcommand string) bool {
 	binaryPath = strings.TrimSpace(binaryPath)
-	if binaryPath == "" {
+	subcommand = strings.TrimSpace(subcommand)
+	if binaryPath == "" || subcommand == "" {
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := execlaunch.CommandContext(probeCtx, binaryPath, "update", "--help")
+	cmd := execlaunch.CommandContextWithEnv(probeCtx, binaryPath, env, subcommand, "--help")
 	cmd.Stdin = nil
-	if len(env) > 0 {
-		cmd.Env = append([]string{}, env...)
-	}
 	prepareUpgradeProcess(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &cappedWriter{buf: &stdout, max: 2048}
-	cmd.Stderr = &cappedWriter{buf: &stderr, max: 2048}
+	stdout := xutil.NewLimitedUTF8Buffer(2048)
+	stderr := xutil.NewLimitedUTF8Buffer(2048)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		return false
 	}
 	combined := strings.ToLower(stripANSI(stdout.String() + "\n" + stderr.String()))
-	for _, needle := range []string{"unrecognized subcommand", "unknown command", "unknown subcommand", "unknown argument"} {
+	for _, needle := range []string{"unrecognized subcommand", "unknown command", "unknown subcommand", "unknown argument", "unknown option"} {
 		if strings.Contains(combined, needle) {
 			return false
 		}
@@ -212,15 +252,13 @@ func readCLIVersion(ctx context.Context, binaryPath string, env []string) (strin
 	}
 	vCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := execlaunch.CommandContext(vCtx, binaryPath, "--version")
+	cmd := execlaunch.CommandContextWithEnv(vCtx, binaryPath, env, "--version")
 	cmd.Stdin = nil
-	if len(env) > 0 {
-		cmd.Env = append([]string{}, env...)
-	}
 	prepareUpgradeProcess(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &cappedWriter{buf: &stdout, max: 2048}
-	cmd.Stderr = &cappedWriter{buf: &stderr, max: 2048}
+	stdout := xutil.NewLimitedUTF8Buffer(2048)
+	stderr := xutil.NewLimitedUTF8Buffer(2048)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	runErr := cmd.Run()
 	parsed := parseVersionOutput(stdout.String() + "\n" + stderr.String())
 	if runErr != nil {
@@ -258,120 +296,8 @@ func parseVersionOutput(raw string) string {
 	return ""
 }
 
-type parsedSemver struct {
-	major int
-	minor int
-	patch int
-	pre   string
-}
-
-func parseSemverParts(raw string) (parsedSemver, bool) {
-	trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(raw, "v"), "V"))
-	if trimmed == "" {
-		return parsedSemver{}, false
-	}
-	if plus := strings.IndexByte(trimmed, '+'); plus >= 0 {
-		trimmed = trimmed[:plus]
-	}
-	core := trimmed
-	pre := ""
-	if dash := strings.IndexByte(trimmed, '-'); dash >= 0 {
-		core = trimmed[:dash]
-		pre = trimmed[dash+1:]
-	}
-	parts := strings.Split(core, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return parsedSemver{}, false
-	}
-	major, err := strconv.Atoi(parts[0])
-	if err != nil {
-		return parsedSemver{}, false
-	}
-	minor, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return parsedSemver{}, false
-	}
-	patch := 0
-	if len(parts) == 3 {
-		patch, err = strconv.Atoi(parts[2])
-		if err != nil {
-			return parsedSemver{}, false
-		}
-	}
-	return parsedSemver{major: major, minor: minor, patch: patch, pre: pre}, true
-}
-
 func isNewerSemver(latest, current string) bool {
-	trimmedLatest := strings.TrimSpace(latest)
-	trimmedCurrent := strings.TrimSpace(current)
-	if trimmedLatest == "" {
-		return false
-	}
-	if trimmedCurrent == "" {
-		return true
-	}
-	lVer, lOK := parseSemverParts(trimmedLatest)
-	cVer, cOK := parseSemverParts(trimmedCurrent)
-	if !lOK || !cOK {
-		return trimmedLatest != trimmedCurrent
-	}
-	if lVer.major != cVer.major {
-		return lVer.major > cVer.major
-	}
-	if lVer.minor != cVer.minor {
-		return lVer.minor > cVer.minor
-	}
-	if lVer.patch != cVer.patch {
-		return lVer.patch > cVer.patch
-	}
-	if cVer.pre == "" && lVer.pre == "" {
-		return false
-	}
-	if cVer.pre != "" && lVer.pre == "" {
-		return true
-	}
-	if cVer.pre == "" && lVer.pre != "" {
-		return false
-	}
-	return compareSemverPrerelease(lVer.pre, cVer.pre) > 0
-}
-
-func compareSemverPrerelease(left, right string) int {
-	lp := strings.Split(left, ".")
-	rp := strings.Split(right, ".")
-	limit := len(lp)
-	if len(rp) < limit {
-		limit = len(rp)
-	}
-	for i := 0; i < limit; i++ {
-		if lp[i] == rp[i] {
-			continue
-		}
-		li, lErr := strconv.Atoi(lp[i])
-		ri, rErr := strconv.Atoi(rp[i])
-		switch {
-		case lErr == nil && rErr == nil:
-			if li > ri {
-				return 1
-			}
-			return -1
-		case lErr == nil:
-			return -1
-		case rErr == nil:
-			return 1
-		case lp[i] > rp[i]:
-			return 1
-		default:
-			return -1
-		}
-	}
-	if len(lp) > len(rp) {
-		return 1
-	}
-	if len(lp) < len(rp) {
-		return -1
-	}
-	return 0
+	return xutil.IsNewerSemver(latest, current)
 }
 
 func collectBackendExtraMatchRoots(backend Backend, resolvedBinary, realBinary, pkgRoot string) []string {
@@ -419,42 +345,61 @@ func collectBackendExtraMatchRoots(backend Backend, resolvedBinary, realBinary, 
 	return roots
 }
 
+func detectPackageManagedBackendInstall(backend Backend, resolvedBinary, realBinary string) (problem, summary string, ok bool) {
+	for _, raw := range []string{resolvedBinary, realBinary} {
+		cleaned := filepath.Clean(strings.TrimSpace(raw))
+		if cleaned == "" || cleaned == "." {
+			continue
+		}
+		parts := strings.Split(filepath.ToSlash(cleaned), "/")
+		for i, seg := range parts {
+			switch strings.ToLower(seg) {
+			case "cellar":
+				if i+1 < len(parts) && parts[i+1] != "" {
+					formula := parts[i+1]
+					return fmt.Sprintf("当前 %s 通过 Homebrew 安装，请在终端执行 `brew upgrade %s`。", DisplayName(backend), formula),
+						"brew upgrade " + formula,
+						true
+				}
+			case "caskroom":
+				if i+1 < len(parts) && parts[i+1] != "" {
+					cask := parts[i+1]
+					return fmt.Sprintf("当前 %s 通过 Homebrew Cask 安装，请在终端执行 `brew upgrade --cask %s`。", DisplayName(backend), cask),
+						"brew upgrade --cask " + cask,
+						true
+				}
+			}
+		}
+		lowerSlash := strings.ToLower(filepath.ToSlash(cleaned))
+		if backend == BackendAntigravity && strings.Contains(lowerSlash, ".app/contents/") {
+			return "当前 Antigravity CLI 来自桌面应用（.app）捆绑目录，请通过 Antigravity 应用或 Homebrew Cask 更新。",
+				"brew upgrade --cask antigravity",
+				true
+		}
+	}
+	return "", "", false
+}
+
 func inferNodePackageRoot(path string) string {
 	cleaned := filepath.Clean(strings.TrimSpace(path))
 	if cleaned == "" || cleaned == "." {
 		return ""
 	}
 	normalized := filepath.ToSlash(cleaned)
-	lower := strings.ToLower(normalized)
-	idx := strings.LastIndex(lower, "/node_modules/")
-	if idx < 0 {
-		return ""
+	parts := strings.Split(normalized, "/")
+	nodeModsIdx := -1
+	for i := len(parts) - 1; i >= 0; i-- {
+		if strings.EqualFold(parts[i], "node_modules") {
+			nodeModsIdx = i
+			break
+		}
 	}
-	after := normalized[idx+len("/node_modules/"):]
-	parts := strings.Split(after, "/")
-	if len(parts) == 0 || parts[0] == "" {
+	if nodeModsIdx < 0 || nodeModsIdx+1 >= len(parts) || parts[nodeModsIdx+1] == "" {
 		return ""
 	}
 	pkgLen := 1
-	if strings.HasPrefix(parts[0], "@") && len(parts) >= 2 && parts[1] != "" {
+	if strings.HasPrefix(parts[nodeModsIdx+1], "@") && nodeModsIdx+2 < len(parts) && parts[nodeModsIdx+2] != "" {
 		pkgLen = 2
 	}
-	return filepath.FromSlash(normalized[:idx+len("/node_modules/")] + strings.Join(parts[:pkgLen], "/"))
-}
-
-type cappedWriter struct {
-	buf *bytes.Buffer
-	max int
-}
-
-func (w *cappedWriter) Write(p []byte) (int, error) {
-	remaining := w.max - w.buf.Len()
-	if remaining > 0 {
-		chunk := p
-		if len(chunk) > remaining {
-			chunk = chunk[:remaining]
-		}
-		_, _ = w.buf.Write(chunk)
-	}
-	return len(p), nil
+	return filepath.FromSlash(strings.Join(parts[:nodeModsIdx+1+pkgLen], "/"))
 }

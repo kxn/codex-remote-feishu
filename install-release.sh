@@ -273,9 +273,54 @@ mkdir -p "${INSTALL_ROOT}"
 asset_name="codex-remote-feishu_${VERSION#v}_${goos}_${goarch}.tar.gz"
 if [[ -z "${BASE_URL}" ]]; then
   asset_url="https://github.com/${REPO}/releases/download/${VERSION}/${asset_name}"
+  checksums_url="https://github.com/${REPO}/releases/download/${VERSION}/checksums.txt"
 else
   asset_url="${BASE_URL%/}/${asset_name}"
+  checksums_url="${BASE_URL%/}/checksums.txt"
 fi
+
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "SHA-256 verification requires sha256sum or shasum." >&2
+    return 1
+  fi
+}
+
+verify_downloaded_checksum() {
+  local archive_file="$1"
+  local checksums_file="${tmp_dir}/checksums.txt"
+  local -a curl_args=(-fsSL -S)
+  case "${checksums_url}" in
+    http://127.0.0.1:*|http://localhost:*|https://127.0.0.1:*|https://localhost:*)
+      curl_args+=(--noproxy '*')
+      ;;
+  esac
+  if ! curl "${curl_args[@]}" "${checksums_url}" -o "${checksums_file}" 2>/dev/null; then
+    if [[ -z "${BASE_URL}" ]]; then
+      echo "Failed to download ${checksums_url} for SHA-256 verification." >&2
+      return 1
+    fi
+    echo "warning: checksums.txt unavailable at custom BASE_URL; skipping checksum verification." >&2
+    return 0
+  fi
+  local expected_sha=""
+  expected_sha="$(awk -v name="${asset_name}" '{f=$2; sub(/^\*/, "", f); sub(/^.*\//, "", f); if (f == name) { print tolower($1); exit }}' "${checksums_file}")"
+  if ! [[ "${expected_sha}" =~ ^[[:xdigit:]]{64}$ ]]; then
+    echo "checksums.txt does not contain a valid SHA-256 entry for ${asset_name}." >&2
+    return 1
+  fi
+  local actual_sha=""
+  actual_sha="$(compute_sha256 "${archive_file}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "${actual_sha}" != "${expected_sha}" ]]; then
+    echo "SHA-256 mismatch for ${asset_name}: want ${expected_sha}, got ${actual_sha}" >&2
+    return 1
+  fi
+  printf '  Checksum verified (sha256:%s).\n' "${actual_sha:0:12}" >&2
+}
 
 tmp_dir="$(mktemp -d)"
 cleanup() {
@@ -286,6 +331,7 @@ trap cleanup EXIT
 archive_path="${tmp_dir}/${asset_name}"
 printf 'Installing Codex Remote %s (%s/%s)...\n' "${VERSION}" "${goos}" "${goarch}" >&2
 download_file "${asset_url}" "${archive_path}"
+verify_downloaded_checksum "${archive_path}"
 printf '  Extracting... ' >&2
 tar -xzf "${archive_path}" -C "${tmp_dir}"
 printf 'done.\n' >&2

@@ -2,6 +2,7 @@ package install
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
@@ -34,7 +35,19 @@ func writePackagedInstallResultFile(path string, result PackagedInstallResult) e
 	writePackagedInstallResultLine(&builder, "logPath", result.LogPath)
 	writePackagedInstallResultLine(&builder, "error", result.Error)
 
-	return atomicfile.Write(path, []byte(builder.String()), 0o644)
+	return atomicfile.Write(path, encodePackagedINIFileContent(builder.String()), 0o644)
+}
+
+func encodePackagedINIFileContent(raw string) []byte {
+	if runtime.GOOS == "windows" {
+		return encodeWindowsINIFileContent(raw)
+	}
+	return []byte(raw)
+}
+
+func encodeWindowsINIFileContent(raw string) []byte {
+	crlf := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\n", "\r\n")
+	return utf16LEWithBOM(crlf)
 }
 
 func writePackagedInstallResultLine(builder *strings.Builder, key, value string) {

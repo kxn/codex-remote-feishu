@@ -195,9 +195,9 @@ func TestApplyAutostartInstallsAndEnablesTaskSchedulerLogonService(t *testing.T)
 		return "", nil
 	}
 
-	var psScript string
+	var psScripts []string
 	taskSchedulerPowerShellRunner = func(_ context.Context, script string) (string, error) {
-		psScript = script
+		psScripts = append(psScripts, script)
 		return "", nil
 	}
 
@@ -214,13 +214,12 @@ func TestApplyAutostartInstallsAndEnablesTaskSchedulerLogonService(t *testing.T)
 		t.Fatalf("unexpected autostart status: %#v", status)
 	}
 	taskName := taskSchedulerTaskNameForInstance("stable")
-	if len(calls) != 2 ||
-		calls[0] != "/Change /TN "+taskName+" /ENABLE" ||
-		calls[1] != "/Query /TN "+taskName+" /XML" {
+	if len(calls) != 1 || calls[0] != "/Query /TN "+taskName+" /XML" {
 		t.Fatalf("task scheduler calls = %#v", calls)
 	}
-	if !strings.Contains(psScript, "Register-ScheduledTask") || !strings.Contains(psScript, "-Xml (Get-Content -LiteralPath") {
-		t.Fatalf("PowerShell script missing Register-ScheduledTask or XML input: %s", psScript)
+	joinedPS := strings.Join(psScripts, "\n")
+	if !strings.Contains(joinedPS, "Register-ScheduledTask") || !strings.Contains(joinedPS, "-Xml (Get-Content -LiteralPath") || !strings.Contains(joinedPS, "Enable-ScheduledTask") {
+		t.Fatalf("PowerShell scripts missing expected Register/Enable commands: %#v", psScripts)
 	}
 
 	loaded, err := LoadState(statePath)

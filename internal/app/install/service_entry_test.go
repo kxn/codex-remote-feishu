@@ -247,6 +247,9 @@ func TestRenderSystemdUserUnitPrefersInteractiveShellPATH(t *testing.T) {
 	if !strings.Contains(unitText, "Environment=PATH="+systemdEscapeValue(shellPath)) {
 		t.Fatalf("unit missing interactive shell PATH env: %s", unitText)
 	}
+	if got := systemdEscapeValue(`dir with space\sub`); got != `dir\x20with\x20space\\sub` {
+		t.Fatalf("systemdEscapeValue = %q, want %q", got, `dir\x20with\x20space\\sub`)
+	}
 }
 
 func TestRenderSystemdUserUnitIncludesStandardOutputConfig(t *testing.T) {

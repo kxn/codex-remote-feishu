@@ -143,13 +143,14 @@ func enrichWindowsJSRuntimeCommandLines(procs []HostProcess) {
 		"-NoProfile",
 		"-NonInteractive",
 		"-Command",
-		"Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress",
+		"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress",
 	)
 	out, err := cmd.Output()
 	if err != nil {
 		return
 	}
-	trimmed := bytes.TrimSpace(out)
+	trimmed := bytes.TrimPrefix(bytes.TrimSpace(out), []byte{0xEF, 0xBB, 0xBF})
+	trimmed = bytes.TrimSpace(trimmed)
 	if len(trimmed) == 0 {
 		return
 	}

@@ -285,27 +285,23 @@ func detectLocalShell(env []string, goos string) (localShellKind, string, bool) 
 			values[key] = strings.TrimSpace(value)
 		}
 	}
-	candidates := []string{values["CODEX_REMOTE_SHELL"], values["SHELL"]}
 	if strings.EqualFold(goos, "windows") {
-		for _, candidate := range candidates {
-			if kind, path, ok := classifyShellCandidate(candidate); ok {
+		for _, key := range []string{"CODEX_REMOTE_SHELL", "SHELL"} {
+			if kind, path, ok := classifyShellCandidate(lookupEnvMapFold(values, key)); ok {
 				return kind, path, true
 			}
 		}
-		if values["PSModulePath"] != "" {
+		if lookupEnvMapFold(values, "PSModulePath") != "" {
 			if path := firstAvailableShell("pwsh", "powershell"); path != "" {
 				return localShellPowerShell, path, true
 			}
 		}
-		if kind, path, ok := classifyShellCandidate(values["ComSpec"]); ok {
-			return kind, path, true
-		}
-		if kind, path, ok := classifyShellCandidate(values["COMSPEC"]); ok {
+		if kind, path, ok := classifyShellCandidate(lookupEnvMapFold(values, "ComSpec")); ok {
 			return kind, path, true
 		}
 		return localShellCMD, "cmd.exe", true
 	}
-	for _, candidate := range candidates {
+	for _, candidate := range []string{values["CODEX_REMOTE_SHELL"], values["SHELL"]} {
 		if kind, path, ok := classifyShellCandidate(candidate); ok {
 			return kind, path, true
 		}
@@ -349,13 +345,28 @@ var lookPath = func(name string) (string, error) {
 	return exec.LookPath(name)
 }
 
+func lookupEnvMapFold(values map[string]string, target string) string {
+	if direct := values[target]; direct != "" {
+		return direct
+	}
+	for k, v := range values {
+		if strings.EqualFold(k, target) && v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func fixedShellReadCommand(kind localShellKind, path string) (string, error) {
 	switch kind {
 	case localShellPOSIX:
 		return "cat " + quotePOSIX(path), nil
 	case localShellPowerShell:
-		return "Get-Content -Raw -Encoding UTF8 -LiteralPath " + quotePowerShell(path), nil
+		return "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Content -Raw -Encoding UTF8 -LiteralPath " + quotePowerShell(path), nil
 	case localShellCMD:
+		if strings.ContainsAny(path, "\"\r\n\x00") {
+			return "", errors.New("unsafe character in cmd payload path")
+		}
 		return "type " + quoteCMD(path), nil
 	default:
 		return "", errors.New("unsupported local shell")
@@ -364,10 +375,20 @@ func fixedShellReadCommand(kind localShellKind, path string) (string, error) {
 
 func quotePOSIX(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'" }
 
-func quotePowerShell(path string) string { return "'" + strings.ReplaceAll(path, "'", "''") + "'" }
+var powerShellSingleQuoteReplacer = strings.NewReplacer(
+	"'", "''",
+	"\u2018", "\u2018\u2018",
+	"\u2019", "\u2019\u2019",
+	"\u201a", "\u201a\u201a",
+	"\u201b", "\u201b\u201b",
+)
+
+func quotePowerShell(path string) string {
+	return "'" + powerShellSingleQuoteReplacer.Replace(path) + "'"
+}
 
 func quoteCMD(path string) string {
-	return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
+	return `"` + strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(path) + `"`
 }
 
 func safeShellRuntimeID(value string) string {

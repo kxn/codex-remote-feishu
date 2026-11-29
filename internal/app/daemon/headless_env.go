@@ -53,10 +53,11 @@ func (a *App) effectiveHeadlessBaseEnv() []string {
 	base := a.effectiveHeadlessBaseEnvLocked()
 	dynamic := a.headlessRuntime.DynamicShellEnv
 	initialPATH := strings.TrimSpace(a.headlessRuntime.InitialBasePATH)
-	if initialPATH == "" {
+	if !a.headlessRuntime.InitialBasePATHSet && initialPATH == "" {
 		initialPATH = strings.TrimSpace(lookupEnvPATH(base))
 		if len(a.headlessRuntime.BaseEnv) > 0 {
 			a.headlessRuntime.InitialBasePATH = initialPATH
+			a.headlessRuntime.InitialBasePATHSet = true
 		}
 	}
 	a.mu.Unlock()

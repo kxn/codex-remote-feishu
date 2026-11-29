@@ -9,23 +9,25 @@ BASE_DIR=""
 INSTANCE=""
 UPGRADE_SLOT=""
 ALLOW_DIRTY=0
+SKIP_ADMIN_UI_BUILD=0
 BASE_DIR_SET=0
 REPO_TARGET_SCRIPT="${ROOT_DIR}/scripts/install/repo-install-target.sh"
 
 usage() {
   cat <<'EOF'
-usage: ./upgrade-local.sh [--instance <id>] [--base-dir <dir>] [--slot <slot>] [--allow-dirty]
+usage: ./upgrade-local.sh [--instance <id>] [--base-dir <dir>] [--slot <slot>] [--allow-dirty] [--skip-admin-ui-build]
 
 Pull the current branch to the latest upstream commit, rebuild ./bin/codex-remote,
 stage it into the fixed local-upgrade artifact path, and trigger the built-in
 local upgrade transaction against the installed daemon state.
 
 options:
-  --instance <id>   override the repo install target instance
-  --base-dir <dir>  override the install base dir resolved for that instance
-  --slot <slot>     optional explicit upgrade slot label
-  --allow-dirty     skip the clean-worktree guard before git pull
-  -h, --help        show this help text
+  --instance <id>        override the repo install target instance
+  --base-dir <dir>       override the install base dir resolved for that instance
+  --slot <slot>          optional explicit upgrade slot label
+  --allow-dirty          skip the clean-worktree guard before git pull
+  --skip-admin-ui-build  reuse existing web/dist embedded assets without rebuilding Admin UI
+  -h, --help             show this help text
 EOF
 }
 
@@ -62,6 +64,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --allow-dirty)
       ALLOW_DIRTY=1
+      shift
+      ;;
+    --skip-admin-ui-build)
+      SKIP_ADMIN_UI_BUILD=1
       shift
       ;;
     -h|--help)
@@ -106,6 +112,9 @@ printf 'target admin: %s\n' "${CODEX_REMOTE_TARGET_ADMIN_URL}"
 printf '[3/5] build %s\n' "${BUILD_OUTPUT}"
 mkdir -p "${BIN_DIR}"
 BUILD_BRANCH="$(resolve_build_branch)"
+if [[ "${SKIP_ADMIN_UI_BUILD}" != "1" ]]; then
+  bash "${ROOT_DIR}/scripts/web/build-admin-ui.sh"
+fi
 CLOUDFLARED_EMBED_ALLOW_DOWNLOAD=0 \
   bash "${ROOT_DIR}/scripts/externalaccess/prepare-cloudflared-embed.sh"
 bash "${ROOT_DIR}/scripts/shim/prepare-shim-embed.sh"

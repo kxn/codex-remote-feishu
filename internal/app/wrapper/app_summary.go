@@ -137,7 +137,7 @@ func countJSONArray(message map[string]any, path ...string) int {
 func previewRawLine(line []byte) string {
 	text := strings.TrimSpace(string(line))
 	if len(text) > 200 {
-		return text[:200] + "..."
+		return xutil.TruncateUTF8Bytes(text, 200) + "..."
 	}
 	return text
 }

@@ -2,6 +2,8 @@ package launcher
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/appserverargs"
 )
@@ -28,6 +30,13 @@ type Decision struct {
 }
 
 func Detect(args []string) (Decision, error) {
+	return DetectWithArgv0("", args)
+}
+
+func DetectWithArgv0(argv0 string, args []string) (Decision, error) {
+	if isTeamctlInvocationName(argv0) {
+		return Decision{Role: RoleTeamctl, Args: args}, nil
+	}
 	if len(args) == 0 {
 		return Decision{Role: RoleDaemon}, nil
 	}
@@ -69,6 +78,15 @@ func Detect(args []string) (Decision, error) {
 		}
 		return Decision{}, usageError(fmt.Sprintf("unsupported command: %s", args[0]))
 	}
+}
+
+func isTeamctlInvocationName(argv0 string) bool {
+	trimmed := strings.TrimSpace(argv0)
+	if trimmed == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(trimmed, "\\", "/")))
+	return base == "teamctl" || base == "teamctl.exe"
 }
 
 type usageError string

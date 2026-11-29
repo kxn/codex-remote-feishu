@@ -51,12 +51,18 @@ func EnsureReleaseBinary(ctx context.Context, opts ReleaseBinaryOptions) (string
 	if version == "" {
 		return "", fmt.Errorf("release version is required")
 	}
+	assetName := releaseAssetName(version, runtime.GOOS, runtime.GOARCH)
+	expectedSHA256, err := resolveReleaseAssetChecksum(ctx, opts.Client, opts.Repository, opts.BaseURL, version, assetName)
+	if err != nil {
+		return "", err
+	}
 	return ensureBinaryArchive(ctx, binaryArchiveOptions{
-		AssetURL:            releaseAssetURL(opts.Repository, opts.BaseURL, version, releaseAssetName(version, runtime.GOOS, runtime.GOARCH)),
-		AssetName:           releaseAssetName(version, runtime.GOOS, runtime.GOARCH),
+		AssetURL:            releaseAssetURL(opts.Repository, opts.BaseURL, version, assetName),
+		AssetName:           assetName,
 		PackageVersionLabel: strings.TrimPrefix(version, "v"),
 		TargetSlot:          version,
 		VersionsRoot:        opts.VersionsRoot,
+		ExpectedSHA256:      expectedSHA256,
 		Client:              opts.Client,
 	})
 }
@@ -107,8 +113,12 @@ func ensureBinaryArchive(ctx context.Context, opts binaryArchiveOptions) (string
 	goarch := runtime.GOARCH
 	targetDir := filepath.Join(versionsRoot, targetSlot)
 	targetBinary := filepath.Join(targetDir, xutil.ExecutableName(goos))
+	expectedSHA256 := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256))
 	if info, err := os.Stat(targetBinary); err == nil && info.Mode().IsRegular() {
-		return targetBinary, nil
+		if expectedSHA256 == "" || cachedArchiveMatchesChecksum(targetDir, expectedSHA256) {
+			return targetBinary, nil
+		}
+		_ = os.RemoveAll(targetDir)
 	}
 
 	client := opts.Client
@@ -138,6 +148,12 @@ func ensureBinaryArchive(ctx context.Context, opts binaryArchiveOptions) (string
 		return "", fmt.Errorf("downloaded archive missing package directory %s", filepath.Base(packageDir))
 	}
 
+	if expectedSHA256 != "" {
+		if err := os.WriteFile(filepath.Join(packageDir, archiveChecksumMarkerFile), []byte(expectedSHA256+"\n"), 0o644); err != nil {
+			return "", err
+		}
+	}
+
 	if err := os.MkdirAll(versionsRoot, 0o755); err != nil {
 		return "", err
 	}
@@ -148,6 +164,14 @@ func ensureBinaryArchive(ctx context.Context, opts binaryArchiveOptions) (string
 		return "", err
 	}
 	return targetBinary, nil
+}
+
+func cachedArchiveMatchesChecksum(targetDir, expectedSHA256 string) bool {
+	raw, err := os.ReadFile(filepath.Join(targetDir, archiveChecksumMarkerFile))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(string(raw)), strings.TrimSpace(expectedSHA256))
 }
 
 func releaseAssetName(version, goos, goarch string) string {

@@ -213,9 +213,10 @@ func runGitCommandOutput(cwd string, timeout time.Duration, args ...string) (str
 func runGitCommandRawOutput(cwd string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := execlaunch.CommandContext(ctx, "git", args...)
+	gitArgs := append([]string{"-c", "core.quotepath=false"}, args...)
+	cmd := execlaunch.CommandContext(ctx, "git", gitArgs...)
 	cmd.Dir = cwd
 	execlaunch.Prepare(cmd)
-	output, err := cmd.CombinedOutput()
+	output, err := cmd.Output()
 	return string(output), err
 }

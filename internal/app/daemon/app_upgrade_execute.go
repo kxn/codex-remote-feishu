@@ -30,10 +30,17 @@ type upgradeStartRequest struct {
 }
 
 func (a *App) beginPendingUpgradeLocked(command control.DaemonCommand, stateValue install.InstallState) []eventcontract.Event {
+	now := time.Now().UTC()
+	a.clearStaleUpgradeStartInFlightLocked(now)
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
+	}
+	if a.upgradeRuntime.StartInFlight {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_busy", "当前升级准备已经开始，服务会短暂重启，请稍后查看结果。")}
+	}
 	if stateValue.PendingUpgrade == nil || strings.TrimSpace(stateValue.PendingUpgrade.TargetVersion) == "" {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_missing_candidate", "当前没有可继续的升级候选，请先发送 /upgrade latest 检查最新版本。")}
 	}
-	now := time.Now().UTC()
 	stateValue.PendingUpgrade.GatewayID = xutil.FirstNonEmpty(strings.TrimSpace(command.GatewayID), a.service.SurfaceGatewayID(command.SurfaceSessionID))
 	stateValue.PendingUpgrade.SurfaceSessionID = command.SurfaceSessionID
 	stateValue.PendingUpgrade.ChatID = a.service.SurfaceChatID(command.SurfaceSessionID)
@@ -46,6 +53,7 @@ func (a *App) beginPendingUpgradeLocked(command control.DaemonCommand, stateValu
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_prepare_failed", fmt.Sprintf("写入升级事务失败：%v", err))}
 	}
 	a.upgradeRuntime.StartInFlight = true
+	a.upgradeRuntime.StartStartedAt = now
 	go a.runPendingUpgradeStart(upgradeStartRequest{
 		State:            stateValue,
 		GatewayID:        stateValue.PendingUpgrade.GatewayID,
@@ -135,63 +143,92 @@ func (a *App) runPendingUpgradeStart(request upgradeStartRequest) {
 	stateValue.PendingUpgrade.Phase = install.PendingUpgradePhasePrepared
 	stateValue.PendingUpgrade.TargetSlot = xutil.FirstNonEmpty(strings.TrimSpace(stateValue.PendingUpgrade.TargetSlot), targetVersion)
 	stateValue.PendingUpgrade.TargetBinaryPath = targetBinary
+	helperUnitName := install.NextUpgradeHelperUnitName(stateValue)
+	stateValue.PendingUpgrade.HelperUnitName = helperUnitName
 
 	a.mu.Lock()
-	logPath := a.upgradeHelperLogPathLocked()
-	if err := a.writeUpgradeStateLocked(stateValue); err != nil {
-		a.upgradeRuntime.StartInFlight = false
-		a.upgradeRuntime.StartCancel = nil
-		a.upgradeRuntime.StartFlowID = ""
+	if a.pendingUpgradeStartAbortedLocked(ctx, request) {
 		a.mu.Unlock()
-		a.finishUpgradeStartFailure(request, fmt.Errorf("写入 prepared journal 失败：%w", err))
+		a.finishUpgradeStartFailure(request, context.Canceled)
 		return
 	}
 	helperPath, err := a.prepareUpgradeHelperShimLocked(stateValue)
 	if err != nil {
 		a.upgradeRuntime.StartInFlight = false
+		a.upgradeRuntime.StartStartedAt = time.Time{}
 		a.upgradeRuntime.StartCancel = nil
 		a.upgradeRuntime.StartFlowID = ""
 		a.mu.Unlock()
 		a.finishUpgradeStartFailure(request, fmt.Errorf("复制 upgrade helper 失败：%w", err))
 		return
 	}
+	if a.pendingUpgradeStartAbortedLocked(ctx, request) {
+		a.mu.Unlock()
+		a.finishUpgradeStartFailure(request, context.Canceled)
+		return
+	}
+	logPath := a.upgradeHelperLogPathLocked()
+	if err := a.writeUpgradeStateLocked(stateValue); err != nil {
+		a.upgradeRuntime.StartInFlight = false
+		a.upgradeRuntime.StartStartedAt = time.Time{}
+		a.upgradeRuntime.StartCancel = nil
+		a.upgradeRuntime.StartFlowID = ""
+		a.mu.Unlock()
+		a.finishUpgradeStartFailure(request, fmt.Errorf("写入 prepared journal 失败：%w", err))
+		return
+	}
 	if request.FlowID != "" {
 		events := a.sealUpgradeOwnerFlowRestartingLocked(request.SurfaceSessionID, request.FlowID)
 		a.queueDaemonAsyncUIEventsLocked(events)
 	}
-	a.mu.Unlock()
-
-	launchResult, err := install.StartUpgradeHelperProcess(context.Background(), install.UpgradeHelperLaunchOptions{
-		State:        stateValue,
-		HelperBinary: helperPath,
-		StatePath:    stateValue.StatePath,
-		LogPath:      logPath,
-		Env:          append(append([]string{}, os.Environ()...), install.RuntimeEnvForState(stateValue)...),
-		DirectExec:   true,
-	})
-	if err != nil {
-		a.finishUpgradeStartFailure(request, fmt.Errorf("启动 upgrade helper 失败：%w", err))
-		return
-	}
-	a.mu.Lock()
-	stateValue.PendingUpgrade.HelperUnitName = strings.TrimSpace(launchResult.UnitName)
-	_ = a.writeUpgradeStateLocked(stateValue)
 	a.upgradeRuntime.StartCancel = nil
 	a.upgradeRuntime.StartFlowID = ""
 	a.mu.Unlock()
 
-	_ = targetBinary
+	if _, err := install.StartUpgradeHelperProcess(context.Background(), install.UpgradeHelperLaunchOptions{
+		State:        stateValue,
+		HelperBinary: helperPath,
+		StatePath:    stateValue.StatePath,
+		LogPath:      logPath,
+		UnitName:     helperUnitName,
+		Env:          append(append([]string{}, os.Environ()...), install.RuntimeEnvForState(stateValue)...),
+		DirectExec:   true,
+	}); err != nil {
+		a.finishUpgradeStartFailure(request, fmt.Errorf("启动 upgrade helper 失败：%w", err))
+		return
+	}
+}
+
+func (a *App) pendingUpgradeStartAbortedLocked(ctx context.Context, request upgradeStartRequest) bool {
+	if a.shuttingDown || !a.upgradeRuntime.StartInFlight {
+		return true
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if request.FlowID != "" {
+		flow := a.activeUpgradeOwnerFlowLocked()
+		if flow == nil || strings.TrimSpace(flow.FlowID) != strings.TrimSpace(request.FlowID) || flow.CancelRequested {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) finishUpgradeStartFailure(request upgradeStartRequest, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.upgradeRuntime.StartInFlight = false
+	a.upgradeRuntime.StartStartedAt = time.Time{}
 	a.upgradeRuntime.StartCancel = nil
 	a.upgradeRuntime.StartFlowID = ""
 
 	stateValue, ok, loadErr := a.loadUpgradeStateLocked(true)
 	if loadErr == nil && ok && stateValue.PendingUpgrade != nil {
+		switch stateValue.PendingUpgrade.Phase {
+		case install.PendingUpgradePhaseAvailable, install.PendingUpgradePhasePrompted, install.PendingUpgradePhasePrepared, "":
+			stateValue.RollbackCandidate = nil
+		}
 		stateValue.PendingUpgrade = nil
 		_ = a.writeUpgradeStateLocked(stateValue)
 	}

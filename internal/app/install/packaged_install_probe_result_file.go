@@ -31,7 +31,7 @@ func writePackagedInstallProbeResultFile(path string, result PackagedInstallProb
 	writePackagedInstallProbeResultLine(&builder, "startupMode", result.StartupMode)
 	writePackagedInstallProbeResultLine(&builder, "error", result.Error)
 
-	return atomicfile.Write(path, []byte(builder.String()), 0o644)
+	return atomicfile.Write(path, encodePackagedINIFileContent(builder.String()), 0o644)
 }
 
 func writePackagedInstallProbeResultLine(builder *strings.Builder, key, value string) {

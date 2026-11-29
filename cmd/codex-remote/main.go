@@ -11,6 +11,7 @@ var branch = "dev"
 
 func main() {
 	os.Exit(launcher.Main(launcher.Options{
+		Argv0:   os.Args[0],
 		Args:    os.Args[1:],
 		Stdin:   os.Stdin,
 		Stdout:  os.Stdout,

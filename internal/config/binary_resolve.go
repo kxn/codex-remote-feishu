@@ -269,6 +269,7 @@ func windowsExecutableExtensions(pathExt string) []string {
 	}
 	rawParts := strings.Split(pathExt, ";")
 	values := make([]string, 0, len(rawParts))
+	seen := make(map[string]struct{}, 4)
 	for _, part := range rawParts {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -277,7 +278,14 @@ func windowsExecutableExtensions(pathExt string) []string {
 		if !strings.HasPrefix(part, ".") {
 			part = "." + part
 		}
-		values = append(values, strings.ToLower(part))
+		lower := strings.ToLower(part)
+		switch lower {
+		case ".com", ".exe", ".bat", ".cmd":
+			if _, ok := seen[lower]; !ok {
+				seen[lower] = struct{}{}
+				values = append(values, lower)
+			}
+		}
 	}
 	if len(values) == 0 {
 		return []string{".com", ".exe", ".bat", ".cmd"}
@@ -367,8 +375,13 @@ func statUsableExecutablePath(path string) (string, error) {
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		return "", fmt.Errorf("%s is not executable", path)
 	}
-	if runtime.GOOS == "windows" && filepath.Ext(path) == "" && isPOSIXShebangFile(path) {
-		return "", fmt.Errorf("%s is a POSIX script without Windows extension: %w", path, exec.ErrNotFound)
+	if runtime.GOOS == "windows" {
+		if isELFBinaryFile(path) {
+			return "", fmt.Errorf("%s is a Linux ELF binary: %w", path, exec.ErrNotFound)
+		}
+		if filepath.Ext(path) == "" && isPOSIXShebangFile(path) {
+			return "", fmt.Errorf("%s is a POSIX script without Windows extension: %w", path, exec.ErrNotFound)
+		}
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -388,4 +401,18 @@ func isPOSIXShebangFile(path string) bool {
 		return false
 	}
 	return n >= 2 && bytes.Equal(buf[:2], []byte("#!"))
+}
+
+func isELFBinaryFile(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var buf [4]byte
+	n, err := io.ReadFull(file, buf[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	return n >= 4 && bytes.Equal(buf[:4], []byte("\x7fELF"))
 }

@@ -89,6 +89,7 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	defer os.Remove(paths.IdentityFile)
 	repairInstallStateOnStartup(paths, identity)
 
+	rawInitialPATH := strings.TrimSpace(lookupEnvPATH(os.Environ()))
 	baseEnv := buildDaemonHeadlessBaseEnv(os.Environ(), capturedProxyEnv)
 	syncProcessPATHFromEnv(baseEnv)
 	env := envMap(os.Environ())
@@ -104,13 +105,15 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	)
 	codexRealBinary := strings.TrimSpace(loadedConfig.Config.Wrapper.CodexRealBinary)
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
-		BinaryPath:      identity.BinaryPath,
-		CodexRealBinary: codexRealBinary,
-		ConfigPath:      cfg.ConfigPath,
-		BaseEnv:         baseEnv,
-		DynamicShellEnv: true,
-		Paths:           paths,
-		MinIdle:         1,
+		BinaryPath:         identity.BinaryPath,
+		CodexRealBinary:    codexRealBinary,
+		ConfigPath:         cfg.ConfigPath,
+		InitialBasePATH:    rawInitialPATH,
+		InitialBasePATHSet: true,
+		BaseEnv:            baseEnv,
+		DynamicShellEnv:    true,
+		Paths:              paths,
+		MinIdle:            1,
 	})
 	app.SetToolRuntime(toolruntime.Config{
 		ListenAddr: net.JoinHostPort(loadedConfig.Config.Tool.ListenHost, strconv.Itoa(loadedConfig.Config.Tool.ListenPort)),

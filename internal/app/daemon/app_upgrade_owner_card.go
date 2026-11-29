@@ -202,8 +202,14 @@ func upgradeOwnerConfirmEvent(surfaceID string, flow *upgraderuntime.OwnerCardFl
 	currentVersion := xutil.FirstNonEmpty(strings.TrimSpace(flow.CurrentVersion), strings.TrimSpace(stateValue.CurrentVersion), "unknown")
 	track := xutil.FirstNonEmpty(strings.TrimSpace(string(flow.Track)), strings.TrimSpace(string(stateValue.CurrentTrack)), "unknown")
 	bodySections := upgradeOwnerContextSections(currentVersion, targetVersion, track)
-	noticeSections := upgradeOwnerNoticeSections("确认后会开始下载并准备升级。执行期间普通输入会暂停，直到完成或取消。")
-	return upgradeOwnerCardEvent(surfaceID, flow, "发现可升级版本", "approval", bodySections, noticeSections, []control.CommandCatalogButton{
+	title := "发现可升级版本"
+	noticeLines := []string{"确认后会开始下载并准备升级。执行期间普通输入会暂停，直到完成或取消。"}
+	if xutil.IsDowngradeSemver(targetVersion, currentVersion) {
+		title = "确认版本降级"
+		noticeLines = append([]string{fmt.Sprintf("警告：目标版本 %s 低于当前版本 %s，继续将执行降级。", targetVersion, currentVersion)}, noticeLines...)
+	}
+	noticeSections := upgradeOwnerNoticeSections(noticeLines...)
+	return upgradeOwnerCardEvent(surfaceID, flow, title, "approval", bodySections, noticeSections, []control.CommandCatalogButton{
 		upgradeOwnerButton("确认升级", flow.FlowID, upgradeOwnerActionConfirm, "primary", false),
 		upgradeOwnerButton("取消", flow.FlowID, upgradeOwnerActionCancel, "default", false),
 	}, false)
@@ -296,13 +302,20 @@ func (a *App) handleUpgradeOwnerFlowCommandLocked(command control.DaemonCommand)
 }
 
 func (a *App) startUpgradeOwnerCheckLocked(command control.DaemonCommand) []eventcontract.Event {
+	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
 	flow, blocked := a.requireUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
 	if blocked != nil {
 		return blocked
 	}
 	if strings.TrimSpace(flow.MessageID) == "" {
 		a.clearUpgradeOwnerFlowLocked()
-		return nil
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_owner_expired", "升级卡片状态未就绪，请重新发送 `/upgrade latest`。")}
+	}
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
+	}
+	if a.upgradeRuntime.StartInFlight {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_busy", "当前升级准备已经开始，服务会短暂重启，请稍后查看结果。")}
 	}
 	stateValue, _, err := a.loadUpgradeStateLocked(true)
 	if err != nil {
@@ -330,9 +343,20 @@ func (a *App) startUpgradeOwnerCheckLocked(command control.DaemonCommand) []even
 }
 
 func (a *App) confirmUpgradeOwnerFlowLocked(command control.DaemonCommand) []eventcontract.Event {
+	now := time.Now().UTC()
+	a.clearStaleUpgradeStartInFlightLocked(now)
 	flow, blocked := a.requireUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
 	if blocked != nil {
 		return blocked
+	}
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
+	}
+	if a.upgradeRuntime.CheckInFlight {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前正在检查更新，请稍后再确认升级。")}
+	}
+	if a.upgradeRuntime.StartInFlight {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_busy", "当前升级准备已经开始，服务会短暂重启，请稍后查看结果。")}
 	}
 	if flow.Stage != upgraderuntime.OwnerFlowStageConfirm {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_owner_invalid_stage", "当前升级卡片已经不在可确认状态，请重新发送 `/upgrade latest`。")}
@@ -344,7 +368,6 @@ func (a *App) confirmUpgradeOwnerFlowLocked(command control.DaemonCommand) []eve
 	if !pendingUpgradeCandidateFromSource(stateValue.PendingUpgrade, install.UpgradeSourceRelease) {
 		return a.finishUpgradeOwnerFlowFailureLocked(command.SurfaceSessionID, flow.FlowID, "当前没有可继续的 release 升级候选，请重新发送 `/upgrade latest`。")
 	}
-	now := time.Now().UTC()
 	stateValue.PendingUpgrade.GatewayID = xutil.FirstNonEmpty(strings.TrimSpace(command.GatewayID), a.service.SurfaceGatewayID(command.SurfaceSessionID))
 	stateValue.PendingUpgrade.SurfaceSessionID = command.SurfaceSessionID
 	stateValue.PendingUpgrade.ChatID = a.service.SurfaceChatID(command.SurfaceSessionID)
@@ -359,6 +382,7 @@ func (a *App) confirmUpgradeOwnerFlowLocked(command control.DaemonCommand) []eve
 	a.refreshUpgradeOwnerFlowLocked(flow, upgraderuntime.OwnerFlowStageRunning)
 	flow.TargetVersion = pendingTargetVersion(stateValue.PendingUpgrade)
 	a.upgradeRuntime.StartInFlight = true
+	a.upgradeRuntime.StartStartedAt = now
 	startCtx, cancel := context.WithTimeout(context.Background(), upgradePrepareTimeout)
 	a.upgradeRuntime.StartCancel = cancel
 	a.upgradeRuntime.StartFlowID = flow.FlowID

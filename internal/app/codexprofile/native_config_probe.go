@@ -67,9 +67,9 @@ func RunNativeConfigProbe(ctx context.Context, options NativeConfigProbeOptions)
 
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := execlaunch.CommandContext(childCtx, binaryPath, "app-server", "--listen=stdio://")
+	probeEnv := appserverargs.PrivateStdioEnv(options.Env)
+	cmd := execlaunch.CommandContextWithEnv(childCtx, binaryPath, probeEnv, "app-server", "--listen=stdio://")
 	cmd.Dir = workDir
-	cmd.Env = appserverargs.PrivateStdioEnv(options.Env)
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

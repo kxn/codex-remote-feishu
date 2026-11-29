@@ -44,21 +44,24 @@ func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return false
+		handle, err = windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+		if err != nil {
+			return false
+		}
 	}
 	defer windows.CloseHandle(handle)
-	var exitCode uint32
-	if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil {
-		return false
-	}
-	return exitCode == windowsStillActive
+	return windowsHandleAlive(handle)
 }
 
 func windowsHandleAlive(handle windows.Handle) bool {
 	if handle == 0 {
 		return false
+	}
+	waitRes, err := windows.WaitForSingleObject(handle, 0)
+	if err == nil {
+		return waitRes == uint32(windows.WAIT_TIMEOUT)
 	}
 	var exitCode uint32
 	if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil {
@@ -239,6 +242,7 @@ func prepareDetachedProcess(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags &^= windows.CREATE_NEW_CONSOLE | windows.CREATE_NO_WINDOW
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS
 }
 

@@ -1,5 +1,12 @@
 package config
 
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
 // CodexFallbackResolver optionally resolves a fallback Codex executable when
 // primary PATH lookup fails (for example, a VS Code bundled Codex binary).
 type CodexFallbackResolver func(env []string, configured string) (ResolvedBackendBinary, bool)
@@ -11,8 +18,35 @@ func codexBinaryResolveSpec(configuredBinary string, fallback CodexFallbackResol
 		ConfigFieldLabel:     "wrapper.codexRealBinary",
 		DefaultBinaryName:    "codex",
 		SymbolicDefaultNames: []string{"codex", "codex.exe", "codex.cmd"},
-		FallbackResolver:     fallback,
-		NotFoundMessage:      "codex executable not found",
+		ExtraFallbackDirs: func(env []string) string {
+			home := homeDirFromEnv(env)
+			var dirs []string
+			if runtime.GOOS == "windows" {
+				if appData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "APPDATA")); appData != "" {
+					dirs = append(dirs, filepath.Join(appData, "npm"))
+				}
+				if localAppData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "LOCALAPPDATA")); localAppData != "" {
+					dirs = append(dirs, filepath.Join(localAppData, "Volta", "bin"))
+				}
+				if home != "" {
+					dirs = append(dirs, filepath.Join(home, "scoop", "shims"))
+				}
+			} else if home != "" {
+				dirs = append(dirs,
+					filepath.Join(home, ".volta", "bin"),
+					filepath.Join(home, ".bun", "bin"),
+				)
+				if runtime.GOOS == "darwin" {
+					dirs = append(dirs, filepath.Join(home, "Library", "pnpm"))
+					if !isTempTestHome(home) {
+						dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+					}
+				}
+			}
+			return strings.Join(dirs, string(os.PathListSeparator))
+		},
+		FallbackResolver: fallback,
+		NotFoundMessage:  "codex executable not found",
 	}
 }
 

@@ -235,9 +235,16 @@ func (a *App) preflightBackendUpgrade(ctx context.Context, backend agentproto.Ba
 	a.mu.Lock()
 	listProcsFn := a.codexUpgradeRuntime.ListProcesses
 	activeTx := a.codexUpgradeRuntime.Active
+	selfUpgradeActive := a.isSelfUpgradeActiveLocked()
 	sessionBusy := a.backendUpgradeBusyReasonsLocked(backend, strings.TrimSpace(initiatorSurfaceID))
 	managedIdleTargets := a.collectManagedHeadlessForBackendLocked(backend)
 	a.mu.Unlock()
+	if !selfUpgradeActive {
+		selfUpgradeActive = a.hasBusyPendingUpgradeOnDisk()
+	}
+	if selfUpgradeActive {
+		blockedReasons = append(blockedReasons, "当前正在执行系统自升级，请稍后再试")
+	}
 
 	result.ManagedIdleCount = len(managedIdleTargets)
 
@@ -339,7 +346,19 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 		return codexupgraderuntime.TransactionSnapshot{}, extErr
 	}
 
+	if a.hasBusyPendingUpgradeOnDisk() {
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 当前正在执行系统自升级，暂时不能升级 %s", ErrBackendUpgradeBusy, displayName)
+	}
+
 	a.mu.Lock()
+	if a.shuttingDown {
+		a.mu.Unlock()
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 服务正在关闭", ErrBackendUpgradeBusy)
+	}
+	if a.isSelfUpgradeActiveLocked() {
+		a.mu.Unlock()
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 当前正在执行系统自升级，暂时不能升级 %s", ErrBackendUpgradeBusy, displayName)
+	}
 	if a.codexUpgradeRuntime.Active != nil {
 		a.mu.Unlock()
 		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: another upgrade transaction is already running", ErrBackendUpgradeActive)
@@ -361,6 +380,8 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 		installCopy = *preflight.Inspection.CodexInstall
 	}
 
+	runCtx, runCancel := context.WithTimeout(context.Background(), codexUpgradeInstallTimeout)
+	doneCh := make(chan struct{})
 	tx := &codexupgraderuntime.Transaction{
 		ID:                 a.nextBackendUpgradeIDLocked(backend),
 		Backend:            backend,
@@ -379,6 +400,8 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 		Stage:              codexupgraderuntime.TxStagePending,
 		Message:            fmt.Sprintf("准备升级 %s...", displayName),
 		StartedAt:          time.Now().UTC(),
+		Cancel:             runCancel,
+		Done:               doneCh,
 	}
 	a.pauseBackendUpgradeSurfacesLocked(tx)
 	a.codexUpgradeRuntime.Active = tx
@@ -387,6 +410,8 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 	// Final non-a.mu Team busy recheck after committing Active so no new team launch can sneak in (TOCTOU closed).
 	_, lateBlocked, _ := a.collectTeamBusyReasons(backend)
 	if len(lateBlocked) > 0 {
+		runCancel()
+		close(doneCh)
 		a.mu.Lock()
 		if a.codexUpgradeRuntime.Active == tx {
 			resumeEvents := a.finishBackendUpgradeLocked(tx)
@@ -403,13 +428,21 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 	snap := tx.Snapshot(nil)
 	a.mu.Unlock()
 
-	go a.runBackendUpgrade(tx, managedTargets, req)
+	go a.runBackendUpgrade(runCtx, tx, managedTargets, req)
 	return snap, nil
 }
 
-func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTargets []managedHeadlessStopTarget, req backendUpgradeStartRequest) {
-	ctx, cancel := context.WithTimeout(context.Background(), codexUpgradeInstallTimeout)
-	defer cancel()
+func (a *App) runBackendUpgrade(ctx context.Context, tx *codexupgraderuntime.Transaction, managedTargets []managedHeadlessStopTarget, req backendUpgradeStartRequest) {
+	if tx != nil && tx.Done != nil {
+		defer close(tx.Done)
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), codexUpgradeInstallTimeout)
+		defer cancel()
+	} else if tx != nil && tx.Cancel != nil {
+		defer tx.Cancel()
+	}
 
 	displayName := backendupgrade.DisplayName(tx.Backend)
 	publishStage := func(stage codexupgraderuntime.TransactionStage, msg string) {
@@ -454,12 +487,14 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 		a.codexUpgradeRuntime.Last = &finalSnap
 
 		events := a.finishBackendUpgradeLocked(tx)
-		a.ensureMinIdleManagedHeadlessLocked(finishedAt)
-		recoveryEvents := a.runSurfaceRecoveryPipelineLocked(context.Background(), finishedAt, surfaceRecoveryPipelineOptions{
-			RunHeadlessRecovery:       true,
-			SyncAllSurfaceResumeState: true,
-		})
-		events = append(events, recoveryEvents...)
+		if !a.shuttingDown {
+			a.ensureMinIdleManagedHeadlessLocked(finishedAt)
+			recoveryEvents := a.runSurfaceRecoveryPipelineLocked(context.Background(), finishedAt, surfaceRecoveryPipelineOptions{
+				RunHeadlessRecovery:       true,
+				SyncAllSurfaceResumeState: true,
+			})
+			events = append(events, recoveryEvents...)
+		}
 		if len(events) != 0 {
 			a.queueDaemonAsyncUIEventsLocked(events)
 		}
@@ -499,10 +534,18 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 	a.mu.Unlock()
 
 	// Step 2: Terminate confirmed same-user external processes (if approved by user).
+	if err := ctx.Err(); err != nil {
+		runErr = err
+		return
+	}
 	killedExt := 0
 	if tx.KillExternal && len(tx.ExternalTargets) > 0 {
 		publishStage(codexupgraderuntime.TxStageKillingExt, fmt.Sprintf("正在结束已确认的外部 %s 进程...", displayName))
 		for _, target := range tx.ExternalTargets {
+			if err := ctx.Err(); err != nil {
+				runErr = err
+				return
+			}
 			if err := termFn(target, 2*time.Second); err != nil {
 				if errors.Is(err, relayruntime.ErrProcessPIDReused) {
 					log.Printf("backend upgrade skipped pid=%d due to PID reuse (%s): %v", target.PID, tx.Backend, err)
@@ -519,6 +562,10 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 	}
 
 	// Step 3: Run CLI upgrade command & re-inspect.
+	if err := ctx.Err(); err != nil {
+		runErr = err
+		return
+	}
 	publishStage(codexupgraderuntime.TxStageUpgrading, fmt.Sprintf("正在执行 %s 升级...", displayName))
 	freshEnv := a.effectiveHeadlessBaseEnv()
 	configuredBinary, _ := a.loadConfiguredBackendBinary(tx.Backend)
@@ -577,6 +624,10 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 		if recheck, err := a.inspectBackendForUpgrade(verifyCtx, tx.Backend, false); err == nil {
 			runResult.AfterVersion = recheck.CurrentVersion
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		runErr = err
+		return
 	}
 	if len(tx.RestartInstanceIDs) > 0 {
 		publishStage(codexupgraderuntime.TxStageRestarting, fmt.Sprintf("正在重启关联 %s 实例...", displayName))

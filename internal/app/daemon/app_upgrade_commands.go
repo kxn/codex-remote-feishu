@@ -73,10 +73,14 @@ func buildUpgradePromptPageView(stateValue install.InstallState) control.FeishuP
 		}
 	}
 	if len(summarySections) == 0 {
+		headline := fmt.Sprintf("检测到 %s track 有新版本可用。", xutil.FirstNonEmpty(string(stateValue.CurrentTrack), "unknown"))
+		if xutil.IsDowngradeSemver(targetVersion, stateValue.CurrentVersion) {
+			headline = fmt.Sprintf("注意：目标版本低于当前版本，继续将执行降级（track：%s）。", xutil.FirstNonEmpty(string(stateValue.CurrentTrack), "unknown"))
+		}
 		summarySections = []control.FeishuCardTextSection{
 			control.CommandCatalogTextSection(
 				"",
-				fmt.Sprintf("检测到 %s track 有新版本可用。", xutil.FirstNonEmpty(string(stateValue.CurrentTrack), "unknown")),
+				headline,
 				fmt.Sprintf("当前版本：%s", xutil.FirstNonEmpty(strings.TrimSpace(stateValue.CurrentVersion), "unknown")),
 				fmt.Sprintf("目标版本：%s", xutil.FirstNonEmpty(targetVersion, "unknown")),
 			),
@@ -188,8 +192,15 @@ func (a *App) setTrackEvents(surfaceID string, stateValue install.InstallState, 
 	if !install.CurrentBuildAllowsReleaseTrack(nextTrack) {
 		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_unsupported", unsupportedTrackMessage(nextTrack))}
 	}
+	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(surfaceID)
+	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_busy", "当前正在检查升级，暂时不能切换 track。")}
+	}
+	if a.upgradeRuntime.StartInFlight {
+		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_busy", "当前升级准备已经开始，暂时不能切换 track。")}
 	}
 	if pendingUpgradeBusy(stateValue.PendingUpgrade) {
 		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_busy", "当前已有升级事务进行中，暂时不能切换 track。")}

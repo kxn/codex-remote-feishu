@@ -27,11 +27,11 @@ func NewGitCLI(rootDir string) GitClient {
 }
 
 func (g *gitCLI) TrackedDirtyFiles(ctx context.Context) ([]string, error) {
-	output, err := g.run(ctx, "status", "--porcelain", "--untracked-files=no")
+	output, err := g.runRaw(ctx, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return nil, err
 	}
-	lines := splitNonEmptyLines(output)
+	lines := splitRawNonEmptyLines(output)
 	files := make([]string, 0, len(lines))
 	for _, line := range lines {
 		if len(line) < 4 {
@@ -72,7 +72,13 @@ func (g *gitCLI) OriginRemoteURL(ctx context.Context) (string, error) {
 }
 
 func (g *gitCLI) run(ctx context.Context, args ...string) (string, error) {
-	cmd := execlaunch.CommandContext(ctx, "git", args...)
+	out, err := g.runRaw(ctx, args...)
+	return strings.TrimSpace(out), err
+}
+
+func (g *gitCLI) runRaw(ctx context.Context, args ...string) (string, error) {
+	gitArgs := append([]string{"-c", "core.quotepath=false"}, args...)
+	cmd := execlaunch.CommandContext(ctx, "git", gitArgs...)
 	cmd.Dir = g.rootDir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -82,9 +88,9 @@ func (g *gitCLI) run(ctx context.Context, args ...string) (string, error) {
 		if message == "" {
 			message = err.Error()
 		}
-		return strings.TrimSpace(string(output)), fmt.Errorf("git %s: %s", strings.Join(args, " "), message)
+		return strings.TrimRight(string(output), "\r\n"), fmt.Errorf("git %s: %s", strings.Join(args, " "), message)
 	}
-	return strings.TrimSpace(string(output)), nil
+	return strings.TrimRight(string(output), "\r\n"), nil
 }
 
 func splitNonEmptyLines(text string) []string {
@@ -93,6 +99,18 @@ func splitNonEmptyLines(text string) []string {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func splitRawNonEmptyLines(text string) []string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) != "" {
 			out = append(out, line)
 		}
 	}

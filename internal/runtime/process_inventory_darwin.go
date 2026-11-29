@@ -11,19 +11,23 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
+	"golang.org/x/sys/unix"
 )
+
+const darwinProcStatZombie = 5 // SZOMB from <sys/proc.h>
 
 func listCurrentUserProcesses() ([]HostProcess, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	uid := strconv.Itoa(os.Getuid())
-	commOut, err := execlaunch.CommandContext(ctx, "ps", "-u", uid, "-ww", "-o", "pid=,ppid=,comm=").Output()
+	commOut, err := execlaunch.CommandContext(ctx, "/bin/ps", "-u", uid, "-x", "-ww", "-o", "pid=,ppid=,comm=").Output()
 	if err != nil {
 		return nil, err
 	}
 	argsByPID := listDarwinProcessArgsByPID(ctx, uid)
 	lines := strings.Split(strings.ReplaceAll(string(commOut), "\r\n", "\n"), "\n")
 	procs := make([]HostProcess, 0, len(lines))
+	pids := make([]int, 0, len(lines))
 	for _, line := range lines {
 		pid, ppid, comm, ok := parseDarwinPSCommLine(line)
 		if !ok {
@@ -34,30 +38,40 @@ func listCurrentUserProcesses() ([]HostProcess, error) {
 		if filepath.IsAbs(comm) {
 			exePath = filepath.Clean(comm)
 		}
-		args := splitDarwinPSArgs(comm, argsLine)
+		realExe := canonicalInventoryPath(exePath)
+		args := splitDarwinPSArgs(comm, exePath, realExe, argsLine)
 		if exePath == "" && len(args) > 0 && filepath.IsAbs(args[0]) {
 			exePath = filepath.Clean(args[0])
+			realExe = canonicalInventoryPath(exePath)
 		}
 		cmdLine := argsLine
 		if cmdLine == "" {
 			cmdLine = comm
 		}
 		startTime, _ := processStartTime(pid)
+		pids = append(pids, pid)
 		procs = append(procs, HostProcess{
 			PID:       pid,
 			PPID:      ppid,
 			StartTime: startTime,
 			ExePath:   exePath,
-			RealExe:   canonicalInventoryPath(exePath),
+			RealExe:   realExe,
 			Args:      args,
 			CmdLine:   cmdLine,
 		})
+	}
+	if cwds := batchDarwinProcessCWDs(ctx, pids); len(cwds) > 0 {
+		for i := range procs {
+			if cwd := cwds[procs[i].PID]; cwd != "" {
+				procs[i].CWD = cwd
+			}
+		}
 	}
 	return procs, nil
 }
 
 func listDarwinProcessArgsByPID(ctx context.Context, uid string) map[int]string {
-	out, err := execlaunch.CommandContext(ctx, "ps", "-u", uid, "-ww", "-o", "pid=,args=").Output()
+	out, err := execlaunch.CommandContext(ctx, "/bin/ps", "-u", uid, "-x", "-ww", "-o", "pid=,args=").Output()
 	if err != nil {
 		return nil
 	}
@@ -81,57 +95,52 @@ func listDarwinProcessArgsByPID(ctx context.Context, uid string) map[int]string 
 	return result
 }
 
-func parseDarwinPSCommLine(line string) (pid, ppid int, comm string, ok bool) {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" {
-		return 0, 0, "", false
+func batchDarwinProcessCWDs(ctx context.Context, pids []int) map[int]string {
+	if len(pids) == 0 {
+		return nil
 	}
-	i := 0
-	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
-		i++
+	lsofBin := "/usr/sbin/lsof"
+	if !isRegularFileStat(lsofBin) {
+		lsofBin = "lsof"
 	}
-	if i == 0 || i >= len(trimmed) {
-		return 0, 0, "", false
-	}
-	pidVal, err := strconv.Atoi(trimmed[:i])
-	if err != nil || pidVal <= 0 {
-		return 0, 0, "", false
-	}
-	rest := strings.TrimSpace(trimmed[i:])
-	j := 0
-	for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
-		j++
-	}
-	if j == 0 {
-		return 0, 0, "", false
-	}
-	ppidVal, _ := strconv.Atoi(rest[:j])
-	commVal := strings.TrimSpace(rest[j:])
-	if commVal == "" {
-		return 0, 0, "", false
-	}
-	return pidVal, ppidVal, commVal, true
-}
-
-func splitDarwinPSArgs(comm, argsLine string) []string {
-	if argsLine == "" {
-		if comm == "" {
-			return nil
+	// Chunk -p lists in case a user session has hundreds of processes.
+	const batchSize = 128
+	combined := make(map[int]string, len(pids))
+	for start := 0; start < len(pids); start += batchSize {
+		end := start + batchSize
+		if end > len(pids) {
+			end = len(pids)
 		}
-		return []string{comm}
-	}
-	if comm != "" {
-		if argsLine == comm {
-			return []string{comm}
+		parts := make([]string, 0, end-start)
+		for _, pid := range pids[start:end] {
+			if pid > 0 {
+				parts = append(parts, strconv.Itoa(pid))
+			}
 		}
-		if strings.HasPrefix(argsLine, comm+" ") || strings.HasPrefix(argsLine, comm+"\t") {
-			rest := strings.TrimSpace(argsLine[len(comm):])
-			return append([]string{comm}, strings.Fields(rest)...)
+		if len(parts) == 0 {
+			continue
+		}
+		lsofCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		out, err := execlaunch.CommandContext(lsofCtx, lsofBin, "-nP", "-a", "-d", "cwd", "-Fn", "-p", strings.Join(parts, ",")).Output()
+		cancel()
+		if len(out) > 0 {
+			for pid, cwd := range parseDarwinLsofCWD(string(out)) {
+				combined[pid] = cwd
+			}
+		} else if err != nil {
+			continue
 		}
 	}
-	return strings.Fields(argsLine)
+	return combined
 }
 
 func isZombieProcess(pid int) bool {
-	return false
+	if pid <= 0 {
+		return false
+	}
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || info == nil {
+		return false
+	}
+	return info.Proc.P_stat == darwinProcStatZombie
 }

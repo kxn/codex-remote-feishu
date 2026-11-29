@@ -7,6 +7,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Show-Usage {
   @'
@@ -381,7 +383,7 @@ try {
   }
 }
 "@
-  Set-Content -LiteralPath (Join-Path $configDir "config.json") -Value $configJson -NoNewline
+  Set-Content -LiteralPath (Join-Path $configDir "config.json") -Value $configJson -NoNewline -Encoding UTF8
 
   Ensure-DistDir $Version $prodDistDir
   Ensure-DistDir $BetaVersion $betaDistDir
@@ -413,7 +415,7 @@ try {
   }
 ]
 "@
-  Set-Content -LiteralPath (Join-Path $distDir "releases.json") -Value $releasesJson -NoNewline
+  Set-Content -LiteralPath (Join-Path $distDir "releases.json") -Value $releasesJson -NoNewline -Encoding UTF8
 
   $port = Get-FreePort
   $python = Get-PythonCommand
@@ -475,8 +477,8 @@ try {
     throw "current release link missing"
   }
 
-  $configPayload = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-  $statePayload = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+  $configPayload = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $statePayload = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($statePayload.currentTrack -ne "production") {
     throw "currentTrack=$($statePayload.currentTrack) want production"
   }

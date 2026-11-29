@@ -247,12 +247,27 @@ func runPackagedFirstInstall(ctx context.Context, opts packagedInstallOptions) (
 	return result, nil
 }
 
+const packagedRepairActiveUpgradeWindow = 5 * time.Minute
+
+func isActiveRecentPendingUpgrade(pending *PendingUpgrade, now time.Time) bool {
+	if !localPendingUpgradeBusy(pending) || pending.RequestedAt == nil || pending.RequestedAt.IsZero() {
+		return false
+	}
+	age := now.Sub(*pending.RequestedAt)
+	return age >= -time.Minute && age < packagedRepairActiveUpgradeWindow
+}
+
 func runPackagedRepair(ctx context.Context, flagSet *flag.FlagSet, opts packagedInstallOptions) (PackagedInstallResult, error) {
 	state, err := loadServiceState(opts.StatePath)
 	if err != nil {
 		return PackagedInstallResult{Mode: string(packagedInstallModeRepair), StatePath: opts.StatePath, Error: err.Error()}, err
 	}
 	result := packagedInstallResultForState(packagedInstallModeRepair, state)
+	if isActiveRecentPendingUpgrade(state.PendingUpgrade, time.Now().UTC()) {
+		err := fmt.Errorf("an upgrade transaction is already in progress (%s); wait for it to finish before repairing", state.PendingUpgrade.Phase)
+		result.Error = err.Error()
+		return result, err
+	}
 	if flagSet != nil {
 		if flagWasProvided(flagSet, "install-bin-dir") {
 			err := fmt.Errorf("-install-bin-dir cannot be used for existing installs; packaged repair keeps the current live binary path")

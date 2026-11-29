@@ -22,11 +22,11 @@ func TestPrepareDetachedProcessAddsDetachedFlagsWithoutDroppingDefaults(t *testi
 	if !cmd.SysProcAttr.HideWindow {
 		t.Fatal("expected HideWindow to be enabled")
 	}
-	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NEW_CONSOLE == 0 {
-		t.Fatalf("expected existing flags to be preserved, got %#x", cmd.SysProcAttr.CreationFlags)
+	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NEW_CONSOLE != 0 {
+		t.Fatalf("expected CREATE_NEW_CONSOLE to be cleared, got %#x", cmd.SysProcAttr.CreationFlags)
 	}
-	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
-		t.Fatalf("expected CREATE_NO_WINDOW flag, got %#x", cmd.SysProcAttr.CreationFlags)
+	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW != 0 {
+		t.Fatalf("expected mutually exclusive CREATE_NO_WINDOW to be cleared for detached process, got %#x", cmd.SysProcAttr.CreationFlags)
 	}
 	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NEW_PROCESS_GROUP == 0 {
 		t.Fatalf("expected CREATE_NEW_PROCESS_GROUP flag, got %#x", cmd.SysProcAttr.CreationFlags)

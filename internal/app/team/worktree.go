@@ -263,7 +263,7 @@ func isGitWorkTree(ctx context.Context, dir string) bool {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
-	cmdArgs := append([]string{"-C", dir}, args...)
+	cmdArgs := append([]string{"-C", dir, "-c", "core.quotepath=false"}, args...)
 	cmd := execlaunch.CommandContext(ctx, "git", cmdArgs...)
 	gitworkspace.PrepareCommand(cmd)
 	var stdout, stderr bytes.Buffer

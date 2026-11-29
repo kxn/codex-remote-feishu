@@ -29,9 +29,8 @@ func RunOAuthProbe(ctx context.Context, options OAuthProbeOptions) (OAuthProbeOb
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	cmd := execlaunch.CommandContext(childCtx, binaryPath, material.Args...)
+	cmd := execlaunch.CommandContextWithEnv(childCtx, binaryPath, material.Env, material.Args...)
 	cmd.Dir = workDir
-	cmd.Env = material.Env
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

@@ -103,9 +103,36 @@ func TestUsageHelpersRespectCapabilityPolicy(t *testing.T) {
 		AllowDevUpgrade:      true,
 		AllowLocalUpgrade:    true,
 	})
-	for _, want := range []string{"`/upgrade track [alpha|beta|production]`", "`/upgrade dev`", "`/upgrade local`"} {
+	for _, want := range []string{"`/upgrade track [alpha|beta|production]`", "`/upgrade [codex|claude|opencode|agy]`", "`/upgrade dev`", "`/upgrade local`"} {
 		if !strings.Contains(syntax, want) {
 			t.Fatalf("syntax %q missing %q", syntax, want)
+		}
+	}
+}
+
+func TestUpgradeHelpCoversAllFourBackends(t *testing.T) {
+	policy := CapabilityPolicy{
+		AllowedReleaseTracks: []ReleaseTrack{ReleaseTrackBeta, ReleaseTrackProduction},
+	}
+	def := BuildDefinition(policy)
+	summary := UsageSummary(policy)
+	syntax := UsageSyntax(policy)
+	joinedExamples := strings.Join(def.Examples, " ")
+	for _, sub := range []string{"codex", "claude", "opencode", "agy"} {
+		if !strings.Contains(def.Description, sub) {
+			t.Fatalf("Description %q missing %q", def.Description, sub)
+		}
+		if !strings.Contains(joinedExamples, "/upgrade "+sub) {
+			t.Fatalf("Examples %#v missing /upgrade %s", def.Examples, sub)
+		}
+		if !strings.Contains(def.ArgumentFormNote, sub) {
+			t.Fatalf("ArgumentFormNote %q missing %q", def.ArgumentFormNote, sub)
+		}
+		if !strings.Contains(summary, "`"+sub+"`") {
+			t.Fatalf("UsageSummary %q missing `%s`", summary, sub)
+		}
+		if !strings.Contains(syntax, sub) {
+			t.Fatalf("UsageSyntax %q missing %q", syntax, sub)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -102,6 +103,7 @@ func RunMain(args []string, stdin io.Reader, stdout, stderr io.Writer, version s
 		FeishuAppID:        *feishuAppID,
 		FeishuAppSecret:    *feishuSecret,
 		UseSystemProxy:     *useSystemProxy,
+		UseSystemProxySet:  flagWasProvided(flagSet, "use-system-proxy"),
 	}
 	preserveInstallOptionsFromExistingState(flagSet, selection.StatePath, &opts)
 	if *interactive {
@@ -196,6 +198,11 @@ func preserveInstallOptionsFromExistingState(flagSet *flag.FlagSet, statePath st
 	}
 	if !flagWasProvided(flagSet, "current-slot") {
 		opts.CurrentSlot = existing.CurrentSlot
+	}
+	if !opts.UseSystemProxySet && strings.TrimSpace(existing.ConfigPath) != "" {
+		if loadedCfg, cfgErr := config.LoadAppConfigAtPath(existing.ConfigPath); cfgErr == nil {
+			opts.UseSystemProxy = loadedCfg.Config.Feishu.UseSystemProxy
+		}
 	}
 }
 

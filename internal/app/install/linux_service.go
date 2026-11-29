@@ -135,8 +135,11 @@ func renderSystemdUserUnit(state InstallState) (string, error) {
 		"Environment=XDG_DATA_HOME=" + systemdEscapeValue(dataHome),
 		"Environment=XDG_STATE_HOME=" + systemdEscapeValue(stateHome),
 	}
-	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+	if shell := resolveServiceLoginShell(); shell != "" {
 		lines = append(lines, "Environment=SHELL="+systemdEscapeValue(shell))
+	}
+	if zdotdir := strings.TrimSpace(os.Getenv("ZDOTDIR")); zdotdir != "" {
+		lines = append(lines, "Environment=ZDOTDIR="+systemdEscapeValue(zdotdir))
 	}
 	lines = append(lines,
 		"Restart=on-failure",
@@ -311,10 +314,10 @@ func systemdUserStatus(ctx context.Context, state InstallState) (string, error) 
 
 func systemdEscapeValue(value string) string {
 	replacer := strings.NewReplacer(
-		`\\`, `\\\\`,
-		` `, `\\x20`,
-		"\t", `\\x09`,
-		"\n", `\\x0a`,
+		`\`, `\\`,
+		` `, `\x20`,
+		"\t", `\x09`,
+		"\n", `\x0a`,
 	)
 	return replacer.Replace(strings.TrimSpace(value))
 }

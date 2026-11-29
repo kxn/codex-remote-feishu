@@ -577,7 +577,7 @@ func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) stri
 		}
 		if diff := strings.TrimSpace(firstMapString(rawInput, "diff")); diff != "" {
 			if len(diff) > 2000 {
-				diff = diff[:2000] + "\n…（diff 已截断）"
+				diff = xutil.TruncateUTF8Bytes(diff, 2000) + "\n…（diff 已截断）"
 			}
 			lines = append(lines, "", "改动内容：", diff)
 		}

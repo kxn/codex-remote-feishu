@@ -155,7 +155,7 @@ function Add-AuthHeader([System.Net.Http.HttpRequestMessage]$Request) {
   }
 }
 
-function Invoke-HttpRequest([string]$Url) {
+function Invoke-HttpRequest([string]$Url, [bool]$AllowNotFound = $false) {
   Ensure-SystemNetHttp
   $handler = New-Object System.Net.Http.HttpClientHandler
   if ($Url -match '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)') {
@@ -172,12 +172,28 @@ function Invoke-HttpRequest([string]$Url) {
   Add-AuthHeader $request
 
   $response = $client.SendAsync($request).GetAwaiter().GetResult()
+  if ($AllowNotFound -and [int]$response.StatusCode -eq 404) {
+    $response.Dispose()
+    return $null
+  }
   [void]$response.EnsureSuccessStatusCode()
   return $response
 }
 
 function Invoke-TextRequest([string]$Url) {
-  $response = Invoke-HttpRequest $Url
+  $response = Invoke-HttpRequest $Url $false
+  try {
+    return $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+  } finally {
+    $response.Dispose()
+  }
+}
+
+function Invoke-OptionalTextRequest([string]$Url) {
+  $response = Invoke-HttpRequest $Url $true
+  if ($null -eq $response) {
+    return $null
+  }
   try {
     return $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
   } finally {
@@ -338,8 +354,41 @@ New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 $assetName = "codex-remote-feishu_{0}_windows_{1}.zip" -f $Version.TrimStart("v"), $goarch
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
   $assetUrl = "https://github.com/$Repo/releases/download/$Version/$assetName"
+  $checksumsUrl = "https://github.com/$Repo/releases/download/$Version/checksums.txt"
 } else {
   $assetUrl = "{0}/{1}" -f $BaseUrl.TrimEnd("/"), $assetName
+  $checksumsUrl = "{0}/checksums.txt" -f $BaseUrl.TrimEnd("/")
+}
+
+function Test-DownloadedArchiveChecksum([string]$ArchivePath, [string]$ChecksumsUrl, [string]$ExpectedAssetName, [bool]$AllowMissingChecksums) {
+  $content = Invoke-OptionalTextRequest $ChecksumsUrl
+  if ($null -eq $content) {
+    if ($AllowMissingChecksums) {
+      Write-Host "warning: checksums.txt unavailable at custom BaseUrl; skipping checksum verification."
+      return
+    }
+    throw "checksums.txt not found at $ChecksumsUrl for SHA-256 verification."
+  }
+  $expectedHash = ""
+  foreach ($rawLine in ($content -split "`r?`n")) {
+    $line = $rawLine.Trim()
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith("#")) { continue }
+    $parts = $line -split '\s+'
+    if ($parts.Length -lt 2) { continue }
+    $candidateName = [System.IO.Path]::GetFileName($parts[1].TrimStart("*"))
+    if ($candidateName -eq $ExpectedAssetName) {
+      $expectedHash = $parts[0].Trim().ToLowerInvariant()
+      break
+    }
+  }
+  if ($expectedHash -notmatch '^[0-9a-f]{64}$') {
+    throw "checksums.txt does not contain a valid SHA-256 entry for $ExpectedAssetName."
+  }
+  $actualHash = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.Trim().ToLowerInvariant()
+  if ($actualHash -ne $expectedHash) {
+    throw "SHA-256 mismatch for ${ExpectedAssetName}: want $expectedHash, got $actualHash."
+  }
+  Write-Host ("  Checksum verified (sha256:{0})." -f $actualHash.Substring(0, 12))
 }
 
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("codex-remote-install-" + [Guid]::NewGuid().ToString("N"))
@@ -348,8 +397,9 @@ try {
   $archivePath = Join-Path $tmpDir $assetName
   Write-Host "Installing Codex Remote $Version (windows/$goarch)..."
   Invoke-DownloadRequest $assetUrl $archivePath
+  Test-DownloadedArchiveChecksum $archivePath $checksumsUrl $assetName (-not [string]::IsNullOrWhiteSpace($BaseUrl))
   Write-Host "  Extracting... " -NoNewline
-  Expand-Archive -Path $archivePath -DestinationPath $tmpDir -Force
+  Expand-Archive -LiteralPath $archivePath -DestinationPath $tmpDir -Force
   Write-Host "done."
 
   $packageDir = Join-Path $tmpDir ("codex-remote-feishu_{0}_windows_{1}" -f $Version.TrimStart("v"), $goarch)

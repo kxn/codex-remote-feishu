@@ -658,6 +658,14 @@ func TestAdminRuntimeRequirementsBackendUpdateValidationAndBusyGuards(t *testing
 		t.Fatalf("expected 400 binary_path_vscode_bundle, got %d body=%s", bundleRec.Code, bundleRec.Body.String())
 	}
 
+	// 3b. Legacy managed runtime path must be rejected with 400 binary_path_legacy_managed.
+	legacyManagedCodex := filepath.Join(home, ".local", "state", "codex-remote", "codex-runtime", "versions", "0.1.0", executableName("codex"))
+	writeExecutableFile(t, legacyManagedCodex, "legacy-codex")
+	legacyRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, legacyManagedCodex))
+	if legacyRec.Code != http.StatusBadRequest || !strings.Contains(legacyRec.Body.String(), "binary_path_legacy_managed") {
+		t.Fatalf("expected 400 binary_path_legacy_managed, got %d body=%s", legacyRec.Code, legacyRec.Body.String())
+	}
+
 	// 4. Busy backend (active turn) rejects PUT with 409 backend_busy.
 	app.service.UpsertInstance(&state.InstanceRecord{
 		InstanceID:    "inst-codex-busy",

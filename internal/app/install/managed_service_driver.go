@@ -42,6 +42,7 @@ func managedServiceDriverForManager(manager ServiceManager) (managedServiceDrive
 			ServiceUnitPath:         systemdUserUnitPathForInstance,
 			AutostartProbe:          probeSystemdAutostart,
 			EnableBeforeEnsureReady: true,
+			InstallBeforeUpgradeRun: true,
 		}, true
 	case ServiceManagerLaunchdUser:
 		return managedServiceDriver{

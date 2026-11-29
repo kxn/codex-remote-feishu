@@ -1,10 +1,12 @@
 package install
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ type Options struct {
 	FeishuAppID        string
 	FeishuAppSecret    string
 	UseSystemProxy     bool
+	UseSystemProxySet  bool
 }
 
 type InstallState struct {
@@ -85,6 +88,9 @@ func (s *Service) Bootstrap(opts Options) (InstallState, error) {
 	if err != nil {
 		return InstallState{}, err
 	}
+	if err := stopLiveWindowsInstallBeforeCopy(previousState, sourceBinary, opts.InstallBinDir); err != nil {
+		return InstallState{}, err
+	}
 	installedBinary, err := installBinary(sourceBinary, opts.InstallBinDir)
 	if err != nil {
 		return InstallState{}, err
@@ -112,7 +118,9 @@ func (s *Service) Bootstrap(opts Options) (InstallState, error) {
 	cfg.Relay.ServerURL = xutil.FirstNonEmpty(opts.RelayServerURL, cfg.Relay.ServerURL)
 	cfg.Wrapper.CodexRealBinary = choosePreservedValue(codexRealBinary, cfg.Wrapper.CodexRealBinary)
 	cfg.Wrapper.NameMode = xutil.FirstNonEmpty(cfg.Wrapper.NameMode, "workspace_basename")
-	cfg.Feishu.UseSystemProxy = opts.UseSystemProxy
+	if !configExists || opts.UseSystemProxySet || opts.UseSystemProxy {
+		cfg.Feishu.UseSystemProxy = opts.UseSystemProxy
+	}
 	cfg.Feishu.Apps, err = mergePrimaryFeishuApp(cfg.Feishu.Apps, opts.FeishuGatewayID, opts.FeishuAppID, opts.FeishuAppSecret)
 	if err != nil {
 		return InstallState{}, err
@@ -159,6 +167,32 @@ func choosePreservedValue(incoming, existing string) string {
 	return existing
 }
 
+func stopLiveWindowsInstallBeforeCopy(previousState InstallState, sourceBinary, installDir string) error {
+	if serviceRuntimeGOOS != "windows" && runtime.GOOS != "windows" {
+		return nil
+	}
+	if strings.TrimSpace(sourceBinary) == "" || strings.TrimSpace(installDir) == "" {
+		return nil
+	}
+	targetPath := filepath.Join(installDir, filepath.Base(sourceBinary))
+	if samePath(sourceBinary, targetPath) {
+		return nil
+	}
+	if _, err := os.Stat(targetPath); err != nil {
+		return nil
+	}
+	if strings.TrimSpace(previousState.CurrentBinaryPath) == "" {
+		return nil
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repairCurrentPlatformManagedServiceState(&previousState)
+	return stopInstallStateProcess(stopCtx, previousState, RuntimePathsForState(previousState), stopInstallStateOptions{
+		StopGrace:    10 * time.Second,
+		PollInterval: 200 * time.Millisecond,
+	}, defaultRuntimeControlHooks())
+}
+
 func installBinary(sourcePath, installDir string) (string, error) {
 	if strings.TrimSpace(sourcePath) == "" {
 		return "", nil
@@ -173,7 +207,7 @@ func installBinary(sourcePath, installDir string) (string, error) {
 	if samePath(sourcePath, targetPath) {
 		return targetPath, nil
 	}
-	if err := copyFile(sourcePath, targetPath); err != nil {
+	if err := copyFileWithRetry(sourcePath, targetPath); err != nil {
 		return "", err
 	}
 	return targetPath, nil

@@ -14,9 +14,14 @@ import (
 )
 
 type LocalBinaryUpgradeOptions struct {
-	StatePath    string
-	SourceBinary string
-	Slot         string
+	StatePath        string
+	SourceBinary     string
+	Slot             string
+	GatewayID        string
+	SurfaceSessionID string
+	ChatID           string
+	ActorUserID      string
+	SourceMessageID  string
 }
 
 func LocalUpgradeArtifactPath(stateValue InstallState) string {
@@ -82,6 +87,7 @@ func RunLocalBinaryUpgradeWithStatePath(opts LocalBinaryUpgradeOptions) (string,
 	rollbackCandidate.Fingerprint = identity.BuildFingerprint
 
 	now := time.Now().UTC()
+	helperUnitName := NextUpgradeHelperUnitName(stateValue)
 	stateValue.RollbackCandidate = rollbackCandidate
 	stateValue.LastKnownLatestVersion = ""
 	stateValue.PendingUpgrade = &PendingUpgrade{
@@ -91,6 +97,12 @@ func RunLocalBinaryUpgradeWithStatePath(opts LocalBinaryUpgradeOptions) (string,
 		TargetVersion:    xutil.FirstNonEmpty(strings.TrimSpace(targetIdentity.Version), resolvedSlot),
 		TargetSlot:       resolvedSlot,
 		TargetBinaryPath: filepath.Join(strings.TrimSpace(stateValue.VersionsRoot), resolvedSlot, xutil.ExecutableName(runtime.GOOS)),
+		HelperUnitName:   helperUnitName,
+		GatewayID:        strings.TrimSpace(opts.GatewayID),
+		SurfaceSessionID: strings.TrimSpace(opts.SurfaceSessionID),
+		ChatID:           strings.TrimSpace(opts.ChatID),
+		ActorUserID:      strings.TrimSpace(opts.ActorUserID),
+		SourceMessageID:  strings.TrimSpace(opts.SourceMessageID),
 		RequestedAt:      &now,
 	}
 	if err := WriteState(statePath, stateValue); err != nil {
@@ -105,22 +117,18 @@ func RunLocalBinaryUpgradeWithStatePath(opts LocalBinaryUpgradeOptions) (string,
 		return "", err
 	}
 	logPath := localUpgradeLogPath(stateValue)
-	launchResult, err := StartUpgradeHelperProcess(context.Background(), UpgradeHelperLaunchOptions{
+	if _, err := StartUpgradeHelperProcess(context.Background(), UpgradeHelperLaunchOptions{
 		State:        stateValue,
 		HelperBinary: helperPath,
 		StatePath:    statePath,
 		LogPath:      logPath,
+		UnitName:     helperUnitName,
 		Env:          append(append([]string{}, os.Environ()...), RuntimeEnvForState(stateValue)...),
 		DirectExec:   true,
-	})
-	if err != nil {
+	}); err != nil {
 		stateValue.PendingUpgrade = nil
 		stateValue.RollbackCandidate = nil
 		_ = WriteState(statePath, stateValue)
-		return "", err
-	}
-	stateValue.PendingUpgrade.HelperUnitName = strings.TrimSpace(launchResult.UnitName)
-	if err := WriteState(statePath, stateValue); err != nil {
 		return "", err
 	}
 	return resolvedSlot, nil

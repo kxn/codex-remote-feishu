@@ -12,6 +12,8 @@ import (
 
 func macOSUserLoginShell(_ []string) string { return "" }
 
+func currentUserShellFromNSS(_ string) string { return "" }
+
 func lookupPlatformShellEnvValue(env []string, key string) (string, error) {
 	regVars, regErr := loadWindowsRegistryEnvVars(env)
 	if strings.EqualFold(strings.TrimSpace(key), "PATH") {

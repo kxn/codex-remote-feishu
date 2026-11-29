@@ -225,8 +225,8 @@ type Definition struct {
 
 func BuildDefinition(policy CapabilityPolicy) Definition {
 	policy = NormalizeCapabilityPolicy(policy)
-	formHints := []string{"track", "latest"}
-	examples := []string{"/upgrade", "/upgrade latest"}
+	formHints := []string{"track", "latest", "codex", "claude", "opencode", "agy"}
+	examples := []string{"/upgrade", "/upgrade latest", "/upgrade codex", "/upgrade claude", "/upgrade opencode", "/upgrade agy"}
 	options := []Option{
 		{
 			CommandText: "/upgrade track",
@@ -249,7 +249,7 @@ func BuildDefinition(policy CapabilityPolicy) Definition {
 	for _, track := range policy.AllowedReleaseTracks {
 		options = append(options, trackOption(track))
 	}
-	description := "查看升级状态、查看或切换当前 release track；`/upgrade latest` 检查或继续 release 升级。"
+	description := "查看升级状态、查看或切换当前 release track；`/upgrade latest` 检查或继续 release 升级；`/upgrade [codex|claude|opencode|agy]` 升级本机后台 CLI。"
 	if policy.AllowDevUpgrade {
 		formHints = append(formHints, "dev")
 		examples = append(examples, "/upgrade dev")
@@ -285,7 +285,7 @@ func BuildDefinition(policy CapabilityPolicy) Definition {
 
 func UsageSummary(policy CapabilityPolicy) string {
 	policy = NormalizeCapabilityPolicy(policy)
-	parts := []string{"`track`", "`latest`"}
+	parts := []string{"`track`", "`latest`", "`codex`", "`claude`", "`opencode`", "`agy`"}
 	if policy.AllowDevUpgrade {
 		parts = append(parts, "`dev`")
 	}
@@ -301,7 +301,7 @@ func UsageSyntax(policy CapabilityPolicy) string {
 	if len(policy.AllowedReleaseTracks) > 0 {
 		segments = append(segments, fmt.Sprintf("`/upgrade track [%s]`", strings.Join(trackStrings(policy.AllowedReleaseTracks), "|")))
 	}
-	segments = append(segments, "`/upgrade latest`")
+	segments = append(segments, "`/upgrade latest`", "`/upgrade [codex|claude|opencode|agy]`")
 	if policy.AllowDevUpgrade {
 		segments = append(segments, "`/upgrade dev`")
 	}

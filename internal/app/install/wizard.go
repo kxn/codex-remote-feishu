@@ -69,6 +69,7 @@ func RunInteractiveWizard(in io.Reader, out io.Writer, defaults PlatformDefaults
 		return Options{}, err
 	}
 	opts.UseSystemProxy = useProxy
+	opts.UseSystemProxySet = true
 
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Relay 配置说明：")

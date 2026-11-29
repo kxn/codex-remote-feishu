@@ -35,17 +35,18 @@ import (
 )
 
 type HeadlessRuntimeConfig struct {
-	BinaryPath      string
-	CodexRealBinary string
-	ConfigPath      string
-	InitialBasePATH string
-	BaseEnv         []string
-	DynamicShellEnv bool
-	Paths           relayruntime.Paths
-	LaunchArgs      []string
-	IdleTTL         time.Duration
-	KillGrace       time.Duration
-	StartTTL        time.Duration
+	BinaryPath         string
+	CodexRealBinary    string
+	ConfigPath         string
+	InitialBasePATH    string
+	InitialBasePATHSet bool
+	BaseEnv            []string
+	DynamicShellEnv    bool
+	Paths              relayruntime.Paths
+	LaunchArgs         []string
+	IdleTTL            time.Duration
+	KillGrace          time.Duration
+	StartTTL           time.Duration
 
 	IdleRefreshInterval time.Duration
 	IdleRefreshTimeout  time.Duration
@@ -333,12 +334,13 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	}
 	cfg.BaseEnv = append([]string{}, cfg.BaseEnv...)
 	cfg.LaunchArgs = append([]string{}, cfg.LaunchArgs...)
-	if strings.TrimSpace(cfg.InitialBasePATH) == "" && len(cfg.BaseEnv) > 0 {
+	if !cfg.InitialBasePATHSet && strings.TrimSpace(cfg.InitialBasePATH) == "" && len(cfg.BaseEnv) > 0 {
 		if runtime.GOOS == "windows" {
 			cfg.InitialBasePATH = strings.TrimSpace(envutil.LookupFoldOrEmpty(cfg.BaseEnv, "PATH"))
 		} else {
 			cfg.InitialBasePATH = strings.TrimSpace(envutil.LookupOrEmpty(cfg.BaseEnv, "PATH"))
 		}
+		cfg.InitialBasePATHSet = true
 	}
 	a.mu.Lock()
 	a.headlessRuntime = cfg

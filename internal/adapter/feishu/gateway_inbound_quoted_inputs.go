@@ -470,8 +470,8 @@ func (g *LiveGateway) downloadFile(ctx context.Context, messageID, fileKey, file
 		return "", err
 	}
 	pattern := "codex-remote-file-*"
-	if trimmed := strings.TrimSpace(fileName); trimmed != "" {
-		pattern = strings.NewReplacer("\n", "-", "\r", "-", "\\", "-", "/", "-").Replace(trimmed) + "-*"
+	if sanitized := sanitizeTempDownloadFilenamePrefix(fileName); sanitized != "" {
+		pattern = sanitized + "-*"
 	}
 	file, err := os.CreateTemp(dir, pattern)
 	if err != nil {
@@ -485,4 +485,31 @@ func (g *LiveGateway) downloadFile(ctx context.Context, messageID, fileKey, file
 		return "", err
 	}
 	return file.Name(), nil
+}
+
+var windowsUnsafeDownloadFileReplacer = strings.NewReplacer(
+	"\n", "-",
+	"\r", "-",
+	"\t", "-",
+	"\\", "-",
+	"/", "-",
+	":", "-",
+	"*", "-",
+	"?", "-",
+	"\"", "-",
+	"<", "-",
+	">", "-",
+	"|", "-",
+)
+
+func sanitizeTempDownloadFilenamePrefix(fileName string) string {
+	trimmed := strings.TrimSpace(fileName)
+	if trimmed == "" {
+		return ""
+	}
+	sanitized := strings.Trim(windowsUnsafeDownloadFileReplacer.Replace(trimmed), ". ")
+	if sanitized == "" || sanitized == "." || sanitized == ".." {
+		return ""
+	}
+	return sanitized
 }

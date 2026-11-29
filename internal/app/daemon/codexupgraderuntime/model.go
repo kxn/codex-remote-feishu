@@ -78,6 +78,8 @@ type Transaction struct {
 	OutputTail          string
 	Error               string
 	StartedAt           time.Time
+	Cancel              context.CancelFunc
+	Done                chan struct{}
 }
 
 func (tx *Transaction) Snapshot(finishedAt *time.Time) TransactionSnapshot {
@@ -150,20 +152,21 @@ type VisibilityCacheEntry struct {
 }
 
 type State struct {
-	Inspect           InspectFunc
-	LatestLookup      func(context.Context) (string, error)
-	Install           func(context.Context, codexupgrade.Installation, string) error
-	InspectBackend    func(context.Context, backendupgrade.InspectOptions) backendupgrade.Inspection
-	RunBackendUpgrade func(context.Context, backendupgrade.Inspection, string, []string, string) (backendupgrade.RunResult, error)
-	ListProcesses     func() ([]relayruntime.HostProcess, error)
-	TerminateProcess  func(relayruntime.ProcessTarget, time.Duration) error
-	Active            *Transaction
-	Last              *TransactionSnapshot
-	NextSeq           int64
-	NextFlowSeq       int64
-	ActiveFlow        *OwnerCardFlowRecord
-	ActiveFlows       map[string]*OwnerCardFlowRecord
-	VisibilityCache   map[agentproto.Backend]VisibilityCacheEntry
+	Inspect                   InspectFunc
+	LatestLookup              func(context.Context) (string, error)
+	Install                   func(context.Context, codexupgrade.Installation, string) error
+	InspectBackend            func(context.Context, backendupgrade.InspectOptions) backendupgrade.Inspection
+	RunBackendUpgrade         func(context.Context, backendupgrade.Inspection, string, []string, string) (backendupgrade.RunResult, error)
+	ListProcesses             func() ([]relayruntime.HostProcess, error)
+	TerminateProcess          func(relayruntime.ProcessTarget, time.Duration) error
+	Active                    *Transaction
+	Last                      *TransactionSnapshot
+	NextSeq                   int64
+	NextFlowSeq               int64
+	ActiveFlow                *OwnerCardFlowRecord
+	ActiveFlows               map[string]*OwnerCardFlowRecord
+	VisibilityCache           map[agentproto.Backend]VisibilityCacheEntry
+	VisibilityCacheRefreshing bool
 }
 
 func NewState() State {

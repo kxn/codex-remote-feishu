@@ -92,7 +92,7 @@ func InspectWorkspace(path string, opts InspectOptions) (WorkspaceInfo, error) {
 	if !opts.IncludeStatus {
 		return info, nil
 	}
-	output, err := runGit(commandDir, timeout, "status", "--porcelain", "--untracked-files=normal")
+	output, err := runGitRaw(commandDir, timeout, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return info, err
 	}
@@ -223,16 +223,25 @@ func inspectBranchFromHeadFile(gitDir string) (string, bool, bool, error) {
 }
 
 func runGit(cwd string, timeout time.Duration, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := execlaunch.CommandContext(ctx, "git", args...)
-	cmd.Dir = cwd
-	execlaunch.Prepare(cmd)
-	output, err := cmd.CombinedOutput()
+	out, err := runGitRaw(cwd, timeout, args...)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(output)), nil
+	return strings.TrimSpace(out), nil
+}
+
+func runGitRaw(cwd string, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	gitArgs := append([]string{"-c", "core.quotepath=false"}, args...)
+	cmd := execlaunch.CommandContext(ctx, "git", gitArgs...)
+	cmd.Dir = cwd
+	execlaunch.Prepare(cmd)
+	output, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(output), "\r\n"), nil
 }
 
 func normalizeProbePath(path string) string {

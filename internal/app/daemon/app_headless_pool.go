@@ -7,7 +7,6 @@ import (
 	"time"
 
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
-	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
@@ -254,7 +253,9 @@ func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.Prew
 	killGrace := a.headlessRuntime.KillGrace
 	a.mu.Unlock()
 	if a.dynamicShellEnvEnabled() {
-		launch.Options.Env = config.SupplementDetachedPATH(launch.Options.Env)
+		if refreshedPath := lookupEnvPATH(a.effectiveHeadlessBaseEnv()); refreshedPath != "" {
+			launch.Options.Env = upsertEnvPATH(launch.Options.Env, refreshedPath)
+		}
 	}
 	pid, err := a.startHeadless(launch.Options)
 	a.mu.Lock()

@@ -18,7 +18,7 @@ Prefer this command from the repo root:
 That script does all of the following:
 
 1. `git pull --ff-only`
-2. rebuild `./bin/codex-remote`
+2. rebuild Web Admin UI (`scripts/web/build-admin-ui.sh`, unless `--skip-admin-ui-build` is passed), embed assets, and compile `./bin/codex-remote`
 3. copy the new binary to the fixed local artifact path
 4. run `./bin/codex-remote local-upgrade`
 
@@ -79,7 +79,7 @@ For upgrading the daemon instance that is currently hosting the active Codex con
 - The built-in CLI entry is `codex-remote local-upgrade`.
 - The fixed artifact path is `~/.local/share/codex-remote/local-upgrade/codex-remote` for the default base dir.
 - For explanation or debugging of the current self-upgrade transaction, prefer `docs/general/local-self-upgrade-flow.md` before re-reading install code.
-- If the script says `install-state.json` is missing, bootstrap the local install first with `./setup.sh` or point `--base-dir` at the installed environment.
+- If the script says `install-state.json` is missing, bootstrap the local install first with `go run ./cmd/codex-remote install -bootstrap-only -start-daemon` (or `./setup.ps1` on Windows) or point `--base-dir` at the installed environment.
 - For explicit repo-bound or named-target debug/status HTTP calls, prefer:
 
 ```bash

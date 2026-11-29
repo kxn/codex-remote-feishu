@@ -25,6 +25,9 @@ import (
 )
 
 func (a *App) handleDaemonCommand(command control.DaemonCommand) []eventcontract.Event {
+	if command.Kind == control.DaemonCommandStartHeadless {
+		_ = a.effectiveHeadlessBaseEnv()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.shuttingDown {

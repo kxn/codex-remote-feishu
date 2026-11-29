@@ -1,8 +1,8 @@
 # 本地自升级流程
 
 > Type: `general`
-> Updated: `2026-11-20`
-> Summary: 明确内嵌升级 helper 的缓存基于目标平台的完整 Go 依赖闭包，不复用遗漏安装依赖改动的旧 shim。
+> Updated: `2026-11-29`
+> Summary: 同步本地/自升级闭环加固：upgrade-local/upgrade-self 默认重编 Admin UI、pre-launch HelperUnitName 预写、Windows transient Scheduled Task 隔离、observeUpgrade 版本/指纹校验、回滚保留恢复后的 unit/XML 并 daemon-reload、产物 GC 与 shim 代码锚点修正。
 
 ## 1. 这份文档回答什么问题
 
@@ -170,7 +170,7 @@ repo 里常用的辅助解析入口是：
 通过检查后，它会：
 
 1. `git pull --ff-only`
-2. 准备 host 平台的内嵌 upgrade shim 资产
+2. 默认构建 Web Admin UI（`scripts/web/build-admin-ui.sh`，可传 `--skip-admin-ui-build` 跳过）并准备 host 平台内嵌 cloudflared/upgrade shim 资产
 3. 构建 `./bin/codex-remote`
 
 这一步产出的 `./bin/codex-remote` 的主要用途是：
@@ -225,14 +225,12 @@ repo 里常用的辅助解析入口是：
 4. 检查当前是否已有进行中的 `PendingUpgrade`
 5. 把 artifact 导入到 `versionsRoot/<slot>/codex-remote`
 6. 计算目标 binary identity，并准备 rollback candidate
-7. 写回 install-state：
+7. 在启动 helper **前** 预分配 `HelperUnitName`（Linux `systemd_user` transient `.service` 或 Windows `\CodexRemoteFeishu\upgrade-helper-<ts>`）并连同以下字段一次性写入 `install-state.json`（消除启动后回写覆盖 `switching` 的竞态）：
    - `RollbackCandidate`
    - `PendingUpgrade.phase=prepared`
-   - 目标 source / slot / version / targetBinaryPath
+   - 目标 source / slot / version / targetBinaryPath / helperUnitName（以及来自 Feishu `/upgrade local` 的通知路由）
 8. 把内嵌 upgrade shim 释放到 state 目录下的 `upgrade-helper/`，并写 sidecar
-9. 以独立进程方式启动：
-   - 直接执行 shim，自身通过 sidecar 找到 `install-state.json`
-10. 把 helper 的 transient unit 名称等信息再写回 `PendingUpgrade`
+9. 以独立进程/受管 transient 单元启动，直接执行 shim（通过 sidecar 找到 `install-state.json`）
 
 到这里为止，`local-upgrade` 这条命令就结束了。真正的切换动作在后面那个 helper 里。
 
@@ -262,17 +260,18 @@ systemd-run --user --no-block --collect --quiet --service-type=exec ...
 
 这样即使旧的 daemon service 被 stop，helper 也不会跟着一起被 systemd 收掉。
 
-### 7.3 其他模式
+### 7.3 Windows `task_scheduler_logon` 与其他模式
 
-非 `systemd_user` 场景下，helper 走 detached process 启动。
+- 在 Windows `task_scheduler_logon` 下，helper 使用预分配的 `\CodexRemoteFeishu\upgrade-helper-<ts>` transient Scheduled Task（`schtasks /Create` + `/Run`）启动，从而脱离主守护进程计划任务所在的 Job Object，避免停止主服务时连带杀掉 helper；事务退出时由 defer 清理该临时任务。
+- 其他 `detached` / `launchd_user` 场景下，helper 走独立 detached process 启动。
 
-无论哪种方式，stdout/stderr 都会追加写到目标实例的 daemon log 路径，便于排查 upgrade 事务。
+无论哪种方式，stdout/stderr 都会追加写到目标实例的 daemon log 路径（Windows 计划任务另写独立 XML 执行配置），便于排查 upgrade 事务。
 
 ## 8. helper 的切换与观测流程
 
 helper shim 入口是一个独立 binary，本身不再接受 `upgrade-helper -state-path ...` 这种子命令参数，而是：
 
-```bash
+```text
 <stateDir>/upgrade-helper/codex-remote-upgrade-shim-<timestamp>
 ```
 
@@ -288,20 +287,22 @@ helper shim 入口是一个独立 binary，本身不再接受 `upgrade-helper -s
 3. 停掉当前 daemon/service
    - 当前实现不会只看 `stop` 命令是否已发出
    - 只有在 helper 确认旧 daemon/service 已真正退出后，才会继续进入 binary 切换
-4. 若 `CurrentBinaryPath` 位于 `VersionsRoot` 下（legacy version-scoped 入口），先迁移到 canonical 无版本稳定入口，再把 `PendingUpgrade.TargetBinaryPath` 复制覆盖到迁移后的 `CurrentBinaryPath`
+4. 若 `CurrentBinaryPath` 位于 `VersionsRoot` 下（legacy version-scoped 入口，含 macOS/XDG 兄弟 `releases` 目录），先迁移到 canonical 无版本稳定入口，再把 `PendingUpgrade.TargetBinaryPath` 复制覆盖（Windows 下带短暂共享锁重试）到迁移后的 `CurrentBinaryPath`
 5. 把 phase 改成 `observing`
-6. 用新的 live binary 重新启动 daemon/service
-7. 轮询健康状态，直到成功或超时
+6. 在 `systemd_user` / `launchd_user` / `task_scheduler_logon` 下先更新 service unit/plist/XML 并重新拉起 daemon/service
+7. 轮询健康状态，直到成功、明确版本/指纹不匹配或超时
 8. 成功后把 install-state 更新为：
    - `CurrentVersion = TargetVersion`
    - `CurrentSlot = TargetSlot`
+   - 仅当 `PendingUpgrade.Source == release`（或空历史值）时更新 `InstallSource = release`（`/upgrade dev` 保留原有 `repo` 来源）
    - `LastKnownLatestVersion = TargetVersion`
    - `PendingUpgrade.phase = committed`
+9. 最佳努力 GC（不阻塞已提交升级）：保留当前 slot、rollback slot、`current` 链接与最近 2 个版本目录 / 备份目录 / upgrade-helper shim
 
-当前观测的健康检查点包括：
+当前观测的健康检查点直接命中 daemon HTTP 根路径（不再拼接 `/admin/` 前缀）：
 
 - `/healthz`
-- `/api/admin/bootstrap-state`
+- `/api/admin/bootstrap-state`（校验 `!setupRequired`，并核对 `product.version` 与新二进制 `product.buildFingerprint`；若配置了显式非环回 `Admin.ListenHost` 且返回 401，则在 `/healthz` 为 200 时不误判回滚）
 - `/api/admin/runtime-status`
 - `/v1/status`
 
@@ -322,11 +323,11 @@ helper shim 入口是一个独立 binary，本身不再接受 `upgrade-helper -s
 
 1. 再次停止当前可能半起状态的 daemon
    - 这里同样走严格 stop gate；如果 helper 不能确认它已经停干净，会直接把 phase 标成 `failed`，不会继续做 rollback copy
-2. 恢复升级前备份下来的 live config 快照
-3. 把 rollback bundle 里的旧 binary 复制回 `CurrentBinaryPath`
+2. 恢复升级前备份下来的 live config 快照与旧 `.service`/`.plist`/`.xml`
+3. 把 rollback bundle 里的旧 binary 复制回 `CurrentBinaryPath`（Windows 下带共享锁重试）
 4. 把 install-state 恢复到旧版本信息
 5. 标记 `PendingUpgrade.phase = rolled_back`
-6. 重新拉起回滚后的 daemon
+6. 对恢复后的服务定义执行重载但不调用 `driver.Install` 覆盖刚恢复的配置文件（Linux `systemctl --user daemon-reload`；Windows `schtasks /Create /XML ... /F`），再重新拉起回滚后的 daemon
 
 如果连回滚后的 daemon 都起不来，phase 会进一步进入 `failed`。
 
@@ -395,13 +396,18 @@ live installed binary:
 当前实现的主要锚点在：
 
 - `upgrade-local.sh`
+- `upgrade-self.sh`
 - `internal/app/install/local_upgrade_entry.go`
 - `internal/app/install/local_upgrade.go`
-- `internal/app/install/upgrade_shim.go`
+- `internal/app/installshim/shim.go`
+- `internal/app/upgradeshim/app.go`
 - `internal/app/install/upgrade_helper_launch.go`
+- `internal/app/install/upgrade_helper_wintask.go`
 - `internal/app/install/upgrade_helper.go`
+- `internal/app/install/upgrade_helper_gc.go`
 - `internal/shim/`
 - `internal/app/install/rollback_bundle.go`
+- `internal/app/install/checksums.go`
 - `internal/app/install/repo_target_info.go`
 - `scripts/install/repo-install-target.sh`
 

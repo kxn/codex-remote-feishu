@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -15,13 +16,27 @@ func openCodeBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec
 		SymbolicDefaultNames: []string{"opencode", "opencode.exe", "opencode.cmd"},
 		ExtraFallbackDirs: func(env []string) string {
 			home := homeDirFromEnv(env)
-			if home == "" {
-				return ""
+			var dirs []string
+			if home != "" {
+				dirs = append(dirs,
+					filepath.Join(home, ".opencode", "bin"),
+					filepath.Join(home, ".local", "bin"),
+				)
 			}
-			return strings.Join([]string{
-				filepath.Join(home, ".opencode", "bin"),
-				filepath.Join(home, ".local", "bin"),
-			}, string(os.PathListSeparator))
+			if runtime.GOOS == "windows" {
+				if appData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "APPDATA")); appData != "" {
+					dirs = append(dirs, filepath.Join(appData, "npm"))
+				}
+				if home != "" {
+					dirs = append(dirs, filepath.Join(home, "scoop", "shims"))
+				}
+			} else if home != "" {
+				dirs = append(dirs, filepath.Join(home, ".bun", "bin"))
+				if runtime.GOOS == "darwin" && !isTempTestHome(home) {
+					dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+				}
+			}
+			return strings.Join(dirs, string(os.PathListSeparator))
 		},
 		NotFoundMessage: "opencode executable not found",
 	}

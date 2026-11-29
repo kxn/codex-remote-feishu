@@ -8,6 +8,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Show-Usage {
   @'
@@ -56,7 +58,7 @@ function Get-FreePort {
 }
 
 function Assert-JsonField([string]$PathValue, [string]$Field, [string]$Expected) {
-  $payload = Get-Content -LiteralPath $PathValue -Raw | ConvertFrom-Json
+  $payload = Get-Content -LiteralPath $PathValue -Raw -Encoding UTF8 | ConvertFrom-Json
   $actual = $payload
   foreach ($part in $Field.Split(".")) {
     $actual = $actual.$part
@@ -147,7 +149,7 @@ try {
   }
 }
 "@
-  Set-Content -LiteralPath (Join-Path $configDir "config.json") -Value $configJson -NoNewline
+  Set-Content -LiteralPath (Join-Path $configDir "config.json") -Value $configJson -NoNewline -Encoding UTF8
 
   $env:HOME = $baseDir
   $env:USERPROFILE = $baseDir
@@ -165,7 +167,7 @@ try {
     -current-version $Version `
     -current-track production `
     -format json `
-    -result-file (Join-Path $resultDir "first-install.ini") | Set-Content -LiteralPath (Join-Path $resultDir "first-install.json")
+    -result-file (Join-Path $resultDir "first-install.ini") | Set-Content -LiteralPath (Join-Path $resultDir "first-install.json") -Encoding UTF8
   if ($LASTEXITCODE -ne 0) {
     Fail "first install failed with exit code $LASTEXITCODE"
   }
@@ -196,7 +198,7 @@ try {
   & $prodBinary packaged-install-probe `
     -base-dir $baseDir `
     -current-version $Version `
-    -format json | Set-Content -LiteralPath (Join-Path $resultDir "repair-probe.json")
+    -format json | Set-Content -LiteralPath (Join-Path $resultDir "repair-probe.json") -Encoding UTF8
   if ($LASTEXITCODE -ne 0) {
     Fail "repair probe failed with exit code $LASTEXITCODE"
   }
@@ -210,7 +212,7 @@ try {
     -current-version $Version `
     -current-track production `
     -format json `
-    -result-file (Join-Path $resultDir "repair.ini") | Set-Content -LiteralPath (Join-Path $resultDir "repair.json")
+    -result-file (Join-Path $resultDir "repair.ini") | Set-Content -LiteralPath (Join-Path $resultDir "repair.json") -Encoding UTF8
   if ($LASTEXITCODE -ne 0) {
     Fail "repair install failed with exit code $LASTEXITCODE"
   }
@@ -224,7 +226,7 @@ try {
     -current-version $UpgradeVersion `
     -current-track $UpgradeTrack `
     -format json `
-    -result-file (Join-Path $resultDir "upgrade.ini") | Set-Content -LiteralPath (Join-Path $resultDir "upgrade.json")
+    -result-file (Join-Path $resultDir "upgrade.ini") | Set-Content -LiteralPath (Join-Path $resultDir "upgrade.json") -Encoding UTF8
   if ($LASTEXITCODE -ne 0) {
     Fail "upgrade install failed with exit code $LASTEXITCODE"
   }
@@ -237,7 +239,7 @@ try {
     Fail "upgraded binary version mismatch: $upgradeVersionOutput"
   }
 
-  & $liveBinary service uninstall-user -state-path $statePath | Set-Content -LiteralPath (Join-Path $resultDir "uninstall.txt")
+  & $liveBinary service uninstall-user -state-path $statePath | Set-Content -LiteralPath (Join-Path $resultDir "uninstall.txt") -Encoding UTF8
   if ($LASTEXITCODE -ne 0) {
     Fail "service uninstall-user failed with exit code $LASTEXITCODE"
   }

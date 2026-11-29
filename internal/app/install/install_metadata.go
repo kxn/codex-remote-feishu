@@ -263,11 +263,17 @@ func binaryWithinVersionsRoot(sourceBinary, versionsRoot string) bool {
 // directory outside VersionsRoot.
 func canonicalInstallBinDirForMigration(goos string, state InstallState) (string, bool) {
 	installedBinary := strings.TrimSpace(state.CurrentBinaryPath)
-	versionsRoot := strings.TrimSpace(state.VersionsRoot)
-	if installedBinary == "" || versionsRoot == "" {
+	if installedBinary == "" {
 		return "", false
 	}
-	if !binaryWithinVersionsRoot(installedBinary, versionsRoot) {
+	withinVersions := binaryWithinVersionsRoot(installedBinary, strings.TrimSpace(state.VersionsRoot))
+	if !withinVersions && strings.TrimSpace(state.StatePath) != "" {
+		// Recognize legacy macOS/XDG installs placed under <base>/releases/<ver>/
+		// when state sits under <base>/state/install-state.json.
+		legacySiblingReleases := filepath.Join(filepath.Dir(filepath.Dir(strings.TrimSpace(state.StatePath))), "releases")
+		withinVersions = binaryWithinVersionsRoot(installedBinary, legacySiblingReleases)
+	}
+	if !withinVersions {
 		return "", false
 	}
 	canonicalDir := defaultInstallBinDirForInstance(goos, state.BaseDir, state.InstanceID)

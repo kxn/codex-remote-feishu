@@ -413,8 +413,15 @@ func TestLaunchdUserRestartCallsKickstartWithK(t *testing.T) {
 	})
 
 	var calls []string
+	printAfterBootout := false
 	defer withMockLaunchctl(t, func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
+		if len(args) > 0 && args[0] == "bootout" {
+			printAfterBootout = true
+		}
+		if len(args) > 0 && args[0] == "print" && printAfterBootout {
+			return "", errors.New(`Could not find service "com.codex-remote.service" in domain for user gui: 501`)
+		}
 		return "", nil
 	})()
 
@@ -423,8 +430,22 @@ func TestLaunchdUserRestartCallsKickstartWithK(t *testing.T) {
 	}
 
 	joined := strings.Join(calls, "; ")
-	if !strings.Contains(joined, "bootout") || !strings.Contains(joined, "bootstrap") {
-		t.Fatalf("expected bootout + bootstrap restart call, got: %v", calls)
+	if !strings.Contains(joined, "bootout") || !strings.Contains(joined, "print") || !strings.Contains(joined, "bootstrap") {
+		t.Fatalf("expected bootout + unload wait (print) + bootstrap restart call, got: %v", calls)
+	}
+
+	// Verify darwin plist PATH includes /opt/homebrew/bin and preserves ZDOTDIR.
+	state.CurrentBinaryPath = seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote"), "binary")
+	t.Setenv("ZDOTDIR", "/Users/demo/.config/zsh")
+	t.Setenv("SHELL", "/opt/homebrew/bin/fish")
+	plist, err := renderLaunchdUserPlist(state)
+	if err != nil {
+		t.Fatalf("renderLaunchdUserPlist: %v", err)
+	}
+	for _, want := range []string{"/opt/homebrew/bin", "<key>SHELL</key>", "<string>/opt/homebrew/bin/fish</string>", "<key>ZDOTDIR</key>", "<string>/Users/demo/.config/zsh</string>"} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("darwin plist missing %q:\n%s", want, plist)
+		}
 	}
 }
 

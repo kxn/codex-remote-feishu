@@ -732,6 +732,30 @@ func TestBackendUpgradeHardeningExternalAuthBusyChecksAndContinuity(t *testing.T
 			t.Fatalf("expected idempotent PATH across refreshes, got p1=%q p2=%q", p1, p2)
 		}
 	})
+
+	t.Run("InitialBasePATHSet with empty InitialBasePATH does not freeze startup PATH", func(t *testing.T) {
+		defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+			if key == "PATH" {
+				return "/fresh/shell/bin:/usr/bin", nil
+			}
+			return "", nil
+		})()
+		app := newBackendUpgradeTestApp(t)
+		app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+			BinaryPath:         "codex-remote",
+			DynamicShellEnv:    true,
+			InitialBasePATH:    "",
+			InitialBasePATHSet: true,
+			BaseEnv:            []string{"PATH=/startup/stale:/usr/bin"},
+		})
+		gotPATH := lookupEnvPATH(app.effectiveHeadlessBaseEnv())
+		if strings.Contains(gotPATH, "/startup/stale") {
+			t.Fatalf("expected empty InitialBasePATHSet baseline not to freeze startup PATH, got %q", gotPATH)
+		}
+		if !strings.Contains(gotPATH, "/fresh/shell/bin") {
+			t.Fatalf("expected refreshed shell PATH, got %q", gotPATH)
+		}
+	})
 }
 
 var _ = config.DefaultAppConfig

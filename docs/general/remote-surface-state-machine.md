@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-29`
-> Summary: 移除 `codexmanaged` 私有下载路径，统一 4 个后端（Codex/Claude Code/OpenCode/Antigravity）以用户登录 Shell `PATH` 为优先基准解析主机 CLI 并支持动态刷新、启动期优先同步与失效手动路径非阻塞回退警告；把 `/upgrade` 外部 CLI 升级与 `G10` 门禁扩展到 4 个后端，落地严格 Option B 忙态拒绝（含 pending compact、Team/Role DM/side-ask 协同与升级期延迟重入队）、升级/切路径前停空闲与预热实例以及显式确认后安全终止同用户外部进程；其余明确目标选择器草稿导航、next-prompt suggestion 与配置漂移对账等边界保持不变。
+> Summary: 完成 6 维系统可靠性加固：`G9` 自升级与 `G10` 4 后端 CLI 升级实现严格互斥并在 `App.Shutdown` 优雅取消并等待 CLI 升级退出；`/upgrade latest`、`/upgrade dev`、`/upgrade local` 与 Web Admin `/api/admin/backends/*/upgrade/start` 共用互斥状态机；同时保留 4 后端 Shell `PATH` 基准、Option B 忙态拒绝与多端服务驱动一致性。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -520,8 +520,8 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 | `G6 AbandoningGate` | `Abandoning=true` | 只有 `/status`、`/autowhip` 与 `/autocontinue` 继续正常，其余动作被挡 |
 | `G7 VSCodeCompatibilityBlocked` | `ProductMode=vscode`，surface detached，且本机检测到“不能安全自动收口”的 VS Code 兼容性问题 | daemon 不再自动恢复 exact instance，也不再发普通“请先打开 VS Code”提示，而是改发必要的修复/失败反馈；legacy `editor_settings` 若已存在可接管入口，会先静默自动迁到 `managed_shim`，只有缺 target、自动迁移失败或 stale managed shim 时才真正停在这个 gate。若这张提示由 stamped `/mode vscode` 当前卡同步触发，则优先承接到当前卡，否则保持独立 runtime 提示 |
 | `G8 TurnPatchEditing` | daemon 侧存在当前 surface 的 active turn-patch flow，且 `stage=editing` | 当前 frontstage 被 patch 卡占用；只有同一张 patch 卡的 `request_respond` / `request_control` 与 reaction/recall 可以继续，其它动作会被挡住并提示先提交或取消 |
-| `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` | 这是 daemon 顶层的独立升级 gate；只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡自身动作继续，其它 competing 输入会被拒绝 |
-| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active standalone Codex upgrade transaction 非空 | 这是 daemon 顶层的独立 upgrade gate，不复用现有 `codex-remote` owner-flow。发起 surface 的普通输入会被直接挡住；其它真正依赖 standalone Codex 的 attached surface 会继续走“写入队列 + notice + `paused_for_local`”语义；VS Code surface / instance 当前完全排除在这条 gate 之外；非 queueable 命令/卡片动作当前仍直接拒绝。事务只有在 install 完成、child restart `ack` 已确认、且匹配的 restore outcome 成功/失败/超时收口后才会退出，不会在 bare restart ack 后提前解 gate |
+| `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` | 这是 daemon 顶层的独立升级 gate；只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡自身动作继续，其它 competing 输入会被拒绝；与 `G10` 严格互斥（含磁盘未完成 `PendingUpgrade` 与 `StartInFlight`/`CheckInFlight`，且支持超时未启动 helper 的 stale `StartInFlight` 自愈） |
+| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active standalone CLI upgrade transaction 非空 | 这是 daemon 顶层的独立 upgrade gate，涵盖 4 个后端，不复用自升级 `codex-remote` owner-flow。发起 surface 的普通输入直接挡住；其它依赖目标后端的 attached surface 走“写入队列 + notice + `paused_for_local`”；与 `G9` 自升级严格互斥（`startBackendUpgrade` 与 Feishu `/upgrade <backend>` 均拒绝并发自升级，Web Admin 返回 HTTP 409），且 `App.Shutdown` / console close 会取消活动事务的 context 并等待其收尾完成后再退出 |
 | `G11 TurnPatchTransactionRunning` | daemon 侧存在当前 instance 的 active turn-patch transaction | 发起 surface 与同 instance 上其它 attached surface 的状态改写类输入都会被挡住；当前只保留 `/status`、`/list`、`/help`、`/menu`、`/history`、`/debug`、reaction/recall 等查看类动作，直到 patch apply / rollback 收口。事务只会在 rollout 写盘后对应的 child restart 最终 outcome 成功，或在失败/超时后自动回滚并完成恢复 restart 收口后退出 |
 | `G12 BotCapabilitySettingsInvalid` | 合法 Feishu surface 对应的 gateway record 已存在，但 record 无法规范化或 storage key 与 record gateway 不一致 | capability effective read、配置与 lifecycle mutation、普通 action、queue 和 AutoContinue dispatch 全部 fail closed，不回退 raw surface；只保留 `/stop`、`/detach` 与 `/workspace detach` 释放执行和 route 资源。详细节流与恢复规则见 6.2 覆盖门禁 |
 

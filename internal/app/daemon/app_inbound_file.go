@@ -218,7 +218,7 @@ func sanitizeInboundWorkspacePathSegment(value string) string {
 	if value == "" {
 		return ""
 	}
-	value = strings.NewReplacer("\n", "-", "\r", "-", "\\", "-", "/", "-", ":", "-", "\t", "-").Replace(value)
+	value = windowsUnsafeFileReplacer.Replace(value)
 	value = strings.Trim(value, ". ")
 	if value == "" {
 		return ""
@@ -226,13 +226,28 @@ func sanitizeInboundWorkspacePathSegment(value string) string {
 	return value
 }
 
+var windowsUnsafeFileReplacer = strings.NewReplacer(
+	"\n", "-",
+	"\r", "-",
+	"\t", "-",
+	"\\", "-",
+	"/", "-",
+	":", "-",
+	"*", "-",
+	"?", "-",
+	"\"", "-",
+	"<", "-",
+	">", "-",
+	"|", "-",
+)
+
 func sanitizeInboundWorkspaceFileName(name string) string {
 	name = strings.TrimSpace(filepath.Base(strings.TrimSpace(name)))
 	if name == "" || name == "." || name == ".." {
 		return "attachment.bin"
 	}
-	name = strings.NewReplacer("\n", "-", "\r", "-", "\\", "-", "/", "-", "\t", "-", ":", "-").Replace(name)
-	name = strings.TrimSpace(name)
+	name = windowsUnsafeFileReplacer.Replace(name)
+	name = strings.Trim(name, ". ")
 	if name == "" || name == "." || name == ".." {
 		return "attachment.bin"
 	}

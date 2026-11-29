@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const defaultReviewContextLimit = 256 * 1024
@@ -137,5 +139,5 @@ func limitReviewContext(body string, maxBytes int) ReviewContext {
 	if keep < 0 {
 		keep = 0
 	}
-	return ReviewContext{Text: body[:keep] + marker, Truncated: true}
+	return ReviewContext{Text: xutil.TruncateUTF8Bytes(body, keep) + marker, Truncated: true}
 }

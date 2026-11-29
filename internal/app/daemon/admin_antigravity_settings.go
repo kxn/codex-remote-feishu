@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -86,8 +87,14 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	if nextMode != nil {
 		updated.PromptInjectionMode = *nextMode
 	}
+	baseEnv := a.effectiveHeadlessBaseEnv()
 	if req.BinaryPath != nil {
-		updated.BinaryPath = strings.TrimSpace(*req.BinaryPath)
+		nextBinaryPath := sanitizeConfiguredBinaryPathInput(*req.BinaryPath)
+		if apiErr := a.validateConfiguredBackendBinaryInput(agentproto.BackendAntigravity, baseEnv, nextBinaryPath); apiErr != nil {
+			writeAPIError(w, http.StatusBadRequest, *apiErr)
+			return
+		}
+		updated.BinaryPath = nextBinaryPath
 	}
 	if req.StateDBPath != nil {
 		updated.StateDBPath = strings.TrimSpace(*req.StateDBPath)
@@ -110,7 +117,6 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	if strings.TrimSpace(updated.StateDBPath) != prevStateDB {
 		a.refreshAntigravityPersistedCatalog(updated.StateDBPath, log.Printf)
 	}
-	baseEnv := a.effectiveHeadlessBaseEnv()
 	avail := resolveAntigravityAvailability(baseEnv, updated.BinaryPath)
 	a.mu.Lock()
 	if a.service != nil {

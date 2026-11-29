@@ -84,8 +84,9 @@ type bootstrapStatePayload struct {
 }
 
 type bootstrapProductPayload struct {
-	Name    string `json:"name"`
-	Version string `json:"version,omitempty"`
+	Name             string `json:"name"`
+	Version          string `json:"version,omitempty"`
+	BuildFingerprint string `json:"buildFingerprint,omitempty"`
 }
 
 type bootstrapSessionPayload struct {
@@ -603,8 +604,9 @@ func (a *App) bootstrapState(auth requestAuthState) (bootstrapStatePayload, erro
 		SetupRequired: setupRequired,
 		SSHSession:    admin.sshSession,
 		Product: bootstrapProductPayload{
-			Name:    "Codex Remote Feishu",
-			Version: strings.TrimSpace(a.serverIdentity.Version),
+			Name:             "Codex Remote Feishu",
+			Version:          strings.TrimSpace(a.serverIdentity.Version),
+			BuildFingerprint: strings.TrimSpace(a.serverIdentity.BuildFingerprint),
 		},
 		Session: bootstrapSessionPayload{
 			Authenticated:   auth.Authenticated,

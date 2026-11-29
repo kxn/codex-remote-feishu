@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func trim(value string) string {
@@ -68,7 +70,7 @@ func errorMessageFromBody(body []byte) string {
 		return shape.Error.Message
 	}
 	if len(text) > 500 {
-		text = text[:500] + "..."
+		text = xutil.TruncateUTF8Bytes(text, 500) + "..."
 	}
 	return text
 }

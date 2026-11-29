@@ -9,6 +9,7 @@ SELF_TARGET_SCRIPT="${ROOT_DIR}/scripts/install/self-install-target.sh"
 PULL=0
 ALLOW_DIRTY=0
 NO_WAIT=0
+SKIP_ADMIN_UI_BUILD=0
 WAIT_TIMEOUT_SEC=90
 UPGRADE_SLOT=""
 RECORD_DIR="${ROOT_DIR}/.codex-remote"
@@ -16,7 +17,7 @@ RECORD_PATH="${RECORD_DIR}/self-upgrade-last.env"
 
 usage() {
   cat <<'EOF'
-usage: ./upgrade-self.sh [--pull] [--allow-dirty] [--slot <slot>] [--timeout <seconds>] [--no-wait]
+usage: ./upgrade-self.sh [--pull] [--allow-dirty] [--slot <slot>] [--timeout <seconds>] [--no-wait] [--skip-admin-ui-build]
 
 Build the current checkout, stage it into the current daemon self target's
 fixed local-upgrade artifact path, and request the built-in local-upgrade
@@ -31,12 +32,13 @@ entrypoints. The upgrade request is driven by the freshly built repo binary,
 not by the currently installed binary.
 
 options:
-  --pull             run git pull --ff-only before build
-  --allow-dirty      only relevant with --pull; allow git pull attempt on a dirty tree
-  --slot <slot>      optional explicit upgrade slot label
-  --timeout <sec>    wait timeout after requesting upgrade; default 90
-  --no-wait          exit after local-upgrade is submitted
-  -h, --help         show this help text
+  --pull                 run git pull --ff-only before build
+  --allow-dirty          only relevant with --pull; allow git pull attempt on a dirty tree
+  --slot <slot>          optional explicit upgrade slot label
+  --timeout <sec>        wait timeout after requesting upgrade; default 90
+  --no-wait              exit after local-upgrade is submitted
+  --skip-admin-ui-build  reuse existing web/dist embedded assets without rebuilding Admin UI
+  -h, --help             show this help text
 EOF
 }
 
@@ -135,6 +137,10 @@ while [[ $# -gt 0 ]]; do
       NO_WAIT=1
       shift
       ;;
+    --skip-admin-ui-build)
+      SKIP_ADMIN_UI_BUILD=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -196,6 +202,9 @@ EOF
 printf '[4/6] build %s\n' "${BUILD_OUTPUT}"
 mkdir -p "${BIN_DIR}"
 BUILD_BRANCH="$(resolve_build_branch)"
+if [[ "${SKIP_ADMIN_UI_BUILD}" != "1" ]]; then
+  bash "${ROOT_DIR}/scripts/web/build-admin-ui.sh"
+fi
 CLOUDFLARED_EMBED_ALLOW_DOWNLOAD=0 \
   bash "${ROOT_DIR}/scripts/externalaccess/prepare-cloudflared-embed.sh"
 bash "${ROOT_DIR}/scripts/shim/prepare-shim-embed.sh"

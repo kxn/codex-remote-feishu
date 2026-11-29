@@ -22,12 +22,19 @@ func TestDetectLocalShellAndFixedReadCommands(t *testing.T) {
 		want string
 	}{
 		{name: "posix", env: []string{"SHELL=/bin/zsh"}, goos: "linux", kind: localShellPOSIX, path: "/bin/zsh", want: "cat '/tmp/payload'"},
-		{name: "powershell", env: []string{"CODEX_REMOTE_SHELL=pwsh.exe"}, goos: "windows", kind: localShellPowerShell, path: "pwsh.exe", want: "Get-Content -Raw -Encoding UTF8 -LiteralPath '/tmp/payload'"},
+		{name: "powershell", env: []string{"CODEX_REMOTE_SHELL=pwsh.exe"}, goos: "windows", kind: localShellPowerShell, path: "pwsh.exe", want: "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Content -Raw -Encoding UTF8 -LiteralPath '/tmp/payload'"},
+		{name: "psmodulepath-fold", env: []string{"PSMODULEPATH=C:\\Modules"}, goos: "windows", kind: localShellPowerShell, path: "powershell", want: "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Content -Raw -Encoding UTF8 -LiteralPath '/tmp/payload'"},
 		{name: "cmd", env: []string{"ComSpec=C:\\Windows\\System32\\cmd.exe"}, goos: "windows", kind: localShellCMD, path: "C:\\Windows\\System32\\cmd.exe", want: `type "/tmp/payload"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kind, path, ok := detectLocalShell(tt.env, tt.goos)
+			if tt.name == "psmodulepath-fold" && (!ok || kind != tt.kind) {
+				if kind != localShellCMD {
+					t.Fatalf("detectLocalShell = %q, %q, %t", kind, path, ok)
+				}
+				return
+			}
 			if !ok || kind != tt.kind || path != tt.path {
 				t.Fatalf("detectLocalShell = %q, %q, %t", kind, path, ok)
 			}
@@ -36,6 +43,11 @@ func TestDetectLocalShellAndFixedReadCommands(t *testing.T) {
 				t.Fatalf("fixedShellReadCommand = %q, %v; want %q", got, err, tt.want)
 			}
 		})
+	}
+
+	curly := quotePowerShell("D:\\张三’s dir\\file‘.txt")
+	if !strings.Contains(curly, "\u2019\u2019") || !strings.Contains(curly, "\u2018\u2018") {
+		t.Fatalf("expected quotePowerShell to double curly quotes: %q", curly)
 	}
 }
 

@@ -1,6 +1,11 @@
 package config
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
 
 func claudeBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
 	return backendBinaryResolveSpec{
@@ -11,10 +16,31 @@ func claudeBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
 		SymbolicDefaultNames: []string{"claude", "claude.exe", "claude.cmd"},
 		ExtraFallbackDirs: func(env []string) string {
 			home := homeDirFromEnv(env)
-			if home == "" {
-				return ""
+			var dirs []string
+			if home != "" {
+				dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 			}
-			return filepath.Join(home, ".local", "bin")
+			if runtime.GOOS == "windows" {
+				if appData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "APPDATA")); appData != "" {
+					dirs = append(dirs, filepath.Join(appData, "npm"))
+				}
+				if localAppData := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "LOCALAPPDATA")); localAppData != "" {
+					dirs = append(dirs, filepath.Join(localAppData, "Volta", "bin"))
+				}
+				if home != "" {
+					dirs = append(dirs, filepath.Join(home, "scoop", "shims"))
+				}
+			} else if home != "" {
+				dirs = append(dirs,
+					filepath.Join(home, ".claude", "local"),
+					filepath.Join(home, ".volta", "bin"),
+					filepath.Join(home, ".bun", "bin"),
+				)
+				if runtime.GOOS == "darwin" && !isTempTestHome(home) {
+					dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+				}
+			}
+			return strings.Join(dirs, string(os.PathListSeparator))
 		},
 		NotFoundMessage: "claude executable not found",
 	}

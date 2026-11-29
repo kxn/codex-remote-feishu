@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -103,12 +104,18 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 		`        <key>XDG_STATE_HOME</key>`,
 		`        <string>` + xmlEscape(stateHome) + `</string>`,
 		`        <key>PATH</key>`,
-		`        <string>` + xmlEscape(systemdUserServicePATH()) + `</string>`,
+		`        <string>` + xmlEscape(darwinLaunchdServicePATH()) + `</string>`,
 	}
-	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+	if shell := resolveServiceLoginShell(); shell != "" {
 		envVars = append(envVars,
 			`        <key>SHELL</key>`,
 			`        <string>`+xmlEscape(shell)+`</string>`,
+		)
+	}
+	if zdotdir := strings.TrimSpace(os.Getenv("ZDOTDIR")); zdotdir != "" {
+		envVars = append(envVars,
+			`        <key>ZDOTDIR</key>`,
+			`        <string>`+xmlEscape(zdotdir)+`</string>`,
 		)
 	}
 
@@ -310,10 +317,25 @@ func launchdUserRestart(ctx context.Context, state InstallState) error {
 	if err != nil {
 		return err
 	}
-	if err := launchdUserBootout(ctx, state); err != nil {
+	if err := launchdUserStopAndWait(ctx, state, 5*time.Second, 100*time.Millisecond); err != nil {
 		return err
 	}
 	return launchdUserBootstrap(ctx, state)
+}
+
+func darwinLaunchdServicePATH() string {
+	parts := mergeNormalizedPathLists(
+		systemdUserServicePATH(),
+		"/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin",
+	)
+	return strings.Join(parts, servicePathListSeparator())
+}
+
+func resolveServiceLoginShell() string {
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		return shell
+	}
+	return config.DetectUserLoginShell(os.Environ())
 }
 
 func launchdUserStatus(ctx context.Context, state InstallState) (string, error) {

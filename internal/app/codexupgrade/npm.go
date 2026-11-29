@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -91,15 +92,7 @@ func npmrcCandidatePaths(env []string) []string {
 	if custom := strings.TrimSpace(lookupCaseInsensitiveEnv(env, "npm_config_userconfig")); custom != "" {
 		paths = append(paths, custom)
 	}
-	home := xutil.FirstNonEmpty(
-		strings.TrimSpace(lookupCaseInsensitiveEnv(env, "HOME")),
-		strings.TrimSpace(lookupCaseInsensitiveEnv(env, "USERPROFILE")),
-	)
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = strings.TrimSpace(h)
-		}
-	}
+	home := config.HomeDirFromEnv(env)
 	if home != "" {
 		paths = append(paths, filepath.Join(home, ".npmrc"))
 	}

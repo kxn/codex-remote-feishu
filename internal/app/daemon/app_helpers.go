@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func (a *App) nextCommandID() string {
@@ -93,5 +94,5 @@ func actionTextPreview(text string) string {
 	if len(text) <= 120 {
 		return text
 	}
-	return text[:117] + "..."
+	return xutil.TruncateUTF8Bytes(text, 117) + "..."
 }

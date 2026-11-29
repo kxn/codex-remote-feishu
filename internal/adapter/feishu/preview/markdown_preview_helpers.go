@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func previewRecordScopeKey(fileKey string) string {
@@ -227,9 +228,7 @@ func limitNameBytes(value string, limit int) string {
 	if limit <= 0 || len(value) <= limit {
 		return value
 	}
-	for len(value) > limit {
-		value = value[:len(value)-1]
-	}
+	value = xutil.TruncateUTF8Bytes(value, limit)
 	return strings.TrimRight(value, "-_.")
 }
 

@@ -97,7 +97,7 @@ func (a *App) resolveOpenCodeBinary(env []string) (string, error) {
 		agentproto.ErrCodeOpenCodeBinaryNotFound,
 		"wrapper 找不到 OpenCode 可执行文件。",
 		func(cfg config.AppConfig) string { return cfg.OpenCode.BinaryPath },
-		config.ResolveOpenCodeBinaryDetailed,
+		config.ResolveOpenCodeBinaryWithStaleFallback,
 	)
 }
 
@@ -126,6 +126,9 @@ func (a *App) resolveACPBinary(
 			Message:   notFoundMessage,
 			Retryable: true,
 		})
+	}
+	if resolved.FallbackWarning != "" {
+		log.Printf("wrapper: %s", resolved.FallbackWarning)
 	}
 	log.Printf("wrapper: launching backend=%s binary=%s realpath=%s source=%s", label, resolved.Path, resolved.RealPath, resolved.Source)
 	return resolved.Path, nil

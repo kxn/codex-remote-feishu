@@ -196,6 +196,30 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+func TestDetectWithArgv0TeamctlMulticall(t *testing.T) {
+	for _, argv0 := range []string{
+		`C:\Users\张三\AppData\Local\codex-remote\team-bin\teamctl.exe`,
+		`/tmp/team-bin/teamctl`,
+		`TEAMCTL.EXE`,
+	} {
+		got, err := DetectWithArgv0(argv0, []string{"status", "--json"})
+		if err != nil {
+			t.Fatalf("DetectWithArgv0(%q): %v", argv0, err)
+		}
+		if got.Role != RoleTeamctl {
+			t.Fatalf("DetectWithArgv0(%q) role = %q, want %q", argv0, got.Role, RoleTeamctl)
+		}
+		if len(got.Args) != 2 || got.Args[0] != "status" || got.Args[1] != "--json" {
+			t.Fatalf("DetectWithArgv0(%q) args = %#v", argv0, got.Args)
+		}
+	}
+	// Non-teamctl argv0 still dispatches via args normally.
+	got, err := DetectWithArgv0(`C:\bin\codex-remote.exe`, []string{"version"})
+	if err != nil || got.Role != RoleVersion {
+		t.Fatalf("DetectWithArgv0(codex-remote.exe, [version]) = (%+v, %v)", got, err)
+	}
+}
+
 func TestMainRoutesToWrapper(t *testing.T) {
 	var gotArgs []string
 	var gotVersion string

@@ -1,10 +1,12 @@
-param(
+﻿param(
   [string]$ProdInstallerPath = "",
   [string]$BetaInstallerPath = "",
   [switch]$Help
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Show-Usage {
   @'

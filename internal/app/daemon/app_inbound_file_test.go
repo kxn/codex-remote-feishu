@@ -174,3 +174,15 @@ func TestHandleFileActionWithoutAttachmentCleansTempFile(t *testing.T) {
 		t.Fatalf("expected no staged files without attachment, got %#v", surface.StagedFiles)
 	}
 }
+
+func TestSanitizeInboundWorkspaceFileNameStripsWindowsIllegalChars(t *testing.T) {
+	got := sanitizeInboundWorkspaceFileName(`需求评审:问题?*"<>|.pdf`)
+	for _, forbidden := range []string{":", "?", "*", `"`, "<", ">", "|", "\\", "/", "\n", "\r", "\t"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("sanitizeInboundWorkspaceFileName = %q still contains %q", got, forbidden)
+		}
+	}
+	if !strings.Contains(got, "需求评审") || !strings.HasSuffix(got, ".pdf") {
+		t.Fatalf("unexpected sanitized filename: %q", got)
+	}
+}

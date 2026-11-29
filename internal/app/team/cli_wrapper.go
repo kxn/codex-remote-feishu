@@ -2,6 +2,7 @@ package team
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,14 +27,8 @@ func EnsureTeamctlWrapper(stateDir, binaryPath string) (string, error) {
 	}
 
 	if runtime.GOOS == "windows" {
-		target := filepath.Join(binDir, "teamctl.cmd")
-		escaped := strings.ReplaceAll(binaryPath, `"`, `""`)
-		script := fmt.Sprintf("@echo off\r\n\"%s\" teamctl %%*\r\n", escaped)
-		if existing, err := os.ReadFile(target); err == nil && string(existing) == script {
-			return binDir, nil
-		}
-		if err := os.WriteFile(target, []byte(script), 0o755); err != nil {
-			return "", fmt.Errorf("write windows teamctl wrapper: %w", err)
+		if err := ensureWindowsTeamctlBinary(binDir, binaryPath); err != nil {
+			return "", err
 		}
 		return binDir, nil
 	}
@@ -49,6 +44,56 @@ func EnsureTeamctlWrapper(stateDir, binaryPath string) (string, error) {
 	}
 	_ = os.Chmod(target, 0o755)
 	return binDir, nil
+}
+
+// ensureWindowsTeamctlBinary materializes a native multicall `teamctl.exe`
+// via NTFS hardlink (falling back to atomic copy across volumes) and removes
+// any retired `teamctl.cmd` shim so Windows child shells never go through cmd.exe.
+func ensureWindowsTeamctlBinary(binDir, binaryPath string) error {
+	_ = os.Remove(filepath.Join(binDir, "teamctl.cmd"))
+	srcInfo, err := os.Stat(binaryPath)
+	if err != nil {
+		return fmt.Errorf("stat teamctl source binary %q: %w", binaryPath, err)
+	}
+	target := filepath.Join(binDir, "teamctl.exe")
+	if dstInfo, err := os.Stat(target); err == nil {
+		if os.SameFile(srcInfo, dstInfo) {
+			return nil
+		}
+		if dstInfo.Size() == srcInfo.Size() && dstInfo.ModTime().Equal(srcInfo.ModTime()) {
+			return nil
+		}
+	}
+	_ = os.Remove(target)
+	if err := os.Link(binaryPath, target); err == nil {
+		return nil
+	}
+	src, err := os.Open(binaryPath)
+	if err != nil {
+		return fmt.Errorf("open teamctl source binary %q: %w", binaryPath, err)
+	}
+	defer src.Close()
+	tmpFile, err := os.CreateTemp(binDir, "teamctl-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp windows teamctl binary: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := io.Copy(tmpFile, src); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("copy windows teamctl binary: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close windows teamctl binary: %w", err)
+	}
+	_ = os.Chmod(tmpPath, 0o755)
+	_ = os.Chtimes(tmpPath, srcInfo.ModTime(), srcInfo.ModTime())
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("install windows teamctl binary: %w", err)
+	}
+	return nil
 }
 
 // PrependPathEnv returns a cloned env slice with binDir placed ahead of existing PATH entries.

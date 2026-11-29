@@ -83,7 +83,7 @@ func (a *App) handleDebugDaemonCommand(command control.DaemonCommand) []eventcon
 func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventcontract.Event {
 	parsed, err := parseUpgradeCommandText(command.Text)
 	if err != nil {
-		return upgradeUsageEvents(command.SurfaceSessionID, commandArgumentText(command.Text), err.Error())
+		return a.upgradeUsageEventsLocked(command.SurfaceSessionID, commandArgumentText(command.Text), err.Error())
 	}
 
 	stateValue, _, err := a.loadUpgradeStateLocked(true)
@@ -116,11 +116,15 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 	case upgradeCommandLocal:
 		return a.handleUpgradeLocalCommand(command, stateValue)
 	default:
-		return upgradeUsageEvents(command.SurfaceSessionID, commandArgumentText(command.Text), "不支持的 /upgrade 子命令。")
+		return a.upgradeUsageEventsLocked(command.SurfaceSessionID, commandArgumentText(command.Text), "不支持的 /upgrade 子命令。")
 	}
 }
 
 func (a *App) handleUpgradeLatestCommand(command control.DaemonCommand, stateValue install.InstallState) []eventcontract.Event {
+	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
+	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前已经有一个升级检查在进行中，请稍后再试。")}
 	}
@@ -155,6 +159,11 @@ func (a *App) handleUpgradeLocalCommand(command control.DaemonCommand, stateValu
 	if !install.CurrentBuildAllowsLocalUpgrade() {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_local_unsupported", "当前构建不支持 `/upgrade local`。如需本地升级，请使用 dev flavor 的源码构建。")}
 	}
+	now := time.Now().UTC()
+	a.clearStaleUpgradeStartInFlightLocked(now)
+	if a.isAnyBackendUpgradeActiveLocked() {
+		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
+	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前已有 release 检查在进行中，请稍后再试本地升级。")}
 	}
@@ -165,14 +174,38 @@ func (a *App) handleUpgradeLocalCommand(command control.DaemonCommand, stateValu
 	if _, err := os.Stat(artifactPath); err != nil {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_local_artifact_missing", fmt.Sprintf("本地升级产物不存在：%s\n请先把新编译的 binary 放到这个固定路径，再发送 /upgrade local。", artifactPath))}
 	}
-	slot, err := install.RunLocalBinaryUpgradeWithStatePath(install.LocalBinaryUpgradeOptions{
-		StatePath:    stateValue.StatePath,
-		SourceBinary: artifactPath,
-	})
-	if err != nil {
-		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_local_prepare_failed", fmt.Sprintf("准备本地升级失败：%v", err))}
+	gatewayID := xutil.FirstNonEmpty(strings.TrimSpace(command.GatewayID), a.service.SurfaceGatewayID(command.SurfaceSessionID))
+	a.upgradeRuntime.StartInFlight = true
+	a.upgradeRuntime.StartStartedAt = now
+	go a.runLocalUpgradeStart(
+		upgradeStartRequest{
+			State:            stateValue,
+			GatewayID:        gatewayID,
+			SurfaceSessionID: command.SurfaceSessionID,
+			SourceMessageID:  command.SourceMessageID,
+		},
+		install.LocalBinaryUpgradeOptions{
+			StatePath:        stateValue.StatePath,
+			SourceBinary:     artifactPath,
+			GatewayID:        gatewayID,
+			SurfaceSessionID: command.SurfaceSessionID,
+			ChatID:           a.service.SurfaceChatID(command.SurfaceSessionID),
+			ActorUserID:      a.service.SurfaceActorUserID(command.SurfaceSessionID),
+			SourceMessageID:  command.SourceMessageID,
+		},
+	)
+	return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_local_prepare_started", "正在准备本地升级，服务会短暂重启。")}
+}
+
+func (a *App) runLocalUpgradeStart(request upgradeStartRequest, opts install.LocalBinaryUpgradeOptions) {
+	if _, err := install.RunLocalBinaryUpgradeWithStatePath(opts); err != nil {
+		a.finishUpgradeStartFailure(request, fmt.Errorf("准备本地升级失败：%w", err))
+		return
 	}
-	return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_local_prepare_started", fmt.Sprintf("正在准备本地升级，目标 slot：%s。服务会短暂重启。", slot))}
+	a.mu.Lock()
+	a.upgradeRuntime.StartCancel = nil
+	a.upgradeRuntime.StartFlowID = ""
+	a.mu.Unlock()
 }
 
 func (a *App) runUpgradeCheck(request upgradeCheckRequest) {

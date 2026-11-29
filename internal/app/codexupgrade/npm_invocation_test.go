@@ -34,3 +34,33 @@ func TestWindowsNPMUsesInstalledNodeWithoutShellOrWorkingDirectoryGuess(t *testi
 		t.Fatal("missing npm native source accepted")
 	}
 }
+
+func TestWindowsNPMInvocationResolvesSeparatePATHNodeForUpgradedAppDataNpmCmd(t *testing.T) {
+	appDataNpm := filepath.Join(t.TempDir(), "npm")
+	nodeDir := filepath.Join(t.TempDir(), "nodejs")
+	script := filepath.Join(appDataNpm, "node_modules", "npm", "bin", "npm-cli.js")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nodeExe := filepath.Join(nodeDir, "node.exe")
+	if err := os.WriteFile(script, []byte("// npm-cli"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nodeExe, []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	executable, args, err := windowsNPMInvocationWithEnv(
+		filepath.Join(appDataNpm, "npm.cmd"),
+		[]string{"view", "@openai/codex", "version"},
+		[]string{"PATH=" + nodeDir},
+	)
+	if err != nil {
+		t.Fatalf("windowsNPMInvocationWithEnv: %v", err)
+	}
+	if executable != nodeExe || len(args) != 4 || args[0] != script {
+		t.Fatalf("got executable=%q args=%#v, want %q [%s ...]", executable, args, nodeExe, script)
+	}
+}

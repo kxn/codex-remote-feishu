@@ -2,7 +2,9 @@ package xutil
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestTruncateRunesPlainCut(t *testing.T) {
@@ -140,4 +142,39 @@ func TestMetadataString(t *testing.T) {
 	if got := MetadataString(map[string]any{"other": "x"}, "k"); got != "" {
 		t.Fatalf("MetadataString(missing) = %q, want empty", got)
 	}
+}
+
+func TestTruncateAndTailUTF8Bytes(t *testing.T) {
+	t.Parallel()
+	s := "中文测试ABC" // 12 bytes CJK + 3 bytes ASCII = 15 bytes
+	for limit := 0; limit <= len(s)+2; limit++ {
+		prefix := TruncateUTF8Bytes(s, limit)
+		if len(prefix) > limit {
+			t.Fatalf("TruncateUTF8Bytes(%q, %d) len=%d exceeds limit", s, limit, len(prefix))
+		}
+		if !utf8.ValidString(prefix) {
+			t.Fatalf("TruncateUTF8Bytes(%q, %d) = %q invalid UTF-8", s, limit, prefix)
+		}
+		tail := TailUTF8Bytes(s, limit)
+		if len(tail) > limit {
+			t.Fatalf("TailUTF8Bytes(%q, %d) len=%d exceeds limit", s, limit, len(tail))
+		}
+		if !utf8.ValidString(tail) {
+			t.Fatalf("TailUTF8Bytes(%q, %d) = %q invalid UTF-8", s, limit, tail)
+		}
+	}
+	if got := TruncateUTF8Bytes(s, 7); got != "中文" {
+		t.Fatalf("TruncateUTF8Bytes(7) = %q, want 中文", got)
+	}
+	if got := TailUTF8Bytes(s, 7); got != "试ABC" {
+		t.Fatalf("TailUTF8Bytes(7) = %q, want 试ABC", got)
+	}
+
+	buf := NewLimitedUTF8Buffer(7)
+	_, _ = buf.Write([]byte("中"))
+	_, _ = buf.Write([]byte("文测试"))
+	if got := buf.String(); got != "中文" || !utf8.ValidString(got) {
+		t.Fatalf("LimitedUTF8Buffer = %q, want 中文", got)
+	}
+	_ = strings.TrimSpace(buf.String())
 }

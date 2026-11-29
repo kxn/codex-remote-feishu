@@ -50,6 +50,12 @@ func LooksLikeVSCodeBundleCodexPath(path string) bool {
 	return looksLikeVSCodeBundleCodexPath(path)
 }
 
+// LooksLikeLegacyManagedCodexPath reports whether the given path points into a
+// legacy relay-managed Codex runtime directory (codex-remote/codex-runtime).
+func LooksLikeLegacyManagedCodexPath(path string) bool {
+	return looksLikeLegacyManagedCodexPath(path)
+}
+
 func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []string, persist bool) (config.ResolvedBackendBinary, error) {
 	configured = strings.TrimSpace(configured)
 	if len(env) == 0 {
@@ -63,7 +69,7 @@ func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []st
 		return config.ResolveCodexBinaryDetailed(env, configured, nil)
 	}
 	if configured == "" {
-		return config.ResolvedBackendBinary{}, nil
+		configured = "codex"
 	}
 
 	fallback := func(_ []string, target string) (config.ResolvedBackendBinary, bool) {
@@ -81,18 +87,28 @@ func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []st
 		}, true
 	}
 
-	if looksLikeVSCodeBundleCodexPath(configured) {
+	if looksLikeVSCodeBundleCodexPath(configured) || looksLikeLegacyManagedCodexPath(configured) {
+		legacyManaged := looksLikeLegacyManagedCodexPath(configured)
 		resolved, err := config.ResolveCodexBinaryDetailed(env, "codex", fallback)
 		if err != nil {
+			if legacyManaged {
+				return config.ResolvedBackendBinary{}, fmt.Errorf("shared normal codex binary points to legacy managed runtime path %q and no PATH codex or usable vscode bundle codex is available", configured)
+			}
 			return config.ResolvedBackendBinary{}, fmt.Errorf("shared normal codex binary points to vscode bundle path %q and no PATH codex or usable vscode bundle codex is available", configured)
 		}
 		if persist {
 			persistNormalCodexBinary(configPath, "codex")
 		}
+		resolved.StaleConfiguredPath = configured
+		kindLabel := "vscode bundle path"
+		if legacyManaged {
+			kindLabel = "legacy managed runtime path"
+		}
 		if resolved.Source == config.BinarySourceVSCodeBundle {
-			log.Printf("wrapper: shared normal codex binary points to vscode bundle path %q; PATH codex unavailable, temporarily using vscode bundle codex %q", configured, resolved.Path)
+			resolved.FallbackWarning = fmt.Sprintf("configured normal codex binary %q points to a %s; PATH codex is unavailable, temporarily using vscode bundle codex %q", configured, kindLabel, resolved.Path)
+			log.Printf("wrapper: shared normal codex binary points to %s %q; PATH codex unavailable, temporarily using vscode bundle codex %q", kindLabel, configured, resolved.Path)
 		} else {
-			log.Printf("wrapper: shared normal codex binary self-healed from vscode bundle path %q to %s (%s)", configured, resolved.Path, resolved.Source)
+			log.Printf("wrapper: shared normal codex binary self-healed from %s %q to %s (%s)", kindLabel, configured, resolved.Path, resolved.Source)
 		}
 		return resolved, nil
 	}
@@ -234,21 +250,32 @@ func vscodeBundleExtensionCandidates(extensionDir string) []string {
 	if err != nil {
 		return nil
 	}
-	values := make([]string, 0, len(dirs))
+	native := make([]string, 0, len(dirs))
+	other := make([]string, 0, len(dirs))
+	nativePrefix := runtime.GOOS + "-"
 	for _, dir := range dirs {
 		if !dir.IsDir() {
 			continue
 		}
+		dirName := strings.ToLower(strings.TrimSpace(dir.Name()))
+		if runtime.GOOS == "windows" && !strings.HasPrefix(dirName, "windows-") {
+			continue
+		}
 		bundleDir := filepath.Join(binDir, dir.Name())
+		dst := &other
+		if strings.HasPrefix(dirName, nativePrefix) {
+			dst = &native
+		}
 		for _, name := range []string{"codex", "codex.exe", "codex.real", "codex.real.exe"} {
 			path := filepath.Join(bundleDir, name)
 			if regularFileExists(path) {
-				values = append(values, path)
+				*dst = append(*dst, path)
 			}
 		}
 	}
-	sort.Strings(values)
-	return values
+	sort.Strings(native)
+	sort.Strings(other)
+	return append(native, other...)
 }
 
 func usableVSCodeBundleCodexPath(path string) string {
@@ -292,6 +319,23 @@ func looksLikeVSCodeBundleCodexPath(path string) bool {
 	base := filepath.Base(normalized)
 	switch base {
 	case "codex", "codex.exe", "codex.real", "codex.real.exe":
+		return true
+	default:
+		return false
+	}
+}
+
+func looksLikeLegacyManagedCodexPath(path string) bool {
+	normalized := normalizedPathKey(path)
+	if normalized == "" {
+		return false
+	}
+	if !strings.Contains(normalized, "/codex-runtime/versions/") && !strings.Contains(normalized, "/codex-remote/codex-runtime/") {
+		return false
+	}
+	base := filepath.Base(normalized)
+	switch base {
+	case "codex", "codex.exe", "codex.cmd", "codex.real", "codex.real.exe":
 		return true
 	default:
 		return false

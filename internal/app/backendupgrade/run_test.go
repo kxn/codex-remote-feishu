@@ -130,7 +130,7 @@ func TestRunUpgradeRejectsOpenCodeZeroExitFailureAndBrokenPostVersion(t *testing
 		"  echo 'corrupted binary' >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
-		"if [ \"$1\" = \"update\" ]; then printf 'broken' > \"" + stateFile + "\"; echo 'updated'; exit 0; fi\n" +
+		"if [ \"$1\" = \"update\" ] && [ \"$2\" != \"--help\" ]; then printf 'broken' > \"" + stateFile + "\"; echo 'updated'; exit 0; fi\n" +
 		"exit 0\n"
 	if err := os.WriteFile(agyPath, []byte(agyScript), 0o755); err != nil {
 		t.Fatal(err)

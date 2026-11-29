@@ -50,6 +50,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 	events := a.beginShutdownNotices()
 	a.stopTeamCoordinator(ctx)
+	a.cancelAndDrainBackendUpgrade(a.shutdownDrainTimeoutValue())
 	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(a.shutdownDrainTimeoutValue(), a.shutdownDrainPollValue())
 	a.stopIngressAndServers()
 
@@ -75,6 +76,7 @@ func (a *App) shutdownForConsoleClose() error {
 	a.shuttingDown = true
 	a.mu.Unlock()
 	a.stopTeamCoordinator(context.Background())
+	a.cancelAndDrainBackendUpgrade(250 * time.Millisecond)
 	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(250*time.Millisecond, 25*time.Millisecond)
 	cleanupErr := a.shutdownManagedHeadless(handledRelayTargets)
 	a.stopIngressAndServers()

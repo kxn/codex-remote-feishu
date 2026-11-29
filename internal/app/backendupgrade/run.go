@@ -48,9 +48,8 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 		if binary == "" {
 			return result, fmt.Errorf("%s 可执行路径为空", ins.DisplayName)
 		}
-		cmd := execlaunch.CommandContext(ctx, binary, args...)
+		cmd := execlaunch.CommandContextWithEnv(ctx, binary, env, args...)
 		cmd.Stdin = nil
-		cmd.Env = append([]string{}, env...)
 		prepareUpgradeProcess(cmd)
 		buf := &tailRingBuffer{max: maxUpgradeOutputTailBytes}
 		cmd.Stdout = buf
@@ -112,7 +111,10 @@ func detectSelfUpdateSilentFailure(backend Backend, output string) error {
 		"failed to update",
 		"failed to install",
 		"permission denied",
-		"eacces:",
+		"access is denied",
+		"拒绝访问",
+		"eacces",
+		"eperm",
 	} {
 		if strings.Contains(cleaned, needle) {
 			return fmt.Errorf("output reported %q", needle)
@@ -163,7 +165,7 @@ func (b *tailRingBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *tailRingBuffer) String() string {
-	return string(b.data)
+	return xutil.TailUTF8Bytes(string(b.data), b.max)
 }
 
 func truncateTail(raw string, maxBytes int) string {
@@ -171,5 +173,5 @@ func truncateTail(raw string, maxBytes int) string {
 	if len(trimmed) <= maxBytes || maxBytes <= 0 {
 		return trimmed
 	}
-	return trimmed[len(trimmed)-maxBytes:]
+	return xutil.TailUTF8Bytes(trimmed, maxBytes)
 }

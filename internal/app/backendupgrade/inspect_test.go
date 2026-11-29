@@ -157,3 +157,55 @@ func TestInspectVersionParsingSemverAndUnsupportedGuards(t *testing.T) {
 		t.Fatalf("expected broken --version claude to be non-upgradeable, got %#v", claudeIns)
 	}
 }
+
+func TestInspectHomebrewAppBundleAndUnicodePackageRoot(t *testing.T) {
+	t.Parallel()
+
+	// Regression: segment-wise lookup handles multi-byte case-expanding runes before /node_modules/.
+	gotRoot := inferNodePackageRoot("/Users/demo/İbrahim/npm/node_modules/@openai/codex/bin/codex.js")
+	wantRoot := filepath.FromSlash("/Users/demo/İbrahim/npm/node_modules/@openai/codex")
+	if gotRoot != wantRoot {
+		t.Fatalf("inferNodePackageRoot = %q, want %q", gotRoot, wantRoot)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("uses unix shell script fixtures")
+	}
+	root := t.TempDir()
+	cellarOpenCode := filepath.Join(root, "opt", "homebrew", "Cellar", "opencode", "1.18.15", "bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(cellarOpenCode), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeCLIScript(t, cellarOpenCode, "1.18.15")
+
+	appBundleAgy := filepath.Join(root, "Applications", "Antigravity.app", "Contents", "Resources", "app", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(appBundleAgy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeCLIScript(t, appBundleAgy, "1.5.19")
+
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unsupportedAgy := filepath.Join(binDir, "agy")
+	if err := os.WriteFile(unsupportedAgy, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '1.5.19'; exit 0; fi\necho 'unknown subcommand' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	env := []string{"HOME=" + root, "PATH=" + binDir}
+	brewIns := Inspect(context.Background(), InspectOptions{Backend: BackendOpenCode, ConfiguredBinary: cellarOpenCode, Env: env})
+	if brewIns.Upgradeable || brewIns.Strategy != StrategyUnsupported || brewIns.CommandSummary != "brew upgrade opencode" {
+		t.Fatalf("expected Homebrew formula opencode to report brew upgrade guidance, got %#v", brewIns)
+	}
+
+	appIns := Inspect(context.Background(), InspectOptions{Backend: BackendAntigravity, ConfiguredBinary: appBundleAgy, Env: env})
+	if appIns.Upgradeable || appIns.Strategy != StrategyUnsupported || !strings.Contains(appIns.CommandSummary, "brew upgrade --cask antigravity") {
+		t.Fatalf("expected .app bundle agy to be unsupported, got %#v", appIns)
+	}
+
+	cliIns := Inspect(context.Background(), InspectOptions{Backend: BackendAntigravity, Env: env})
+	if cliIns.Upgradeable || cliIns.Strategy != StrategyUnsupported {
+		t.Fatalf("expected unsupported `agy update --help` to disable CLI self-update, got %#v", cliIns)
+	}
+}

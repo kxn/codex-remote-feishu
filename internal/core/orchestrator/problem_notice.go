@@ -6,6 +6,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const debugErrorNoticeCode = "debug_error"
@@ -144,5 +145,6 @@ func problemDetails(problem agentproto.ErrorInfo) string {
 	if len(details) <= maxLen {
 		return details
 	}
-	return fmt.Sprintf("%s\n...(%d bytes truncated)", details[:maxLen], len(details)-maxLen)
+	prefix := xutil.TruncateUTF8Bytes(details, maxLen)
+	return fmt.Sprintf("%s\n...(%d bytes truncated)", prefix, len(details)-len(prefix))
 }
