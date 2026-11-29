@@ -2,6 +2,7 @@ package externalaccess
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -365,5 +366,90 @@ func TestServiceDeactivateListenerKeepsProviderOpen(t *testing.T) {
 	}
 	if !snapshot.Provider.Ready {
 		t.Fatalf("expected provider to stay ready after listener-only deactivate, got %#v", snapshot)
+	}
+}
+
+func TestServiceSessionSurvivesLinkTTLAndWritesJSONAuthErrors(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "admin ok")
+	}))
+	defer upstream.Close()
+
+	now := time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
+	service := NewService(Options{Now: func() time.Time { return now }})
+	issued, err := service.IssueURL(t.Context(), IssueRequest{
+		Purpose:        PurposeDebug,
+		TargetURL:      upstream.URL + "/admin/",
+		TargetBasePath: "/admin/",
+		LinkTTL:        10 * time.Minute,
+		SessionTTL:     30 * time.Minute,
+	}, "http://127.0.0.1:9512")
+	if err != nil {
+		t.Fatalf("IssueURL: %v", err)
+	}
+	parsed, _ := url.Parse(issued.ExternalURL)
+
+	req := httptest.NewRequest(http.MethodGet, parsed.Path+"?"+parsed.RawQuery, nil)
+	rec := httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("exchange status = %d", rec.Code)
+	}
+	cookie := rec.Result().Cookies()[0]
+
+	// Advance past LinkTTL (10m) but within SessionTTL (30m).
+	now = now.Add(15 * time.Minute)
+
+	// Existing exchanged browser session stays valid and must not get 410 grant not found.
+	req = httptest.NewRequest(http.MethodGet, parsed.Path, nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("active session after LinkTTL status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Brand-new link exchange after LinkTTL is rejected as expired (JSON for API clients).
+	req = httptest.NewRequest(http.MethodGet, parsed.Path+"?"+parsed.RawQuery, nil)
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGone || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("expired link JSON status=%d ct=%q body=%s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	var errPayload struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &errPayload); err != nil || errPayload.Error.Code != "external_access_grant_expired" {
+		t.Fatalf("unexpected expired link JSON: %s (%v)", rec.Body.String(), err)
+	}
+
+	// Advance past SessionTTL (30m): session expires and returns JSON 401/410 when Accept: application/json.
+	now = now.Add(20 * time.Minute)
+	req = httptest.NewRequest(http.MethodPost, parsed.Path+"api/admin/models/discover", nil)
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("expired session API status=%d ct=%q body=%s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &errPayload); err != nil || errPayload.Error.Code != "external_access_session_expired" {
+		t.Fatalf("unexpected expired session JSON: %s (%v)", rec.Body.String(), err)
+	}
+
+	// Subsequent unauthenticated API call sees grant reaped cleanly as 410 JSON.
+	req = httptest.NewRequest(http.MethodGet, parsed.Path+"api/admin/bootstrap-state", nil)
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusGone {
+		t.Fatalf("expected 401 or 410 after reaper, got %d", rec.Code)
+	}
+	if snap := service.Snapshot(); snap.GrantCount != 0 || snap.SessionCount != 0 {
+		t.Fatalf("expected session and grant both reaped, got %#v", snap)
 	}
 }

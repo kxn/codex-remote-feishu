@@ -1592,3 +1592,26 @@ a:hover {
   border-radius: 6px;
   background: var(--bg-card);
 }
+
+.error-text {
+  color: var(--danger-text);
+  font-weight: 500;
+}
+
+.notice-banner.compact {
+  margin-top: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.auth-expired-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 40;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}

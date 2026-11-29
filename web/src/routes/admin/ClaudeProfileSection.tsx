@@ -64,7 +64,7 @@ type ClaudeProfileSectionProps = {
 };
 
 const newClaudeProfileID = "new-claude-profile";
-const claudeContextModeDefault = "default";
+const claudeContextModeDefault = "claude_default";
 const claudeContextModeExtended = "extended_1m";
 
 export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
@@ -550,16 +550,8 @@ function createEmptyDraft(): ClaudeProfileDraft {
 
 function createDraftFromProfile(profile: ClaudeProfileSummary): ClaudeProfileDraft {
   const mode = contextMode(profile);
-  const rawWindow = profile.contextWindow ?? 0;
-  let draftMode = claudeContextModeDefault;
-  let draftWindow = 0;
-  if (rawWindow > 0 && !(rawWindow === 1000000 && mode === claudeContextModeExtended)) {
-    draftMode = "custom";
-    draftWindow = rawWindow;
-  } else if (mode === claudeContextModeExtended) {
-    draftMode = claudeContextModeExtended;
-    draftWindow = 1000000;
-  }
+  const extended =
+    mode === claudeContextModeExtended || (profile.contextWindow ?? 0) >= 1000000;
   return {
     name: profileTitle(profile),
     baseURL: profile.baseURL?.trim() || "",
@@ -569,8 +561,8 @@ function createDraftFromProfile(profile: ClaudeProfileSummary): ClaudeProfileDra
     subagentModel: profile.subagentModel?.trim() || "",
     reasoningEffort: profile.reasoningEffort?.trim().toLowerCase() ?? "",
     visionSupported: profile.visionSupported ?? false,
-    contextMode: draftMode,
-    contextWindow: draftWindow,
+    contextMode: extended ? claudeContextModeExtended : claudeContextModeDefault,
+    contextWindow: extended ? 1000000 : 0,
     maxOutputTokens: profile.maxOutputTokens ?? 0,
   };
 }
@@ -583,20 +575,13 @@ function validateDraft(draft: ClaudeProfileDraft, editorMode: string): string {
   if (nameError) {
     return nameError;
   }
-  if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
-    return "请填写有效的自定义上下文长度。";
-  }
   return "";
 }
 
 function desiredClaudePreferenceMode(draft: ClaudeProfileDraft): string {
-  if (
-    draft.contextMode === claudeContextModeExtended ||
-    (draft.contextMode === "custom" && draft.contextWindow >= 1000000)
-  ) {
-    return claudeContextModeExtended;
-  }
-  return claudeContextModeDefault;
+  return draft.contextMode === claudeContextModeExtended
+    ? claudeContextModeExtended
+    : claudeContextModeDefault;
 }
 
 function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteRequest {
@@ -609,12 +594,7 @@ function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
     subagentModel: draft.subagentModel.trim(),
     reasoningEffort: draft.reasoningEffort.trim().toLowerCase(),
     visionSupported: draft.visionSupported,
-    contextWindow:
-      draft.contextMode === "custom"
-        ? draft.contextWindow
-        : draft.contextMode === claudeContextModeExtended
-          ? 1000000
-          : 0,
+    contextWindow: draft.contextMode === claudeContextModeExtended ? 1000000 : 0,
     maxOutputTokens: draft.maxOutputTokens || 0,
   };
 }
@@ -628,12 +608,7 @@ function buildUpdatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
     subagentModel: draft.subagentModel.trim(),
     reasoningEffort: draft.reasoningEffort.trim().toLowerCase(),
     visionSupported: draft.visionSupported,
-    contextWindow:
-      draft.contextMode === "custom"
-        ? draft.contextWindow
-        : draft.contextMode === claudeContextModeExtended
-          ? 1000000
-          : 0,
+    contextWindow: draft.contextMode === claudeContextModeExtended ? 1000000 : 0,
     maxOutputTokens: draft.maxOutputTokens || 0,
   };
   const authToken = optionalString(draft.authToken);
@@ -649,7 +624,9 @@ function optionalString(value: string): string | undefined {
 }
 
 function contextMode(profile: ClaudeProfileSummary): string {
-  return profile.contextPreference?.mode || claudeContextModeDefault;
+  return profile.contextPreference?.mode === claudeContextModeExtended
+    ? claudeContextModeExtended
+    : claudeContextModeDefault;
 }
 
 function profileTitle(profile: ClaudeProfileSummary | null): string {

@@ -108,7 +108,7 @@ export function ModelCardMatchHint({
       ) : null}
       {discoverNotice ? <div>{discoverNotice}</div> : null}
       {discoverError ? (
-        <div className="error-text" role="alert">
+        <div className="notice-banner danger compact" role="alert">
           {discoverError}
         </div>
       ) : null}

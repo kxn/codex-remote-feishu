@@ -478,6 +478,9 @@ func (a *App) handleClaudeContextPreferenceUpdate(w http.ResponseWriter, r *http
 		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_request", Message: "failed to decode claude context preference", Details: err.Error()})
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Mode), "default") {
+		req.Mode = state.ClaudeContextModeDefault
+	}
 	profileID := config.CanonicalClaudeProfileID(r.PathValue("id"))
 	if profileID == "" {
 		profileID = config.ClaudeDefaultProfileID

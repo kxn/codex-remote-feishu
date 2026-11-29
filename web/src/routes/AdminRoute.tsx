@@ -2,10 +2,14 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   APIRequestError,
   type APIErrorShape,
+  type AuthExpiredEvent,
   formatError,
+  isAuthExpiredError,
   requestJSON,
   requestJSONAllowHTTPError,
   sendJSON,
+  subscribeAuthExpired,
+  userFacingError,
 } from "../lib/api";
 import type {
   AntigravityPromptInjectionMode,
@@ -65,7 +69,7 @@ import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
 import { TeamSection } from "./admin/TeamSection";
-import { BrandLockup, Toast } from "../components/ui";
+import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
 
 type NoticeTone = "good" | "warn" | "danger";
 
@@ -130,6 +134,7 @@ export function AdminRoute() {
   const [modelCards, setModelCards] = useState<ModelCard[]>(defaultFallbackModelCards);
   const [modelCardsRefreshing, setModelCardsRefreshing] = useState(false);
   const [modelCardsNotice, setModelCardsNotice] = useState<DetailNotice | null>(null);
+  const [authExpired, setAuthExpired] = useState<AuthExpiredEvent | null>(null);
   const [antigravitySettings, setAntigravitySettings] =
     useState<AntigravitySettingsResponse | null>(null);
   const [antigravitySettingsLoading, setAntigravitySettingsLoading] = useState(false);
@@ -210,11 +215,15 @@ export function AdminRoute() {
   }, [versionTitle]);
 
   useEffect(() => {
-    void loadAdminPage().catch(() => {
-      setLoadError("当前页面暂时无法读取状态，请刷新后重试。");
+    const unsubscribe = subscribeAuthExpired(setAuthExpired);
+    void loadAdminPage().catch((error) => {
+      setLoadError(
+        userFacingError(error, "当前页面暂时无法读取状态，请刷新后重试。"),
+      );
       setLoading(false);
     });
     void loadModelCardsSilently();
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -360,7 +369,7 @@ export function AdminRoute() {
       if (await maybeRecoverRuntimeApplyFailure(error)) {
         return;
       }
-      setDetailNotice({ tone: "danger", message: "当前还不能保存这个机器人，请稍后重试。" });
+      setDetailNotice({ tone: "danger", message: userFacingError(error, "当前还不能保存这个机器人，请稍后重试。") });
     } finally {
       setActionBusy("");
     }
@@ -471,11 +480,12 @@ export function AdminRoute() {
         tone: autoConfigNoticeTone(payload.plan.status),
         message: describeAutoConfigRefreshFeedback(payload.plan.status),
       });
-    } catch {
-      syncAutoConfigError(appID, "暂时无法确认飞书自动配置状态。");
+    } catch (error) {
+      const msg = userFacingError(error, "重新检查没有完成，暂时无法确认飞书自动配置状态。");
+      syncAutoConfigError(appID, isAuthExpiredError(error) ? msg : "暂时无法确认飞书自动配置状态。");
       setDetailNotice({
-        tone: "warn",
-        message: "重新检查没有完成，暂时无法确认飞书自动配置状态。",
+        tone: isAuthExpiredError(error) ? "danger" : "warn",
+        message: msg,
       });
     } finally {
       setActionBusy("");
@@ -505,10 +515,10 @@ export function AdminRoute() {
           ? `已从飞书同步机器人名称：${updatedName}`
           : "已从飞书同步机器人信息。",
       });
-    } catch {
+    } catch (error) {
       setDetailNotice({
         tone: "danger",
-        message: "从飞书同步失败，当前仍显示本地信息。",
+        message: userFacingError(error, "从飞书同步失败，当前仍显示本地信息。"),
       });
     } finally {
       setActionBusy("");
@@ -541,7 +551,7 @@ export function AdminRoute() {
         setDeleteTargetID(null);
         return;
       }
-      setDetailNotice({ tone: "danger", message: "当前还不能删除这个机器人，请稍后重试。" });
+      setDetailNotice({ tone: "danger", message: userFacingError(error, "当前还不能删除这个机器人，请稍后重试。") });
     } finally {
       setActionBusy("");
       setDeleteTargetID(null);
@@ -557,8 +567,8 @@ export function AdminRoute() {
       );
       setAutostart(response);
       setAutostartError("");
-    } catch {
-      setAutostartError("自动运行设置暂时没有更新成功。");
+    } catch (error) {
+      setAutostartError(userFacingError(error, "自动运行设置暂时没有更新成功。"));
     } finally {
       setActionBusy("");
     }
@@ -573,8 +583,8 @@ export function AdminRoute() {
       );
       setAutostart(response);
       setAutostartError("");
-    } catch {
-      setAutostartError("自动运行设置暂时没有更新成功。");
+    } catch (error) {
+      setAutostartError(userFacingError(error, "自动运行设置暂时没有更新成功。"));
     } finally {
       setActionBusy("");
     }
@@ -601,8 +611,8 @@ export function AdminRoute() {
         );
         setImageStagingError("");
       },
-      onError: () => {
-        setImageStagingError("图片暂存清理没有完成，请稍后重试。");
+      onError: (error) => {
+        setImageStagingError(userFacingError(error, "图片暂存清理没有完成，请稍后重试。"));
       },
     });
   }
@@ -629,8 +639,8 @@ export function AdminRoute() {
         );
         setLogsStorageError("");
       },
-      onError: () => {
-        setLogsStorageError("日志清理没有完成，请稍后重试。");
+      onError: (error) => {
+        setLogsStorageError(userFacingError(error, "日志清理没有完成，请稍后重试。"));
       },
     });
   }
@@ -653,10 +663,14 @@ export function AdminRoute() {
         ),
       onSuccess: (results) => {
         const nextMap: Record<string, PreviewDriveStatusResponse> = { ...previewMap };
+        let failedReason: unknown = null;
         let failed = false;
         results.forEach((result) => {
           if (result.status !== "fulfilled") {
             failed = true;
+            if (!failedReason) {
+              failedReason = result.reason;
+            }
             return;
           }
           nextMap[result.value.gatewayId] = {
@@ -666,10 +680,14 @@ export function AdminRoute() {
           };
         });
         setPreviewMap(nextMap);
-        setPreviewError(failed ? "部分预览文件暂时没有清理成功。" : "");
+        setPreviewError(
+          failed
+            ? userFacingError(failedReason, "部分预览文件暂时没有清理成功。")
+            : "",
+        );
       },
-      onError: () => {
-        setPreviewError("预览文件清理没有完成，请稍后重试。");
+      onError: (error) => {
+        setPreviewError(userFacingError(error, "预览文件清理没有完成，请稍后重试。"));
       },
     });
   }
@@ -1154,6 +1172,7 @@ export function AdminRoute() {
           <BrandLockup subtitle="管理" compact />
         </header>
         <main className="content">
+          <AuthExpiredBanner event={authExpired} />
           {options?.showToast !== false && detailNotice ? (
             <Toast tone={detailNotice.tone} message={detailNotice.message} />
           ) : null}
@@ -1833,10 +1852,10 @@ async function safeRequest<T>(path: string) {
       data: await requestJSON<T>(path),
       error: "",
     };
-  } catch {
+  } catch (error) {
     return {
       data: null,
-      error: "暂时没有读取成功，请稍后重试。",
+      error: userFacingError(error, "暂时没有读取成功，请稍后重试。"),
     };
   }
 }

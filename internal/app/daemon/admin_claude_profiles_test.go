@@ -59,6 +59,23 @@ func TestAdminClaudeContextPreferenceUsesIndependentItemETag(t *testing.T) {
 		t.Fatalf("context ETag did not advance: old=%q response=%#v header=%q", preference.ETag, response, updated.Header().Get("ETag"))
 	}
 
+	reverted := performAdminRequestWithIfMatch(t, app, http.MethodPut, path, `{"mode":"claude_default"}`, response.ContextPreference.ETag)
+	if reverted.Code != http.StatusOK {
+		t.Fatalf("revert to claude_default status = %d body=%s", reverted.Code, reverted.Body.String())
+	}
+	var revertedResp claudeContextPreferenceResponse
+	if err := json.NewDecoder(reverted.Body).Decode(&revertedResp); err != nil {
+		t.Fatalf("decode revert: %v", err)
+	}
+	if revertedResp.ContextPreference.Mode != state.ClaudeContextModeDefault {
+		t.Fatalf("reverted Mode = %q, want %q", revertedResp.ContextPreference.Mode, state.ClaudeContextModeDefault)
+	}
+
+	legacyCompat := performAdminRequestWithIfMatch(t, app, http.MethodPut, path, `{"mode":"default"}`, revertedResp.ContextPreference.ETag)
+	if legacyCompat.Code != http.StatusOK {
+		t.Fatalf("legacy default compat status = %d body=%s", legacyCompat.Code, legacyCompat.Body.String())
+	}
+
 	create := performAdminRequest(t, app, http.MethodPost, "/api/admin/claude/profiles", `{"name":"DevSeek","model":"claude-sonnet-4-5"}`)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())

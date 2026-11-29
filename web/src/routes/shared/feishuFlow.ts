@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { APIRequestError, requestJSON, requestJSONAllowHTTPError, sendJSON } from "../../lib/api";
+import {
+  APIRequestError,
+  requestJSON,
+  requestJSONAllowHTTPError,
+  sendJSON,
+  userFacingError,
+} from "../../lib/api";
 import type {
   FeishuAppAutoConfigPlanView,
   FeishuOnboardingCompleteResponse,
@@ -118,8 +124,10 @@ export function useQRCodeOnboardingFlow(options: UseQRCodeOnboardingFlowOptions)
         "POST",
       );
       setOnboardingSession(response.session);
-    } catch {
-      setConnectError(messages?.startFailure || "暂时无法开始扫码，请稍后重试。");
+    } catch (error) {
+      setConnectError(
+        userFacingError(error, messages?.startFailure || "暂时无法开始扫码，请稍后重试。"),
+      );
     } finally {
       setActionBusy("");
     }
@@ -134,8 +142,13 @@ export function useQRCodeOnboardingFlow(options: UseQRCodeOnboardingFlowOptions)
       if (response.session.status === "pending") {
         setConnectError("");
       }
-    } catch {
-      setConnectError(messages?.refreshFailure || "扫码状态暂时没有刷新成功，请稍后重试。");
+    } catch (error) {
+      setConnectError(
+        userFacingError(
+          error,
+          messages?.refreshFailure || "扫码状态暂时没有刷新成功，请稍后重试。",
+        ),
+      );
     }
   }
 
@@ -158,9 +171,12 @@ export function useQRCodeOnboardingFlow(options: UseQRCodeOnboardingFlowOptions)
       if (resetSessionOnSuccess) {
         setOnboardingSession(null);
       }
-    } catch {
+    } catch (error) {
       setConnectError(
-        messages?.completeFailure || "扫码已经完成，但当前还不能继续，请稍后重试。",
+        userFacingError(
+          error,
+          messages?.completeFailure || "扫码已经完成，但当前还不能继续，请稍后重试。",
+        ),
       );
     } finally {
       setActionBusy("");

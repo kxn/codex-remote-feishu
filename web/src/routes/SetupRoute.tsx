@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   APIRequestError,
+  type AuthExpiredEvent,
   requestJSON,
   requestVoid,
   sendJSON,
+  subscribeAuthExpired,
+  userFacingError,
 } from "../lib/api";
-import { BrandLockup, Toast } from "../components/ui";
+import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
 import { navigateToLocalPath } from "../lib/navigation";
 import { relativeLocalPath } from "../lib/paths";
 import type {
@@ -82,6 +85,7 @@ const setupStepOrder: SetupStepID[] = [
 ];
 
 export function SetupRoute() {
+  const [authExpired, setAuthExpired] = useState<AuthExpiredEvent | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -177,14 +181,18 @@ export function SetupRoute() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadSetupPage({ showEnvironmentAdvanceNotice: false }).catch(() => {
+    const unsubscribe = subscribeAuthExpired(setAuthExpired);
+    void loadSetupPage({ showEnvironmentAdvanceNotice: false }).catch((error) => {
       if (!cancelled) {
-        setLoadError("当前页面暂时无法读取状态，请刷新后重试。");
+        setLoadError(
+          userFacingError(error, "当前页面暂时无法读取状态，请刷新后重试。"),
+        );
         setLoading(false);
       }
     });
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, []);
 
@@ -322,7 +330,7 @@ export function SetupRoute() {
       if (await maybeRecoverRuntimeApplyFailure(error, activeApp?.id)) {
         return;
       }
-      setNotice({ tone: "danger", message: "当前还不能完成连接，请稍后重试。" });
+      setNotice({ tone: "danger", message: userFacingError(error, "当前还不能完成连接，请稍后重试。") });
     } finally {
       setActionBusy("");
     }
@@ -410,10 +418,10 @@ export function SetupRoute() {
         tone: onboardingAutoConfigNoticeTone(nextStage?.status || "pending"),
         message: describeAutoConfigRefreshFeedback(status),
       });
-    } catch {
+    } catch (error) {
       setNotice({
         tone: "warn",
-        message: "重新检查没有完成，暂时无法确认飞书配置状态。",
+        message: userFacingError(error, "重新检查没有完成，暂时无法确认飞书配置状态。"),
       });
     } finally {
       setActionBusy("");
@@ -436,10 +444,10 @@ export function SetupRoute() {
         tone: "warn",
         message: "已按降级继续，后续仍可回到这里查看差异。",
       });
-    } catch {
+    } catch (error) {
       setNotice({
         tone: "danger",
-        message: "当前还不能按降级继续，请稍后重试。",
+        message: userFacingError(error, "当前还不能按降级继续，请稍后重试。"),
       });
     } finally {
       setActionBusy("");
@@ -464,10 +472,10 @@ export function SetupRoute() {
         tone: "good",
         message: "已恢复自动配置检查，你可以继续补齐或发布。",
       });
-    } catch {
+    } catch (error) {
       setNotice({
         tone: "danger",
-        message: "当前还不能恢复自动配置检查，请稍后重试。",
+        message: userFacingError(error, "当前还不能恢复自动配置检查，请稍后重试。"),
       });
     } finally {
       setActionBusy("");
@@ -486,8 +494,8 @@ export function SetupRoute() {
       );
       await loadSetupPage({ preferredAppID: activeApp.id });
       setNotice({ tone: "good", message: "已记录菜单确认结果。" });
-    } catch {
-      setNotice({ tone: "danger", message: "当前还不能记录菜单确认，请稍后重试。" });
+    } catch (error) {
+      setNotice({ tone: "danger", message: userFacingError(error, "当前还不能记录菜单确认，请稍后重试。") });
     } finally {
       setActionBusy("");
     }
@@ -544,10 +552,10 @@ export function SetupRoute() {
         preferredAppID: activeApp?.id || selectedAppID,
       });
       goToStep("done");
-    } catch {
+    } catch (error) {
       setNotice({
         tone: "danger",
-        message: "当前还不能完成本机集成，请稍后重试。",
+        message: userFacingError(error, "当前还不能完成本机集成，请稍后重试。"),
       });
     } finally {
       setActionBusy("");
@@ -1211,6 +1219,7 @@ export function SetupRoute() {
       </header>
       {renderSetupProgress(currentAct, actDone)}
       <main className="column">
+        <AuthExpiredBanner event={authExpired} />
         {notice ? <Toast tone={notice.tone} message={notice.message} /> : null}
         {currentStep === "done" ? (
           <section className="card done-card">{renderDoneStep()}</section>

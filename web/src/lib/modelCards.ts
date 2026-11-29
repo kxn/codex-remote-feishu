@@ -180,7 +180,7 @@ export function computeModelCardCapabilitySync(
       contextMode = "extended_1m";
       contextWindow = 1000000;
     } else {
-      contextMode = "default";
+      contextMode = "claude_default";
     }
   } else if (backend === "codex") {
     contextMode = "codex_default";

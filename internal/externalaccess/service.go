@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -333,7 +334,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	grant, err := s.authorizeRequest(r, grantID)
 	if err != nil {
-		writeUnauthorized(w, err)
+		writeUnauthorized(w, r, err)
 		return
 	}
 	targetURL, err := upstreamTargetURL(grant, remainder, r.URL.RawQuery)
@@ -375,7 +376,7 @@ func (s *Service) handleExchange(w http.ResponseWriter, r *http.Request, grantID
 			http.Redirect(w, r, redirectURL.String(), http.StatusFound)
 			return
 		}
-		writeUnauthorized(w, err)
+		writeUnauthorized(w, r, err)
 		return
 	}
 	expiresAt := session.ExpiresAt
@@ -501,14 +502,17 @@ func (s *Service) noteOutbound(now time.Time) {
 }
 
 func (s *Service) reapExpiredLocked(now time.Time) {
-	for key, value := range s.grants {
-		if !value.ExpiresAt.After(now) {
-			delete(s.grants, key)
-		}
-	}
+	activeSessionGrants := make(map[string]bool, len(s.sessions))
 	for key, value := range s.sessions {
 		if !value.ExpiresAt.After(now) {
 			delete(s.sessions, key)
+			continue
+		}
+		activeSessionGrants[value.GrantID] = true
+	}
+	for key, value := range s.grants {
+		if !value.ExpiresAt.After(now) && !activeSessionGrants[key] {
+			delete(s.grants, key)
 		}
 	}
 }
@@ -796,15 +800,28 @@ func maxDuration(left, right time.Duration) time.Duration {
 	return right
 }
 
-func writeUnauthorized(w http.ResponseWriter, err error) {
+func writeUnauthorized(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusUnauthorized
+	code := "external_access_session_expired"
 	message := "external access authorization failed"
 	switch {
 	case errors.Is(err, ErrGrantNotFound), errors.Is(err, ErrGrantExpired):
 		status = http.StatusGone
+		code = "external_access_grant_expired"
 		message = err.Error()
 	case errors.Is(err, ErrInvalidExchange), errors.Is(err, ErrInvalidSession), errors.Is(err, ErrSessionExpired):
 		message = err.Error()
+	}
+	if r != nil && strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]string{
+				"code":    code,
+				"message": message,
+			},
+		})
+		return
 	}
 	http.Error(w, message, status)
 }

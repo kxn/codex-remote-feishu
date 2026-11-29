@@ -139,7 +139,7 @@ export function makeClaudeProfile(
       profileID: "default",
       revision: 1,
       etag: '"claude-context-preference:default:1"',
-      mode: "default",
+      mode: "claude_default",
     },
     ...overrides,
   };

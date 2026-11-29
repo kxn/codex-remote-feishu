@@ -56,6 +56,10 @@ export function relativeLocalPath(value: string): string {
   return `.${suffix}`;
 }
 
+export function isExternalGrantMount(pathname: string = window.location.pathname): boolean {
+  return /^\/g\/[^/]+(?:\/|$)/.test(pathname);
+}
+
 export function currentRouteIsSetup(pathname: string = window.location.pathname): boolean {
   const normalized = pathname.replace(/\/+$/, "");
   return normalized.endsWith("/setup");

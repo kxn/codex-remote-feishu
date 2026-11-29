@@ -266,9 +266,8 @@ export function ProfileAdvancedSection({
                     </>
                   ) : backend === "claude" ? (
                     <>
-                      <option value="default">默认 200K</option>
-                      <option value="extended_1m">1M 扩展上下文</option>
-                      <option value="custom">自定义手填</option>
+                      <option value="claude_default">默认 200K</option>
+                      <option value="extended_1m">1M 扩展上下文（自动追加 [1m]）</option>
                     </>
                   ) : (
                     <>

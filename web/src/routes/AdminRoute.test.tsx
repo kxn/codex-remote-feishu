@@ -1509,4 +1509,60 @@ describe("AdminRoute", () => {
       "https://open.feishu.cn/app/cli_self_manage/version/manage",
     );
   });
+
+  it("displays global sticky Grant-expired banner when an action hits HTTP 410 under /g/", async () => {
+    window.history.replaceState({}, "", "/g/demo/admin");
+    const user = userEvent.setup();
+    const app = makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" });
+    installMockFetch(
+      withClaudeProfiles({
+        "/g/demo/api/admin/bootstrap-state": { body: makeBootstrap() },
+        "/g/demo/api/admin/feishu/apps": { body: { apps: [app] } },
+        "/g/demo/api/admin/autostart/detect": {
+          body: {
+            platform: "linux",
+            supported: true,
+            status: "enabled",
+            configured: true,
+            enabled: true,
+            canApply: true,
+          },
+        },
+        "/g/demo/api/admin/storage/image-staging": {
+          body: makeImageStagingStatus(),
+        },
+        "/g/demo/api/admin/storage/logs": {
+          body: makeLogsStorageStatus(),
+        },
+        [`/g/demo/api/admin/storage/preview-drive/${app.id}`]: {
+          body: makePreviewDriveStatus({ gatewayId: app.id, name: app.name }),
+        },
+        "/g/demo/api/admin/feishu/apps/bot-1/facts/refresh": {
+          status: 410,
+          body: {
+            error: {
+              code: "external_access_grant_expired",
+              message: "grant expired",
+            },
+          },
+        },
+      }),
+    );
+
+    try {
+      render(<AdminRoute />);
+      await openAdminArea(user, "机器人");
+      await user.click(await screen.findByRole("button", { name: "从飞书同步" }));
+
+      const alerts = await screen.findAllByRole("alert");
+      expect(
+        alerts.some((el) =>
+          /临时访问链接（Grant）已过期或失效.*\/admin/.test(el.textContent || ""),
+        ),
+      ).toBe(true);
+      expect(screen.getByRole("button", { name: "刷新页面" })).toBeInTheDocument();
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
 });

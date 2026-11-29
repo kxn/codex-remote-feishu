@@ -3,7 +3,7 @@ type AdminStorageCleanupOptions<TResponse> = {
   setActionBusy: (value: string) => void;
   request: () => Promise<TResponse>;
   onSuccess: (response: TResponse) => void;
-  onError: () => void;
+  onError: (error?: unknown) => void;
 };
 
 export async function runAdminStorageCleanup<TResponse>(
@@ -14,8 +14,8 @@ export async function runAdminStorageCleanup<TResponse>(
   try {
     const response = await request();
     onSuccess(response);
-  } catch {
-    onError();
+  } catch (error) {
+    onError(error);
   } finally {
     setActionBusy("");
   }

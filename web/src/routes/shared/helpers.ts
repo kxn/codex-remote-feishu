@@ -1,4 +1,4 @@
-import { type APIErrorShape, requestJSON } from "../../lib/api";
+import { type APIErrorShape, requestJSON, userFacingError } from "../../lib/api";
 import type { AutostartDetectResponse } from "../../lib/types";
 
 export function blankToUndefined(value: string): string | undefined {
@@ -20,10 +20,10 @@ export async function loadAutostartState(path: string): Promise<{ data: Autostar
       data: await requestJSON<AutostartDetectResponse>(path),
       error: "",
     };
-  } catch {
+  } catch (error) {
     return {
       data: null,
-      error: "自动运行状态暂时无法读取，请稍后重试。",
+      error: userFacingError(error, "自动运行状态暂时无法读取，请稍后重试。"),
     };
   }
 }

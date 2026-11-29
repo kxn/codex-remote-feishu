@@ -1,4 +1,4 @@
-import { relativeLocalPath } from "./paths";
+import { isExternalGrantMount, relativeLocalPath } from "./paths";
 
 export interface APIErrorShape {
   error?: {
@@ -16,6 +16,79 @@ export interface JSONResult<T> {
 
 export interface JSONRequestOptions {
   timeoutMs?: number;
+}
+
+export interface AuthExpiredEvent {
+  status: number;
+  code: string;
+  message: string;
+  isExternalGrant: boolean;
+}
+
+const AUTH_EXPIRED_CODES = new Set([
+  "admin_auth_required",
+  "setup_auth_required",
+  "external_access_grant_expired",
+  "external_access_session_expired",
+  "access_grant_expired",
+]);
+
+const authExpiredListeners = new Set<(event: AuthExpiredEvent | null) => void>();
+
+export function subscribeAuthExpired(
+  listener: (event: AuthExpiredEvent | null) => void,
+): () => void {
+  authExpiredListeners.add(listener);
+  return () => {
+    authExpiredListeners.delete(listener);
+  };
+}
+
+function notifyAuthExpired(event: AuthExpiredEvent | null) {
+  for (const listener of [...authExpiredListeners]) {
+    listener(event);
+  }
+}
+
+export function isAuthExpiredCode(code: string | undefined): boolean {
+  const normalized = code?.trim().toLowerCase() ?? "";
+  return normalized !== "" && AUTH_EXPIRED_CODES.has(normalized);
+}
+
+export function isAuthExpiredError(error: unknown): boolean {
+  if (!(error instanceof APIRequestError)) {
+    return false;
+  }
+  if (isAuthExpiredCode(error.code)) {
+    return true;
+  }
+  return error.status === 401 || error.status === 410;
+}
+
+export function buildAuthExpiredMessage(
+  isExternal: boolean = isExternalGrantMount(),
+): string {
+  if (isExternal) {
+    return "当前临时访问链接（Grant）已过期或失效，请在飞书重新发送 /admin 获取新的访问链接。";
+  }
+  return "当前管理会话已失效，请刷新页面或重新打开管理页面。";
+}
+
+function maybeNotifyAuthExpired(status: number, code?: string) {
+  if (status === 401 || status === 410 || isAuthExpiredCode(code)) {
+    const isExternal = isExternalGrantMount();
+    const resolvedCode =
+      code?.trim() ||
+      (status === 401
+        ? "external_access_session_expired"
+        : "external_access_grant_expired");
+    notifyAuthExpired({
+      status,
+      code: resolvedCode,
+      message: buildAuthExpiredMessage(isExternal),
+      isExternalGrant: isExternal,
+    });
+  }
 }
 
 export class APIRequestError extends Error {
@@ -45,9 +118,15 @@ export async function requestJSON<T>(
   if (!result.ok) {
     const payload = result.data as APIErrorShape;
     const apiError = payload.error;
+    const message =
+      isAuthExpiredError(
+        new APIRequestError(result.status, "", apiError?.code?.trim()),
+      )
+        ? buildAuthExpiredMessage()
+        : apiError?.message?.trim() || `request failed with status ${result.status}`;
     throw new APIRequestError(
       result.status,
-      apiError?.message?.trim() || `request failed with status ${result.status}`,
+      message,
       apiError?.code?.trim(),
       apiError?.details,
     );
@@ -77,15 +156,50 @@ export async function requestJSONAllowHTTPError<T>(
     const isJSON = contentType.includes("application/json");
 
     if (!isJSON) {
+      if (
+        response.status === 401 ||
+        response.status === 410 ||
+        response.status === 530
+      ) {
+        const isExternal = isExternalGrantMount();
+        const code =
+          response.status === 401
+            ? "external_access_session_expired"
+            : "external_access_grant_expired";
+        const message = buildAuthExpiredMessage(isExternal);
+        notifyAuthExpired({
+          status: response.status,
+          code,
+          message,
+          isExternalGrant: isExternal,
+        });
+        throw new APIRequestError(
+          response.status,
+          message,
+          code,
+          text.trim() || undefined,
+        );
+      }
+      const snippet = text.trim().slice(0, 160);
       throw new APIRequestError(
         response.status,
-        `unexpected response content-type: ${contentType || "unknown"}`,
+        snippet
+          ? `HTTP ${response.status}: ${snippet}`
+          : `unexpected response content-type: ${contentType || "unknown"}`,
       );
+    }
+
+    const parsed = JSON.parse(text) as T;
+    if (response.ok) {
+      notifyAuthExpired(null);
+    } else {
+      const apiErr = (parsed as APIErrorShape)?.error;
+      maybeNotifyAuthExpired(response.status, apiErr?.code);
     }
     return {
       ok: response.ok,
       status: response.status,
-      data: JSON.parse(text) as T,
+      data: parsed,
     };
   } catch (error: unknown) {
     if (timeout.timedOut && isAbortError(error)) {
@@ -112,19 +226,51 @@ export async function requestVoid(path: string, init?: RequestInit): Promise<voi
     },
   });
   if (response.ok) {
+    notifyAuthExpired(null);
     return;
   }
 
   const text = await response.text();
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("application/json") && text) {
-    const payload = JSON.parse(text) as APIErrorShape;
-    const apiError = payload.error;
+    try {
+      const payload = JSON.parse(text) as APIErrorShape;
+      const apiError = payload.error;
+      maybeNotifyAuthExpired(response.status, apiError?.code);
+      throw new APIRequestError(
+        response.status,
+        apiError?.message?.trim() || response.statusText,
+        apiError?.code?.trim(),
+        apiError?.details,
+      );
+    } catch (err) {
+      if (err instanceof APIRequestError) {
+        throw err;
+      }
+    }
+  }
+  if (
+    response.status === 401 ||
+    response.status === 410 ||
+    response.status === 530
+  ) {
+    const isExternal = isExternalGrantMount();
+    const code =
+      response.status === 401
+        ? "external_access_session_expired"
+        : "external_access_grant_expired";
+    const message = buildAuthExpiredMessage(isExternal);
+    notifyAuthExpired({
+      status: response.status,
+      code,
+      message,
+      isExternalGrant: isExternal,
+    });
     throw new APIRequestError(
       response.status,
-      apiError?.message?.trim() || response.statusText,
-      apiError?.code?.trim(),
-      apiError?.details,
+      message,
+      code,
+      text.trim() || undefined,
     );
   }
   throw new APIRequestError(response.status, text.trim() || response.statusText);
@@ -158,6 +304,9 @@ export async function sendJSONWithHeaders<TResponse>(
 
 export function formatError(error: unknown): string {
   if (error instanceof APIRequestError) {
+    if (isAuthExpiredError(error)) {
+      return buildAuthExpiredMessage();
+    }
     const detail = formatErrorDetails(error.details);
     const base = error.code ? `${error.code}: ${error.message}` : error.message;
     if (detail && detail !== error.message) {
@@ -165,10 +314,22 @@ export function formatError(error: unknown): string {
     }
     return base;
   }
+  if (error instanceof TypeError) {
+    return isExternalGrantMount()
+      ? "无法连接到服务（临时访问链接可能已断开或服务正在重启），请在飞书重新发送 /admin 获取新的访问链接。"
+      : "无法连接到本地服务，请确认服务正常运行后重试。";
+  }
   if (error instanceof Error) {
     return error.message;
   }
   return String(error);
+}
+
+export function userFacingError(error: unknown, fallback: string): string {
+  if (isAuthExpiredError(error) || error instanceof TypeError) {
+    return formatError(error);
+  }
+  return fallback;
 }
 
 function resolveRequestPath(path: string): string {

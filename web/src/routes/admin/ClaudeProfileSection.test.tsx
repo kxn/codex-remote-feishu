@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeProfileSection } from "./ClaudeProfileSection";
 import { makeClaudeProfile } from "../../test/fixtures";
 import { installMockFetch } from "../../test/http";
@@ -27,7 +27,7 @@ describe("ClaudeProfileSection", () => {
           profileID: "devseek",
           revision: 2,
           etag: '"claude-context-preference:devseek:2"',
-          mode: "default",
+          mode: "claude_default",
         },
       }),
     ];
@@ -52,7 +52,7 @@ describe("ClaudeProfileSection", () => {
                 profileID: "devseek-updated",
                 revision: 2,
                 etag: '"claude-context-preference:devseek-updated:2"',
-                mode: "default",
+                mode: "claude_default",
               },
             }),
           },
@@ -79,7 +79,7 @@ describe("ClaudeProfileSection", () => {
                 profileID: "new-profile",
                 revision: 1,
                 etag: '"claude-context-preference:new-profile:1"',
-                mode: "default",
+                mode: "claude_default",
               },
             }),
           },
@@ -223,7 +223,7 @@ describe("ClaudeProfileSection", () => {
               profileID: "default",
               revision: 1,
               etag: '"claude-context-preference:default:1"',
-              mode: "default",
+              mode: "claude_default",
             },
           }),
         ]}
@@ -271,7 +271,7 @@ describe("ClaudeProfileSection", () => {
           profileID: "devseek",
           revision: 2,
           etag: '"claude-context-preference:devseek:2"',
-          mode: "default",
+          mode: "claude_default",
         },
       }),
     ];
@@ -297,7 +297,7 @@ describe("ClaudeProfileSection", () => {
                 profileID: "devseek",
                 revision: 3,
                 etag: '"claude-context-preference:devseek:3"',
-                mode: "default",
+                mode: "claude_default",
               },
             }),
           },
@@ -357,7 +357,7 @@ describe("ClaudeProfileSection", () => {
           profileID: "devseek",
           revision: 2,
           etag: '"claude-context-preference:devseek:2"',
-          mode: "default",
+          mode: "claude_default",
         },
       }),
     ];
@@ -394,7 +394,7 @@ describe("ClaudeProfileSection", () => {
                 profileID: "devseek",
                 revision: 2,
                 etag: '"claude-context-preference:devseek:2"',
-                mode: "default",
+                mode: "claude_default",
               },
             }),
           },
@@ -457,6 +457,57 @@ describe("ClaudeProfileSection", () => {
       contextWindow: 1000000,
       maxOutputTokens: 65536,
     });
+
+    // Verify Claude context options only contain default 200K & 1M and revert to claude_default works cleanly
+    const ctxSelect = screen.getByLabelText("上下文长度") as HTMLSelectElement;
+    expect(Array.from(ctxSelect.options).map((o) => o.value)).toEqual([
+      "claude_default",
+      "extended_1m",
+    ]);
+  });
+
+  it("shows Grant expiry guidance cleanly when endpoint model discovery receives HTTP 410 text/plain", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/g/grant-123/admin/");
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response("grant not found", {
+        status: 410,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      }),
+    );
+
+    try {
+      render(
+        <ClaudeProfileSection
+          profiles={[
+            makeClaudeProfile({
+              id: "devseek",
+              name: "DevSeek",
+              authMode: "auth_token",
+              baseURL: "https://api.example.com/v1",
+              hasAuthToken: true,
+              model: "group/deepseek-v4.1-flash",
+              builtIn: false,
+              persisted: true,
+              readOnly: false,
+            }),
+          ]}
+          loadError=""
+          setProfiles={() => {}}
+          onReload={async () => {}}
+        />,
+      );
+
+      await user.click(await screen.findByRole("button", { name: /DevSeek/ }));
+      await user.click(screen.getByRole("button", { name: "↻ 拉取模型" }));
+
+      expect(
+        await screen.findByText(/临时访问链接（Grant）已过期或失效.*\/admin/),
+      ).toBeInTheDocument();
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 
   it("shows friendly message when deleting a Claude profile rejected as in use by team roles", async () => {

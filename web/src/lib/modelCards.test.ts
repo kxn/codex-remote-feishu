@@ -110,7 +110,7 @@ describe("modelCards engine", () => {
     expect(claudeSmall).toEqual({
       visionSupported: true,
       reasoningEffort: "high",
-      contextMode: "default",
+      contextMode: "claude_default",
       contextWindow: 0,
       maxOutputTokens: 0,
     });
