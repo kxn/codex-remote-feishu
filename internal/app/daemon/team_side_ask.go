@@ -53,6 +53,15 @@ func NewClaudeForkSideAskExecutor(app *App, coord *team.Coordinator) *ClaudeFork
 	}
 }
 
+func (e *ClaudeForkSideAskExecutor) RunningCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.running)
+}
+
 func (e *ClaudeForkSideAskExecutor) StopAll() {
 	if e == nil {
 		return
@@ -77,6 +86,9 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	question := strings.TrimSpace(req.Question)
 	if sessionID == "" || question == "" {
 		return "", errSideAskSkipped
+	}
+	if e.app != nil && e.app.isBackendUpgradeActive(agentproto.BackendClaude) {
+		return "", fmt.Errorf("%w: claude upgrade in progress", errSideAskSkipped)
 	}
 	if e.coord != nil && e.coord.Guards() != nil {
 		if pct := e.coord.Guards().ContextUtilization(req.Project.ID, req.Role.ID); pct >= maxSideAskContextPct {

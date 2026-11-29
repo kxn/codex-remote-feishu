@@ -12,6 +12,7 @@ import (
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -37,13 +38,16 @@ type parsedUpgradeCommand struct {
 }
 
 const (
-	upgradeCommandShowStatus = upgradecontract.CommandShowStatus
-	upgradeCommandShowTrack  = upgradecontract.CommandShowTrack
-	upgradeCommandSetTrack   = upgradecontract.CommandSetTrack
-	upgradeCommandLatest     = upgradecontract.CommandLatest
-	upgradeCommandCodex      = upgradecontract.CommandCodex
-	upgradeCommandDev        = upgradecontract.CommandDev
-	upgradeCommandLocal      = upgradecontract.CommandLocal
+	upgradeCommandShowStatus  = upgradecontract.CommandShowStatus
+	upgradeCommandShowTrack   = upgradecontract.CommandShowTrack
+	upgradeCommandSetTrack    = upgradecontract.CommandSetTrack
+	upgradeCommandLatest      = upgradecontract.CommandLatest
+	upgradeCommandCodex       = upgradecontract.CommandCodex
+	upgradeCommandClaude      = upgradecontract.CommandClaude
+	upgradeCommandOpenCode    = upgradecontract.CommandOpenCode
+	upgradeCommandAntigravity = upgradecontract.CommandAntigravity
+	upgradeCommandDev         = upgradecontract.CommandDev
+	upgradeCommandLocal       = upgradecontract.CommandLocal
 )
 
 type upgradeCheckRequest struct {
@@ -89,7 +93,7 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 
 	switch parsed.Mode {
 	case upgradeCommandShowStatus:
-		return commandPageEvents(command.SurfaceSessionID, buildUpgradeRootPageView(stateValue, a.standaloneCodexUpgradeVisibleLocked(), "", "", ""))
+		return commandPageEvents(command.SurfaceSessionID, buildUpgradeRootPageViewForBackends(stateValue, a.visibleUpgradeRootBackendButtonsLocked(), "", "", ""))
 	case upgradeCommandShowTrack:
 		return trackSummaryEvents(command.SurfaceSessionID, stateValue)
 	case upgradeCommandSetTrack:
@@ -97,7 +101,13 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 	case upgradeCommandLatest:
 		return a.handleUpgradeLatestCommand(command, stateValue)
 	case upgradeCommandCodex:
-		return a.openCodexUpgradeOwnerFlowLocked(command)
+		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendCodex)
+	case upgradeCommandClaude:
+		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendClaude)
+	case upgradeCommandOpenCode:
+		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendOpenCode)
+	case upgradeCommandAntigravity:
+		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendAntigravity)
 	case upgradeCommandDev:
 		if !install.CurrentBuildAllowsDevUpgrade() {
 			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_dev_unsupported", "当前构建不支持 `/upgrade dev`。如需 dev 构建升级，请使用 dev flavor 的源码构建。")}

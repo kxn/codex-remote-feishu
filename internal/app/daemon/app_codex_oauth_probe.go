@@ -122,7 +122,12 @@ func (a *App) beginCodexOAuthProbeLocked(forceAuthGeneration bool) (codexOAuthPr
 }
 
 func (a *App) runCodexOAuthProbeTask(ctx context.Context, task codexOAuthProbeTask) error {
-	observation, err := task.runProbe(ctx, task.options)
+	options := task.options
+	if a.dynamicShellEnvEnabled() {
+		options.Env = a.effectiveHeadlessBaseEnv()
+		options.BinaryPath = a.resolveDaemonCodexBinary(options.Env, options.BinaryPath)
+	}
+	observation, err := task.runProbe(ctx, options)
 	if err != nil {
 		code := codexprofile.OAuthProbeErrorCode(err)
 		if code == "" {
@@ -199,6 +204,11 @@ func (a *App) ensureCodexRuntimeCapability(ctx context.Context) {
 		Version:    a.serverIdentity.Version,
 	}
 	a.mu.Unlock()
+
+	if a.dynamicShellEnvEnabled() {
+		options.Env = a.effectiveHeadlessBaseEnv()
+		options.BinaryPath = a.resolveDaemonCodexBinary(options.Env, options.BinaryPath)
+	}
 
 	capabilitySet := ""
 	errorCode := ""

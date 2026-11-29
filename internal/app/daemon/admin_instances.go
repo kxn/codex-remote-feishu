@@ -49,7 +49,7 @@ func (a *App) createManagedHeadlessInstance(workspaceRoot, displayName string) (
 		displayName = "headless"
 	}
 	instanceID := fmt.Sprintf("inst-headless-admin-%d", time.Now().UTC().UnixNano())
-	env := append([]string{}, cfg.BaseEnv...)
+	env := a.effectiveHeadlessBaseEnv()
 	env = append(env,
 		"CODEX_REMOTE_INSTANCE_ID="+instanceID,
 		"CODEX_REMOTE_INSTANCE_SOURCE=headless",

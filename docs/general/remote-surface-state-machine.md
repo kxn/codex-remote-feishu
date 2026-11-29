@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-11-27`
-> Summary: 明确目标选择器草稿导航使用冻结读模型，确认时重新验证实时目标与接管条件；补充 Claude/Codex 单聊 next-prompt suggestion 内存态 overlay 与失效边界；实现 Codex/Claude/OpenCode 内置默认配置真实可用性探测、Antigravity (`agy acp`) headless 接入、按 backend 分区的 Bot PromptOverride 槽位、Claude Profile 改名/删除同步、配置漂移统一对账与交互式修复卡片（含启动自动恢复、单聊/群聊只读边界）。
+> Updated: `2026-11-29`
+> Summary: 移除 `codexmanaged` 私有下载路径，统一 4 个后端（Codex/Claude Code/OpenCode/Antigravity）以用户登录 Shell `PATH` 为优先基准解析主机 CLI 并支持动态刷新与回归跟随；把 `/upgrade` 外部 CLI 升级与 `G10` 门禁扩展到 4 个后端，落地严格 Option B 忙态拒绝、先停空闲/预热实例再升级以及显式确认后安全终止同用户外部进程；其余明确目标选择器草稿导航、next-prompt suggestion 与配置漂移对账等边界保持不变。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1624,13 +1624,13 @@ G1 PendingHeadlessStarting
   -- Tick timeout --> kill headless + clear pending；thread/fresh workspace 路径按需 detach，`workspace_route_restart` / `prompt_dispatch_restart` 保留当前 workspace route
 ```
 
-Codex 自有 headless 的版本与上游服务边界（2026-11-13）：
+主机 CLI 二进制解析与外部 CLI 升级边界（2026-11-29）：
 
-1. daemon 在 API 已开始服务、能力探测和 headless pool 启动之前，先准备私有稳定版，最长等待两分钟；后续每十五分钟在后台检查并下载。成功的官方 npm 稳定版检查缓存十五分钟，失败不缓存。安装目录为 runtime `StateDir/codex-runtime/releases/<version>`，先在独立 staging 安装、验证真实二进制版本，再原子发布；并发启动共用更新锁，坏 release 会隔离后重新安装。更新锁记录先写入同目录临时文件并关闭，再通过硬链接原子创建锁路径，避免竞争进程读到空文件或半条 JSON；已有 owner 不被覆盖，不支持硬链接的文件系统直接返回发布错误。
-2. 每次 daemon-owned managed headless 的真实 child 启动仍检查版本，最长五秒，选择配置版本和已验证私有版本中较新的版本；不降级，显式预览版本保留原选择。确认有更新但安装失败时，不悄悄启动已知旧版；官方 registry 不可达时允许使用已验证的现有版本，并记录检查失败。
-3. 自动检查和下载不停止正在运行的 child。`process.child.restart` 在停止旧 child、重置协议状态之前完成版本准备；准备失败直接返回错误并保留旧 child，准备成功才进入原有的 stop → launch → restore 合同。初次启动失败仍由 `G1 PendingHeadlessStarting` 的现有超时、`/detach` 和 `/mode` 退出路径收口，不增加持久 gate。
-4. wrapper 只包装私有 stdio app-server，明确使用 `--listen=stdio://`；拒绝 app-server 子命令、Unix/WebSocket/off transport、`--managed-daemon` 和启动时的 `--remote-control`。所有本机 config/OAuth/capability probes 同样显式使用 stdio，并通过进程级环境标记关闭继承的 Remote Control enrollment，不修改用户持久化偏好。
-5. 私有自动更新只用于 daemon-owned managed headless，不改变 VS Code host-bound 客户端自己的版本、全局 npm CLI、上游默认 daemon 的安装包或控制 socket；`CODEX_HOME` 和现有凭据保留。现有显式 standalone Codex upgrade 事务仍是独立的全局升级入口，不用作后台自动更新。
+1. 已移除 `codexmanaged` 私有 Codex 自动下载与 `StateDir/codex-runtime/` 自动接管逻辑；daemon/wrapper 启动的 4 个后端（Codex、Claude Code、OpenCode、Antigravity `agy`）统一与用户主机命令行环境对齐，不单独拉起私有版本，也保留磁盘上既有历史目录不做破坏性删除。
+2. 登录 Shell `PATH` 采样使用洁净基线环境变量运行交互式登录 Shell（兼容 bash/zsh/sh/fish，Windows 读取系统与用户 `Path` 注册表并按 Shell > 进程基线合并），保留 20 秒短期缓存并在环境刷新或 CLI 升级后主动失效；`CODEX_REMOTE_PREPEND_PATH` 继续只用于内部 role-kit wrapper 优先级，确保不会永久冻结过期 `nvm` 等运行时路径。
+3. 除显式 `manual_config`（自定义绝对路径）与环境变量覆盖外，4 个后端默认采用 `follow_shell` 解析主机 `PATH` 中的可执行文件；wrapper 与 daemon 每次启动真实子进程或执行检测前均动态采样并刷新有效 `PATH`，`runtime-requirements/backends/{backend}` 支持写入或清空自定义路径并切回跟随 Shell。
+4. daemon 与 wrapper 对接管型 headless 仍强制隔离上游 transport，所有本机 config/OAuth/capability probes 显式使用 stdio 并保留原有 `CODEX_HOME` 与既有凭据；VS Code host-bound 客户端继续独立由 VS Code 更新，不走独立 CLI 升级流程。
+5. 主机 CLI 手动升级入口现覆盖 `codex`、`claude`、`opencode`、`antigravity`（`agy`）四个后端：仅针对当前目标 backend 的在线会话、surface 队列与 AI Team 槽位/Claude side-ask 做严格 Option B 忙态校验，任一相关任务活跃即禁止开始升级；通过校验后先停止该 backend 的空闲托管实例与 AI Team 预热槽再执行升级命令；若预检扫描到同用户、同解析路径/包根目录的外部进程（已排除 daemon 与受控子进程树），需由用户显式确认（飞书二次按钮或 Web 未默认勾选的复选框）才按 `(PID, StartTime)` 核验防复用后终止。
 
 daemon startup 的 headless resume 额外规则：
 
@@ -1869,7 +1869,7 @@ Feishu 群聊 surface 对 bot 能力设置有额外覆盖规则：`/mode`、prov
 | `G4 PathPicker` | 只允许当前 active picker 自己的 enter/up/select/confirm/cancel callback、`/status`、普通文本/图片/文件、revoke/reaction；`/workspace` 命令族、`/list`、`/use`、`/useall`、`/follow`、`/new`、`/detach`，以及 `/menu` / bare config / 其它 competing Feishu card flow 当前都会被挡住并提示先确认或取消 picker。confirm / cancel 会先清 gate，再把结果交给 consumer 或默认 notice；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate；若 picker 已过期，则会在下一次 action 入口自动清 gate |
 | `G5 TargetPickerProcessing` | 只允许当前 Git/Worktree owner-card 自己的 `target_picker_cancel`、`/status`、reaction/recall；普通文本/图片/文件、`/workspace` 命令族、`/list`、`/use`、`/useall`、`/new`、`/follow`、`/detach`、bare config 与其它 competing Feishu card flow 当前都会被挡住，并按当前 pending kind 提示“正在导入 Git 工作区”或“正在创建 Worktree 工作区”；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate。注意：这里阻断的是 competing user action，不是同一 owner-flow 自己的内部 continuation；只要 continuation 明确保留当前 target picker owner，clone/worktree 成功后的 attach workspace / prepare new thread 仍允许继续推进，并把结果收回同一张卡。Git clone / worktree create / prepare 完成、失败、取消或 flow 失效后会清 gate；cancel 判断 matching pending headless 时同样使用 `ResolveHeadlessResumeWorkspaceKey(pending.WorkspaceKey, pending.ThreadCWD)`，避免 workspaceKey 旧值导致同一 pending 无法被 kill/consume |
 | `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` 时，只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡的 `upgrade_owner_flow(confirm/cancel)`；普通文本/图片/文件、`/list`、`/use`、`/useall`、`/new`、`/follow`、`/detach`、bare config 与其它 competing card flow 当前都会在 `handleAction(...)` 顶层被挡住，并提示“当前正在准备升级”；helper 启动前若用户取消，会先切到 cancelling，再封成 terminal `升级已取消`；helper 即将切换前会把 owner card 封成 `正在重启`，随后等待 daemon 生命周期切换自然结束 |
-| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active standalone Codex upgrade transaction 运行中时，会先于现有 self-upgrade owner-flow gate 处理输入。发起 surface 只允许 `/status`、`/debug`、`/upgrade`、reaction/recall 与后续 standalone-codex-upgrade owner-flow 动作；其它普通输入直接返回 `codex_upgrade_running`。其它真正依赖 standalone Codex 的 attached surface 的文本/图片/文件会先通过既有 ingress 路径入队，但 dispatch 维持暂停，并追加“升级完成后执行”的同 code notice；VS Code surface / instance 当前完全跳过这条 gate，不进入 pause / queue-after-upgrade 语义；非 queueable 命令/卡片动作当前直接拒绝，不进入缓存 |
+| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active 后端 CLI 升级事务（`codex` / `claude` / `opencode` / `antigravity`）运行中时，会先于现有 self-upgrade owner-flow gate 处理目标 backend 相关输入。发起 surface 只允许 `/status`、`/debug`、`/upgrade`、reaction/recall 与后续升级 owner-flow 动作；其它普通输入直接返回 `codex_upgrade_running` 提示。其它受当前升级 backend 影响的 attached surface（VS Code surface 及其它无关 backend surface 完全跳过）的文本/图片/文件会先通过既有 ingress 路径入队，但 dispatch 维持暂停，并追加“升级完成后执行”的同 code notice；已被预停空闲托管实例且未 attach 的 surface 及非 queueable 动作直接提示当前正在升级该 backend，不进入缓存也不拉起新子进程 |
 | `G11 TurnPatchTransactionRunning` | daemon 侧 active turn-patch transaction 运行中时，会先于普通 reducer 处理输入。当前 instance 的 attached surface 会统一被 `PauseSurfaceDispatch(...)`；发起 surface 与同 instance 其它 surface 的普通文本/图片/文件、`/bendtomywill`、`/bendtomywill rollback`、`/new`、`/compact`、`/detach`、bare config 与其它 competing card flow 都会被拒绝，并提示“当前正在修补/回滚当前会话”；只保留 `/status`、`/list`、`/help`、`/menu`、`/history`、`/debug`、reaction/recall 这类查看动作，直到 transaction 成功或失败收口 |
 | `G6 AbandoningGate / E6 Abandoning` | `Abandoning` 已在执行 overlay 中持有真实状态；对外门禁与 `G6` 一致：只允许 `/status`、`/autowhip`、`/autocontinue`；再次 `/detach` 只回 `detach_pending`；`/mode` 与其余动作统一拒绝。该 gate 当前只会在“已有真实 started turn 或其它 live work 仍需收尾”时进入；若只是 pre-start dispatching 残留，则 `/detach` 会直接失败 active item 并完成 detach，不再经过 `G6` |
 | `G7 VSCodeCompatibilityBlocked` | 只影响 daemon 的 detached-vscode 恢复路径：exact-instance auto-resume 与普通 open-vscode prompt 会被抑制，改发必要的修复/失败反馈；legacy `editor_settings` 若能安全静默迁到 `managed_shim`，则不会长时间停在这条 gate。surface 侧 `/list`、`/mode`、`/status` 等动作仍按 route matrix 正常处理。若提示由 stamped `/mode vscode` 当前卡同步触发，则优先承接到当前卡；后台恢复路径仍走独立 runtime 提示。异步兼容性检测 goroutine 只允许更新 compatibility cache 和 follow-up 标记；实际 prompt/recovery 必须等下一次 daemon 串行入口通过统一 surface recovery pipeline 消费该标记，避免绕过 orchestrator service 的串行状态边界 |

@@ -7,11 +7,19 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
-func npmInvocation(name string, args []string) (string, []string, error) {
+func npmInvocationWithEnv(env []string, name string, args []string) (string, []string, error) {
 	if runtime.GOOS != "windows" {
+		if resolved, err := config.ResolveExecutableInEnv(env, name); err == nil {
+			return resolved, args, nil
+		}
 		return name, args, nil
+	}
+	if resolved, err := config.ResolveExecutableInEnv(env, name); err == nil {
+		return windowsNPMInvocation(resolved, args)
 	}
 	resolved, err := exec.LookPath(name)
 	if err != nil {

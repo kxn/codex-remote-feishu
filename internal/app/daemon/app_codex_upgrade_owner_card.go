@@ -6,21 +6,49 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/backendupgrade"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/owneridentity"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const (
-	codexUpgradeOwnerFlowTTL    = 15 * time.Minute
-	codexUpgradeOwnerFlowPrefix = "codex-upgrade-owner-"
+	codexUpgradeOwnerFlowTTL              = 15 * time.Minute
+	codexUpgradeOwnerFlowPrefix           = "codex-upgrade-owner-"
+	upgradeOwnerActionConfirmKillExternal = "confirm_kill_external"
 )
 
 func isCodexUpgradeOwnerFlowID(flowID string) bool {
 	return strings.HasPrefix(strings.TrimSpace(flowID), codexUpgradeOwnerFlowPrefix)
+}
+
+func normalizeOwnerFlowBackend(flow *codexupgraderuntime.OwnerCardFlowRecord) agentproto.Backend {
+	if flow == nil || flow.Backend == "" {
+		return agentproto.BackendCodex
+	}
+	return normalizeDaemonBackend(flow.Backend)
+}
+
+func ownerFlowDisplayName(flow *codexupgraderuntime.OwnerCardFlowRecord) string {
+	return backendupgrade.DisplayName(normalizeOwnerFlowBackend(flow))
+}
+
+func ownerFlowCommandText(backend agentproto.Backend) string {
+	switch normalizeDaemonBackend(backend) {
+	case agentproto.BackendClaude:
+		return "/upgrade claude"
+	case agentproto.BackendOpenCode:
+		return "/upgrade opencode"
+	case agentproto.BackendAntigravity:
+		return "/upgrade agy"
+	default:
+		return "/upgrade codex"
+	}
 }
 
 func (a *App) nextCodexUpgradeOwnerFlowIDLocked() string {
@@ -40,10 +68,11 @@ func (a *App) activeCodexUpgradeOwnerFlowLocked() *codexupgraderuntime.OwnerCard
 	return flow
 }
 
-func (a *App) newCodexUpgradeOwnerFlowLocked(surfaceID, ownerUserID, messageID string) *codexupgraderuntime.OwnerCardFlowRecord {
+func (a *App) newBackendUpgradeOwnerFlowLocked(backend agentproto.Backend, surfaceID, ownerUserID, messageID string) *codexupgraderuntime.OwnerCardFlowRecord {
 	now := time.Now().UTC()
 	flow := &codexupgraderuntime.OwnerCardFlowRecord{
 		FlowID:           a.nextCodexUpgradeOwnerFlowIDLocked(),
+		Backend:          normalizeDaemonBackend(backend),
 		SurfaceSessionID: strings.TrimSpace(surfaceID),
 		OwnerUserID:      strings.TrimSpace(ownerUserID),
 		MessageID:        strings.TrimSpace(messageID),
@@ -81,10 +110,20 @@ func (a *App) recordCodexUpgradeOwnerCardMessageLocked(trackingKey, messageID st
 	flow.MessageID = strings.TrimSpace(messageID)
 }
 
+func ownerCardExpiredEvent(surfaceID string, flow *codexupgraderuntime.OwnerCardFlowRecord) eventcontract.Event {
+	name := "Codex"
+	cmd := "/upgrade codex"
+	if flow != nil {
+		name = ownerFlowDisplayName(flow)
+		cmd = ownerFlowCommandText(normalizeOwnerFlowBackend(flow))
+	}
+	return upgradeNoticeEvent(strings.TrimSpace(surfaceID), "codex_upgrade_owner_expired", fmt.Sprintf("这张 %s 升级卡片已失效，请重新发送 `%s`。", name, cmd))
+}
+
 func (a *App) requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, actorUserID string) (*codexupgraderuntime.OwnerCardFlowRecord, []eventcontract.Event) {
 	flow := a.activeCodexUpgradeOwnerFlowLocked()
 	if flow == nil {
-		return nil, []eventcontract.Event{upgradeNoticeEvent(strings.TrimSpace(surfaceID), "codex_upgrade_owner_expired", "这张 Codex 升级卡片已失效，请重新发送 `/upgrade codex`。")}
+		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, nil)}
 	}
 	verdict := owneridentity.VerifyOwnerCard(owneridentity.OwnerCardClaims{
 		FlowID:           flow.FlowID,
@@ -96,9 +135,9 @@ func (a *App) requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, actorUserID 
 	case owneridentity.OwnerCardOK:
 		return flow, nil
 	case owneridentity.OwnerCardUnauthorized:
-		return nil, []eventcontract.Event{upgradeNoticeEvent(strings.TrimSpace(surfaceID), "codex_upgrade_owner_unauthorized", "这张 Codex 升级卡片只允许发起者本人操作。")}
+		return nil, []eventcontract.Event{upgradeNoticeEvent(strings.TrimSpace(surfaceID), "codex_upgrade_owner_unauthorized", fmt.Sprintf("这张 %s 升级卡片只允许发起者本人操作。", ownerFlowDisplayName(flow)))}
 	default:
-		return nil, []eventcontract.Event{upgradeNoticeEvent(strings.TrimSpace(surfaceID), "codex_upgrade_owner_expired", "这张 Codex 升级卡片已失效，请重新发送 `/upgrade codex`。")}
+		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, flow)}
 	}
 }
 
@@ -133,11 +172,13 @@ func codexUpgradeOwnerContextSections(flow *codexupgraderuntime.OwnerCardFlowRec
 	if flow == nil {
 		return nil
 	}
-	sections := make([]control.FeishuCardTextSection, 0, 2)
+	sections := make([]control.FeishuCardTextSection, 0, 3)
 	if current := strings.TrimSpace(flow.CurrentVersion); current != "" {
 		sections = append(sections, control.CommandCatalogTextSection("当前版本", current))
 	}
 	switch {
+	case flow.Inspection.Strategy == backendupgrade.StrategyCLISelfUpdate && strings.TrimSpace(flow.Inspection.CommandSummary) != "":
+		sections = append(sections, control.CommandCatalogTextSection("升级方式", flow.Inspection.CommandSummary))
 	case flow.HasUpdate && strings.TrimSpace(flow.TargetVersion) != "":
 		sections = append(sections, control.CommandCatalogTextSection("目标版本", strings.TrimSpace(flow.TargetVersion)))
 	case flow.Checked && strings.TrimSpace(flow.LatestVersion) != "":
@@ -150,14 +191,21 @@ func codexUpgradeOwnerNoticeSections(lines ...string) []control.FeishuCardTextSe
 	return control.CommandCatalogSummarySections(lines...)
 }
 
-func codexUpgradeBusyNoticeLines(check codexUpgradeCheckResult) []string {
-	if len(check.BusyReasons) == 0 {
+func backendUpgradeBusyNoticeLines(preflight backendUpgradePreflightResult) []string {
+	if len(preflight.BlockedReasons) == 0 && len(preflight.BusyReasons) == 0 {
 		return nil
 	}
-	return []string{
-		"当前还有其他窗口在运行或待处理，暂时不能开始升级。",
-		"等其他窗口空闲后，再点一次“再次检查”。",
+	lines := make([]string, 0, len(preflight.BlockedReasons)+2)
+	if len(preflight.BlockedReasons) > 0 {
+		for _, reason := range preflight.BlockedReasons {
+			lines = append(lines, "• "+reason)
+		}
 	}
+	lines = append(lines,
+		"当前还有其他窗口或 AI Team 角色在运行，暂时不能开始升级。",
+		"等所有相关会话空闲后，再点一次“再次检查”。",
+	)
+	return lines
 }
 
 func codexUpgradeOwnerReadyButtons(flow *codexupgraderuntime.OwnerCardFlowRecord) []control.CommandCatalogButton {
@@ -166,7 +214,14 @@ func codexUpgradeOwnerReadyButtons(flow *codexupgraderuntime.OwnerCardFlowRecord
 	}
 	buttons := []control.CommandCatalogButton{}
 	if flow.HasUpdate && flow.CanUpgrade {
-		buttons = append(buttons, codexUpgradeOwnerButton("确认升级", flow.FlowID, upgradeOwnerActionConfirm, "primary"))
+		if len(flow.ExternalProcesses) > 0 {
+			buttons = append(buttons,
+				codexUpgradeOwnerButton("结束外部进程并升级", flow.FlowID, upgradeOwnerActionConfirmKillExternal, "primary"),
+				codexUpgradeOwnerButton("仅升级（不结束外部进程）", flow.FlowID, upgradeOwnerActionConfirm, "default"),
+			)
+		} else {
+			buttons = append(buttons, codexUpgradeOwnerButton("确认升级", flow.FlowID, upgradeOwnerActionConfirm, "primary"))
+		}
 	}
 	label := "检查更新"
 	if flow.Checked {
@@ -177,38 +232,47 @@ func codexUpgradeOwnerReadyButtons(flow *codexupgraderuntime.OwnerCardFlowRecord
 }
 
 func codexUpgradeOwnerOpenEvent(surfaceID string, flow *codexupgraderuntime.OwnerCardFlowRecord) eventcontract.Event {
+	displayName := ownerFlowDisplayName(flow)
+	openLines := []string{
+		"这里不会自动检查更新。",
+		"点击“检查更新”时，才会去确认最新版本与活动会话状态。",
+	}
+	if flow != nil && flow.Inspection.Strategy == backendupgrade.StrategyCLISelfUpdate {
+		openLines = []string{
+			fmt.Sprintf("点击“检查更新”将检查当前 %s 会话与外部进程，确认安全后可一键升级。", displayName),
+		}
+	}
 	return codexUpgradeOwnerCardEvent(
 		surfaceID,
 		flow,
-		"Codex 升级",
+		fmt.Sprintf("%s 升级", displayName),
 		"",
 		codexUpgradeOwnerContextSections(flow),
-		codexUpgradeOwnerNoticeSections(
-			"这里不会自动检查更新。",
-			"点击“检查更新”时，才会去确认 npm 上的最新版本。",
-		),
+		codexUpgradeOwnerNoticeSections(openLines...),
 		codexUpgradeOwnerReadyButtons(flow),
 		false,
 	)
 }
 
 func codexUpgradeOwnerCheckingEvent(surfaceID string, flow *codexupgraderuntime.OwnerCardFlowRecord) eventcontract.Event {
+	displayName := ownerFlowDisplayName(flow)
 	return codexUpgradeOwnerCardEvent(
 		surfaceID,
 		flow,
-		"正在检查 Codex 更新",
+		fmt.Sprintf("正在检查 %s 更新", displayName),
 		"progress",
 		codexUpgradeOwnerContextSections(flow),
-		codexUpgradeOwnerNoticeSections("正在确认当前版本、最新版本和是否可以开始升级。"),
+		codexUpgradeOwnerNoticeSections("正在确认当前版本、运行中的会话与外部进程。"),
 		nil,
 		false,
 	)
 }
 
 func codexUpgradeOwnerStableEvent(surfaceID string, flow *codexupgraderuntime.OwnerCardFlowRecord, extraLines ...string) eventcontract.Event {
-	title := "Codex 升级"
+	displayName := ownerFlowDisplayName(flow)
+	title := fmt.Sprintf("%s 升级", displayName)
 	theme := ""
-	lines := make([]string, 0, len(extraLines)+3)
+	lines := make([]string, 0, len(extraLines)+6)
 	for _, line := range extraLines {
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, strings.TrimSpace(line))
@@ -218,20 +282,26 @@ func codexUpgradeOwnerStableEvent(surfaceID string, flow *codexupgraderuntime.Ow
 	case !flow.Checked:
 		lines = append(lines, "这里不会自动检查更新。需要时可以继续点“检查更新”。")
 	case !flow.HasUpdate:
-		title = "Codex 已是最新版本"
+		title = fmt.Sprintf("%s 已是最新版本", displayName)
 		theme = "success"
 		lines = append(lines, fmt.Sprintf("当前已经是最新版本 %s。", xutil.FirstNonEmpty(strings.TrimSpace(flow.CurrentVersion), strings.TrimSpace(flow.LatestVersion), "unknown")))
 		lines = append(lines, "如果还想再确认一次，可以继续点“再次检查”。")
 	case flow.CanUpgrade:
 		title = "发现可升级版本"
 		theme = "approval"
+		if len(flow.ExternalProcesses) > 0 {
+			lines = append(lines, fmt.Sprintf("检测到 %d 个同路径外部进程（确认无人使用后再选择一并结束）：", len(flow.ExternalProcesses)))
+			lines = append(lines, formatExternalProcessPreviewLines(flow.ExternalProcesses, 4)...)
+		} else {
+			lines = append(lines, "未检测到占用会话，升级前会先停止空闲托管实例与预热槽。")
+		}
 		lines = append(lines, "确认升级前会再次校验是否仍然可以开始。")
 	case flow.HasUpdate:
 		title = "发现新版本，但暂时不能升级"
 		if len(lines) == 0 {
 			lines = append(lines,
-				"当前还有其他窗口在运行或待处理，暂时不能开始升级。",
-				"等其他窗口空闲后，再点一次“再次检查”。",
+				"当前还有其他窗口或 AI Team 角色在运行，暂时不能开始升级。",
+				"等所有相关会话空闲后，再点一次“再次检查”。",
 			)
 		}
 	default:
@@ -250,14 +320,15 @@ func codexUpgradeOwnerStableEvent(surfaceID string, flow *codexupgraderuntime.Ow
 }
 
 func codexUpgradeOwnerRunningEvent(surfaceID string, flow *codexupgraderuntime.OwnerCardFlowRecord) eventcontract.Event {
+	displayName := ownerFlowDisplayName(flow)
 	return codexUpgradeOwnerCardEvent(
 		surfaceID,
 		flow,
-		"正在升级 Codex",
+		fmt.Sprintf("正在升级 %s", displayName),
 		"progress",
 		codexUpgradeOwnerContextSections(flow),
 		codexUpgradeOwnerNoticeSections(
-			"正在安装目标版本，并准备重启正在运行的 child Codex。",
+			fmt.Sprintf("正在停止空闲进程并升级 %s。", displayName),
 			"普通输入已暂停，完成后会自动恢复。",
 		),
 		nil,
@@ -285,30 +356,41 @@ func codexUpgradeOwnerTerminalEvent(surfaceID string, flow *codexupgraderuntime.
 }
 
 func (a *App) standaloneCodexUpgradeVisibleLocked() bool {
-	installation, err := a.inspectStandaloneCodexInstallation(context.Background())
+	installation, err := a.inspectStandaloneCodexInstallationLocked(context.Background())
 	return err == nil && installation.Upgradeable()
 }
 
 func (a *App) openCodexUpgradeOwnerFlowLocked(command control.DaemonCommand) []eventcontract.Event {
+	return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendCodex)
+}
+
+func (a *App) openBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, backend agentproto.Backend) []eventcontract.Event {
+	backend = normalizeDaemonBackend(backend)
 	if tx := a.codexUpgradeRuntime.Active; tx != nil {
+		txDisplayName := backendupgrade.DisplayName(normalizeDaemonBackend(tx.Backend))
 		if strings.TrimSpace(tx.InitiatorSurface) == strings.TrimSpace(command.SurfaceSessionID) {
-			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_running", "当前 Codex 升级已经在进行中，请查看现有升级卡片。")}
+			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_running", fmt.Sprintf("当前 %s 升级已经在进行中，请查看现有升级卡片。", txDisplayName))}
 		}
-		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_running", "当前正在升级 Codex。只有发起升级的窗口会继续显示进度。")}
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_running", fmt.Sprintf("当前正在升级 %s。只有发起升级的窗口会继续显示进度。", txDisplayName))}
 	}
-	installation, err := a.inspectStandaloneCodexInstallation(context.Background())
+	ins, err := a.inspectBackendForUpgradeLocked(context.Background(), backend, false)
+	displayName := backendupgrade.DisplayName(backend)
 	if err != nil {
-		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_detect_failed", fmt.Sprintf("读取 Codex 安装状态失败：%v", err))}
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_detect_failed", fmt.Sprintf("读取 %s 安装状态失败：%v", displayName, err))}
 	}
-	if !installation.Upgradeable() {
-		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_unavailable", "当前 Codex 不是可在这里升级的独立安装，因此不会显示这个升级入口。")}
+	if !ins.Upgradeable {
+		if ins.Strategy == backendupgrade.StrategyVSCodeBundle {
+			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_unavailable", "当前 Codex 不是可在这里升级的独立安装，因此不会显示这个升级入口。")}
+		}
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_unavailable", xutil.FirstNonEmpty(ins.Problem, fmt.Sprintf("当前 %s 环境不支持在这里一键升级。", displayName)))}
 	}
 	messageID := ""
 	if command.FromCardAction {
 		messageID = command.SourceMessageID
 	}
-	flow := a.newCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, a.service.SurfaceActorUserID(command.SurfaceSessionID), messageID)
-	flow.CurrentVersion = installation.CurrentVersion()
+	flow := a.newBackendUpgradeOwnerFlowLocked(backend, command.SurfaceSessionID, a.service.SurfaceActorUserID(command.SurfaceSessionID), messageID)
+	flow.Inspection = ins
+	flow.CurrentVersion = ins.CurrentVersion
 	return []eventcontract.Event{codexUpgradeOwnerOpenEvent(command.SurfaceSessionID, flow)}
 }
 
@@ -318,15 +400,16 @@ func (a *App) startCodexUpgradeOwnerCheckLocked(command control.DaemonCommand) [
 		return blocked
 	}
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageChecking)
-	go a.runCodexUpgradeOwnerCheck(flow.FlowID, command.SurfaceSessionID)
+	backend := normalizeOwnerFlowBackend(flow)
+	go a.runBackendUpgradeOwnerCheck(flow.FlowID, backend, command.SurfaceSessionID)
 	return []eventcontract.Event{codexUpgradeOwnerCheckingEvent(command.SurfaceSessionID, flow)}
 }
 
-func (a *App) runCodexUpgradeOwnerCheck(flowID, surfaceID string) {
+func (a *App) runBackendUpgradeOwnerCheck(flowID string, backend agentproto.Backend, surfaceID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), codexUpgradeCheckTimeout)
 	defer cancel()
 
-	check, err := a.checkStandaloneCodexUpgrade(ctx, surfaceID)
+	preflight, err := a.preflightBackendUpgrade(ctx, backend, surfaceID, true)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -335,29 +418,31 @@ func (a *App) runCodexUpgradeOwnerCheck(flowID, surfaceID string) {
 	}
 	var events []eventcontract.Event
 	if err != nil {
-		events = a.finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID, codexUpgradeCheckResult{}, fmt.Sprintf("检查更新失败：%v", err))
+		events = a.finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID, backendUpgradePreflightResult{Backend: backend}, fmt.Sprintf("检查更新失败：%v", err))
 	} else {
-		events = a.finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID, check, "")
+		events = a.finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID, preflight, "")
 	}
 	if len(events) != 0 {
 		a.handleUIEventsLocked(context.Background(), events)
 	}
 }
 
-func (a *App) finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID string, check codexUpgradeCheckResult, extraLine string) []eventcontract.Event {
+func (a *App) finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID string, preflight backendUpgradePreflightResult, extraLine string) []eventcontract.Event {
 	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, a.service.SurfaceActorUserID(surfaceID))
 	if blocked != nil {
 		return blocked
 	}
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageReady)
-	if check.Installation.Upgradeable() {
-		flow.CurrentVersion = xutil.FirstNonEmpty(strings.TrimSpace(check.CurrentVersion), strings.TrimSpace(check.Installation.CurrentVersion()))
+	flow.Inspection = preflight.Inspection
+	if preflight.Upgradeable {
+		flow.CurrentVersion = xutil.FirstNonEmpty(strings.TrimSpace(preflight.CurrentVersion), strings.TrimSpace(flow.CurrentVersion))
 	}
-	flow.LatestVersion = strings.TrimSpace(check.LatestVersion)
-	flow.TargetVersion = strings.TrimSpace(check.LatestVersion)
-	flow.Checked = check.Installation.Upgradeable()
-	flow.HasUpdate = check.HasUpdate
-	flow.CanUpgrade = check.CanUpgrade
+	flow.LatestVersion = strings.TrimSpace(preflight.LatestVersion)
+	flow.TargetVersion = strings.TrimSpace(preflight.TargetVersion)
+	flow.Checked = preflight.Upgradeable
+	flow.HasUpdate = preflight.HasUpdate
+	flow.CanUpgrade = preflight.CanUpgrade
+	flow.ExternalProcesses = append([]codexupgraderuntime.ExternalProcessInfo(nil), preflight.ExternalProcesses...)
 	if !flow.Checked {
 		flow.Stage = codexupgraderuntime.OwnerFlowStageOpen
 	}
@@ -365,16 +450,15 @@ func (a *App) finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID string, check
 	if strings.TrimSpace(extraLine) != "" {
 		lines = append(lines, strings.TrimSpace(extraLine))
 	}
-	if check.Installation.BundleBacked() {
+	if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle {
 		lines = append(lines, "当前 Codex 由 VS Code bundle 提供，不走这里的独立升级流程。")
 		flow.Checked = false
 		flow.HasUpdate = false
 		flow.CanUpgrade = false
 		flow.LatestVersion = ""
 		flow.TargetVersion = ""
-	}
-	if !check.Installation.Upgradeable() && !check.Installation.BundleBacked() && strings.TrimSpace(check.Installation.Problem) != "" {
-		lines = append(lines, fmt.Sprintf("当前 Codex 不支持这里升级：%s", strings.TrimSpace(check.Installation.Problem)))
+	} else if !preflight.Upgradeable && strings.TrimSpace(preflight.Problem) != "" {
+		lines = append(lines, fmt.Sprintf("当前 %s 不支持这里升级：%s", ownerFlowDisplayName(flow), strings.TrimSpace(preflight.Problem)))
 		flow.Checked = false
 		flow.HasUpdate = false
 		flow.CanUpgrade = false
@@ -382,21 +466,23 @@ func (a *App) finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID string, check
 		flow.TargetVersion = ""
 	}
 	if flow.HasUpdate && !flow.CanUpgrade {
-		lines = append(lines, codexUpgradeBusyNoticeLines(check)...)
+		lines = append(lines, backendUpgradeBusyNoticeLines(preflight)...)
 	}
 	return []eventcontract.Event{codexUpgradeOwnerStableEvent(surfaceID, flow, lines...)}
 }
 
-func (a *App) confirmCodexUpgradeOwnerFlowLocked(command control.DaemonCommand) []eventcontract.Event {
+func (a *App) confirmBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, killExternal bool) []eventcontract.Event {
 	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
 	if blocked != nil {
 		return blocked
 	}
 	if flow.Stage != codexupgraderuntime.OwnerFlowStageReady || !flow.Checked || !flow.HasUpdate || !flow.CanUpgrade {
-		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_owner_invalid_stage", "当前这张 Codex 升级卡片还不在可确认状态，请先重新检查。")}
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_owner_invalid_stage", fmt.Sprintf("当前这张 %s 升级卡片还不在可确认状态，请先重新检查。", ownerFlowDisplayName(flow)))}
 	}
+	backend := normalizeOwnerFlowBackend(flow)
+	flow.KillExternal = killExternal
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageChecking)
-	go a.runCodexUpgradeOwnerConfirm(flow.FlowID, command.SurfaceSessionID)
+	go a.runBackendUpgradeOwnerConfirm(flow.FlowID, backend, command.SurfaceSessionID, killExternal)
 	return []eventcontract.Event{codexUpgradeOwnerCardEvent(
 		command.SurfaceSessionID,
 		flow,
@@ -409,28 +495,40 @@ func (a *App) confirmCodexUpgradeOwnerFlowLocked(command control.DaemonCommand) 
 	)}
 }
 
-func (a *App) runCodexUpgradeOwnerConfirm(flowID, surfaceID string) {
+func (a *App) runBackendUpgradeOwnerConfirm(flowID string, backend agentproto.Backend, surfaceID string, killExternal bool) {
 	a.mu.Lock()
 	flow := a.activeCodexUpgradeOwnerFlowLocked()
 	targetVersion := ""
 	actorUserID := ""
+	var extTargets []relayruntime.ProcessTarget
 	if flow != nil && strings.TrimSpace(flow.FlowID) == strings.TrimSpace(flowID) {
 		targetVersion = flow.TargetVersion
 		actorUserID = flow.OwnerUserID
+		if killExternal {
+			for _, proc := range flow.ExternalProcesses {
+				extTargets = append(extTargets, relayruntime.ProcessTarget{
+					PID:       proc.PID,
+					StartTime: proc.StartTime,
+				})
+			}
+		}
 	}
 	a.mu.Unlock()
 
-	err := a.startStandaloneCodexUpgrade(context.Background(), codexUpgradeStartRequest{
+	_, err := a.startBackendUpgrade(context.Background(), backendUpgradeStartRequest{
+		Backend:          backend,
 		SurfaceSessionID: surfaceID,
 		ActorUserID:      actorUserID,
-		TargetVersion:    targetVersion,
-		OnComplete: func(err error) {
+		KillExternal:     killExternal,
+		ExternalTargets:  extTargets,
+		ExpectedVersion:  targetVersion,
+		OnComplete: func(snap codexupgraderuntime.TransactionSnapshot, runErr error) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if a.shuttingDown {
 				return
 			}
-			events := a.finishCodexUpgradeOwnerRunLocked(surfaceID, flowID, err)
+			events := a.finishBackendUpgradeOwnerRunLocked(surfaceID, flowID, snap, runErr)
 			if len(events) != 0 {
 				a.handleUIEventsLocked(context.Background(), events)
 			}
@@ -439,7 +537,7 @@ func (a *App) runCodexUpgradeOwnerConfirm(flowID, surfaceID string) {
 
 	if err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), codexUpgradeCheckTimeout)
-		check, checkErr := a.checkStandaloneCodexUpgrade(ctx, surfaceID)
+		preflight, checkErr := a.preflightBackendUpgrade(ctx, backend, surfaceID, true)
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -448,9 +546,9 @@ func (a *App) runCodexUpgradeOwnerConfirm(flowID, surfaceID string) {
 		}
 		var events []eventcontract.Event
 		if checkErr != nil {
-			events = a.finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID, codexUpgradeCheckResult{}, fmt.Sprintf("确认升级失败：%v", err))
+			events = a.finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID, backendUpgradePreflightResult{Backend: backend}, fmt.Sprintf("确认升级失败：%v", err))
 		} else {
-			events = a.finishCodexUpgradeOwnerCheckLocked(surfaceID, flowID, check, fmt.Sprintf("确认升级失败：%v", err))
+			events = a.finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID, preflight, fmt.Sprintf("确认升级失败：%v", err))
 		}
 		if len(events) != 0 {
 			a.handleUIEventsLocked(context.Background(), events)
@@ -470,32 +568,53 @@ func (a *App) runCodexUpgradeOwnerConfirm(flowID, surfaceID string) {
 	a.handleUIEventsLocked(context.Background(), []eventcontract.Event{codexUpgradeOwnerRunningEvent(surfaceID, flow)})
 }
 
-func (a *App) finishCodexUpgradeOwnerRunLocked(surfaceID, flowID string, runErr error) []eventcontract.Event {
+func (a *App) finishBackendUpgradeOwnerRunLocked(surfaceID, flowID string, snap codexupgraderuntime.TransactionSnapshot, runErr error) []eventcontract.Event {
 	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, a.service.SurfaceActorUserID(surfaceID))
 	if blocked != nil {
 		return blocked
 	}
+	displayName := ownerFlowDisplayName(flow)
+	cmdText := ownerFlowCommandText(normalizeOwnerFlowBackend(flow))
 	if runErr != nil {
 		a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageFailed)
+		lines := []string{runErr.Error()}
+		if strings.TrimSpace(snap.OutputTail) != "" {
+			lines = append(lines, "日志摘要：\n"+strings.TrimSpace(snap.OutputTail))
+		}
+		lines = append(lines, fmt.Sprintf("需要时可以重新发送 `%s` 再检查一次。", cmdText))
 		event := codexUpgradeOwnerTerminalEvent(
 			surfaceID,
 			flow,
-			"Codex 升级失败",
+			fmt.Sprintf("%s 升级失败", displayName),
 			"error",
-			runErr.Error(),
-			"需要时可以重新发送 `/upgrade codex` 再检查一次。",
+			lines...,
 		)
 		a.clearCodexUpgradeOwnerFlowLocked()
 		return []eventcontract.Event{event}
 	}
-	flow.CurrentVersion = xutil.FirstNonEmpty(strings.TrimSpace(flow.TargetVersion), strings.TrimSpace(flow.LatestVersion), strings.TrimSpace(flow.CurrentVersion))
+	flow.CurrentVersion = xutil.FirstNonEmpty(strings.TrimSpace(snap.AfterVersion), strings.TrimSpace(flow.TargetVersion), strings.TrimSpace(flow.LatestVersion), strings.TrimSpace(flow.CurrentVersion))
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageSucceeded)
+	summary := fmt.Sprintf("已升级到 %s。", xutil.FirstNonEmpty(strings.TrimSpace(flow.CurrentVersion), "latest"))
+	var details []string
+	if snap.StoppedManagedCount > 0 {
+		details = append(details, fmt.Sprintf("已停止托管实例 %d 个", snap.StoppedManagedCount))
+	}
+	if snap.StoppedTeamCount > 0 {
+		details = append(details, fmt.Sprintf("已回收 Team 预热槽 %d 个", snap.StoppedTeamCount))
+	}
+	if snap.KilledExternalCount > 0 {
+		details = append(details, fmt.Sprintf("已结束外部进程 %d 个", snap.KilledExternalCount))
+	}
+	lines := []string{summary}
+	if len(details) > 0 {
+		lines = append(lines, strings.Join(details, "，")+"。")
+	}
 	event := codexUpgradeOwnerTerminalEvent(
 		surfaceID,
 		flow,
-		"Codex 升级完成",
+		fmt.Sprintf("%s 升级完成", displayName),
 		"success",
-		fmt.Sprintf("已升级到 %s。", xutil.FirstNonEmpty(strings.TrimSpace(flow.TargetVersion), strings.TrimSpace(flow.CurrentVersion), "unknown")),
+		lines...,
 	)
 	a.clearCodexUpgradeOwnerFlowLocked()
 	return []eventcontract.Event{event}
@@ -506,7 +625,9 @@ func (a *App) handleCodexUpgradeOwnerFlowCommandLocked(command control.DaemonCom
 	case upgradeOwnerActionCheck:
 		return a.startCodexUpgradeOwnerCheckLocked(command)
 	case upgradeOwnerActionConfirm:
-		return a.confirmCodexUpgradeOwnerFlowLocked(command)
+		return a.confirmBackendUpgradeOwnerFlowLocked(command, false)
+	case upgradeOwnerActionConfirmKillExternal:
+		return a.confirmBackendUpgradeOwnerFlowLocked(command, true)
 	default:
 		return nil
 	}

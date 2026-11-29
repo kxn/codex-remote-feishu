@@ -11,47 +11,140 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
+type BinaryResolveSource string
+
+const (
+	BinarySourceEnvOverride    BinaryResolveSource = "env_override"
+	BinarySourceConfigOverride BinaryResolveSource = "config_override"
+	BinarySourceUserShellPATH  BinaryResolveSource = "user_shell_path"
+	BinarySourceProcessPATH    BinaryResolveSource = "process_path"
+	BinarySourceFallbackDir    BinaryResolveSource = "fallback_dir"
+	BinarySourceVSCodeBundle   BinaryResolveSource = "vscode_bundle"
+)
+
+type ResolvedBackendBinary struct {
+	Path       string              `json:"path"`
+	RealPath   string              `json:"realPath,omitempty"`
+	Source     BinaryResolveSource `json:"source"`
+	Configured string              `json:"configured,omitempty"`
+	EnvKey     string              `json:"envKey,omitempty"`
+}
+
 type backendBinaryResolveSpec struct {
-	EnvKeys           []string
-	ConfiguredBinary  string
-	ConfigFieldLabel  string
-	DefaultBinaryName string
-	ExtraFallbackDirs func(env []string) string
-	NotFoundMessage   string
+	EnvKeys              []string
+	ConfiguredBinary     string
+	ConfigFieldLabel     string
+	DefaultBinaryName    string
+	SymbolicDefaultNames []string
+	ExtraFallbackDirs    func(env []string) string
+	FallbackResolver     func(env []string, configured string) (ResolvedBackendBinary, bool)
+	NotFoundMessage      string
 }
 
 func resolveBackendBinary(env []string, spec backendBinaryResolveSpec) (string, error) {
+	resolved, err := resolveBackendBinaryDetailed(env, spec)
+	if err != nil {
+		return "", err
+	}
+	return resolved.Path, nil
+}
+
+func resolveBackendBinaryDetailed(env []string, spec backendBinaryResolveSpec) (ResolvedBackendBinary, error) {
 	env = ensureHomeEnv(append([]string{}, env...))
 	for _, envName := range spec.EnvKeys {
 		if configured, ok := envutil.Lookup(env, envName); ok && strings.TrimSpace(configured) != "" {
 			resolved, err := resolveNamedBinaryCandidate(env, configured)
 			if err != nil {
-				return "", fmt.Errorf("resolve %s %q: %w", envName, strings.TrimSpace(configured), err)
+				return ResolvedBackendBinary{}, fmt.Errorf("resolve %s %q: %w", envName, strings.TrimSpace(configured), err)
 			}
-			return resolved, nil
+			return withRealExecutablePath(ResolvedBackendBinary{
+				Path:       resolved,
+				Source:     BinarySourceEnvOverride,
+				Configured: strings.TrimSpace(configured),
+				EnvKey:     envName,
+			}), nil
 		}
 	}
-	if configured := strings.TrimSpace(spec.ConfiguredBinary); configured != "" {
+	if configured := strings.TrimSpace(spec.ConfiguredBinary); configured != "" && !matchesSymbolicDefaultName(configured, spec.SymbolicDefaultNames) {
 		resolved, err := resolveNamedBinaryCandidate(env, configured)
 		if err != nil {
-			return "", fmt.Errorf("resolve %s %q: %w", spec.ConfigFieldLabel, configured, err)
+			return ResolvedBackendBinary{}, fmt.Errorf("resolve %s %q: %w", spec.ConfigFieldLabel, configured, err)
 		}
-		return resolved, nil
+		return withRealExecutablePath(ResolvedBackendBinary{
+			Path:       resolved,
+			Source:     BinarySourceConfigOverride,
+			Configured: configured,
+		}), nil
 	}
 	if resolved, err := resolveExecutableFromShellPATH(env, spec.DefaultBinaryName); err == nil && strings.TrimSpace(resolved) != "" {
-		return resolved, nil
+		return withRealExecutablePath(ResolvedBackendBinary{
+			Path:       resolved,
+			Source:     BinarySourceUserShellPATH,
+			Configured: strings.TrimSpace(spec.ConfiguredBinary),
+		}), nil
 	}
 	if resolved, err := resolveExecutableFromEnvPATH(env, spec.DefaultBinaryName); err == nil && strings.TrimSpace(resolved) != "" {
-		return resolved, nil
+		return withRealExecutablePath(ResolvedBackendBinary{
+			Path:       resolved,
+			Source:     BinarySourceProcessPATH,
+			Configured: strings.TrimSpace(spec.ConfiguredBinary),
+		}), nil
 	}
 	if spec.ExtraFallbackDirs != nil {
 		if fallbackDirs := strings.TrimSpace(spec.ExtraFallbackDirs(env)); fallbackDirs != "" {
 			if resolved, err := resolveExecutableFromPATHValue(spec.DefaultBinaryName, fallbackDirs, envutil.LookupOrEmpty(env, "PATHEXT")); err == nil && strings.TrimSpace(resolved) != "" {
-				return resolved, nil
+				return withRealExecutablePath(ResolvedBackendBinary{
+					Path:       resolved,
+					Source:     BinarySourceFallbackDir,
+					Configured: strings.TrimSpace(spec.ConfiguredBinary),
+				}), nil
 			}
 		}
 	}
-	return "", fmt.Errorf("%s", spec.NotFoundMessage)
+	if spec.FallbackResolver != nil {
+		if fallback, ok := spec.FallbackResolver(env, strings.TrimSpace(spec.ConfiguredBinary)); ok && strings.TrimSpace(fallback.Path) != "" {
+			if fallback.Configured == "" {
+				fallback.Configured = strings.TrimSpace(spec.ConfiguredBinary)
+			}
+			return withRealExecutablePath(fallback), nil
+		}
+	}
+	return ResolvedBackendBinary{}, fmt.Errorf("%s", spec.NotFoundMessage)
+}
+
+func matchesSymbolicDefaultName(value string, symbolic []string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	if trimmed == "" {
+		return false
+	}
+	for _, candidate := range symbolic {
+		if strings.ToLower(strings.TrimSpace(candidate)) == trimmed {
+			return true
+		}
+	}
+	return false
+}
+
+func withRealExecutablePath(resolved ResolvedBackendBinary) ResolvedBackendBinary {
+	resolved.Path = filepath.Clean(strings.TrimSpace(resolved.Path))
+	if resolved.Path == "" {
+		return resolved
+	}
+	realPath := resolved.Path
+	if target, err := filepath.EvalSymlinks(resolved.Path); err == nil && strings.TrimSpace(target) != "" {
+		realPath = filepath.Clean(target)
+	}
+	resolved.RealPath = realPath
+	return resolved
+}
+
+// ResolveExecutableInEnv resolves an executable path or symbolic command name
+// using the supplied environment's shell PATH (if available) and process PATH.
+func ResolveExecutableInEnv(env []string, name string) (string, error) {
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	return resolveNamedBinaryCandidate(ensureHomeEnv(append([]string{}, env...)), name)
 }
 
 func resolveNamedBinaryCandidate(env []string, value string) (string, error) {

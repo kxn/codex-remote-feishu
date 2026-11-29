@@ -16,6 +16,10 @@ func TestParseCommandTextRecognizesCanonicalSubcommands(t *testing.T) {
 		{text: "/upgrade track beta", wantMode: CommandSetTrack, wantTrack: ReleaseTrackBeta},
 		{text: "/upgrade latest", wantMode: CommandLatest},
 		{text: "/upgrade codex", wantMode: CommandCodex},
+		{text: "/upgrade claude", wantMode: CommandClaude},
+		{text: "/upgrade opencode", wantMode: CommandOpenCode},
+		{text: "/upgrade agy", wantMode: CommandAntigravity},
+		{text: "/upgrade antigravity", wantMode: CommandAntigravity},
 		{text: "/upgrade dev", wantMode: CommandDev},
 		{text: "/upgrade local", wantMode: CommandLocal},
 	}

@@ -4,23 +4,43 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/editor"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 func resolveNormalCodexBinary(configPath, configured string) (string, error) {
-	return resolveNormalCodexBinaryWithOptions(configPath, configured, true)
+	resolved, err := resolveNormalCodexBinaryWithOptions(configPath, configured, os.Environ(), true)
+	if err != nil {
+		return "", err
+	}
+	return resolved.Path, nil
 }
 
 // ResolveNormalCodexBinaryPreview returns the same effective binary selection
 // that the wrapper would use at runtime, but without rewriting config.
 func ResolveNormalCodexBinaryPreview(configured string) (string, error) {
-	return resolveNormalCodexBinaryWithOptions("", configured, false)
+	resolved, err := resolveNormalCodexBinaryWithOptions("", configured, os.Environ(), false)
+	if err != nil {
+		return "", err
+	}
+	return resolved.Path, nil
+}
+
+// ResolveNormalCodexBinaryPreviewWithEnv resolves the effective Codex binary and
+// its source metadata against the supplied environment without rewriting config.
+func ResolveNormalCodexBinaryPreviewWithEnv(env []string, configured string) (config.ResolvedBackendBinary, error) {
+	return resolveNormalCodexBinaryWithOptions("", configured, env, false)
+}
+
+// ResolveNormalCodexBinaryDetailedWithEnv resolves Codex using config + fresh env,
+// optionally self-healing legacy VS Code bundle paths back to symbolic "codex".
+func ResolveNormalCodexBinaryDetailedWithEnv(configPath, configured string, env []string, persist bool) (config.ResolvedBackendBinary, error) {
+	return resolveNormalCodexBinaryWithOptions(configPath, configured, env, persist)
 }
 
 // LooksLikeVSCodeBundleCodexPath reports whether the given path points into a
@@ -29,45 +49,60 @@ func LooksLikeVSCodeBundleCodexPath(path string) bool {
 	return looksLikeVSCodeBundleCodexPath(path)
 }
 
-func resolveNormalCodexBinaryWithOptions(configPath, configured string, persist bool) (string, error) {
+func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []string, persist bool) (config.ResolvedBackendBinary, error) {
 	configured = strings.TrimSpace(configured)
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	if envOverride := strings.TrimSpace(envutil.LookupOrEmpty(env, config.CodexRealBinaryEnv)); envOverride != "" {
+		return config.ResolveCodexBinaryDetailed(env, configured, nil)
+	}
 	if configured == "" {
-		return configured, nil
-	}
-	if strings.TrimSpace(os.Getenv(config.CodexRealBinaryEnv)) != "" {
-		return configured, nil
-	}
-	if looksLikePATHCodexCommand(configured) {
-		if _, err := exec.LookPath(configured); err == nil {
-			return configured, nil
-		}
-		if fallback := firstUsableVSCodeBundleCodex(configured); fallback != "" {
-			log.Printf("wrapper: PATH codex binary %q is unavailable; temporarily using vscode bundle codex %q", configured, fallback)
-			return fallback, nil
-		}
-		return "", fmt.Errorf("configured codex binary %q is not available in PATH and no usable vscode bundle codex is available", configured)
-	}
-	if !looksLikeVSCodeBundleCodexPath(configured) {
-		return configured, nil
+		return config.ResolvedBackendBinary{}, nil
 	}
 
-	if _, err := exec.LookPath("codex"); err == nil {
+	fallback := func(_ []string, target string) (config.ResolvedBackendBinary, bool) {
+		seed := target
+		if seed == "" || !looksLikeVSCodeBundleCodexPath(seed) {
+			seed = configured
+		}
+		bundle := firstUsableVSCodeBundleCodex(seed)
+		if bundle == "" {
+			return config.ResolvedBackendBinary{}, false
+		}
+		return config.ResolvedBackendBinary{
+			Path:   bundle,
+			Source: config.BinarySourceVSCodeBundle,
+		}, true
+	}
+
+	if looksLikeVSCodeBundleCodexPath(configured) {
+		resolved, err := config.ResolveCodexBinaryDetailed(env, "codex", fallback)
+		if err != nil {
+			return config.ResolvedBackendBinary{}, fmt.Errorf("shared normal codex binary points to vscode bundle path %q and no PATH codex or usable vscode bundle codex is available", configured)
+		}
 		if persist {
 			persistNormalCodexBinary(configPath, "codex")
 		}
-		log.Printf("wrapper: shared normal codex binary self-healed from vscode bundle path %q to PATH codex", configured)
-		return "codex", nil
-	}
-
-	if fallback := firstUsableVSCodeBundleCodex(configured); fallback != "" {
-		if persist {
-			persistNormalCodexBinary(configPath, "codex")
+		if resolved.Source == config.BinarySourceVSCodeBundle {
+			log.Printf("wrapper: shared normal codex binary points to vscode bundle path %q; PATH codex unavailable, temporarily using vscode bundle codex %q", configured, resolved.Path)
+		} else {
+			log.Printf("wrapper: shared normal codex binary self-healed from vscode bundle path %q to %s (%s)", configured, resolved.Path, resolved.Source)
 		}
-		log.Printf("wrapper: shared normal codex binary points to vscode bundle path %q; PATH codex unavailable, temporarily using vscode bundle codex %q", configured, fallback)
-		return fallback, nil
+		return resolved, nil
 	}
 
-	return "", fmt.Errorf("shared normal codex binary points to vscode bundle path %q and no PATH codex or usable vscode bundle codex is available", configured)
+	resolved, err := config.ResolveCodexBinaryDetailed(env, configured, fallback)
+	if err != nil {
+		if looksLikePATHCodexCommand(configured) {
+			return config.ResolvedBackendBinary{}, fmt.Errorf("configured codex binary %q is not available in PATH and no usable vscode bundle codex is available", configured)
+		}
+		return config.ResolvedBackendBinary{}, err
+	}
+	if looksLikePATHCodexCommand(configured) && resolved.Source == config.BinarySourceVSCodeBundle {
+		log.Printf("wrapper: PATH codex binary %q is unavailable; temporarily using vscode bundle codex %q", configured, resolved.Path)
+	}
+	return resolved, nil
 }
 
 func looksLikePATHCodexCommand(value string) bool {

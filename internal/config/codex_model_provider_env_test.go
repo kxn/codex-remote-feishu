@@ -245,11 +245,53 @@ func TestSupplementDetachedPATHMergesInteractiveShellPATH(t *testing.T) {
 		t.Fatal("PATH missing after supplement")
 	}
 	want := strings.Join([]string{
-		"/usr/bin",
-		"/bin",
 		"/opt/homebrew/bin",
 		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
 	}, string(os.PathListSeparator))
+	if value != want {
+		t.Fatalf("PATH = %q, want %q", value, want)
+	}
+}
+
+func TestSupplementDetachedPATHPrefersShellNVMOverStaleCurrentNVM(t *testing.T) {
+	originalLookup := lookupUserShellEnvValue
+	defer func() { lookupUserShellEnvValue = originalLookup }()
+	lookupUserShellEnvValue = func(env []string, key string) (string, error) {
+		return strings.Join([]string{"/mock/nvm/v22/bin", "/usr/bin"}, string(os.PathListSeparator)), nil
+	}
+
+	got := SupplementDetachedPATH([]string{
+		"PATH=" + strings.Join([]string{"/mock/nvm/v20/bin", "/usr/bin"}, string(os.PathListSeparator)),
+		"HOME=/tmp/demo",
+	})
+	value, ok := envutil.Lookup(got, "PATH")
+	if !ok {
+		t.Fatal("PATH missing")
+	}
+	want := strings.Join([]string{"/mock/nvm/v22/bin", "/usr/bin", "/mock/nvm/v20/bin"}, string(os.PathListSeparator))
+	if value != want {
+		t.Fatalf("PATH = %q, want %q", value, want)
+	}
+}
+
+func TestSupplementDetachedPATHPreservesExplicitPrependPATH(t *testing.T) {
+	originalLookup := lookupUserShellEnvValue
+	defer func() { lookupUserShellEnvValue = originalLookup }()
+	lookupUserShellEnvValue = func(env []string, key string) (string, error) {
+		return strings.Join([]string{"/opt/homebrew/bin", "/usr/bin"}, string(os.PathListSeparator)), nil
+	}
+
+	got := SupplementDetachedPATH([]string{
+		PrependPATHOverrideEnv + "=" + strings.Join([]string{"/team-bin", "/role-home/bin"}, string(os.PathListSeparator)),
+		"PATH=/usr/bin",
+	})
+	value, ok := envutil.Lookup(got, "PATH")
+	if !ok {
+		t.Fatal("PATH missing")
+	}
+	want := strings.Join([]string{"/team-bin", "/role-home/bin", "/opt/homebrew/bin", "/usr/bin"}, string(os.PathListSeparator))
 	if value != want {
 		t.Fatalf("PATH = %q, want %q", value, want)
 	}
@@ -298,7 +340,7 @@ env_key = "CUSTOM_API_KEY"
 			if !ok {
 				t.Fatal("CUSTOM_API_KEY lookup env missing PATH")
 			}
-			want := strings.Join([]string{"/usr/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator))
+			want := strings.Join([]string{"/opt/homebrew/bin", "/usr/bin"}, string(os.PathListSeparator))
 			if value != want {
 				t.Fatalf("PATH during CUSTOM_API_KEY lookup = %q, want %q", value, want)
 			}
@@ -316,7 +358,7 @@ env_key = "CUSTOM_API_KEY"
 	if lookupCalls != 2 {
 		t.Fatalf("lookup calls = %d, want 2", lookupCalls)
 	}
-	if value, ok := envutil.Lookup(got, "PATH"); !ok || value != strings.Join([]string{"/usr/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator)) {
+	if value, ok := envutil.Lookup(got, "PATH"); !ok || value != strings.Join([]string{"/opt/homebrew/bin", "/usr/bin"}, string(os.PathListSeparator)) {
 		t.Fatalf("PATH = %q ok=%v", value, ok)
 	}
 }
@@ -342,6 +384,17 @@ func TestShellLookupArgsKeepLoginShellForSh(t *testing.T) {
 	want := []string{"-lc", shellLookupScript(codexShellSh, "PATH")}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("shellLookupArgs(sh) = %#v, want %#v", got, want)
+	}
+}
+
+func TestShellLookupArgsUseLoginShellForFish(t *testing.T) {
+	got := shellLookupArgs(codexShellFish, "PATH")
+	want := []string{"-lc", shellLookupScript(codexShellFish, "PATH")}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("shellLookupArgs(fish) = %#v, want %#v", got, want)
+	}
+	if !strings.Contains(got[1], "string join ':'") {
+		t.Fatalf("fish PATH script missing string join: %q", got[1])
 	}
 }
 

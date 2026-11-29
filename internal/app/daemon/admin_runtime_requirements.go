@@ -1,14 +1,24 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
+	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
 )
 
@@ -34,8 +44,22 @@ type runtimeRequirementsResponse struct {
 	AntigravityBinary         string                    `json:"antigravityBinary,omitempty"`
 	ResolvedAntigravityBinary string                    `json:"resolvedAntigravityBinary,omitempty"`
 	LookupMode                string                    `json:"lookupMode,omitempty"`
+	Backends                  []backendRuntimeInfo      `json:"backends,omitempty"`
 	Checks                    []runtimeRequirementCheck `json:"checks"`
 	Notes                     []string                  `json:"notes,omitempty"`
+}
+
+type backendRuntimeInfo struct {
+	Backend        string `json:"backend"`
+	DisplayName    string `json:"displayName"`
+	Available      bool   `json:"available"`
+	Mode           string `json:"mode"`
+	ConfiguredPath string `json:"configuredPath,omitempty"`
+	ResolvedPath   string `json:"resolvedPath,omitempty"`
+	RealPath       string `json:"realPath,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 type runtimeRequirementCheck struct {
@@ -46,7 +70,11 @@ type runtimeRequirementCheck struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-func (a *App) handleRuntimeRequirementsDetect(w http.ResponseWriter, _ *http.Request) {
+func (a *App) handleRuntimeRequirementsDetect(w http.ResponseWriter, r *http.Request) {
+	refresh := r != nil && (strings.EqualFold(r.URL.Query().Get("refresh"), "1") || strings.EqualFold(r.URL.Query().Get("refresh"), "true"))
+	if refresh {
+		a.refreshRuntimeEnvironmentState()
+	}
 	payload, err := a.buildRuntimeRequirementsResponse()
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
@@ -57,6 +85,154 @@ func (a *App) handleRuntimeRequirementsDetect(w http.ResponseWriter, _ *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func (a *App) refreshRuntimeEnvironmentState() {
+	config.InvalidateUserShellEnvCache()
+	baseEnv := a.effectiveHeadlessBaseEnv()
+	if a.dynamicShellEnvEnabled() {
+		syncProcessPATHFromEnv(baseEnv)
+	}
+	loaded, err := a.loadAdminConfig()
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	if a.service != nil {
+		a.service.SetAntigravityAvailability(resolveAntigravityAvailability(baseEnv, loaded.Config.Antigravity.BinaryPath))
+		a.syncClaudeProfilesCatalogLocked(loaded.Config)
+		a.syncOpenCodeProfilesCatalogLocked(loaded.Config)
+	}
+	a.mu.Unlock()
+}
+
+type runtimeRequirementsBackendUpdateRequest struct {
+	BinaryPath *string `json:"binaryPath"`
+}
+
+func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *http.Request) {
+	rawBackend := strings.TrimSpace(r.PathValue("backend"))
+	backend, ok := normalizeRuntimeRequirementBackend(rawBackend)
+	if !ok {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "backend_invalid",
+			Message: "unsupported backend",
+			Details: rawBackend,
+		})
+		return
+	}
+
+	var req runtimeRequirementsBackendUpdateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "invalid_request_body",
+			Message: "invalid JSON body",
+			Details: err.Error(),
+		})
+		return
+	}
+	if req.BinaryPath == nil {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "binary_path_required",
+			Message: "binaryPath field is required (empty string resets to follow shell)",
+		})
+		return
+	}
+	nextPath := strings.TrimSpace(*req.BinaryPath)
+
+	a.adminConfigMu.Lock()
+	defer a.adminConfigMu.Unlock()
+
+	loaded, err := a.loadAdminConfig()
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "config_unavailable",
+			Message: "failed to load config",
+			Details: err.Error(),
+		})
+		return
+	}
+
+	baseEnv := a.effectiveHeadlessBaseEnv()
+	if nextPath != "" {
+		if _, err := resolveConfiguredBackendForValidation(backend, baseEnv, nextPath); err != nil {
+			writeAPIError(w, http.StatusBadRequest, apiError{
+				Code:    "binary_path_invalid",
+				Message: "指定的 CLI 路径不可执行或不存在",
+				Details: err.Error(),
+			})
+			return
+		}
+	}
+
+	switch backend {
+	case agentproto.BackendCodex:
+		if nextPath == "" {
+			loaded.Config.Wrapper.CodexRealBinary = config.DefaultAppConfig().Wrapper.CodexRealBinary
+		} else {
+			loaded.Config.Wrapper.CodexRealBinary = nextPath
+		}
+	case agentproto.BackendClaude:
+		loaded.Config.Claude.BinaryPath = nextPath
+	case agentproto.BackendOpenCode:
+		loaded.Config.OpenCode.BinaryPath = nextPath
+	case agentproto.BackendAntigravity:
+		loaded.Config.Antigravity.BinaryPath = nextPath
+	}
+
+	if err := config.WriteAppConfig(loaded.Path, loaded.Config); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "config_write_failed",
+			Message: "failed to save config",
+			Details: err.Error(),
+		})
+		return
+	}
+
+	if backend == agentproto.BackendCodex {
+		a.mu.Lock()
+		a.headlessRuntime.CodexRealBinary = strings.TrimSpace(loaded.Config.Wrapper.CodexRealBinary)
+		a.mu.Unlock()
+	} else if backend == agentproto.BackendAntigravity {
+		a.admin.antigravityModelsMu.Lock()
+		a.admin.antigravityModelsCache = nil
+		a.admin.antigravityModelsMu.Unlock()
+	}
+
+	a.refreshRuntimeEnvironmentState()
+	payload, err := a.buildRuntimeRequirementsResponse()
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "runtime_requirements_detect_failed",
+			Message: "failed to detect runtime requirements",
+			Details: err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func normalizeRuntimeRequirementBackend(raw string) (agentproto.Backend, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "agy" {
+		return agentproto.BackendAntigravity, true
+	}
+	return agentproto.ParseBackend(agentproto.Backend(trimmed))
+}
+
+func resolveConfiguredBackendForValidation(backend agentproto.Backend, env []string, candidate string) (config.ResolvedBackendBinary, error) {
+	switch backend {
+	case agentproto.BackendCodex:
+		return config.ResolveCodexBinaryDetailed(env, candidate, nil)
+	case agentproto.BackendClaude:
+		return config.ResolveClaudeBinaryDetailed(env, candidate)
+	case agentproto.BackendOpenCode:
+		return config.ResolveOpenCodeBinaryDetailed(env, candidate)
+	case agentproto.BackendAntigravity:
+		return config.ResolveAntigravityBinaryDetailed(env, candidate)
+	default:
+		return config.ResolvedBackendBinary{}, fmt.Errorf("unsupported backend %s", backend)
+	}
 }
 
 func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, error) {
@@ -77,18 +253,29 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	}
 	codexRealBinary, source := resolvedCodexRealBinarySetting(loaded)
 	lookupMode := codexBinaryLookupMode(codexRealBinary)
-	effectiveRealBinary, resolveErr := wrapper.ResolveNormalCodexBinaryPreview(codexRealBinary)
+	codexDetailed, resolveErr := wrapper.ResolveNormalCodexBinaryPreviewWithEnv(baseEnv, codexRealBinary)
 	resolvedRealBinary := ""
-	if resolveErr == nil && strings.TrimSpace(effectiveRealBinary) != "" {
-		resolvedRealBinary, resolveErr = resolveExecutablePath(effectiveRealBinary)
+	if resolveErr == nil && strings.TrimSpace(codexDetailed.Path) != "" {
+		resolvedRealBinary = canonicalSymlinkOrClean(codexDetailed.Path)
+		if strings.TrimSpace(codexDetailed.RealPath) != "" {
+			codexDetailed.RealPath = filepath.Clean(codexDetailed.RealPath)
+		} else {
+			codexDetailed.RealPath = resolvedRealBinary
+		}
 	}
-	resolvedClaudeBinary, claudeResolveErr := resolveClaudeBinaryForRuntimeRequirements(baseEnv)
-	openCodeBinary := strings.TrimSpace(loaded.Config.OpenCode.BinaryPath)
-	resolvedOpenCodeBinary, openCodeResolveErr := resolveOpenCodeBinaryForRuntimeRequirements(baseEnv, openCodeBinary)
-	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
-	resolvedAntigravityBinary, antigravityResolveErr := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, antigravityBinary)
 
-	checks := make([]runtimeRequirementCheck, 0, 6)
+	claudeConfigured := strings.TrimSpace(loaded.Config.Claude.BinaryPath)
+	claudeDetailed, claudeResolveErr := resolveClaudeForRequirements(baseEnv, claudeConfigured)
+	openCodeBinary := strings.TrimSpace(loaded.Config.OpenCode.BinaryPath)
+	openCodeDetailed, openCodeResolveErr := resolveOpenCodeForRequirements(baseEnv, openCodeBinary)
+	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
+	antigravityDetailed, antigravityResolveErr := resolveAntigravityForRequirements(baseEnv, antigravityBinary)
+
+	resolvedClaudeBinary := claudeDetailed.Path
+	resolvedOpenCodeBinary := openCodeDetailed.Path
+	resolvedAntigravityBinary := antigravityDetailed.Path
+
+	checks := make([]runtimeRequirementCheck, 0, 7)
 	launcherReady := true
 	codexReady := false
 	claudeReady := false
@@ -178,7 +365,7 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			ID:      "lookup_mode",
 			Title:   "二进制定位方式",
 			Status:  runtimeRequirementStatusPass,
-			Summary: "当前使用绝对路径定位真实 codex，服务环境更稳定。",
+			Summary: "当前已手动指定 codex 绝对路径；如升级 NVM 或迁移安装目录，请记得同步或恢复跟随 Shell。",
 			Detail:  codexRealBinary,
 		})
 	case "explicit_relative":
@@ -191,15 +378,53 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Detail:  codexRealBinary,
 		})
 	case "path_search":
-		hasWarn = true
 		checks = append(checks, runtimeRequirementCheck{
 			ID:      "lookup_mode",
 			Title:   "二进制定位方式",
-			Status:  runtimeRequirementStatusWarn,
-			Summary: "当前通过 PATH 解析真实 codex。现在可用，但服务环境的 PATH 变化可能让它失效。",
+			Status:  runtimeRequirementStatusPass,
+			Summary: "当前跟随 Shell PATH 自动定位真实 codex（推荐），升级 NVM/CLI 后会自动同步。",
 			Detail:  codexRealBinary,
 		})
 	}
+
+	codexConfigured := codexRealBinary
+	if source == "default" || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex") || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.exe") {
+		codexConfigured = ""
+	}
+	backends := buildBackendRuntimeInfos(baseEnv, []backendRuntimeProbeSpec{
+		{
+			Backend:        string(agentproto.BackendCodex),
+			DisplayName:    "Codex",
+			EnvOverrideKey: config.CodexRealBinaryEnv,
+			ConfiguredPath: codexConfigured,
+			Resolved:       codexDetailed,
+			ResolveErr:     resolveErr,
+		},
+		{
+			Backend:        string(agentproto.BackendClaude),
+			DisplayName:    "Claude",
+			EnvOverrideKey: config.ClaudeBinaryEnv,
+			ConfiguredPath: claudeConfigured,
+			Resolved:       claudeDetailed,
+			ResolveErr:     claudeResolveErr,
+		},
+		{
+			Backend:        string(agentproto.BackendOpenCode),
+			DisplayName:    "OpenCode",
+			EnvOverrideKey: config.OpenCodeBinaryEnv,
+			ConfiguredPath: openCodeBinary,
+			Resolved:       openCodeDetailed,
+			ResolveErr:     openCodeResolveErr,
+		},
+		{
+			Backend:        string(agentproto.BackendAntigravity),
+			DisplayName:    "Antigravity",
+			EnvOverrideKey: config.AntigravityBinaryEnv,
+			ConfiguredPath: antigravityBinary,
+			Resolved:       antigravityDetailed,
+			ResolveErr:     antigravityResolveErr,
+		},
+	})
 
 	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady)
 	summary := "当前机器已满足基础运行条件，可以继续后面的可选配置。"
@@ -224,11 +449,182 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		AntigravityBinary:         antigravityBinary,
 		ResolvedAntigravityBinary: resolvedAntigravityBinary,
 		LookupMode:                lookupMode,
+		Backends:                  backends,
 		Checks:                    checks,
 		Notes: []string{
 			"这里只检查基础运行条件，不检查登录状态、账号配置或 provider 凭据。",
 		},
 	}, nil
+}
+
+type backendRuntimeProbeSpec struct {
+	Backend        string
+	DisplayName    string
+	EnvOverrideKey string
+	ConfiguredPath string
+	Resolved       config.ResolvedBackendBinary
+	ResolveErr     error
+}
+
+func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec) []backendRuntimeInfo {
+	out := make([]backendRuntimeInfo, len(specs))
+	var wg sync.WaitGroup
+	for i, spec := range specs {
+		mode := backendResolutionMode(baseEnv, spec)
+		info := backendRuntimeInfo{
+			Backend:        spec.Backend,
+			DisplayName:    spec.DisplayName,
+			Available:      spec.ResolveErr == nil && strings.TrimSpace(spec.Resolved.Path) != "",
+			Mode:           mode,
+			ConfiguredPath: strings.TrimSpace(spec.ConfiguredPath),
+			ResolvedPath:   strings.TrimSpace(spec.Resolved.Path),
+			RealPath:       strings.TrimSpace(spec.Resolved.RealPath),
+			Source:         string(spec.Resolved.Source),
+			Error:          errorDetail(spec.ResolveErr),
+		}
+		if info.RealPath == "" && info.ResolvedPath != "" {
+			info.RealPath = canonicalSymlinkOrClean(info.ResolvedPath)
+		}
+		out[i] = info
+		if info.Available {
+			idx := i
+			binaryPath := info.ResolvedPath
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+				defer cancel()
+				out[idx].Version = probeCLIVersionString(ctx, binaryPath, baseEnv)
+			}()
+		}
+	}
+	wg.Wait()
+	return out
+}
+
+func backendResolutionMode(baseEnv []string, spec backendRuntimeProbeSpec) string {
+	if spec.Resolved.Source == config.BinarySourceEnvOverride {
+		return "env_override"
+	}
+	if spec.EnvOverrideKey != "" && strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, spec.EnvOverrideKey)) != "" {
+		return "env_override"
+	}
+	if spec.Backend == string(agentproto.BackendAntigravity) {
+		for _, k := range []string{config.AntigravityConfiguredBinaryEnv, config.AntigravityBinaryEnv, config.AntigravityAltBinaryEnv} {
+			if strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, k)) != "" {
+				return "env_override"
+			}
+		}
+	}
+	if spec.Resolved.Source == config.BinarySourceConfigOverride || strings.TrimSpace(spec.ConfiguredPath) != "" {
+		return "manual_config"
+	}
+	return "follow_shell"
+}
+
+func probeCLIVersionString(ctx context.Context, binaryPath string, baseEnv []string) string {
+	binaryPath = strings.TrimSpace(binaryPath)
+	if binaryPath == "" {
+		return ""
+	}
+	cmd := execlaunch.CommandContext(ctx, binaryPath, "--version")
+	cmd.Stdin = nil
+	if len(baseEnv) > 0 {
+		cmd.Env = append([]string{}, baseEnv...)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &limitedVersionWriter{buf: &stdout, max: 512}
+	cmd.Stderr = &limitedVersionWriter{buf: &stderr, max: 512}
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	return parseCLIVersionString(stdout.String() + "\n" + stderr.String())
+}
+
+type limitedVersionWriter struct {
+	buf *bytes.Buffer
+	max int
+}
+
+func (w *limitedVersionWriter) Write(p []byte) (int, error) {
+	remaining := w.max - w.buf.Len()
+	if remaining > 0 {
+		chunk := p
+		if len(chunk) > remaining {
+			chunk = chunk[:remaining]
+		}
+		_, _ = w.buf.Write(chunk)
+	}
+	return len(p), nil
+}
+
+func parseCLIVersionString(raw string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		for _, field := range strings.Fields(line) {
+			candidate := strings.TrimPrefix(strings.Trim(field, "(),[]"), "v")
+			if looksLikeVersionToken(candidate) {
+				return candidate
+			}
+		}
+		return line
+	}
+	return ""
+}
+
+func looksLikeVersionToken(token string) bool {
+	if len(token) < 3 || token[0] < '0' || token[0] > '9' {
+		return false
+	}
+	return strings.Count(token, ".") >= 1
+}
+
+func resolveClaudeForRequirements(baseEnv []string, configured string) (config.ResolvedBackendBinary, error) {
+	if reflect.ValueOf(resolveClaudeBinaryForRuntimeRequirements).Pointer() != reflect.ValueOf(config.ResolveClaudeBinary).Pointer() {
+		resolved, err := resolveClaudeBinaryForRuntimeRequirements(baseEnv)
+		if err != nil {
+			return config.ResolvedBackendBinary{}, err
+		}
+		return config.ResolvedBackendBinary{
+			Path:     resolved,
+			RealPath: canonicalExecutablePath(resolved),
+			Source:   config.BinarySourceUserShellPATH,
+		}, nil
+	}
+	return config.ResolveClaudeBinaryDetailed(baseEnv, configured)
+}
+
+func resolveOpenCodeForRequirements(baseEnv []string, configured string) (config.ResolvedBackendBinary, error) {
+	if reflect.ValueOf(resolveOpenCodeBinaryForRuntimeRequirements).Pointer() != reflect.ValueOf(config.ResolveOpenCodeBinary).Pointer() {
+		resolved, err := resolveOpenCodeBinaryForRuntimeRequirements(baseEnv, configured)
+		if err != nil {
+			return config.ResolvedBackendBinary{}, err
+		}
+		return config.ResolvedBackendBinary{
+			Path:     resolved,
+			RealPath: canonicalExecutablePath(resolved),
+			Source:   config.BinarySourceUserShellPATH,
+		}, nil
+	}
+	return config.ResolveOpenCodeBinaryDetailed(baseEnv, configured)
+}
+
+func resolveAntigravityForRequirements(baseEnv []string, configured string) (config.ResolvedBackendBinary, error) {
+	if reflect.ValueOf(resolveAntigravityBinaryForRuntimeRequirements).Pointer() != reflect.ValueOf(config.ResolveAntigravityBinary).Pointer() {
+		resolved, err := resolveAntigravityBinaryForRuntimeRequirements(baseEnv, configured)
+		if err != nil {
+			return config.ResolvedBackendBinary{}, err
+		}
+		return config.ResolvedBackendBinary{
+			Path:     resolved,
+			RealPath: canonicalExecutablePath(resolved),
+			Source:   config.BinarySourceUserShellPATH,
+		}, nil
+	}
+	return config.ResolveAntigravityBinaryDetailed(baseEnv, configured)
 }
 
 func checkBackendBinaryRequirement(id, title, subject, resolved string, resolveErr error) (runtimeRequirementCheck, bool) {
@@ -287,6 +683,10 @@ func resolveExecutablePath(value string) (string, error) {
 		return "", err
 	}
 	return canonicalExecutablePath(resolved), nil
+}
+
+func canonicalSymlinkOrClean(path string) string {
+	return canonicalExecutablePath(path)
 }
 
 func canonicalExecutablePath(path string) string {

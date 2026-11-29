@@ -527,6 +527,7 @@ export interface RuntimeRequirementsDetectResponse {
   antigravityBinary?: string;
   resolvedAntigravityBinary?: string;
   lookupMode?: string;
+  backends?: BackendRuntimeInfo[];
   checks: RuntimeRequirementCheck[];
   notes?: string[];
 }
@@ -834,4 +835,73 @@ export interface DiscoveredModel {
 export interface ModelDiscoverResponse {
   models: DiscoveredModel[];
   endpoint?: string;
+}
+
+export interface BackendRuntimeInfo {
+  backend: "codex" | "claude" | "opencode" | "antigravity" | string;
+  displayName: string;
+  available: boolean;
+  mode: "follow_shell" | "manual_config" | "env_override" | string;
+  configuredPath?: string;
+  resolvedPath?: string;
+  realPath?: string;
+  source?: string;
+  version?: string;
+  error?: string;
+}
+
+export interface ExternalProcessInfo {
+  pid: number;
+  ppid?: number;
+  startTime: string;
+  exePath?: string;
+  realExe?: string;
+  cmdLine?: string;
+  cwd?: string;
+}
+
+export interface BackendUpgradePreflightResponse {
+  backend: string;
+  displayName: string;
+  configuredBinary?: string;
+  resolvedBinary?: string;
+  realBinary?: string;
+  source?: string;
+  currentVersion?: string;
+  latestVersion?: string;
+  targetVersion?: string;
+  strategy?: string;
+  commandSummary?: string;
+  upgradeable: boolean;
+  hasUpdate: boolean;
+  canUpgrade: boolean;
+  problem?: string;
+  blockedReasons?: string[];
+  managedIdleCount: number;
+  teamIdleCount: number;
+  externalProcesses?: ExternalProcessInfo[];
+  activeUpgradeBackend?: string;
+}
+
+export interface BackendUpgradeTransactionSnapshot {
+  id: string;
+  backend: string;
+  stage: string;
+  message?: string;
+  beforeVersion?: string;
+  afterVersion?: string;
+  targetVersion?: string;
+  strategy?: string;
+  stoppedManagedCount: number;
+  stoppedTeamCount: number;
+  killedExternalCount: number;
+  outputTail?: string;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface BackendUpgradeStatusResponse {
+  active?: BackendUpgradeTransactionSnapshot | null;
+  last?: BackendUpgradeTransactionSnapshot | null;
 }

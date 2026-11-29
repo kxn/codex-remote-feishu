@@ -91,9 +91,14 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	loaded.CodexRealBinary, err = resolveNormalCodexBinary(loaded.ConfigPath, loaded.CodexRealBinary)
-	if err != nil {
-		return Config{}, err
+	if parsedBackend, _ := wrapperBackendFromArgs(args); parsedBackend == "" || parsedBackend == agentproto.BackendCodex {
+		env := config.SupplementDetachedPATH(os.Environ())
+		if _, err := ResolveNormalCodexBinaryDetailedWithEnv(loaded.ConfigPath, loaded.CodexRealBinary, env, true); err != nil {
+			return Config{}, err
+		}
+		if looksLikeVSCodeBundleCodexPath(loaded.CodexRealBinary) && strings.TrimSpace(os.Getenv(config.CodexRealBinaryEnv)) == "" {
+			loaded.CodexRealBinary = "codex"
+		}
 	}
 	services, err := config.LoadServicesConfig()
 	if err != nil {

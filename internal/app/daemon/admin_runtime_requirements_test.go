@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -84,7 +85,7 @@ func TestAdminRuntimeRequirementsDetectWithAbsoluteCodexPath(t *testing.T) {
 	}
 }
 
-func TestAdminRuntimeRequirementsWarnWhenCodexComesFromPATH(t *testing.T) {
+func TestAdminRuntimeRequirementsAcceptManagedPathSearchWithoutWarning(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 
@@ -114,8 +115,8 @@ func TestAdminRuntimeRequirementsWarnWhenCodexComesFromPATH(t *testing.T) {
 	if !testutil.SamePath(payload.ResolvedCodexRealBinary, codexPath) {
 		t.Fatalf("resolved codex real binary = %q, want %q", payload.ResolvedCodexRealBinary, codexPath)
 	}
-	if got := checkStatusByID(payload.Checks, "lookup_mode"); got != runtimeRequirementStatusWarn {
-		t.Fatalf("lookup_mode status = %q, want warn", got)
+	if got := checkStatusByID(payload.Checks, "lookup_mode"); got != runtimeRequirementStatusPass {
+		t.Fatalf("lookup_mode status = %q, want pass", got)
 	}
 }
 
@@ -152,8 +153,8 @@ func TestAdminRuntimeRequirementsAcceptManagedShimBundleFallback(t *testing.T) {
 	if got := checkStatusByID(payload.Checks, "real_codex_binary"); got != runtimeRequirementStatusPass {
 		t.Fatalf("real_codex_binary status = %q, want pass", got)
 	}
-	if got := checkStatusByID(payload.Checks, "lookup_mode"); got != runtimeRequirementStatusWarn {
-		t.Fatalf("lookup_mode status = %q, want warn", got)
+	if got := checkStatusByID(payload.Checks, "lookup_mode"); got != runtimeRequirementStatusPass {
+		t.Fatalf("lookup_mode status = %q, want pass", got)
 	}
 }
 
@@ -437,6 +438,114 @@ func TestSetupRuntimeRequirementsEndpointRemainAvailableAfterCredentialsSaved(t 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detect status = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestRuntimeRequirementsBackendInfosRefreshAndResetToFollowShell(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv("PATH", os.Getenv("PATH"))
+
+	shellDir := filepath.Join(home, "shell-bin")
+	customDir := filepath.Join(home, "custom-bin")
+	shellCodex := filepath.Join(shellDir, executableName("codex"))
+	customCodex := filepath.Join(customDir, executableName("codex"))
+	if runtime.GOOS == "windows" {
+		writeExecutableFile(t, shellCodex, "fake-shell-codex")
+		writeExecutableFile(t, customCodex, "fake-custom-codex")
+	} else {
+		writeExecutableFile(t, shellCodex, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli 0.175.0\"; exit 0; fi\n")
+		writeExecutableFile(t, customCodex, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli 0.160.0\"; exit 0; fi\n")
+	}
+
+	activeShellDir := shellDir
+	defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+		if key == "PATH" {
+			return activeShellDir, nil
+		}
+		return "", nil
+	})()
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+
+	app, configPath, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	app.headlessRuntime.BaseEnv = []string{"HOME=" + home, "PATH=" + filepath.Join(home, "empty")}
+	app.headlessRuntime.DynamicShellEnv = true
+
+	// 1. Set manual custom codex path via API.
+	setRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, customCodex))
+	if setRec.Code != http.StatusOK {
+		t.Fatalf("PUT custom binary status = %d, want 200 body=%s", setRec.Code, setRec.Body.String())
+	}
+	var customPayload runtimeRequirementsResponse
+	if err := json.NewDecoder(setRec.Body).Decode(&customPayload); err != nil {
+		t.Fatalf("decode PUT custom: %v", err)
+	}
+	codexInfo := backendInfoByName(customPayload.Backends, "codex")
+	if codexInfo.Mode != "manual_config" || !testutil.SamePath(codexInfo.ResolvedPath, customCodex) {
+		t.Fatalf("unexpected custom codex info: %#v", codexInfo)
+	}
+	if runtime.GOOS != "windows" && codexInfo.Version != "0.160.0" {
+		t.Fatalf("custom codex version = %q, want 0.160.0", codexInfo.Version)
+	}
+
+	// 2. Reject invalid missing binary path.
+	badRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, filepath.Join(home, "no-such-codex")))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT invalid binary status = %d, want 400 body=%s", badRec.Code, badRec.Body.String())
+	}
+
+	// 3. Reset back to follow_shell ("") -> persists symbolic "codex" and resolves shellDir.
+	resetRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", `{"binaryPath":""}`)
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("PUT reset binary status = %d, want 200 body=%s", resetRec.Code, resetRec.Body.String())
+	}
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	if loaded.Config.Wrapper.CodexRealBinary != "codex" {
+		t.Fatalf("reset CodexRealBinary = %q, want codex", loaded.Config.Wrapper.CodexRealBinary)
+	}
+	var resetPayload runtimeRequirementsResponse
+	if err := json.NewDecoder(resetRec.Body).Decode(&resetPayload); err != nil {
+		t.Fatalf("decode PUT reset: %v", err)
+	}
+	codexResetInfo := backendInfoByName(resetPayload.Backends, "codex")
+	if codexResetInfo.Mode != "follow_shell" || !testutil.SamePath(codexResetInfo.ResolvedPath, shellCodex) {
+		t.Fatalf("unexpected reset codex info: %#v", codexResetInfo)
+	}
+	if runtime.GOOS != "windows" && codexResetInfo.Version != "0.175.0" {
+		t.Fatalf("reset codex version = %q, want 0.175.0", codexResetInfo.Version)
+	}
+
+	// 4. Simulate NVM switch to v22 dir and call detect?refresh=1 -> picks up new binary immediately.
+	v22Dir := filepath.Join(home, "nvm-v22", "bin")
+	v22Codex := filepath.Join(v22Dir, executableName("codex"))
+	writeExecutableFile(t, v22Codex, "#!/bin/sh\nexit 0\n")
+	activeShellDir = v22Dir
+	t.Setenv("PATH", "") // process PATH empty; only dynamic shell lookup finds v22
+
+	refreshRec := performAdminRequest(t, app, http.MethodGet, "/api/admin/runtime-requirements/detect?refresh=1", "")
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("GET refresh=1 status = %d, want 200 body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var refreshed runtimeRequirementsResponse
+	if err := json.NewDecoder(refreshRec.Body).Decode(&refreshed); err != nil {
+		t.Fatalf("decode refresh: %v", err)
+	}
+	if got := backendInfoByName(refreshed.Backends, "codex"); !testutil.SamePath(got.ResolvedPath, v22Codex) {
+		t.Fatalf("refreshed codex path = %q, want %q", got.ResolvedPath, v22Codex)
+	}
+}
+
+func backendInfoByName(items []backendRuntimeInfo, name string) backendRuntimeInfo {
+	for _, item := range items {
+		if item.Backend == name {
+			return item
+		}
+	}
+	return backendRuntimeInfo{}
 }
 
 func checkStatusByID(checks []runtimeRequirementCheck, id string) string {

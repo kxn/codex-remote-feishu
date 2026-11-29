@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 func TestSamePathUsesPlatformCanonicalComparison(t *testing.T) {
@@ -20,6 +22,11 @@ func TestInspectTreatsBundleConfigWithPATHCodexAsStandaloneNPM(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 	packageRoot := filepath.Join(root, "node", "lib", "node_modules", "@openai", "codex")
 	packageBin := filepath.Join(packageRoot, "bin", "codex.js")
 	if err := os.MkdirAll(filepath.Dir(packageBin), 0o755); err != nil {
@@ -74,8 +81,8 @@ func TestInspectTreatsBundleConfigWithPATHCodexAsStandaloneNPM(t *testing.T) {
 	if info.PackageVersion != "0.124.0" {
 		t.Fatalf("PackageVersion = %q", info.PackageVersion)
 	}
-	if info.EffectiveBinary != "codex" {
-		t.Fatalf("EffectiveBinary = %q, want codex", info.EffectiveBinary)
+	if info.EffectiveBinary != filepath.Join(prefixBin, "codex") {
+		t.Fatalf("EffectiveBinary = %q, want %q", info.EffectiveBinary, filepath.Join(prefixBin, "codex"))
 	}
 }
 
@@ -85,6 +92,11 @@ func TestInspectTreatsLiveBundleBinaryAsBundleBacked(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 	t.Setenv("PATH", root)
 
 	bundlePath := filepath.Join(root, ".vscode-server", "extensions", "openai.chatgpt-1", "bin", "linux-x86_64", "codex.real")

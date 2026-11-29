@@ -50,6 +50,7 @@ const (
 	RelayAPIHostEnv         = "RELAY_API_HOST"
 	RelayAPIPortEnv         = "RELAY_API_PORT"
 	CodexRealBinaryEnv      = "CODEX_REAL_BINARY"
+	PrependPATHOverrideEnv  = "CODEX_REMOTE_PREPEND_PATH"
 	WrapperNameModeEnv      = "CODEX_REMOTE_WRAPPER_NAME_MODE"
 	FeishuGatewayIDEnv      = "FEISHU_GATEWAY_ID"
 	FeishuAppIDEnv          = "FEISHU_APP_ID"

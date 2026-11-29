@@ -144,6 +144,9 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	if !ok {
 		backend = agentproto.BackendCodex
 	}
+	if r.app.isBackendUpgradeActive(backend) {
+		return 0, fmt.Errorf("backend %s upgrade is in progress", backend)
+	}
 
 	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {
 		return warmPID, nil
@@ -188,7 +191,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	}
 
 	cfg := r.app.headlessRuntime
-	env := append([]string{}, cfg.BaseEnv...)
+	env := r.app.effectiveHeadlessBaseEnv()
 	env = config.UpsertEnvValue(env, config.CodexRemoteInstanceIDEnv, instanceID)
 	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_SOURCE", "headless")
 	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_MANAGED", "1")
@@ -642,7 +645,7 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	}
 	delete(r.slots, slot.instanceID)
 	ttl := r.warmTTLForBackendLocked(slot.backend)
-	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0
+	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0 && (r.app == nil || !r.app.isBackendUpgradeActive(slot.backend))
 	var evicted *teamCarrierSlot
 	if canWarm {
 		evicted = r.parkSlotLocked(slot, ttl)
@@ -666,20 +669,7 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 }
 
 func (r *TeamCarrierRuntime) cleanupFinishedCarrier(instanceID string, connID uint64, pid int) {
-	if r == nil || r.app == nil {
-		return
-	}
-	if connID != 0 {
-		_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
-			CommandID: team.NewID("texit"),
-			IssuedAt:  time.Now().UTC(),
-			Kind:      agentproto.CommandProcessExit,
-		})
-		_ = r.app.CloseCarrierConnection(instanceID, connID)
-	}
-	if pid > 0 && r.app.stopProcess != nil {
-		_ = r.app.stopProcess(pid, time.Second)
-	}
+	r.cleanupCarrierWithGrace(instanceID, connID, pid, time.Second)
 }
 
 func (r *TeamCarrierRuntime) sameConnLocked(slot *teamCarrierSlot, connID uint64) bool {

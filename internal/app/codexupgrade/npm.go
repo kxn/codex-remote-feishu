@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -19,7 +20,7 @@ func LookupLatestVersion(ctx context.Context, opts LatestVersionOptions) (string
 	registryURL := xutil.FirstNonEmpty(strings.TrimSpace(opts.RegistryURL), "https://registry.npmjs.org")
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = httpClientFromEnv(opts.Env)
 	}
 	rawURL := strings.TrimRight(registryURL, "/") + "/" + url.PathEscape(packageName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -50,28 +51,38 @@ func LookupLatestVersion(ctx context.Context, opts LatestVersionOptions) (string
 }
 
 func InstallGlobal(ctx context.Context, version string, opts InstallOptions) error {
+	_, err := InstallGlobalOutput(ctx, version, opts)
+	return err
+}
+
+func InstallGlobalOutput(ctx context.Context, version string, opts InstallOptions) (string, error) {
 	version = strings.TrimSpace(version)
 	if version == "" {
-		return fmt.Errorf("missing target version")
+		return "", fmt.Errorf("missing target version")
 	}
 	npmCommand := xutil.FirstNonEmpty(strings.TrimSpace(opts.NPMCommand), defaultNPMCommand)
 	packageName := xutil.FirstNonEmpty(strings.TrimSpace(opts.PackageName), defaultPackageName)
 	packageSpec := packageName + "@" + version
-	if _, err := runCommand(ctx, npmCommand, "install", "-g", packageSpec); err != nil {
-		return fmt.Errorf("npm install %s failed: %w", packageSpec, err)
+	out, err := runCommandWithEnv(ctx, opts.Env, npmCommand, "install", "-g", packageSpec)
+	if err != nil {
+		return cleanCommandOutput(out), fmt.Errorf("npm install %s failed: %w", packageSpec, err)
 	}
-	return nil
+	return cleanCommandOutput(out), nil
 }
 
-func runCommand(ctx context.Context, name string, args ...string) (string, error) {
+func runCommandWithEnv(ctx context.Context, env []string, name string, args ...string) (string, error) {
 	if strings.TrimSpace(name) == "" {
 		return "", exec.ErrNotFound
 	}
-	name, args, resolveErr := npmInvocation(name, args)
+	name, args, resolveErr := npmInvocationWithEnv(env, name, args)
 	if resolveErr != nil {
 		return "", resolveErr
 	}
 	cmd := execlaunch.CommandContext(ctx, name, args...)
+	cmd.Stdin = nil
+	if len(env) > 0 {
+		cmd.Env = append([]string{}, env...)
+	}
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		return string(output), nil
@@ -80,7 +91,29 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 	if text == "" {
 		return "", err
 	}
-	return "", fmt.Errorf("%w: %s", err, text)
+	return text, fmt.Errorf("%w: %s", err, text)
+}
+
+func httpClientFromEnv(env []string) *http.Client {
+	if len(env) == 0 {
+		return &http.Client{}
+	}
+	proxyRaw := xutil.FirstNonEmpty(
+		strings.TrimSpace(envutil.LookupOrEmpty(env, "HTTPS_PROXY")),
+		strings.TrimSpace(envutil.LookupOrEmpty(env, "https_proxy")),
+		strings.TrimSpace(envutil.LookupOrEmpty(env, "HTTP_PROXY")),
+		strings.TrimSpace(envutil.LookupOrEmpty(env, "http_proxy")),
+	)
+	if proxyRaw == "" {
+		return &http.Client{}
+	}
+	parsed, err := url.Parse(proxyRaw)
+	if err != nil || parsed == nil || strings.TrimSpace(parsed.Scheme) == "" || strings.TrimSpace(parsed.Host) == "" {
+		return &http.Client{}
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = http.ProxyURL(parsed)
+	return &http.Client{Transport: transport}
 }
 
 func cleanCommandOutput(value string) string {

@@ -50,6 +50,11 @@ func (a *App) ensureCodexNativeConnectionEvidence(ctx context.Context) {
 	connectionGeneration := codexNativeConnectionGeneration(a.daemonLifecycleID)
 	a.mu.Unlock()
 
+	if a.dynamicShellEnvEnabled() {
+		options.Env = a.effectiveHeadlessBaseEnv()
+		options.BinaryPath = a.resolveDaemonCodexBinary(options.Env, options.BinaryPath)
+	}
+
 	observation := codexprofile.NativeConfigObservation{}
 	probeSucceeded := false
 	failedAt := time.Time{}

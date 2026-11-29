@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
+	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/appserverargs"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
@@ -34,6 +38,21 @@ type childSession struct {
 	writeDone   chan struct{}
 }
 
+func (a *App) resolveCodexBinary(childEnv []string) (config.ResolvedBackendBinary, error) {
+	configured := strings.TrimSpace(a.config.CodexRealBinary)
+	if os.Getenv(config.CodexRealBinaryEnv) == "" && strings.TrimSpace(a.config.ConfigPath) != "" {
+		if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
+			if fromCfg := strings.TrimSpace(loaded.Config.Wrapper.CodexRealBinary); fromCfg != "" {
+				configured = fromCfg
+			}
+		}
+	}
+	if configured == "" {
+		configured = "codex"
+	}
+	return ResolveNormalCodexBinaryDetailedWithEnv(a.config.ConfigPath, configured, childEnv, true)
+}
+
 func (a *App) launchCodexChildSession(ctx context.Context, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (*childSession, error) {
 	privateArgs, err := appserverargs.PrivateStdioArgs(a.config.Args)
 	if err != nil {
@@ -41,11 +60,12 @@ func (a *App) launchCodexChildSession(ctx context.Context, rawLogger *debuglog.R
 	}
 	childArgs, childEnv := a.buildCodexChildLaunch(privateArgs)
 	childEnv = appserverargs.PrivateStdioEnv(childEnv)
-	childBinary, err := a.selectCodexChildBinary(ctx, childEnv, nil)
+	resolved, err := a.resolveCodexBinary(childEnv)
 	if err != nil {
 		return nil, err
 	}
-	return a.spawnBootstrappedChildSession(ctx, "child", childBinary, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
+	log.Printf("wrapper: launching backend=codex binary=%s realpath=%s source=%s", resolved.Path, resolved.RealPath, resolved.Source)
+	return a.spawnBootstrappedChildSession(ctx, "child", resolved.Path, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapHeadlessCodex(childStdin, childStdout, rawLogger, reportProblem)
 	})
 }
@@ -238,16 +258,6 @@ func waitForSessionStdoutStopped(session *childSession, timeout time.Duration) b
 }
 
 func (a *App) restartChildSession(ctx context.Context, request restartRequest, current *childSession, parentStdout, parentStderr io.Writer, writeCh chan []byte, client *relayws.Client, commandResponses *commandResponseTracker, turnTracker *runtimeTurnTracker, activeGeneration *int64, generation int64, errCh chan<- error, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (*childSession, error) {
-	if a.runtime.Backend() == agentproto.BackendCodex {
-		_, env := a.buildCodexChildLaunch(a.config.Args)
-		binary, err := a.selectCodexChildBinary(ctx, env, nil)
-		if err != nil {
-			// A download or update lock failure must leave the current child alive
-			// and must not reset its protocol state.
-			return current, err
-		}
-		ctx = context.WithValue(ctx, preparedCodexBinaryKey{}, binary)
-	}
 	if err := a.runtime.PrepareChildRestart(request.CommandID, derefRestartDispatchPlan(request.DispatchPlan), request.CodexResume); err != nil {
 		return nil, err
 	}

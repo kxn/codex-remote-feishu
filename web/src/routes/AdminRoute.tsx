@@ -68,6 +68,7 @@ import { AntigravitySettingsSection } from "./admin/AntigravitySettingsSection";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
+import { RuntimeBackendsSection } from "./admin/RuntimeBackendsSection";
 import { TeamSection } from "./admin/TeamSection";
 import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
 
@@ -1685,6 +1686,7 @@ export function AdminRoute() {
     return (
       <>
         <h1 className="area-title">系统</h1>
+        <RuntimeBackendsSection />
         <section className="card">
           <h3>自动运行</h3>
           <div className="status-line">

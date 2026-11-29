@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -47,7 +48,37 @@ func buildDebugRootPageView(stateValue install.InstallState, checkInFlight bool,
 	})
 }
 
+type upgradeRootBackendButton struct {
+	Label       string
+	CommandText string
+}
+
+func (a *App) visibleUpgradeRootBackendButtonsLocked() []upgradeRootBackendButton {
+	var out []upgradeRootBackendButton
+	if a.standaloneCodexUpgradeVisibleLocked() {
+		out = append(out, upgradeRootBackendButton{Label: "Codex 升级", CommandText: "/upgrade codex"})
+	}
+	if a.backendUpgradeVisibleLocked(agentproto.BackendClaude) {
+		out = append(out, upgradeRootBackendButton{Label: "Claude 升级", CommandText: "/upgrade claude"})
+	}
+	if a.backendUpgradeVisibleLocked(agentproto.BackendOpenCode) {
+		out = append(out, upgradeRootBackendButton{Label: "OpenCode 升级", CommandText: "/upgrade opencode"})
+	}
+	if a.backendUpgradeVisibleLocked(agentproto.BackendAntigravity) {
+		out = append(out, upgradeRootBackendButton{Label: "Antigravity 升级", CommandText: "/upgrade agy"})
+	}
+	return out
+}
+
 func buildUpgradeRootPageView(stateValue install.InstallState, showCodexUpgrade bool, formDefault, statusKind, statusText string) control.FeishuPageView {
+	var cliButtons []upgradeRootBackendButton
+	if showCodexUpgrade {
+		cliButtons = append(cliButtons, upgradeRootBackendButton{Label: "Codex 升级", CommandText: "/upgrade codex"})
+	}
+	return buildUpgradeRootPageViewForBackends(stateValue, cliButtons, formDefault, statusKind, statusText)
+}
+
+func buildUpgradeRootPageViewForBackends(stateValue install.InstallState, cliButtons []upgradeRootBackendButton, formDefault, statusKind, statusText string) control.FeishuPageView {
 	return control.FeishuPageView{
 		CommandID:    control.FeishuCommandUpgrade,
 		StatusKind:   strings.TrimSpace(statusKind),
@@ -58,7 +89,7 @@ func buildUpgradeRootPageView(stateValue install.InstallState, showCodexUpgrade 
 			{
 				Title: "升级系统",
 				Entries: []control.CommandCatalogEntry{{
-					Buttons: buildUpgradeRootButtons(showCodexUpgrade),
+					Buttons: buildUpgradeRootButtonsForBackends(cliButtons),
 				}},
 			},
 		},
@@ -94,10 +125,18 @@ func buildTrackSummaryLines(stateValue install.InstallState) []string {
 }
 
 func buildUpgradeRootButtons(showCodexUpgrade bool) []control.CommandCatalogButton {
+	var cliButtons []upgradeRootBackendButton
+	if showCodexUpgrade {
+		cliButtons = append(cliButtons, upgradeRootBackendButton{Label: "Codex 升级", CommandText: "/upgrade codex"})
+	}
+	return buildUpgradeRootButtonsForBackends(cliButtons)
+}
+
+func buildUpgradeRootButtonsForBackends(cliButtons []upgradeRootBackendButton) []control.CommandCatalogButton {
 	def, _ := control.FeishuCommandDefinitionByID(control.FeishuCommandUpgrade)
 	buttons := directSubcommandButtons(def, def.CanonicalSlash, "/upgrade latest", "")
-	if showCodexUpgrade {
-		buttons = append(buttons, control.FeishuLocalPageCommandButton("Codex 升级", "/upgrade codex", "", false))
+	for _, b := range cliButtons {
+		buttons = append(buttons, control.FeishuLocalPageCommandButton(b.Label, b.CommandText, "", false))
 	}
 	return buttons
 }

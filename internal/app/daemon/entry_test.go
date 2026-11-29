@@ -158,7 +158,7 @@ func TestRunConfiguredDaemonSkipsBrowserWhenBindFails(t *testing.T) {
 	}
 }
 
-func TestBuildDaemonHeadlessBaseEnvFreezesExplicitClaudeBinary(t *testing.T) {
+func TestBuildDaemonHeadlessBaseEnvDoesNotFreezeClaudeBinaryWhenUnset(t *testing.T) {
 	home := t.TempDir()
 	claudePath := filepath.Join(home, executableName("claude"))
 	writeExecutableFile(t, claudePath, "#!/bin/sh\nexit 0\n")
@@ -166,17 +166,25 @@ func TestBuildDaemonHeadlessBaseEnvFreezesExplicitClaudeBinary(t *testing.T) {
 	env := buildDaemonHeadlessBaseEnv([]string{
 		"HOME=" + home,
 		"PATH=" + filepath.Dir(claudePath),
-		config.ClaudeBinaryEnv + "=" + claudePath,
 	}, []string{
 		"https_proxy=https://proxy.internal",
 	})
 
-	value, ok := lookupEnvEntryForTest(env, config.ClaudeBinaryEnv)
-	if !ok || normalizeExecutablePathForDaemonTest(value) != normalizeExecutablePathForDaemonTest(claudePath) {
-		t.Fatalf("CLAUDE_BIN = %q ok=%v, want %q", value, ok, claudePath)
+	if value, ok := lookupEnvEntryForTest(env, config.ClaudeBinaryEnv); ok {
+		t.Fatalf("expected unset CLAUDE_BIN not to be frozen into baseEnv, got %q", value)
 	}
 	if value, ok := lookupEnvEntryForTest(env, "https_proxy"); !ok || !strings.Contains(value, "proxy.internal") {
 		t.Fatalf("https_proxy = %q ok=%v", value, ok)
+	}
+
+	explicit := buildDaemonHeadlessBaseEnv([]string{
+		"HOME=" + home,
+		"PATH=" + filepath.Dir(claudePath),
+		config.ClaudeBinaryEnv + "=" + claudePath,
+	}, nil)
+	value, ok := lookupEnvEntryForTest(explicit, config.ClaudeBinaryEnv)
+	if !ok || normalizeExecutablePathForDaemonTest(value) != normalizeExecutablePathForDaemonTest(claudePath) {
+		t.Fatalf("explicit CLAUDE_BIN = %q ok=%v, want %q", value, ok, claudePath)
 	}
 }
 

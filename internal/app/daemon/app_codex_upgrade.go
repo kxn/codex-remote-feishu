@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/backendupgrade"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexupgrade"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -37,167 +39,78 @@ type codexUpgradeStartRequest struct {
 }
 
 func (a *App) inspectStandaloneCodexInstallation(ctx context.Context) (codexupgrade.Installation, error) {
-	loaded, err := a.loadAdminConfig()
+	ins, err := a.inspectBackendForUpgrade(ctx, agentproto.BackendCodex, false)
 	if err != nil {
 		return codexupgrade.Installation{}, err
 	}
-	configured, _ := resolvedCodexRealBinarySetting(loaded)
-	inspect := a.codexUpgradeRuntime.Inspect
-	if inspect == nil {
-		inspect = func(ctx context.Context, opts codexupgrade.InspectOptions) (codexupgrade.Installation, error) {
-			return codexupgrade.Inspect(ctx, opts), nil
-		}
+	return installationFromBackendInspection(ins), nil
+}
+
+func (a *App) inspectStandaloneCodexInstallationLocked(ctx context.Context) (codexupgrade.Installation, error) {
+	ins, err := a.inspectBackendForUpgradeLocked(ctx, agentproto.BackendCodex, false)
+	if err != nil {
+		return codexupgrade.Installation{}, err
 	}
-	return inspect(ctx, codexupgrade.InspectOptions{
-		ConfiguredBinary: configured,
-	})
+	return installationFromBackendInspection(ins), nil
+}
+
+func installationFromBackendInspection(ins backendupgrade.Inspection) codexupgrade.Installation {
+	if ins.CodexInstall != nil {
+		return *ins.CodexInstall
+	}
+	sourceKind := codexupgrade.SourceUnknown
+	switch ins.Strategy {
+	case backendupgrade.StrategyNPMGlobal:
+		sourceKind = codexupgrade.SourceStandaloneNPM
+	case backendupgrade.StrategyVSCodeBundle:
+		sourceKind = codexupgrade.SourceVSCodeBundle
+	case backendupgrade.StrategyCLISelfUpdate:
+		sourceKind = codexupgrade.SourceStandaloneOther
+	}
+	return codexupgrade.Installation{
+		ConfiguredBinary: ins.ConfiguredBinary,
+		EffectiveBinary:  ins.ResolvedBinary,
+		ResolvedBinary:   ins.ResolvedBinary,
+		SourceKind:       sourceKind,
+		PackageVersion:   ins.CurrentVersion,
+		NPMCommand:       ins.NPMCommand,
+		PackageName:      ins.PackageName,
+		PackageRoot:      ins.PackageRoot,
+		PackageBinPath:   ins.RealBinary,
+		Problem:          ins.Problem,
+	}
 }
 
 func (a *App) checkStandaloneCodexUpgrade(ctx context.Context, initiatorSurfaceID string) (codexUpgradeCheckResult, error) {
-	installation, err := a.inspectStandaloneCodexInstallation(ctx)
-	if err != nil {
-		return codexUpgradeCheckResult{}, err
-	}
+	preflight, err := a.preflightBackendUpgrade(ctx, agentproto.BackendCodex, initiatorSurfaceID, true)
+	inst := installationFromBackendInspection(preflight.Inspection)
 	result := codexUpgradeCheckResult{
-		Installation:   installation,
-		CurrentVersion: installation.CurrentVersion(),
+		Installation:   inst,
+		CurrentVersion: xutil.FirstNonEmpty(strings.TrimSpace(preflight.CurrentVersion), inst.CurrentVersion()),
+		LatestVersion:  strings.TrimSpace(preflight.LatestVersion),
+		BusyReasons:    append([]codexUpgradeBusyReason(nil), preflight.BusyReasons...),
+		HasUpdate:      preflight.HasUpdate,
+		CanUpgrade:     preflight.CanUpgrade,
 	}
-	if installation.Upgradeable() {
-		lookup := a.codexUpgradeRuntime.LatestLookup
-		if lookup == nil {
-			lookup = func(ctx context.Context) (string, error) {
-				return codexupgrade.LookupLatestVersion(ctx, codexupgrade.LatestVersionOptions{})
-			}
-		}
-		latest, err := lookup(ctx)
-		if err != nil {
-			return result, err
-		}
-		result.LatestVersion = latest
-		result.HasUpdate = strings.TrimSpace(latest) != "" && strings.TrimSpace(latest) != strings.TrimSpace(result.CurrentVersion)
+	if err != nil {
+		return result, err
 	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.codexUpgradeRuntime.Active != nil {
-		result.BusyReasons = []codexUpgradeBusyReason{{
-			SurfaceID: a.codexUpgradeRuntime.Active.InitiatorSurface,
-			Reason:    "upgrade_running",
-		}}
-		return result, nil
-	}
-	result.BusyReasons = a.codexUpgradeBusyReasonsLocked(strings.TrimSpace(initiatorSurfaceID))
-	result.CanUpgrade = installation.Upgradeable() && result.HasUpdate && len(result.BusyReasons) == 0
 	return result, nil
 }
 
 func (a *App) startStandaloneCodexUpgrade(ctx context.Context, req codexUpgradeStartRequest) error {
-	check, err := a.checkStandaloneCodexUpgrade(ctx, req.SurfaceSessionID)
-	if err != nil {
-		return err
-	}
-	if !check.Installation.Upgradeable() {
-		if check.Installation.BundleBacked() {
-			return fmt.Errorf("current codex binary is backed by a vscode bundle")
-		}
-		if strings.TrimSpace(check.Installation.Problem) != "" {
-			return fmt.Errorf("current codex binary is not upgradeable: %s", check.Installation.Problem)
-		}
-		return fmt.Errorf("current codex binary is not upgradeable")
-	}
-	targetVersion := xutil.FirstNonEmpty(strings.TrimSpace(req.TargetVersion), strings.TrimSpace(check.LatestVersion))
-	if targetVersion == "" {
-		return fmt.Errorf("missing target version for codex upgrade")
-	}
-	if !check.HasUpdate || targetVersion == check.CurrentVersion {
-		return fmt.Errorf("current codex is already on %s", xutil.FirstNonEmpty(check.CurrentVersion, "the latest version"))
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.codexUpgradeRuntime.Active != nil {
-		return fmt.Errorf("another codex upgrade transaction is already running")
-	}
-	busyReasons := a.codexUpgradeBusyReasonsLocked(strings.TrimSpace(req.SurfaceSessionID))
-	if len(busyReasons) != 0 {
-		return fmt.Errorf("other instances are still busy: %s", formatCodexUpgradeBusyReasons(busyReasons))
-	}
-
-	tx := &codexupgraderuntime.Transaction{
-		ID:                 a.nextCodexUpgradeIDLocked(),
-		Install:            check.Installation,
-		CurrentVersion:     check.CurrentVersion,
-		TargetVersion:      targetVersion,
-		InitiatorSurface:   strings.TrimSpace(req.SurfaceSessionID),
-		InitiatorUserID:    strings.TrimSpace(req.ActorUserID),
-		RestartInstanceIDs: a.affectedOnlineInstanceIDsLocked(),
-		PausedSurfaceIDs:   map[string]bool{},
-		StartedAt:          time.Now().UTC(),
-	}
-	a.pauseCodexUpgradeSurfacesLocked(tx)
-	a.codexUpgradeRuntime.Active = tx
-
-	go a.runStandaloneCodexUpgrade(tx, req.OnComplete)
-	return nil
-}
-
-func (a *App) runStandaloneCodexUpgrade(tx *codexupgraderuntime.Transaction, onComplete func(error)) {
-	ctx, cancel := context.WithTimeout(context.Background(), codexUpgradeInstallTimeout)
-	defer cancel()
-
-	var runErr error
-	installFn := a.codexUpgradeRuntime.Install
-	if installFn == nil {
-		installFn = func(ctx context.Context, installation codexupgrade.Installation, version string) error {
-			return codexupgrade.InstallGlobal(ctx, version, codexupgrade.InstallOptions{
-				NPMCommand: installation.NPMCommand,
-			})
-		}
-	}
-	if err := installFn(ctx, tx.Install, tx.TargetVersion); err != nil {
-		runErr = err
-	} else {
-		inspect := a.codexUpgradeRuntime.Inspect
-		if inspect == nil {
-			inspect = func(ctx context.Context, opts codexupgrade.InspectOptions) (codexupgrade.Installation, error) {
-				return codexupgrade.Inspect(ctx, opts), nil
+	_, err := a.startBackendUpgrade(ctx, backendUpgradeStartRequest{
+		Backend:          agentproto.BackendCodex,
+		SurfaceSessionID: req.SurfaceSessionID,
+		ActorUserID:      req.ActorUserID,
+		ExpectedVersion:  strings.TrimSpace(req.TargetVersion),
+		OnComplete: func(_ codexupgraderuntime.TransactionSnapshot, runErr error) {
+			if req.OnComplete != nil {
+				req.OnComplete(runErr)
 			}
-		}
-		verified, err := inspect(ctx, codexupgrade.InspectOptions{
-			ConfiguredBinary: tx.Install.ConfiguredBinary,
-			NPMCommand:       tx.Install.NPMCommand,
-		})
-		if err != nil {
-			runErr = fmt.Errorf("verify codex installation after upgrade: %w", err)
-		} else if !verified.Upgradeable() {
-			runErr = fmt.Errorf("codex upgrade finished but runtime binary is no longer upgradeable")
-		} else if verified.CurrentVersion() != tx.TargetVersion {
-			runErr = fmt.Errorf("codex upgrade finished with version %s, want %s", xutil.FirstNonEmpty(verified.CurrentVersion(), "unknown"), tx.TargetVersion)
-		}
-	}
-	if runErr == nil {
-		for _, instanceID := range tx.RestartInstanceIDs {
-			restartCtx, restartCancel := context.WithTimeout(ctx, childRestartOutcomeTimeout)
-			err := a.restartRelayChildCodexAndWait(restartCtx, instanceID)
-			restartCancel()
-			if err != nil {
-				runErr = fmt.Errorf("restart child codex for %s: %w", instanceID, err)
-				break
-			}
-		}
-	}
-
-	a.mu.Lock()
-	events := a.finishStandaloneCodexUpgradeLocked(tx)
-	if len(events) != 0 {
-		a.queueDaemonAsyncUIEventsLocked(events)
-	}
-	a.mu.Unlock()
-	a.runQueuedDaemonAsyncResults()
-
-	if onComplete != nil {
-		onComplete(runErr)
-	}
+		},
+	})
+	return err
 }
 
 func (a *App) finishStandaloneCodexUpgradeLocked(tx *codexupgraderuntime.Transaction) []eventcontract.Event {
@@ -222,83 +135,26 @@ func (a *App) finishStandaloneCodexUpgradeLocked(tx *codexupgraderuntime.Transac
 }
 
 func (a *App) pauseCodexUpgradeSurfacesLocked(tx *codexupgraderuntime.Transaction) {
-	if tx == nil {
-		return
-	}
-	for _, surface := range a.service.Surfaces() {
-		if surface == nil {
-			continue
-		}
-		surfaceID := strings.TrimSpace(surface.SurfaceSessionID)
-		if surfaceID == "" || surfaceID == tx.InitiatorSurface || !a.standaloneCodexUpgradeAffectsSurfaceLocked(surface) {
-			continue
-		}
-		a.service.PauseSurfaceDispatch(surfaceID)
-		tx.PausedSurfaceIDs[surfaceID] = true
-	}
+	a.pauseBackendUpgradeSurfacesLocked(tx)
 }
 
 func (a *App) nextCodexUpgradeIDLocked() string {
-	a.codexUpgradeRuntime.NextSeq++
-	return fmt.Sprintf("codex-upgrade-%d", a.codexUpgradeRuntime.NextSeq)
+	return a.nextBackendUpgradeIDLocked(agentproto.BackendCodex)
 }
 
 func (a *App) affectedOnlineInstanceIDsLocked() []string {
-	instances := a.service.Instances()
-	values := make([]string, 0, len(instances))
-	for _, inst := range instances {
-		if inst == nil || !inst.Online || !standaloneCodexUpgradeAffectsInstance(inst) {
-			continue
-		}
-		values = append(values, inst.InstanceID)
-	}
-	sort.Strings(values)
-	return values
+	return a.affectedRestartInstanceIDsLocked(agentproto.BackendCodex, nil)
 }
 
 func (a *App) codexUpgradeBusyReasonsLocked(initiatorSurfaceID string) []codexUpgradeBusyReason {
-	var reasons []codexUpgradeBusyReason
-	for _, inst := range a.service.Instances() {
-		if inst == nil || !inst.Online || !standaloneCodexUpgradeAffectsInstance(inst) {
-			continue
-		}
-		if strings.TrimSpace(inst.ActiveTurnID) != "" {
-			reasons = append(reasons, codexUpgradeBusyReason{
-				InstanceID: inst.InstanceID,
-				Reason:     "active_turn",
-			})
-		}
-	}
-	for _, pending := range a.service.PendingRemoteTurns() {
-		if !a.standaloneCodexUpgradeAffectsInstanceIDLocked(pending.InstanceID) {
-			continue
-		}
-		reasons = append(reasons, codexUpgradeBusyReason{
-			InstanceID: pending.InstanceID,
-			SurfaceID:  pending.SurfaceSessionID,
-			Reason:     "pending_remote_dispatch",
-		})
-	}
-	for _, surface := range a.service.Surfaces() {
-		if surface == nil || !a.standaloneCodexUpgradeAffectsSurfaceLocked(surface) {
-			continue
-		}
-		if reason := codexUpgradeSurfaceBusyReason(surface, initiatorSurfaceID); reason != "" {
-			reasons = append(reasons, codexUpgradeBusyReason{
-				InstanceID: strings.TrimSpace(surface.AttachedInstanceID),
-				SurfaceID:  strings.TrimSpace(surface.SurfaceSessionID),
-				Reason:     reason,
-			})
-		}
-	}
-	return reasons
+	return a.backendUpgradeBusyReasonsLocked(agentproto.BackendCodex, initiatorSurfaceID)
 }
 
 func codexUpgradeSurfaceBusyReason(surface *state.SurfaceConsoleRecord, initiatorSurfaceID string) string {
 	if surface == nil {
 		return ""
 	}
-	if strings.TrimSpace(surface.SurfaceSessionID) == strings.TrimSpace(initiatorSurfaceID) {
+	if initiatorSurfaceID != "" && strings.TrimSpace(surface.SurfaceSessionID) == strings.TrimSpace(initiatorSurfaceID) {
 		return ""
 	}
 	switch {
@@ -337,3 +193,6 @@ func formatCodexUpgradeBusyReasons(reasons []codexUpgradeBusyReason) string {
 	sort.Strings(parts)
 	return strings.Join(parts, ", ")
 }
+
+var _ = fmt.Sprint
+var _ = time.Now

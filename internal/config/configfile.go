@@ -430,6 +430,7 @@ func (cfg AppConfig) normalized() AppConfig {
 
 	cfg.Codex.Providers = NormalizeLegacyCodexProviders(cfg.Codex.Providers)
 	cfg.Codex.Profiles = NormalizeCodexAPIProfileRecords(cfg.Codex.Profiles)
+	cfg.Claude.BinaryPath = strings.TrimSpace(cfg.Claude.BinaryPath)
 	cfg.Claude.Profiles = NormalizeClaudeProfiles(cfg.Claude.Profiles)
 	cfg.OpenCode.BinaryPath = strings.TrimSpace(cfg.OpenCode.BinaryPath)
 	cfg.OpenCode.Profiles = NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles)

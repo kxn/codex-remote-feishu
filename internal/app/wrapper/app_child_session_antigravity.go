@@ -39,7 +39,7 @@ func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
 			args = append(args, "--add-dir", dir)
 		}
 	}
-	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
 	return args, env
 }
 
@@ -122,6 +122,6 @@ func (a *App) resolveAntigravityBinary(env []string) (string, error) {
 		agentproto.ErrCodeAntigravityBinaryNotFound,
 		"wrapper 找不到 Antigravity (agy) 可执行文件。",
 		func(cfg config.AppConfig) string { return cfg.Antigravity.BinaryPath },
-		config.ResolveAntigravityBinary,
+		config.ResolveAntigravityBinaryDetailed,
 	)
 }

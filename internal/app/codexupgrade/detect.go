@@ -10,11 +10,16 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func Inspect(ctx context.Context, opts InspectOptions) Installation {
+	env := opts.Env
+	if len(env) == 0 {
+		env = os.Environ()
+	}
 	info := Installation{
 		ConfiguredBinary: strings.TrimSpace(opts.ConfiguredBinary),
 		NPMCommand:       xutil.FirstNonEmpty(strings.TrimSpace(opts.NPMCommand), defaultNPMCommand),
@@ -22,7 +27,9 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 		SourceKind:       SourceUnknown,
 	}
 	// Freeze the actual installer location in confirmation fingerprints.
-	if resolved, err := exec.LookPath(info.NPMCommand); err == nil {
+	if resolved, err := config.ResolveExecutableInEnv(env, info.NPMCommand); err == nil {
+		info.NPMCommand = resolved
+	} else if resolved, err := exec.LookPath(info.NPMCommand); err == nil {
 		info.NPMCommand = resolved
 	}
 	if info.ConfiguredBinary == "" {
@@ -30,14 +37,14 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 		return info
 	}
 
-	effective, err := wrapper.ResolveNormalCodexBinaryPreview(info.ConfiguredBinary)
+	effectiveResolved, err := wrapper.ResolveNormalCodexBinaryPreviewWithEnv(env, info.ConfiguredBinary)
 	if err != nil {
 		info.Problem = err.Error()
 		info.EffectiveBinary = info.ConfiguredBinary
 	} else {
-		info.EffectiveBinary = strings.TrimSpace(effective)
+		info.EffectiveBinary = strings.TrimSpace(effectiveResolved.Path)
 	}
-	if resolved, err := resolveExecutablePath(info.EffectiveBinary); err == nil {
+	if resolved, err := resolveExecutablePathWithEnv(env, info.EffectiveBinary); err == nil {
 		info.ResolvedBinary = resolved
 	} else if info.Problem == "" {
 		info.Problem = err.Error()
@@ -47,8 +54,8 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 		info.SourceKind = SourceVSCodeBundle
 	}
 
-	info.NPMPrefix = loadNPMPrefix(ctx, info.NPMCommand)
-	info.NPMRoot = loadNPMRoot(ctx, info.NPMCommand)
+	info.NPMPrefix = loadNPMPrefix(ctx, info.NPMCommand, env)
+	info.NPMRoot = loadNPMRoot(ctx, info.NPMCommand, env)
 	info.PackageRoot, info.PackageVersion, info.PackageBinPath = loadGlobalPackageMetadata(info.NPMRoot, info.PackageName)
 	info.GlobalBinPath = globalBinPathForPrefix(info.NPMPrefix)
 	info.GlobalBinScript = canonicalPath(filepath.Join(info.PackageRoot, "bin", "codex.js"))
@@ -66,16 +73,16 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 	return info
 }
 
-func loadNPMPrefix(ctx context.Context, npmCommand string) string {
-	out, err := runCommand(ctx, npmCommand, "config", "get", "prefix", "--json")
+func loadNPMPrefix(ctx context.Context, npmCommand string, env []string) string {
+	out, err := runCommandWithEnv(ctx, env, npmCommand, "config", "get", "prefix", "--json")
 	if err != nil {
 		return ""
 	}
 	return cleanCommandOutput(out)
 }
 
-func loadNPMRoot(ctx context.Context, npmCommand string) string {
-	out, err := runCommand(ctx, npmCommand, "root", "-g")
+func loadNPMRoot(ctx context.Context, npmCommand string, env []string) string {
+	out, err := runCommandWithEnv(ctx, env, npmCommand, "root", "-g")
 	if err != nil {
 		return ""
 	}
@@ -169,10 +176,13 @@ func looksLikeBundle(path string) bool {
 	return wrapper.LooksLikeVSCodeBundleCodexPath(path)
 }
 
-func resolveExecutablePath(value string) (string, error) {
+func resolveExecutablePathWithEnv(env []string, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", exec.ErrNotFound
+	}
+	if resolved, err := config.ResolveExecutableInEnv(env, value); err == nil {
+		return canonicalPath(resolved), nil
 	}
 	resolved, err := exec.LookPath(value)
 	if err != nil {

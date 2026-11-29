@@ -13,8 +13,15 @@ func TestResolveNormalCodexBinaryHealsVSCodePathToPATHCodex(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 	pathDir := filepath.Join(home, "bin")
-	writeResolverExecutable(t, filepath.Join(pathDir, "codex"))
+	wantCodex := filepath.Join(pathDir, "codex")
+	if runtime.GOOS == "windows" {
+		wantCodex += ".exe"
+	}
+	writeResolverExecutable(t, wantCodex)
 	t.Setenv("PATH", pathDir)
+	defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+		return pathDir, nil
+	})()
 
 	configPath := writeResolverConfig(t, home, filepath.Join(home, ".vscode-server", "extensions", "openai.chatgpt-1", "bin", "linux-x86_64", "codex.real"))
 
@@ -22,8 +29,8 @@ func TestResolveNormalCodexBinaryHealsVSCodePathToPATHCodex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveNormalCodexBinary: %v", err)
 	}
-	if got != "codex" {
-		t.Fatalf("resolved codex binary = %q, want codex", got)
+	if filepath.Clean(got) != filepath.Clean(wantCodex) {
+		t.Fatalf("resolved codex binary = %q, want %q", got, wantCodex)
 	}
 
 	loaded, err := config.LoadAppConfigAtPath(configPath)
@@ -39,6 +46,9 @@ func TestResolveNormalCodexBinaryFallsBackToUsableVSCodeBundle(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "empty-bin"))
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 	vscodeRoot := filepath.Join(home, ".vscode-server", "extensions")
 	t.Setenv("VSCODE_SERVER_EXTENSIONS_DIR", vscodeRoot)
 
@@ -71,6 +81,9 @@ func TestResolveNormalCodexBinaryFallsBackToSiblingBundleAcrossPlatformDirs(t *t
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "empty-bin"))
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 
 	vscodeRoot := filepath.Join(home, ".vscode-server", "extensions")
 	entrypoint := filepath.Join(vscodeRoot, "openai.chatgpt-2", "bin", "windows-x64", "codex.exe")
@@ -94,6 +107,9 @@ func TestResolveNormalCodexBinaryErrorsWithoutPATHOrVSCodeFallback(t *testing.T)
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "empty-bin"))
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 
 	stale := filepath.Join(home, ".vscode-server", "extensions", "openai.chatgpt-1", "bin", "linux-x86_64", "codex.real")
 	configPath := writeResolverConfig(t, home, stale)
@@ -107,6 +123,9 @@ func TestResolveNormalCodexBinaryFallsBackWhenConfiguredPATHCodexMissing(t *test
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "empty-bin"))
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 
 	vscodeRoot := filepath.Join(home, ".vscode-server", "extensions")
 	t.Setenv("VSCODE_SERVER_EXTENSIONS_DIR", vscodeRoot)
@@ -137,6 +156,9 @@ func TestResolveNormalCodexBinaryErrorsWhenConfiguredPATHCodexMissingWithoutFall
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "empty-bin"))
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
 
 	configPath := writeResolverConfig(t, home, "codex")
 
@@ -148,17 +170,24 @@ func TestResolveNormalCodexBinaryErrorsWhenConfiguredPATHCodexMissingWithoutFall
 func TestResolveNormalCodexBinarySkipsHealingForExplicitOverride(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
-	t.Setenv("CODEX_REAL_BINARY", filepath.Join(home, ".vscode-server", "extensions", "openai.chatgpt-1", "bin", "linux-x86_64", "codex.real"))
-
 	configured := filepath.Join(home, ".vscode-server", "extensions", "openai.chatgpt-1", "bin", "linux-x86_64", "codex.real")
+	writeResolverExecutable(t, configured)
+	t.Setenv("CODEX_REAL_BINARY", configured)
 	configPath := writeResolverConfig(t, home, configured)
 
 	got, err := resolveNormalCodexBinary(configPath, configured)
 	if err != nil {
 		t.Fatalf("resolveNormalCodexBinary: %v", err)
 	}
-	if got != configured {
+	if filepath.Clean(got) != filepath.Clean(configured) {
 		t.Fatalf("resolved codex binary = %q, want %q", got, configured)
+	}
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	if loaded.Config.Wrapper.CodexRealBinary != configured {
+		t.Fatalf("expected explicit override to skip healing config.json, got %q", loaded.Config.Wrapper.CodexRealBinary)
 	}
 }
 

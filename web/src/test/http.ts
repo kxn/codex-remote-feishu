@@ -42,6 +42,37 @@ export function installMockFetch(routes: Record<string, MockHandler>) {
         codexRealBinarySource: "config",
         resolvedCodexRealBinary: "/usr/local/bin/codex",
         lookupMode: "absolute",
+        backends: [
+          {
+            backend: "codex",
+            displayName: "Codex",
+            available: true,
+            mode: "follow_shell",
+            configuredPath: "codex",
+            resolvedPath: "/usr/local/bin/codex",
+            version: "0.175.0",
+          },
+          {
+            backend: "claude",
+            displayName: "Claude Code",
+            available: true,
+            mode: "follow_shell",
+            resolvedPath: "/usr/local/bin/claude",
+            version: "2.1.0",
+          },
+          {
+            backend: "opencode",
+            displayName: "OpenCode",
+            available: false,
+            mode: "follow_shell",
+          },
+          {
+            backend: "antigravity",
+            displayName: "Antigravity (agy)",
+            available: false,
+            mode: "follow_shell",
+          },
+        ],
         checks: [
           {
             id: "headless_launcher",
@@ -77,6 +108,14 @@ export function installMockFetch(routes: Record<string, MockHandler>) {
         enabled: true,
         canApply: true,
       }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+    }
+    if (!handler && url.pathname.endsWith("/api/admin/backends/upgrade/status")) {
+      return new Response(JSON.stringify({ active: null, last: null }), {
         status: 200,
         headers: {
           "Content-Type": "application/json",

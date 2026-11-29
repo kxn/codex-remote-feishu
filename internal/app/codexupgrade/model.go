@@ -49,15 +49,18 @@ func (i Installation) CurrentVersion() string {
 type InspectOptions struct {
 	ConfiguredBinary string
 	NPMCommand       string
+	Env              []string
 }
 
 type LatestVersionOptions struct {
 	PackageName string
 	RegistryURL string
 	HTTPClient  *http.Client
+	Env         []string
 }
 
 type InstallOptions struct {
 	NPMCommand  string
 	PackageName string
+	Env         []string
 }

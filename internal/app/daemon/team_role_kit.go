@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 type roleDMRunSink interface {
@@ -35,7 +37,7 @@ func applyTeamControlEnv(env []string, backend agentproto.Backend, req team.Carr
 			env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_HOME", strings.TrimSpace(req.TeamHomeDir))
 		}
 		if strings.TrimSpace(req.TeamBinDir) != "" {
-			env = team.PrependPathEnv(env, req.TeamBinDir)
+			env = prependRuntimePathDirs(env, req.TeamBinDir)
 		}
 	}
 	return env
@@ -48,14 +50,50 @@ func applyRoleKitLaunchEnv(env []string, backend agentproto.Backend, roleHomeDir
 	}
 	env = config.UpsertEnvValue(env, config.RoleHomeEnv, roleHomeDir)
 	pathEntries := team.RoleKitPathEntries(roleHomeDir)
-	for i := len(pathEntries) - 1; i >= 0; i-- {
-		env = team.PrependPathEnv(env, pathEntries[i])
-	}
+	env = prependRuntimePathDirs(env, pathEntries...)
 	switch backend {
 	case agentproto.BackendClaude:
 		env = config.UpsertEnvValue(env, config.ClaudeAdditionalDirsEnv, roleHomeDir)
 	case agentproto.BackendAntigravity:
 		env = config.UpsertEnvValue(env, config.AntigravityAdditionalDirsEnv, roleHomeDir)
+	}
+	return env
+}
+
+func prependRuntimePathDirs(env []string, dirs ...string) []string {
+	for i := len(dirs) - 1; i >= 0; i-- {
+		dir := strings.TrimSpace(dirs[i])
+		if dir != "" {
+			env = team.PrependPathEnv(env, dir)
+		}
+	}
+	sep := string(os.PathListSeparator)
+	existing := envutil.LookupOrEmpty(env, config.PrependPATHOverrideEnv)
+	merged := make([]string, 0, len(dirs)+1)
+	seen := make(map[string]struct{}, len(dirs)+2)
+	add := func(raw string) {
+		for _, part := range strings.Split(raw, sep) {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			key := part
+			if os.PathListSeparator == ';' {
+				key = strings.ToLower(key)
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, part)
+		}
+	}
+	for _, dir := range dirs {
+		add(dir)
+	}
+	add(existing)
+	if len(merged) > 0 {
+		env = config.UpsertEnvValue(env, config.PrependPATHOverrideEnv, strings.Join(merged, sep))
 	}
 	return env
 }

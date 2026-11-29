@@ -66,12 +66,8 @@ func EffectiveAntigravityPromptInjectionMode(env []string, configured string) st
 	return AntigravityPromptInjectionRuleFile
 }
 
-// ResolveAntigravityBinary resolves the `agy` executable for daemon-owned
-// launches. It checks CODEX_REMOTE_ANTIGRAVITY_BINARY, AGY_BIN,
-// ANTIGRAVITY_BIN, antigravity.binaryPath, login-shell PATH, current process
-// PATH, and common per-user install bins.
-func ResolveAntigravityBinary(env []string, configuredBinary string) (string, error) {
-	return resolveBackendBinary(env, backendBinaryResolveSpec{
+func antigravityBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
+	return backendBinaryResolveSpec{
 		EnvKeys:           []string{AntigravityConfiguredBinaryEnv, AntigravityBinaryEnv, AntigravityAltBinaryEnv},
 		ConfiguredBinary:  configuredBinary,
 		ConfigFieldLabel:  "antigravity.binaryPath",
@@ -87,5 +83,19 @@ func ResolveAntigravityBinary(env []string, configuredBinary string) (string, er
 			}, string(os.PathListSeparator))
 		},
 		NotFoundMessage: "antigravity (agy) executable not found",
-	})
+	}
+}
+
+// ResolveAntigravityBinary resolves the `agy` executable for daemon-owned
+// launches. It checks CODEX_REMOTE_ANTIGRAVITY_BINARY, AGY_BIN,
+// ANTIGRAVITY_BIN, antigravity.binaryPath, login-shell PATH, current process
+// PATH, and common per-user install bins.
+func ResolveAntigravityBinary(env []string, configuredBinary string) (string, error) {
+	return resolveBackendBinary(env, antigravityBinaryResolveSpec(configuredBinary))
+}
+
+// ResolveAntigravityBinaryDetailed resolves `agy` together with resolution source
+// and canonical real path.
+func ResolveAntigravityBinaryDetailed(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
+	return resolveBackendBinaryDetailed(env, antigravityBinaryResolveSpec(configuredBinary))
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 
@@ -52,7 +53,7 @@ func (a *App) launchACPChildSession(
 
 func (a *App) buildOpenCodeChildLaunch() ([]string, []string) {
 	args := openCodeChildArgs(a.config.Args, a.config.WorkspaceRoot)
-	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
 	return args, env
 }
 
@@ -96,7 +97,7 @@ func (a *App) resolveOpenCodeBinary(env []string) (string, error) {
 		agentproto.ErrCodeOpenCodeBinaryNotFound,
 		"wrapper 找不到 OpenCode 可执行文件。",
 		func(cfg config.AppConfig) string { return cfg.OpenCode.BinaryPath },
-		config.ResolveOpenCodeBinary,
+		config.ResolveOpenCodeBinaryDetailed,
 	)
 }
 
@@ -107,7 +108,7 @@ func (a *App) resolveACPBinary(
 	errorCode string,
 	notFoundMessage string,
 	selectConfigured func(config.AppConfig) string,
-	resolveFn func(env []string, configured string) (string, error),
+	resolveFn func(env []string, configured string) (config.ResolvedBackendBinary, error),
 ) (string, error) {
 	configured := ""
 	if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
@@ -126,7 +127,8 @@ func (a *App) resolveACPBinary(
 			Retryable: true,
 		})
 	}
-	return resolved, nil
+	log.Printf("wrapper: launching backend=%s binary=%s realpath=%s source=%s", label, resolved.Path, resolved.RealPath, resolved.Source)
+	return resolved.Path, nil
 }
 
 func (a *App) bootstrapOpenCodeACP(translator *acpadapter.Translator, childStdin io.Writer, childStdout io.Reader, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (io.Reader, error) {

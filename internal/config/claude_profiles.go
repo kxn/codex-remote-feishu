@@ -44,7 +44,8 @@ var claudeProfileLaunchEnvKeys = []string{
 }
 
 type ClaudeSettings struct {
-	Profiles []ClaudeProfileConfig `json:"profiles,omitempty"`
+	BinaryPath string                `json:"binaryPath,omitempty"`
+	Profiles   []ClaudeProfileConfig `json:"profiles,omitempty"`
 }
 
 type ClaudeProfileConfig struct {

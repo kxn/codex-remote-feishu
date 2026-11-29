@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -17,7 +18,9 @@ import (
 
 func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo), resume *claudeLaunchResumeTarget) (*childSession, error) {
 	childArgs, childEnv := a.buildClaudeChildLaunch(resume)
-	claudeBinary := a.resolveClaudeBinary()
+	resolved := a.resolveClaudeBinaryDetailedWithEnv(childEnv)
+	claudeBinary := resolved.Path
+	log.Printf("wrapper: launching backend=claude binary=%s realpath=%s source=%s", claudeBinary, resolved.RealPath, resolved.Source)
 	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(claudeBinary)
 	return a.spawnBootstrappedChildSession(ctx, "claude child", claudeBinary, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapClaude(childStdin, childStdout, rawLogger, reportProblem, enablePromptSuggestions)
@@ -25,13 +28,26 @@ func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.
 }
 
 func (a *App) resolveClaudeBinary() string {
-	if resolved, err := config.ResolveClaudeBinary(os.Environ()); err == nil && strings.TrimSpace(resolved) != "" {
+	return a.resolveClaudeBinaryDetailedWithEnv(config.SupplementDetachedPATH(os.Environ())).Path
+}
+
+func (a *App) resolveClaudeBinaryDetailedWithEnv(env []string) config.ResolvedBackendBinary {
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	configured := ""
+	if a != nil && strings.TrimSpace(a.config.ConfigPath) != "" {
+		if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
+			configured = strings.TrimSpace(loaded.Config.Claude.BinaryPath)
+		}
+	}
+	if resolved, err := config.ResolveClaudeBinaryDetailed(env, configured); err == nil && strings.TrimSpace(resolved.Path) != "" {
 		return resolved
 	}
 	if value := strings.TrimSpace(os.Getenv(config.ClaudeBinaryEnv)); value != "" {
-		return value
+		return config.ResolvedBackendBinary{Path: value, RealPath: value, Source: config.BinarySourceEnvOverride}
 	}
-	return "claude"
+	return config.ResolvedBackendBinary{Path: "claude", RealPath: "claude", Source: config.BinarySourceProcessPATH}
 }
 
 var (
@@ -67,6 +83,7 @@ func (a *App) claudePromptSuggestionsEligible(resume *claudeLaunchResumeTarget) 
 }
 
 func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string, []string) {
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
 	args := []string{
 		"--print",
 		"--input-format", "stream-json",
@@ -77,7 +94,7 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 		"--allow-dangerously-skip-permissions",
 		"--permission-prompt-tool", "stdio",
 	}
-	if a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(a.resolveClaudeBinary()) {
+	if a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(a.resolveClaudeBinaryDetailedWithEnv(env).Path) {
 		args = append(args, "--prompt-suggestions")
 	}
 	for _, dir := range splitExistingAdditionalDirs(os.Getenv(config.ClaudeAdditionalDirsEnv)) {
@@ -108,7 +125,6 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 		)
 		args = removeArgWithOptionalValue(args, "--allow-dangerously-skip-permissions")
 	}
-	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
 	args, env = a.applyClaudeRuntimeSettingsOverlay(args, env)
 	args, env = a.applyClaudeFeishuMCPPublication(args, env)
 	return args, env

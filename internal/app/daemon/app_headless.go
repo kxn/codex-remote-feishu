@@ -71,6 +71,7 @@ func (a *App) startManagedHeadless(command control.DaemonCommand) []eventcontrac
 		a.maybeRetryCodexRuntimeProbeIfDue(context.Background())
 		a.maybeRetryCodexNativeProbeIfDue(context.Background())
 	}
+	_ = a.effectiveHeadlessBaseEnv()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.startManagedHeadlessLocked(command)

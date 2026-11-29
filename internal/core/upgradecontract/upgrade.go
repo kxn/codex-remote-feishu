@@ -68,13 +68,16 @@ func (p CapabilityPolicy) AllowsReleaseTrack(track ReleaseTrack) bool {
 type CommandMode string
 
 const (
-	CommandShowStatus CommandMode = "status"
-	CommandShowTrack  CommandMode = "track_show"
-	CommandSetTrack   CommandMode = "track_set"
-	CommandLatest     CommandMode = "latest"
-	CommandCodex      CommandMode = "codex"
-	CommandDev        CommandMode = "dev"
-	CommandLocal      CommandMode = "local"
+	CommandShowStatus  CommandMode = "status"
+	CommandShowTrack   CommandMode = "track_show"
+	CommandSetTrack    CommandMode = "track_set"
+	CommandLatest      CommandMode = "latest"
+	CommandCodex       CommandMode = "codex"
+	CommandClaude      CommandMode = "claude"
+	CommandOpenCode    CommandMode = "opencode"
+	CommandAntigravity CommandMode = "antigravity"
+	CommandDev         CommandMode = "dev"
+	CommandLocal       CommandMode = "local"
 )
 
 type ParsedCommand struct {
@@ -134,6 +137,12 @@ func ParseCommandText(text string) (ParsedCommand, error) {
 			return ParsedCommand{Mode: CommandLatest}, nil
 		case "codex":
 			return ParsedCommand{Mode: CommandCodex}, nil
+		case "claude":
+			return ParsedCommand{Mode: CommandClaude}, nil
+		case "opencode":
+			return ParsedCommand{Mode: CommandOpenCode}, nil
+		case "agy", "antigravity":
+			return ParsedCommand{Mode: CommandAntigravity}, nil
 		case "dev":
 			return ParsedCommand{Mode: CommandDev}, nil
 		case "local":
@@ -159,7 +168,7 @@ func PresentationForParsed(parsed ParsedCommand) (Presentation, bool) {
 	switch parsed.Mode {
 	case CommandShowStatus, CommandShowTrack:
 		return PresentationPage, true
-	case CommandSetTrack, CommandLatest, CommandCodex, CommandDev, CommandLocal:
+	case CommandSetTrack, CommandLatest, CommandCodex, CommandClaude, CommandOpenCode, CommandAntigravity, CommandDev, CommandLocal:
 		return PresentationExecute, true
 	default:
 		return "", false
@@ -182,7 +191,7 @@ func RunsImmediately(text string) bool {
 func NormalizeMenuArgument(value string) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(value))
 	switch mode {
-	case "latest", "local", "dev", "track":
+	case "latest", "local", "dev", "track", "codex", "claude", "opencode", "agy", "antigravity":
 		return mode, true
 	}
 	for _, prefix := range []string{"track_", "track-", "track "} {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
@@ -169,6 +170,9 @@ func (a *App) ensureMinIdleManagedHeadlessLocked(now time.Time) {
 	if a.headlessRuntime.MinIdle <= 0 || strings.TrimSpace(a.headlessRuntime.BinaryPath) == "" {
 		return
 	}
+	if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
+		return
+	}
 	launches := a.reserveMinIdleManagedHeadlessLocked(now)
 	for _, launch := range launches {
 		if err := a.startReservedPoolManagedHeadlessLocked(launch); err != nil {
@@ -240,6 +244,9 @@ func (a *App) reservePoolManagedHeadlessLaunchLocked(now time.Time, seq int) hea
 
 func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.PrewarmLaunch) error {
 	a.mu.Unlock()
+	if a.dynamicShellEnvEnabled() {
+		launch.Options.Env = config.SupplementDetachedPATH(launch.Options.Env)
+	}
 	pid, err := a.startHeadless(launch.Options)
 	a.mu.Lock()
 	if err != nil {

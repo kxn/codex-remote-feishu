@@ -2,18 +2,17 @@ package config
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
-	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"github.com/kxn/codex-remote-feishu/internal/pathscope"
 )
 
@@ -51,6 +50,7 @@ type codexShellType string
 const (
 	codexShellBash codexShellType = "bash"
 	codexShellZsh  codexShellType = "zsh"
+	codexShellFish codexShellType = "fish"
 	codexShellSh   codexShellType = "sh"
 )
 
@@ -59,9 +59,34 @@ const (
 	codexShellLookupTimeout    = 10 * time.Second
 	codexShellLookupValueStart = "__CODEX_REMOTE_ENV_VALUE_START__"
 	codexShellLookupValueEnd   = "__CODEX_REMOTE_ENV_VALUE_END__"
+	userShellPATHCacheTTL      = 20 * time.Second
 )
 
-var lookupUserShellEnvValue = lookupUserShellEnvValueReal
+type userShellPATHCacheEntry struct {
+	value     string
+	fetchedAt time.Time
+}
+
+var (
+	lookupUserShellEnvValue = lookupUserShellEnvValueReal
+	userShellPATHCacheMu    sync.Mutex
+	userShellPATHCache      = map[string]userShellPATHCacheEntry{}
+)
+
+// InvalidateUserShellEnvCache clears the short-lived cache of user shell PATH
+// snapshots so subsequent resolutions immediately re-sample the shell environment.
+func InvalidateUserShellEnvCache() {
+	userShellPATHCacheMu.Lock()
+	clear(userShellPATHCache)
+	userShellPATHCacheMu.Unlock()
+}
+
+// LookupUserShellEnvValueFresh bypasses the user-shell PATH cache and samples
+// a fresh value from the user's login shell / platform environment.
+func LookupUserShellEnvValueFresh(env []string, key string) (string, error) {
+	InvalidateUserShellEnvCache()
+	return LookupUserShellEnvValue(env, key)
+}
 
 // SetUserShellEnvLookupForTest overrides lookupUserShellEnvValue for tests that
 // should not spawn an interactive user login shell, returning a restore closure.
@@ -100,17 +125,19 @@ func buildCodexChildEnv(currentEnv, proxyEnv, args []string, supplementProvider 
 }
 
 func SupplementDetachedPATH(env []string) []string {
+	separator := string(os.PathListSeparator)
+	prependParts := normalizePathListBySeparator(envutil.LookupOrEmpty(env, PrependPATHOverrideEnv), separator)
+	var base string
 	if shellPath, err := lookupUserShellEnvValue(env, "PATH"); err == nil {
-		merged := mergePATHValue(envutil.LookupOrEmpty(env, "PATH"), shellPath)
-		if strings.TrimSpace(merged) != "" {
-			return envutil.Upsert(env, "PATH", merged)
-		}
+		base = mergePATHValue(envutil.LookupOrEmpty(env, "PATH"), shellPath)
+	} else {
+		base = strings.Join(normalizePathListBySeparator(envutil.LookupOrEmpty(env, "PATH"), separator), separator)
 	}
-	current := normalizePathListBySeparator(envutil.LookupOrEmpty(env, "PATH"), string(os.PathListSeparator))
-	if len(current) == 0 {
+	merged := mergePATHLists(separator, prependParts, normalizePathListBySeparator(base, separator))
+	if strings.TrimSpace(merged) == "" {
 		return env
 	}
-	return envutil.Upsert(env, "PATH", strings.Join(current, string(os.PathListSeparator)))
+	return envutil.Upsert(env, "PATH", merged)
 }
 
 func ResolveCodexModelProviderEnv(args []string, env []string) (CodexModelProviderEnvInfo, error) {
@@ -349,22 +376,40 @@ func lookupUserShellEnvValueReal(env []string, key string) (string, error) {
 	if !isValidShellEnvKey(key) {
 		return "", fmt.Errorf("lookup codex env %q: invalid key", key)
 	}
-	shellType, shellPath := detectUserShell(env)
-	if shellPath == "" {
-		return "", fmt.Errorf("lookup codex env %q: no supported user shell found", key)
+	if strings.EqualFold(strings.TrimSpace(key), "PATH") {
+		cacheKey := userShellPATHCacheKey(env)
+		userShellPATHCacheMu.Lock()
+		entry, ok := userShellPATHCache[cacheKey]
+		userShellPATHCacheMu.Unlock()
+		if ok && time.Since(entry.fetchedAt) < userShellPATHCacheTTL && strings.TrimSpace(entry.value) != "" {
+			return entry.value, nil
+		}
+		value, err := lookupPlatformShellEnvValue(env, key)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(value) != "" {
+			userShellPATHCacheMu.Lock()
+			userShellPATHCache[cacheKey] = userShellPATHCacheEntry{
+				value:     value,
+				fetchedAt: time.Now(),
+			}
+			userShellPATHCacheMu.Unlock()
+		}
+		return value, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), codexShellLookupTimeout)
-	defer cancel()
-	cmd := execlaunch.CommandContext(ctx, shellPath, shellLookupArgs(shellType, key)...)
-	cmd.Env = ensureHomeEnv(append([]string{}, env...))
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("lookup codex env %q: shell lookup timed out", key)
+	return lookupPlatformShellEnvValue(env, key)
+}
+
+func userShellPATHCacheKey(env []string) string {
+	home := strings.TrimSpace(envutil.LookupOrEmpty(env, "HOME"))
+	if home == "" {
+		home = strings.TrimSpace(envutil.LookupOrEmpty(env, "USERPROFILE"))
 	}
-	if err != nil {
-		return "", fmt.Errorf("lookup codex env %q via %s: %w", key, shellPath, err)
+	if home == "" {
+		home = currentUserHomeDir()
 	}
-	return parseShellLookupValue(output), nil
+	return home + "\x00" + strings.TrimSpace(envutil.LookupOrEmpty(env, "SHELL")) + "\x00" + strings.TrimSpace(envutil.LookupOrEmpty(env, "ZDOTDIR"))
 }
 
 func shellLookupArgs(shellType codexShellType, key string) []string {
@@ -384,6 +429,8 @@ func detectUserShell(env []string) (codexShellType, string) {
 		strings.TrimSpace(envMap["SHELL"]),
 		"/bin/bash",
 		"/bin/zsh",
+		"/usr/bin/fish",
+		"/opt/homebrew/bin/fish",
 		"/bin/sh",
 	}
 	for _, candidate := range candidates {
@@ -442,6 +489,8 @@ func supportedShell(path string) (codexShellType, string) {
 		return codexShellBash, path
 	case "zsh":
 		return codexShellZsh, path
+	case "fish":
+		return codexShellFish, path
 	case "sh", "dash", "ash":
 		return codexShellSh, path
 	default:
@@ -457,6 +506,15 @@ func shellLookupScript(shellType codexShellType, key string) string {
 	case codexShellZsh:
 		builder.WriteString("if [ -n \"$ZDOTDIR\" ]; then rc=\"$ZDOTDIR/.zshrc\"; else rc=\"$HOME/.zshrc\"; fi\n")
 		builder.WriteString("if [ -r \"$rc\" ]; then . \"$rc\" >/dev/null 2>&1 || true; fi\n")
+	case codexShellFish:
+		builder.WriteString("printf '%s' '" + codexShellLookupValueStart + "'\n")
+		if strings.EqualFold(strings.TrimSpace(key), "PATH") {
+			builder.WriteString("printf '%s' (string join ':' -- $PATH)\n")
+		} else {
+			builder.WriteString("if set -q " + key + "; printf '%s' $" + key + "; end\n")
+		}
+		builder.WriteString("printf '%s' '" + codexShellLookupValueEnd + "'\n")
+		return builder.String()
 	case codexShellSh:
 		builder.WriteString("if [ -n \"$ENV\" ] && [ -r \"$ENV\" ]; then . \"$ENV\" >/dev/null 2>&1 || true; fi\n")
 	}
@@ -499,30 +557,40 @@ func mergePATHValue(current, shell string) string {
 	separator := string(os.PathListSeparator)
 	currentParts := normalizePathListBySeparator(current, separator)
 	shellParts := normalizePathListBySeparator(shell, separator)
-	if len(currentParts) == 0 {
-		return strings.Join(shellParts, separator)
+	// Place fresh user shell PATH ahead of any stale inherited/unit PATH entries
+	// so upgraded toolchains (NVM/fnm/volta/mise/homebrew) shadow old dirs.
+	return mergePATHLists(separator, shellParts, currentParts)
+}
+
+func mergePATHLists(separator string, lists ...[]string) string {
+	if separator == "" {
+		separator = string(os.PathListSeparator)
 	}
-	if len(shellParts) == 0 {
-		return strings.Join(currentParts, separator)
+	total := 0
+	for _, list := range lists {
+		total += len(list)
 	}
-	seen := make(map[string]struct{}, len(currentParts)+len(shellParts))
-	out := make([]string, 0, len(currentParts)+len(shellParts))
-	appendPart := func(part string) {
-		key := part
-		if os.PathListSeparator == ';' {
-			key = strings.ToLower(key)
+	if total == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, total)
+	out := make([]string, 0, total)
+	for _, list := range lists {
+		for _, part := range list {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			key := part
+			if separator == ";" {
+				key = strings.ToLower(key)
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, part)
 		}
-		if _, exists := seen[key]; exists {
-			return
-		}
-		seen[key] = struct{}{}
-		out = append(out, part)
-	}
-	for _, part := range currentParts {
-		appendPart(part)
-	}
-	for _, part := range shellParts {
-		appendPart(part)
 	}
 	return strings.Join(out, separator)
 }

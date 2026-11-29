@@ -18,7 +18,6 @@ import (
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/desktopsession"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
-	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/conversationtrace"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -103,14 +102,12 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	baseEnv := buildDaemonHeadlessBaseEnv(os.Environ(), capturedProxyEnv)
 	syncProcessPATHFromEnv(baseEnv)
 	codexRealBinary := strings.TrimSpace(loadedConfig.Config.Wrapper.CodexRealBinary)
-	if resolved, resolveErr := wrapper.ResolveNormalCodexBinaryPreview(codexRealBinary); resolveErr == nil {
-		codexRealBinary = resolved
-	}
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		BinaryPath:      identity.BinaryPath,
 		CodexRealBinary: codexRealBinary,
 		ConfigPath:      cfg.ConfigPath,
 		BaseEnv:         baseEnv,
+		DynamicShellEnv: true,
 		Paths:           paths,
 		MinIdle:         1,
 	})
@@ -227,11 +224,7 @@ func applyDaemonStartupArgs(args []string) error {
 }
 
 func buildDaemonHeadlessBaseEnv(currentEnv, proxyEnv []string) []string {
-	baseEnv := config.BuildCodexChildEnv(currentEnv, proxyEnv, nil)
-	if resolved, err := config.ResolveClaudeBinary(baseEnv); err == nil && strings.TrimSpace(resolved) != "" {
-		baseEnv = config.UpsertEnvValue(baseEnv, config.ClaudeBinaryEnv, resolved)
-	}
-	return baseEnv
+	return config.BuildCodexChildEnv(currentEnv, proxyEnv, nil)
 }
 
 func syncProcessPATHFromEnv(env []string) {

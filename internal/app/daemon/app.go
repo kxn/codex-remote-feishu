@@ -15,7 +15,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/adminauth"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
-	"github.com/kxn/codex-remote-feishu/internal/app/codexupgrade"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/goalinterlockstore"
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
@@ -38,6 +37,7 @@ type HeadlessRuntimeConfig struct {
 	CodexRealBinary string
 	ConfigPath      string
 	BaseEnv         []string
+	DynamicShellEnv bool
 	Paths           relayruntime.Paths
 	LaunchArgs      []string
 	IdleTTL         time.Duration
@@ -261,17 +261,6 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		commandAnchorRecallDelay:    8 * time.Second,
 	}
 	app.service.SetPrimaryBotPermissionChecker(app)
-	app.codexUpgradeRuntime.Inspect = func(ctx context.Context, opts codexupgrade.InspectOptions) (codexupgrade.Installation, error) {
-		return codexupgrade.Inspect(ctx, opts), nil
-	}
-	app.codexUpgradeRuntime.LatestLookup = func(ctx context.Context) (string, error) {
-		return codexupgrade.LookupLatestVersion(ctx, codexupgrade.LatestVersionOptions{})
-	}
-	app.codexUpgradeRuntime.Install = func(ctx context.Context, installation codexupgrade.Installation, version string) error {
-		return codexupgrade.InstallGlobal(ctx, version, codexupgrade.InstallOptions{
-			NPMCommand: installation.NPMCommand,
-		})
-	}
 	app.projector.SetSnapshotBinary(formatStatusSnapshotBinary(serverIdentity))
 	app.projector.SetMenuHomeVersion(serverIdentity.Version)
 	app.upgradeRuntime.Lookup = app.defaultReleaseLookup
@@ -457,8 +446,6 @@ func (a *App) Run(ctx context.Context) error {
 	}()
 	managedUpdateCtx, cancelManagedUpdates := context.WithCancel(ctx)
 	defer cancelManagedUpdates()
-	a.warmManagedCodex(managedUpdateCtx, true, nil)
-	go a.runManagedCodexUpdates(managedUpdateCtx)
 	go a.runModelCardUpdates(managedUpdateCtx)
 	a.ensureCodexRuntimeCapability(ctx)
 	a.ensureCodexNativeConnectionEvidence(ctx)
