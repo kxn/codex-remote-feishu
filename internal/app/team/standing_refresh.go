@@ -27,13 +27,19 @@ func BuildStableStandingPromptForHash(project Project, role Role, roster []Roste
 // BuildStableStandingPromptForHashWithCandidates computes the stable standing
 // prompt and hash while preserving uninvited candidate roles for Leaders.
 func BuildStableStandingPromptForHashWithCandidates(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir string) (stablePrompt string, hash string) {
+	return BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, "")
+}
+
+// BuildStableStandingPromptForRoleKit computes the stable standing prompt and
+// hash including the role's private Role Kit directory.
+func BuildStableStandingPromptForRoleKit(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir, roleHomeDir string) (stablePrompt string, hash string) {
 	stableRoster := make([]RosterMemberInfo, len(roster))
 	for i, item := range roster {
 		item.ActiveBusy = false
 		item.ActiveRunCount = 0
 		stableRoster[i] = item
 	}
-	stablePrompt = BuildStandingPromptWithCandidates(project, role, stableRoster, candidates, teamHomeDir)
+	stablePrompt = BuildStandingPromptWithRoleKit(project, role, stableRoster, candidates, teamHomeDir, roleHomeDir)
 	sum := sha256.Sum256([]byte(stablePrompt))
 	return stablePrompt, hex.EncodeToString(sum[:16])
 }

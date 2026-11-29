@@ -98,7 +98,7 @@ func (r *TeamCarrierRuntime) retireSlotLocked(slot *teamCarrierSlot) (carrierID 
 	return slot.carrierInstanceID, slot.connID, slot.pid
 }
 
-func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, backend agentproto.Backend) (int, bool) {
+func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, backend agentproto.Backend, sink roleDMRunSink) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
@@ -128,8 +128,10 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 
 	matched := !req.IsFreshSession &&
 		req.RecycleReason == "" &&
-		slot.tokenFilePath != "" &&
+		(slot.tokenFilePath != "" || (req.IsDirectChat && slot.isDirectChat)) &&
 		slot.tokenFilePath == tokenFilePath &&
+		slot.isDirectChat == req.IsDirectChat &&
+		slot.roleHomeDir == strings.TrimSpace(req.RoleHomeDir) &&
 		slot.backend == backend &&
 		state.NormalizeBackendProfileID(backend, slot.modelProfile) == state.NormalizeBackendProfileID(backend, req.ModelProfile) &&
 		slot.worktreePath == req.WorktreePath &&
@@ -144,6 +146,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.finished = false
 		slot.runID = req.RunID
 		slot.instanceID = req.InstanceID
+		slot.dmSink = sink
 		slot.turnID = ""
 		slot.assistantBuf.Reset()
 		r.slots[req.InstanceID] = slot
@@ -324,16 +327,22 @@ func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var runID string
+	var dmSink roleDMRunSink
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
+		dmSink = slot.dmSink
 	}
 	r.mu.Unlock()
+	if phase := classifyTeamRunPhase(ev); phase != "" {
+		if dmSink != nil {
+			dmSink.OnPhase(phase)
+		} else if coord != nil && runID != "" {
+			coord.RecordRunPhase(runID, phase)
+		}
+	}
 	if coord != nil && runID != "" {
 		if ev.ItemID != "" || ev.ItemKind != "" {
 			coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, isTrackableToolItemKind(ev.ItemKind), false)
-		}
-		if phase := classifyTeamRunPhase(ev); phase != "" {
-			coord.RecordRunPhase(runID, phase)
 		}
 		if isTrackableToolItemKind(ev.ItemKind) {
 			coord.RecordLocalToolCall(runID)
@@ -400,9 +409,12 @@ func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, 
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var runID string
+	var dmSink roleDMRunSink
+	assistantDelta := ev.Delta != "" && isAssistantTextItemKind(ev.ItemKind)
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
-		if ev.Delta != "" && isAssistantTextItemKind(ev.ItemKind) {
+		dmSink = slot.dmSink
+		if assistantDelta && dmSink == nil {
 			rem := maxAssistantTextBufferBytes - slot.assistantBuf.Len()
 			if rem > 0 {
 				chunk := ev.Delta
@@ -414,6 +426,9 @@ func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, 
 		}
 	}
 	r.mu.Unlock()
+	if dmSink != nil && assistantDelta {
+		dmSink.OnAssistantDelta(ev.ItemID, ev.Delta)
+	}
 	if coord := r.getCoordinator(); coord != nil && runID != "" && (ev.Delta != "" || ev.Preview != "") {
 		coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, false, false)
 	}
@@ -450,8 +465,10 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 	r.mu.Lock()
 	slot = r.lookupSlotLocked(instanceID)
 	var text string
+	var dmSink roleDMRunSink
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
+		dmSink = slot.dmSink
 		text = strings.TrimSpace(ev.Preview)
 		if text == "" {
 			text = strings.TrimSpace(ev.Delta)
@@ -462,7 +479,9 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 		slot.assistantBuf.Reset()
 	}
 	r.mu.Unlock()
-	if coord != nil && runID != "" && text != "" {
+	if dmSink != nil && (ev.ItemID != "" || text != "") {
+		dmSink.OnAssistantItemCompleted(ev.ItemID, text)
+	} else if coord != nil && runID != "" && text != "" {
 		coord.RecordAssistantText(runID, text)
 	}
 }

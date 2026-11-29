@@ -718,6 +718,8 @@ export interface TeamRoleSummary {
   specialties?: string;
   maxConcurrency?: number;
   responsibilities: string;
+  systemPrompt?: string;
+  directChatEnabled?: boolean;
   backend: "codex" | "claude" | "opencode" | "antigravity" | string;
   modelProfile: string;
   gatewayId: string;
@@ -749,6 +751,37 @@ export interface TeamOverviewResponse {
 
 export interface TeamRoleResponse {
   role: TeamRoleSummary;
+}
+
+export interface TeamRoleSkillSummary {
+  name: string;
+  dirName: string;
+  description?: string;
+  path: string;
+  updatedAt?: string;
+}
+
+export interface TeamRoleToolSummary {
+  name: string;
+  path: string;
+  executable: boolean;
+  isSymlink?: boolean;
+  sizeBytes: number;
+  updatedAt?: string;
+}
+
+export interface TeamRoleKitSnapshot {
+  roleId: string;
+  roleHomeDir: string;
+  skillsDir: string;
+  binDir: string;
+  toolsDir: string;
+  skills: TeamRoleSkillSummary[];
+  tools: TeamRoleToolSummary[];
+}
+
+export interface TeamRoleKitResponse {
+  kit: TeamRoleKitSnapshot;
 }
 
 export interface TeamProjectResponse {

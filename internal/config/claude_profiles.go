@@ -30,6 +30,7 @@ const (
 	ClaudeRuntimeProfileIDEnv    = "CODEX_REMOTE_CLAUDE_PROFILE_ID"
 	ClaudeRuntimeSettingsJSONEnv = "CODEX_REMOTE_CLAUDE_SETTINGS_JSON"
 	ClaudeAppendSystemPromptEnv  = "CODEX_REMOTE_CLAUDE_APPEND_SYSTEM_PROMPT"
+	ClaudeAdditionalDirsEnv      = "CODEX_REMOTE_CLAUDE_ADD_DIRS"
 )
 
 var claudeProfileLaunchEnvKeys = []string{

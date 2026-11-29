@@ -34,6 +34,7 @@ type TeamRuntime struct {
 	Ingress     *team.GroupIngress
 	Carrier     *TeamCarrierRuntime
 	SideAsk     *ClaudeForkSideAskExecutor
+	RoleDM      *RoleDMController
 
 	mu        sync.Mutex
 	cancel    context.CancelFunc
@@ -108,6 +109,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	if hasChatProvider {
 		ingress.SetMembershipChecker(feishuChatMembershipChecker{lookup: chatProvider.ProjectChatAPI})
 	}
+	roleDM := NewRoleDMController(a, store, carrier, stateDir, opts.RunTimeout)
 
 	tr := &TeamRuntime{
 		Store:       store,
@@ -118,9 +120,11 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		Ingress:     ingress,
 		Carrier:     carrier,
 		SideAsk:     sideAskExec,
+		RoleDM:      roleDM,
 	}
 
 	a.SetGroupActionHandler(ingress)
+	a.SetRoleDMActionHandler(roleDM)
 	a.SetTeamCarrierHandler(carrier)
 	a.SetTeamToolHandler(team.NewToolHandler(coord))
 	a.teamRuntimeMu.Lock()
@@ -215,6 +219,9 @@ func (a *App) stopTeamCoordinator(ctx context.Context) {
 	if tr.SideAsk != nil {
 		tr.SideAsk.StopAll()
 	}
+	if tr.RoleDM != nil {
+		tr.RoleDM.StopAll()
+	}
 
 	tr.mu.Lock()
 	cancel := tr.cancel
@@ -256,6 +263,9 @@ func (a *App) closeTeamRuntime() {
 		}
 		if tr.SideAsk != nil {
 			tr.SideAsk.StopAll()
+		}
+		if tr.RoleDM != nil {
+			tr.RoleDM.StopAll()
 		}
 		if tr.Store != nil {
 			if err := tr.Store.Close(); err != nil {

@@ -26,6 +26,7 @@ import {
   type DetailNotice,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
+import { TeamRoleKitPanel } from "./TeamRoleKitPanel";
 
 type TeamSectionProps = {
   apps: FeishuAppSummary[];
@@ -44,6 +45,8 @@ type RoleDraft = {
   specialties: string;
   maxConcurrency: number;
   responsibilities: string;
+  systemPrompt: string;
+  directChatEnabled: boolean;
   backend: string;
   modelProfile: string;
   gatewayId: string;
@@ -84,6 +87,7 @@ export function TeamSection(props: TeamSectionProps) {
     models: [],
     error: "",
   });
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const antigravityFetchStartedRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -95,6 +99,8 @@ export function TeamSection(props: TeamSectionProps) {
     specialties: "",
     maxConcurrency: 1,
     responsibilities: "",
+    systemPrompt: "",
+    directChatEnabled: true,
     backend: "codex",
     modelProfile: "",
     gatewayId: apps[0]?.id ?? "",
@@ -108,6 +114,8 @@ export function TeamSection(props: TeamSectionProps) {
     specialties: role.specialties ?? "",
     maxConcurrency: Math.min(6, Math.max(1, role.maxConcurrency ?? 1)),
     responsibilities: role.responsibilities ?? "",
+    systemPrompt: role.systemPrompt ?? "",
+    directChatEnabled: Boolean(role.directChatEnabled),
     backend: role.backend || "codex",
     modelProfile: role.modelProfile ?? "",
     gatewayId: role.gatewayId ?? "",
@@ -170,6 +178,10 @@ export function TeamSection(props: TeamSectionProps) {
   }, [loadOverview]);
 
   useEffect(() => {
+    setAdvancedOpen(false);
+  }, [activeItemID]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -228,6 +240,8 @@ export function TeamSection(props: TeamSectionProps) {
       specialties: draft.specialties.trim(),
       maxConcurrency: Math.min(6, Math.max(1, Math.trunc(Number(draft.maxConcurrency) || 1))),
       responsibilities: draft.responsibilities.trim(),
+      systemPrompt: draft.systemPrompt.trim(),
+      directChatEnabled: draft.directChatEnabled,
       backend: draft.backend,
       modelProfile: draft.modelProfile.trim(),
       gatewayId: draft.gatewayId.trim(),
@@ -544,6 +558,7 @@ export function TeamSection(props: TeamSectionProps) {
                           name: current.name.trim() ? current.name : preset.defaultName,
                           isLeader: preset.defaultLeader,
                           reviewerIsolation: preset.reviewerIsolation,
+                          directChatEnabled: !preset.defaultLeader,
                           responsibilities: preset.responsibilities,
                         }));
                       }}
@@ -632,12 +647,80 @@ export function TeamSection(props: TeamSectionProps) {
                     />
                     <span>独立验收视角（验收时隔离实现者过程对话，依据事实独立判断）</span>
                   </label>
+
+                  <label className="checkbox-field form-grid-span-2">
+                    <input
+                      checked={draft.directChatEnabled}
+                      type="checkbox"
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          directChatEnabled: event.target.checked,
+                        }))
+                      }
+                    />
+                    <span>私聊固定为角色模式</span>
+                  </label>
+                  <small className="field-hint form-grid-span-2">
+                    开启后，直接私聊该机器人即与该角色 1 对 1 对话（可用于装技能、配工具或单兵干活）；兼职通用编程助手的主力机器人请保持关闭。
+                  </small>
+
+                  <div className="advanced-disclosure form-grid-span-2">
+                    <button
+                      aria-expanded={advancedOpen}
+                      className="advanced-disclosure-toggle"
+                      type="button"
+                      onClick={() => setAdvancedOpen((prev) => !prev)}
+                    >
+                      <span className="advanced-disclosure-title">
+                        {advancedOpen
+                          ? "▾ 高级：系统提示词与专属技能工具箱"
+                          : "▸ 高级：系统提示词与专属技能工具箱"}
+                      </span>
+                      <span className="advanced-disclosure-summary">
+                        {draft.systemPrompt.trim() ? "已配置提示词" : "未配置提示词"}
+                      </span>
+                    </button>
+
+                    {advancedOpen ? (
+                      <div className="advanced-disclosure-body">
+                        <div className="form-grid stack-top">
+                          <label className="field form-grid-span-2">
+                            <span>角色系统提示词（可选）</span>
+                            <textarea
+                              placeholder="定义这个角色的工作法则、专属工具用法或禁止项；仅注入给该角色自己，不占其他同事上下文。"
+                              rows={5}
+                              value={draft.systemPrompt}
+                              onChange={(event) =>
+                                setDraft((current) => ({
+                                  ...current,
+                                  systemPrompt: event.target.value,
+                                }))
+                              }
+                            />
+                          </label>
+
+                          {editorMode === "edit" && activeRole ? (
+                            <div className="form-grid-span-2">
+                              <TeamRoleKitPanel expanded={advancedOpen} roleId={activeRole.id} />
+                            </div>
+                          ) : (
+                            <small className="field-hint form-grid-span-2">
+                              创建角色并开启「私聊固定为角色模式」后，可在这里查看和管理该角色的专属技能与工具。
+                            </small>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </ConfigFormDetailCard>
             }
             emptyLoadErrorTitle="无法读取 AI 团队配置"
             getItemSummary={(role) =>
               `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}${
+                role.directChatEnabled ? " · 角色私聊" : ""
+              }${
                 role.specialties?.trim() ? ` · ${role.specialties.trim()}` : ""
               }`
             }

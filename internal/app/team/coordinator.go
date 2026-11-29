@@ -30,6 +30,8 @@ type CarrierLaunchRequest struct {
 	TeamctlPath    string
 	TeamBinDir     string
 	TeamHomeDir    string
+	RoleHomeDir    string
+	IsDirectChat   bool
 	RecycleReason  string
 	StandingPrompt string
 	Prompt         string
@@ -364,16 +366,17 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 	stateDir := c.resolveStateDir()
 	teamBinDir, _ := EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
-	var teamHomeDir string
+	var teamHomeDir, roleHomeDir string
 	if stateDir != "" {
 		teamHomeDir, _ = EnsureProjectRoleHome(stateDir, project.ID, role.ID)
+		roleHomeDir, _ = EnsureRoleKitDirs(stateDir, role.ID)
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
 	var candidates []Role
 	if role.IsLeader {
 		candidates = c.buildCandidateRoles(ctx, project.ID)
 	}
-	standingPrompt, stableHash := BuildStableStandingPromptForHashWithCandidates(project, role, roster, candidates, teamHomeDir)
+	standingPrompt, stableHash := BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, roleHomeDir)
 	var standingRefreshPrompt string
 	if !execCtx.taskIsolated && teamHomeDir != "" {
 		if CheckStandingPromptRefresh(teamHomeDir, sessionID, stableHash, now) && !isFreshSession {
@@ -385,9 +388,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		if !execCtx.taskIsolated {
 			c.ledger.ResetSession(project.ID, role.ID)
 		}
-		if teamHomeDir != "" {
-			startupMemory = ReadStartupMemoryIndex(teamHomeDir)
+		var memBlocks []string
+		if roleMem := strings.TrimSpace(ReadRoleStartupMemoryIndex(roleHomeDir)); roleMem != "" {
+			memBlocks = append(memBlocks, roleMem)
 		}
+		if projMem := strings.TrimSpace(ReadStartupMemoryIndex(teamHomeDir)); projMem != "" {
+			memBlocks = append(memBlocks, projMem)
+		}
+		startupMemory = strings.Join(memBlocks, "\n\n")
 	}
 	var wakeBriefing string
 	idleGapExceeded := !execCtx.taskIsolated && !member.LastActiveAt.IsZero() && now.Sub(member.LastActiveAt.UTC()) >= c.effectiveIdleGapBriefing()
@@ -494,6 +502,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		TeamctlPath:    c.cfg.TeamctlPath,
 		TeamBinDir:     teamBinDir,
 		TeamHomeDir:    teamHomeDir,
+		RoleHomeDir:    roleHomeDir,
 		RecycleReason:  recycleReason,
 		StandingPrompt: standingPrompt,
 		Prompt:         prompt,

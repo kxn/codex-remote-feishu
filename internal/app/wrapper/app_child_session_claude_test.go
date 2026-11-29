@@ -201,3 +201,25 @@ func TestClaudePromptSuggestionsGatingForLaunchAndInitialize(t *testing.T) {
 		t.Fatalf("unsupported binary must not set promptSuggestions: %#v", unsupportedReq)
 	}
 }
+
+func TestBuildClaudeChildLaunchAppendsExistingAdditionalDirsDeduplicated(t *testing.T) {
+	roleHome := t.TempDir()
+	missingDir := filepath.Join(roleHome, "does-not-exist")
+	t.Setenv(config.ClaudeAdditionalDirsEnv, strings.Join([]string{roleHome, missingDir, roleHome}, string(filepath.ListSeparator)))
+
+	app := &App{config: Config{WorkspaceRoot: t.TempDir()}}
+	args, _ := app.buildClaudeChildLaunch(nil)
+
+	addDirCount := 0
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--add-dir" {
+			if args[i+1] != filepath.Clean(roleHome) {
+				t.Fatalf("unexpected --add-dir target %q in %v", args[i+1], args)
+			}
+			addDirCount++
+		}
+	}
+	if addDirCount != 1 {
+		t.Fatalf("expected exactly 1 --add-dir for %q, got %d in %v", roleHome, addDirCount, args)
+	}
+}

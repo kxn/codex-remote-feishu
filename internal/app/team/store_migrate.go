@@ -16,6 +16,8 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "reviewer_isolation", def: "INTEGER NOT NULL DEFAULT 0"},
 		{col: "specialties", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "max_concurrency", def: "INTEGER NOT NULL DEFAULT 1"},
+		{col: "system_prompt", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "direct_chat_enabled", def: "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, m := range roleMigrations {
 		if err := ensureColumnTx(ctx, tx, "roles", m.col, m.def); err != nil {

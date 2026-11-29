@@ -11,6 +11,11 @@ import (
 	"golang.org/x/text/cases"
 )
 
+const (
+	// RoleHomeEnv points each team/Role-DM carrier to its role-private toolkit home.
+	RoleHomeEnv = "CODEX_REMOTE_ROLE_HOME"
+)
+
 // apiGenerationAccessors exposes the fields of an API profile secret config
 // needed by validateProfileGenerations. Accessor functions keep the generic
 // core decoupled from the concrete secret config structs.

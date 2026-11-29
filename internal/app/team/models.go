@@ -171,6 +171,8 @@ type Role struct {
 	Specialties       string    `json:"specialties,omitempty"`
 	MaxConcurrency    int       `json:"maxConcurrency,omitempty"`
 	Responsibilities  string    `json:"responsibilities"`
+	SystemPrompt      string    `json:"systemPrompt,omitempty"`
+	DirectChatEnabled bool      `json:"directChatEnabled,omitempty"`
 	Backend           string    `json:"backend"`
 	ModelProfile      string    `json:"modelProfile"`
 	GatewayID         string    `json:"gatewayId"`

@@ -150,6 +150,11 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	return b.String(), nil
 }
 
+// FormatInboxAttachments renders attachment metadata from serialized attachment JSON lines.
+func FormatInboxAttachments(rawJSON string) []string {
+	return formatInboxAttachments(rawJSON)
+}
+
 func formatInboxAttachments(rawJSON string) []string {
 	rawJSON = strings.TrimSpace(rawJSON)
 	if rawJSON == "" || rawJSON == "[]" || rawJSON == "null" {

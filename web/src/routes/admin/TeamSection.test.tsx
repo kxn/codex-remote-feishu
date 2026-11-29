@@ -104,6 +104,8 @@ describe("TeamSection", () => {
       specialties: "",
       maxConcurrency: 1,
       responsibilities: "负责后端 API 与数据库迁移",
+      systemPrompt: "",
+      directChatEnabled: false,
       backend: "claude",
       modelProfile: "claude-dev",
       gatewayId: "bot-2",
@@ -181,6 +183,8 @@ describe("TeamSection", () => {
       specialties: "",
       maxConcurrency: 1,
       responsibilities: "负责端到端回归测试",
+      systemPrompt: "",
+      directChatEnabled: true,
       backend: "opencode",
       modelProfile: "oc-kimi",
       gatewayId: "bot-2",
@@ -461,5 +465,127 @@ describe("TeamSection", () => {
     expect(
       screen.queryByText(/建议将团队负责人的快捷角色模板切换为「统筹协调官（PA）\(pa-coordinator\)」/),
     ).not.toBeInTheDocument();
+  });
+
+  it("supports Role DM toggle defaults, saves systemPrompt, and lazily inspects & deletes role kit", async () => {
+    const user = userEvent.setup();
+    let currentKit = {
+      roleId: "role-re",
+      roleHomeDir: "/tmp/team-homes/role-re",
+      skillsDir: "/tmp/team-homes/role-re/skills",
+      binDir: "/tmp/team-homes/role-re/bin",
+      toolsDir: "/tmp/team-homes/role-re/tools",
+      skills: [
+        {
+          name: "apk-unpack",
+          dirName: "apk-unpack",
+          description: "反编译与脱壳分析",
+          path: "/tmp/team-homes/role-re/skills/apk-unpack/SKILL.md",
+        },
+      ],
+      tools: [
+        {
+          name: "jadx-cli",
+          path: "/tmp/team-homes/role-re/bin/jadx-cli",
+          executable: true,
+          sizeBytes: 1024,
+        },
+      ],
+    };
+
+    const existingSpecialist: TeamRoleSummary = {
+      id: "role-re",
+      name: "逆向专家",
+      isLeader: false,
+      responsibilities: "APK 与 ELF 逆向",
+      systemPrompt: "优先检查 JNI 导出符号。",
+      directChatEnabled: true,
+      backend: "claude",
+      modelProfile: "claude-dev",
+      gatewayId: "bot-2",
+    };
+
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [existingSpecialist],
+          projects: [],
+          archetypes: [
+            {
+              id: "pa-coordinator",
+              name: "统筹协调官（PA）",
+              label: "主协调 / 默认负责人",
+              summary: "统筹拆单",
+              defaultName: "统筹协调官",
+              defaultLeader: true,
+              reviewerIsolation: false,
+              responsibilities: "项目协调",
+            },
+          ],
+        },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            role: {
+              id: "role-new-dm",
+              ...body,
+            },
+          },
+        };
+      },
+      "/api/admin/team/roles/role-re/kit": () => ({
+        body: { kit: currentKit },
+      }),
+      "/api/admin/team/roles/role-re/kit/skills/apk-unpack": () => {
+        currentKit = { ...currentKit, skills: [] };
+        return { body: { kit: currentKit } };
+      },
+      "/api/admin/team/roles/role-re/kit/tools/jadx-cli": () => {
+        currentKit = { ...currentKit, tools: [] };
+        return { body: { kit: currentKit } };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+
+    // 1. Existing role displays 角色私聊 badge and keeps kit collapsed without firing /kit request.
+    expect(await screen.findByText(/角色私聊/)).toBeInTheDocument();
+    expect(calls.some((c) => c.path.includes("/kit"))).toBe(false);
+
+    // 2. Expanding advanced section lazily loads skills & tools and allows deleting them.
+    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能工具箱/ }));
+    expect(await screen.findByText("apk-unpack")).toBeInTheDocument();
+    expect(screen.getByText("反编译与脱壳分析")).toBeInTheDocument();
+    expect(screen.getByText("jadx-cli")).toBeInTheDocument();
+    expect(screen.getByLabelText("角色系统提示词（可选）")).toHaveValue("优先检查 JNI 导出符号。");
+
+    await user.click(screen.getByRole("button", { name: "删除技能 apk-unpack" }));
+    expect(screen.queryByText("apk-unpack")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "删除工具 jadx-cli" }));
+    expect(screen.queryByText("jadx-cli")).not.toBeInTheDocument();
+    expect(await screen.findByText(/尚未安装专属技能或工具/)).toBeInTheDocument();
+
+    // 3. New role defaults directChatEnabled=true; switching to pa-coordinator unchecks it.
+    await user.click(screen.getByRole("button", { name: /新增 AI 同事/ }));
+    expect(screen.getByLabelText("私聊固定为角色模式")).toBeChecked();
+
+    await user.selectOptions(screen.getByLabelText("快捷角色模板"), "pa-coordinator");
+    expect(screen.getByLabelText("私聊固定为角色模式")).not.toBeChecked();
+
+    await user.click(screen.getByLabelText("私聊固定为角色模式"));
+    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能工具箱/ }));
+    await user.type(screen.getByLabelText("角色系统提示词（可选）"), "只读验证优先。");
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/team/roles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      directChatEnabled: true,
+      systemPrompt: "只读验证优先。",
+    });
   });
 });

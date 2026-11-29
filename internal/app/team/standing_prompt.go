@@ -23,6 +23,12 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 // BuildStandingPromptWithCandidates includes uninvited candidate roles in
 // Leader prompts so the coordinator can autonomously invite needed specialists.
 func BuildStandingPromptWithCandidates(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir string) string {
+	return BuildStandingPromptWithRoleKit(project, role, roster, candidates, teamHomeDir, "")
+}
+
+// BuildStandingPromptWithRoleKit includes both role-specific system instructions
+// and the role's private `$CODEX_REMOTE_ROLE_HOME` Role Kit summary (never leaked to teammates).
+func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir, roleHomeDir string) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# AI 团队协作常驻守则\n\n")
@@ -55,6 +61,17 @@ func BuildStandingPromptWithCandidates(project Project, role Role, roster []Rost
 	fmt.Fprintf(&b, "- 当前项目: %s (`%s`)\n", project.Name, project.ID)
 	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" {
 		fmt.Fprintf(&b, "- 项目工作目录: `%s`\n", ws)
+	}
+
+	if sysPrompt := strings.TrimSpace(role.SystemPrompt); sysPrompt != "" {
+		b.WriteString("\n## 1.5 角色专属系统指令（仅本角色生效）\n")
+		b.WriteString(sysPrompt)
+		b.WriteByte('\n')
+	}
+	if rk := strings.TrimSpace(FormatRoleKitPromptSection(roleHomeDir, false)); rk != "" {
+		b.WriteString("\n## 1.6 角色专属工具箱与技能（Role Kit）\n")
+		b.WriteString(rk)
+		b.WriteByte('\n')
 	}
 
 	b.WriteString("\n## 2. 团队通信与边界铁律\n")

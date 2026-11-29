@@ -209,6 +209,11 @@ func (a *App) handleAction(ctx context.Context, action control.Action) *feishu.A
 			return handler.HandleGroupAction(ctx, action)
 		}
 	}
+	if handler := a.roleDMActionHandler(); handler != nil {
+		if res, handled := handler.TryHandleDirectAction(ctx, action); handled {
+			return res
+		}
+	}
 	if action.Kind == control.ActionFeishuBotAddedToGroup {
 		return a.handleFeishuBotAddedToGroup(ctx, action)
 	}

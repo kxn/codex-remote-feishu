@@ -175,3 +175,30 @@ func TestBootstrapACPChildAntigravity(t *testing.T) {
 		t.Fatalf("expected initialize frame written to childStdin, got %q", childStdin.String())
 	}
 }
+
+func TestAntigravityChildLaunchAppendsAdditionalDirsInBothPromptModes(t *testing.T) {
+	roleHome := t.TempDir()
+	ruleDir := t.TempDir()
+	t.Setenv(config.AntigravityAdditionalDirsEnv, strings.Join([]string{roleHome, roleHome}, string(filepath.ListSeparator)))
+
+	appRule := &App{config: Config{
+		Args:                         []string{"antigravity-acp"},
+		AntigravityRuntimeAccessMode: agentproto.AccessModeAuto,
+		AntigravityRuleDir:           ruleDir,
+	}}
+	ruleArgs, _ := appRule.buildAntigravityChildLaunch()
+	if !slices.Equal(ruleArgs, []string{"acp", "--process-per-session", "--disable-telemetry", "--add-dir", ruleDir, "--add-dir", roleHome}) {
+		t.Fatalf("rule_file additional dirs = %#v", ruleArgs)
+	}
+
+	appAppend := &App{config: Config{
+		Args:                           []string{"antigravity-acp"},
+		AntigravityRuntimeAccessMode:   agentproto.AccessModeAuto,
+		AntigravityPromptInjectionMode: config.AntigravityPromptInjectionAppend,
+		AntigravityRuleDir:             ruleDir,
+	}}
+	appendArgs, _ := appAppend.buildAntigravityChildLaunch()
+	if !slices.Equal(appendArgs, []string{"acp", "--process-per-session", "--disable-telemetry", "--add-dir", roleHome}) {
+		t.Fatalf("append mode must still keep Role Kit additional dir %q while omitting rule dir, got %#v", roleHome, appendArgs)
+	}
+}

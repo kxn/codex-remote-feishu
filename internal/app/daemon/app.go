@@ -95,6 +95,9 @@ type App struct {
 	groupHandlerMu sync.RWMutex
 	groupHandler   GroupActionHandler
 
+	roleDMHandlerMu sync.RWMutex
+	roleDMHandler   RoleDMActionHandler
+
 	teamCarrierMu sync.RWMutex
 	teamCarrier   TeamCarrierHandler
 

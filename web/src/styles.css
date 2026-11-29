@@ -1615,3 +1615,85 @@ a:hover {
   gap: 12px;
   flex-wrap: wrap;
 }
+
+.role-kit-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+
+.role-kit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.role-kit-head strong {
+  display: block;
+  font-size: 13px;
+}
+
+.role-kit-empty {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.role-kit-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.role-kit-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.role-kit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.role-kit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  flex-wrap: wrap;
+}
+
+.role-kit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.role-kit-name {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.role-kit-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}

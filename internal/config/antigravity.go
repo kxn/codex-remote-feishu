@@ -15,6 +15,7 @@ const (
 	AntigravityStateDBEnv             = "CODEX_REMOTE_ANTIGRAVITY_STATE_DB"
 	AntigravityAppendSystemPromptEnv  = "CODEX_REMOTE_ANTIGRAVITY_APPEND_SYSTEM_PROMPT"
 	AntigravityRuleDirEnv             = "CODEX_REMOTE_ANTIGRAVITY_RULE_DIR"
+	AntigravityAdditionalDirsEnv      = "CODEX_REMOTE_ANTIGRAVITY_ADD_DIRS"
 	AntigravityPromptInjectionModeEnv = "CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE"
 	AntigravityModelEnv               = "CODEX_REMOTE_ANTIGRAVITY_MODEL"
 	AntigravityEffortEnv              = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"

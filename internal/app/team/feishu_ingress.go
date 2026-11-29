@@ -779,6 +779,12 @@ func candidateReplyMessageIDs(action control.Action) []string {
 	return candidates
 }
 
+// ExtractInboundActionContent converts an inbound Feishu user message action
+// into prompt text and serialized attachment metadata.
+func ExtractInboundActionContent(action control.Action) (content, attachmentsJSON string, ok bool) {
+	return extractInboundContent(action)
+}
+
 func extractInboundContent(action control.Action) (content, attachmentsJSON string, ok bool) {
 	switch action.Kind {
 	case control.ActionTextMessage:

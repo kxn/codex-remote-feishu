@@ -39,6 +39,9 @@ type teamCarrierSlot struct {
 	turnID              string
 	standingPrompt      string
 	promptInjectionMode string
+	roleHomeDir         string
+	isDirectChat        bool
+	dmSink              roleDMRunSink
 	tokenFilePath       string
 	pid                 int
 	connID              uint64
@@ -123,6 +126,10 @@ func (r *TeamCarrierRuntime) OwnsInstance(instanceID string) bool {
 }
 
 func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchRequest) (int, error) {
+	return r.LaunchWithSink(ctx, req, nil)
+}
+
+func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.CarrierLaunchRequest, sink roleDMRunSink) (int, error) {
 	if r == nil || r.app == nil {
 		return 0, fmt.Errorf("team carrier runtime is not initialized")
 	}
@@ -138,7 +145,7 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		backend = agentproto.BackendCodex
 	}
 
-	if warmPID, reused := r.tryAcquireWarmSlot(req, backend); reused {
+	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {
 		return warmPID, nil
 	}
 
@@ -155,6 +162,9 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		worktreePath:      req.WorktreePath,
 		sessionID:         strings.TrimSpace(req.SessionID),
 		standingPrompt:    req.StandingPrompt,
+		roleHomeDir:       strings.TrimSpace(req.RoleHomeDir),
+		isDirectChat:      req.IsDirectChat,
+		dmSink:            sink,
 		tokenFilePath:     strings.TrimSpace(req.TokenFilePath),
 		helloCh:           make(chan struct{}),
 	}
@@ -191,24 +201,7 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 	if relayURL := r.effectiveRelayURL(); relayURL != "" {
 		env = config.UpsertEnvValue(env, config.RelayServerURLEnv, relayURL)
 	}
-	if strings.TrimSpace(req.ToolBaseURL) != "" {
-		env = config.UpsertEnvValue(env, "TEAMCTL_URL", strings.TrimSpace(req.ToolBaseURL))
-	}
-	if strings.TrimSpace(req.ToolToken) != "" {
-		env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN", strings.TrimSpace(req.ToolToken))
-	}
-	if strings.TrimSpace(req.TokenFilePath) != "" {
-		env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN_FILE", strings.TrimSpace(req.TokenFilePath))
-	}
-	if strings.TrimSpace(req.TeamctlPath) != "" {
-		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAMCTL_PATH", strings.TrimSpace(req.TeamctlPath))
-	}
-	if strings.TrimSpace(req.TeamHomeDir) != "" {
-		env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAM_HOME", strings.TrimSpace(req.TeamHomeDir))
-	}
-	if strings.TrimSpace(req.TeamBinDir) != "" {
-		env = team.PrependPathEnv(env, req.TeamBinDir)
-	}
+	env = applyTeamControlEnv(env, backend, req)
 	if strings.TrimSpace(req.SessionID) != "" {
 		env = config.UpsertEnvValue(env, config.ResumeThreadIDEnv, strings.TrimSpace(req.SessionID))
 	}
@@ -613,12 +606,17 @@ func (r *TeamCarrierRuntime) OnCarrierDisconnect(ctx context.Context, meta relay
 		return
 	}
 	activeID := slot.instanceID
+	dmSink := slot.dmSink
+	sessionID := slot.sessionID
+	slot.dmSink = nil
 	slot.finished = true
 	delete(r.slots, slot.instanceID)
 	delete(r.carrierSlots, slot.carrierInstanceID)
 	r.mu.Unlock()
 
-	if coord := r.getCoordinator(); coord != nil && activeID != "" {
+	if dmSink != nil {
+		dmSink.OnCompleted(ctx, sessionID, team.RunFailed, "carrier_disconnected")
+	} else if coord := r.getCoordinator(); coord != nil && activeID != "" {
 		_ = coord.HandleCarrierDisconnect(ctx, activeID)
 	}
 }
@@ -636,13 +634,15 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	runID := slot.runID
 	pid := slot.pid
 	savedConnID := slot.connID
+	dmSink := slot.dmSink
+	slot.dmSink = nil
 	carrierID := slot.carrierInstanceID
 	if carrierID == "" {
 		carrierID = slot.instanceID
 	}
 	delete(r.slots, slot.instanceID)
 	ttl := r.warmTTLForBackendLocked(slot.backend)
-	canWarm := status == team.RunDone && !slot.stopping && slot.tokenFilePath != "" && savedConnID != 0 && ttl > 0
+	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0
 	var evicted *teamCarrierSlot
 	if canWarm {
 		evicted = r.parkSlotLocked(slot, ttl)
@@ -655,7 +655,9 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	if evicted != nil {
 		go r.cleanupFinishedCarrier(evicted.carrierInstanceID, evicted.connID, evicted.pid)
 	}
-	if coord := r.getCoordinator(); coord != nil && runID != "" {
+	if dmSink != nil {
+		dmSink.OnCompleted(ctx, threadID, status, reason)
+	} else if coord := r.getCoordinator(); coord != nil && runID != "" {
 		_ = coord.HandleCarrierTurnCompleted(ctx, runID, threadID, status, reason)
 	}
 	if !canWarm {
@@ -752,6 +754,7 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 	}
 	projectID := slot.projectID
 	roleID := slot.roleID
+	isDirectChat := slot.isDirectChat
 	threadID := strings.TrimSpace(ev.ThreadID)
 	if threadID == "" {
 		threadID = slot.sessionID
@@ -774,12 +777,16 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 			agentproto.RequestTypeUnsupportedServerRequest,
 			agentproto.RequestTypeToolCallback,
 			agentproto.RequestTypeMCPServerElicitation:
+			declineMsg := "Non-interactive team role: please continue autonomously or use `teamctl decision ask` if human confirmation is strictly required."
+			if isDirectChat {
+				declineMsg = "Non-interactive role chat: please reply directly in your assistant message if user input is needed."
+			}
 			response = map[string]any{
 				"type":     "approval",
 				"decision": "decline",
 				"approved": false,
 				"optionId": "reject",
-				"message":  "Non-interactive team role: please continue autonomously or use `teamctl decision ask` if human confirmation is strictly required.",
+				"message":  declineMsg,
 			}
 		}
 	}

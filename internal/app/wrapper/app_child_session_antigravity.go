@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
@@ -33,8 +34,40 @@ func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
 		ruleDir = strings.TrimSpace(a.config.AntigravityRuleDir)
 	}
 	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode, ruleDir)
+	for _, dir := range splitExistingAdditionalDirs(os.Getenv(config.AntigravityAdditionalDirsEnv)) {
+		if !argsContainAddDir(args, dir) {
+			args = append(args, "--add-dir", dir)
+		}
+	}
 	env := config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv)
 	return args, env
+}
+
+func splitExistingAdditionalDirs(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, string(filepath.ListSeparator))
+	dirs := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		dir := strings.TrimSpace(part)
+		if dir == "" {
+			continue
+		}
+		dir = filepath.Clean(dir)
+		if _, ok := seen[dir]; ok {
+			continue
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		seen[dir] = struct{}{}
+		dirs = append(dirs, dir)
+	}
+	return dirs
 }
 
 func antigravityChildArgs(wrapperArgs []string, accessMode, ruleDir string) []string {

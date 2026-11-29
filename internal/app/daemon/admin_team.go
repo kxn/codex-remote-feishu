@@ -42,6 +42,8 @@ type adminTeamRoleWriteRequest struct {
 	Specialties       string `json:"specialties"`
 	MaxConcurrency    int    `json:"maxConcurrency"`
 	Responsibilities  string `json:"responsibilities"`
+	SystemPrompt      string `json:"systemPrompt"`
+	DirectChatEnabled bool   `json:"directChatEnabled"`
 	Backend           string `json:"backend"`
 	ModelProfile      string `json:"modelProfile"`
 	GatewayID         string `json:"gatewayId"`
@@ -250,6 +252,8 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		Specialties:       strings.TrimSpace(req.Specialties),
 		MaxConcurrency:    team.NormalizeMaxConcurrency(req.MaxConcurrency),
 		Responsibilities:  responsibilities,
+		SystemPrompt:      strings.TrimSpace(req.SystemPrompt),
+		DirectChatEnabled: req.DirectChatEnabled,
 		Backend:           backend,
 		ModelProfile:      strings.TrimSpace(req.ModelProfile),
 		GatewayID:         gatewayID,
@@ -268,6 +272,9 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 			Details: err.Error(),
 		})
 		return
+	}
+	if tr.Carrier != nil {
+		tr.Carrier.ReleaseRoleWarmCarriers(saved.ID)
 	}
 	writeJSON(w, http.StatusOK, adminTeamRoleResponse{Role: saved})
 }
@@ -308,6 +315,9 @@ func (a *App) handleAdminTeamRoleDelete(w http.ResponseWriter, r *http.Request) 
 			Details: err.Error(),
 		})
 		return
+	}
+	if tr.Carrier != nil {
+		tr.Carrier.ReleaseRoleWarmCarriers(roleID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

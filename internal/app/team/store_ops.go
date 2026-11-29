@@ -14,6 +14,7 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	role.Name = strings.TrimSpace(role.Name)
 	role.Archetype = strings.TrimSpace(role.Archetype)
 	role.Specialties = strings.TrimSpace(role.Specialties)
+	role.SystemPrompt = strings.TrimSpace(role.SystemPrompt)
 	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.Backend = strings.TrimSpace(role.Backend)
 	if role.ID == "" || role.Name == "" || role.Backend == "" {
@@ -28,8 +29,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
 				id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency,
-				responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name = excluded.name,
 				archetype = excluded.archetype,
@@ -38,6 +39,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				specialties = excluded.specialties,
 				max_concurrency = excluded.max_concurrency,
 				responsibilities = excluded.responsibilities,
+				system_prompt = excluded.system_prompt,
+				direct_chat_enabled = excluded.direct_chat_enabled,
 				backend = excluded.backend,
 				model_profile = excluded.model_profile,
 				gateway_id = excluded.gateway_id,
@@ -45,7 +48,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				bot_open_id = excluded.bot_open_id,
 				updated_at = excluded.updated_at
 		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
-			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.Backend, role.ModelProfile,
+			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.SystemPrompt, boolToInt(role.DirectChatEnabled),
+			role.Backend, role.ModelProfile,
 			role.GatewayID, role.BotAppID, role.BotOpenID,
 			formatTime(role.CreatedAt), formatTime(role.UpdatedAt))
 		return err

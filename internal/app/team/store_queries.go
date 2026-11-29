@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency, responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
+	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency, responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
 	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, status, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, decision, decided_by, decided_at`
@@ -18,11 +18,11 @@ const (
 
 func scanRoleRow(r rowScanner) (Role, error) {
 	var role Role
-	var isLeader, isolation int
+	var isLeader, isolation, directChat int
 	var createdAt, updatedAt string
 	err := r.Scan(
 		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation,
-		&role.Specialties, &role.MaxConcurrency, &role.Responsibilities, &role.Backend,
+		&role.Specialties, &role.MaxConcurrency, &role.Responsibilities, &role.SystemPrompt, &directChat, &role.Backend,
 		&role.ModelProfile, &role.GatewayID, &role.BotAppID, &role.BotOpenID,
 		&createdAt, &updatedAt,
 	)
@@ -31,6 +31,7 @@ func scanRoleRow(r rowScanner) (Role, error) {
 	}
 	role.IsLeader = isLeader != 0
 	role.ReviewerIsolation = isolation != 0
+	role.DirectChatEnabled = directChat != 0
 	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.CreatedAt = parseTime(createdAt)
 	role.UpdatedAt = parseTime(updatedAt)

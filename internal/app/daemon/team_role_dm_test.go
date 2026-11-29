@@ -1,0 +1,385 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
+)
+
+func TestRoleDMRoutingAndCommands(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID: "role-parttime", Name: "兼职主力", IsLeader: true,
+		Backend: "codex", GatewayID: "gw-pt", DirectChatEnabled: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID: "role-re", Name: "逆向专家",
+		Backend: "claude", ModelProfile: "sonnet", GatewayID: "gw-re", DirectChatEnabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare one skill and one tool in role-re's kit so /status reports them.
+	roleHome, err := team.EnsureRoleKitDirs(stateDir, "role-re")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(roleHome, "skills", "apk-unpack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roleHome, "skills", "apk-unpack", "SKILL.md"), []byte("---\nname: apk-unpack\ndescription: 解包 APK\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roleHome, "bin", "jadx-re"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. DirectChatEnabled=false must NOT intercept p2p.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-pt",
+		SurfaceSessionID: "feishu:gw-pt:user:ou_u1",
+		ChatID:           "oc_p2p_pt",
+		ActorUserID:      "ou_u1",
+		Text:             "hello",
+	}); handled {
+		t.Fatal("DirectChatEnabled=false role must not intercept p2p actions")
+	}
+
+	// 2. Group chat surface must NOT be handled by RoleDM even when DirectChatEnabled=true.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-re",
+		SurfaceSessionID: "feishu:gw-re:chat:oc_group",
+		ChatID:           "oc_group",
+		ActorUserID:      "ou_u1",
+		Text:             "hello",
+	}); handled {
+		t.Fatal("group chat surface must not be handled by RoleDM")
+	}
+
+	// 3. /admin, /upgrade, and reaction actions pass through even for DirectChatEnabled=true.
+	for _, kind := range []control.ActionKind{control.ActionAdminRoot, control.ActionAdminCommand, control.ActionUpgradeCommand, control.ActionReactionCreated} {
+		if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+			Kind:             kind,
+			GatewayID:        "gw-re",
+			SurfaceSessionID: "feishu:gw-re:user:ou_u1",
+			ChatID:           "oc_p2p_re",
+			ActorUserID:      "ou_u1",
+		}); handled {
+			t.Fatalf("action %s should pass through RoleDM", kind)
+		}
+	}
+
+	// 4. Generic /model command sends friendly notice explaining Role DM config lives in /admin.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionModelCommand,
+		GatewayID:        "gw-re",
+		SurfaceSessionID: "feishu:gw-re:user:ou_u1",
+		ChatID:           "oc_p2p_re",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_model_1",
+	}); !handled {
+		t.Fatal("expected /model on DirectChatEnabled bot to be intercepted")
+	}
+
+	// 5. /workspace <dir>, /workspace missing, /workspace reset, /status, /help, /new.
+	customDir := evalSymlinkForTest(t, t.TempDir())
+	for _, act := range []control.Action{
+		{Kind: control.ActionShowCommandHelp, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_1"},
+		{Kind: control.ActionWorkspaceRoot, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_2"},
+		{Kind: control.ActionTextMessage, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_3", Text: "/workspace /nonexistent/dir/xyz"},
+		{Kind: control.ActionTextMessage, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_4", Text: "/workspace " + customDir},
+		{Kind: control.ActionStatus, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_5"},
+		{Kind: control.ActionTextMessage, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_6", Text: "/workspace reset"},
+		{Kind: control.ActionNewThread, GatewayID: "gw-re", SurfaceSessionID: "feishu:gw-re:user:ou_u1", ChatID: "oc_p2p_re", ActorUserID: "ou_u1", MessageID: "om_7"},
+	} {
+		if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, act); !handled {
+			t.Fatalf("expected action %+v to be handled", act)
+		}
+	}
+
+	ops := gw.snapshotOps()
+	joined := ""
+	for _, op := range ops {
+		joined += "\n" + op.CardTitle + "\n" + op.CardBody
+	}
+	for _, want := range []string{"角色私聊工作室模式", "目录 `" + "/nonexistent/dir/xyz" + "` 不可访问", customDir, "apk-unpack", "jadx-re", "已切回默认工作区", "全新私聊会话"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected Role DM card outputs to contain %q, got:\n%s", want, joined)
+		}
+	}
+}
+
+func TestRoleDMCarrierExecutionPreservesRoleKitAndLongReplyAndStop(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-run"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "codex-remote-test",
+		Paths:      relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     stateDir,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+
+	ctx := context.Background()
+	role, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:                "role-re",
+		Name:              "逆向专家",
+		Specialties:       "二进制逆向",
+		Responsibilities:  "分析与工具定制",
+		SystemPrompt:      "SECRET_RE_SYSTEM_PROMPT",
+		DirectChatEnabled: true,
+		Backend:           "claude",
+		GatewayID:         "gw-re",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type launchedInfo struct {
+		opts relayruntime.HeadlessLaunchOptions
+		cmd  agentproto.Command
+	}
+	launchCh := make(chan launchedInfo, 4)
+	interruptCh := make(chan agentproto.Command, 4)
+
+	var clientsMu sync.Mutex
+	var clients []*relayws.Client
+	var cancels []context.CancelFunc
+	cancelByPID := map[int]context.CancelFunc{}
+	turnSeq := 0
+
+	app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
+		relayURL := envLookup(opts.Env, config.RelayServerURLEnv)
+		if relayURL == "" {
+			return 0, fmt.Errorf("missing %s", config.RelayServerURLEnv)
+		}
+		cCtx, cCancel := context.WithCancel(context.Background())
+		var clientRef *relayws.Client
+		client := relayws.NewClient(relayURL, agentproto.Hello{
+			Instance: agentproto.InstanceHello{
+				InstanceID:    opts.InstanceID,
+				Backend:       agentproto.BackendClaude,
+				Source:        "headless",
+				Managed:       true,
+				PID:           8200,
+				WorkspaceRoot: opts.WorkDir,
+			},
+		}, relayws.ClientCallbacks{
+			OnCommand: func(_ context.Context, cmd agentproto.Command) error {
+				switch cmd.Kind {
+				case agentproto.CommandPromptSend:
+					clientsMu.Lock()
+					turnSeq++
+					seq := turnSeq
+					clientsMu.Unlock()
+					launchCh <- launchedInfo{opts: opts, cmd: cmd}
+					_ = clientRef.SendEvents([]agentproto.Event{{
+						Kind:     agentproto.EventTurnStarted,
+						ThreadID: "th-dm-1",
+						TurnID:   cmd.CommandID,
+					}})
+					if seq == 1 {
+						longText := strings.Repeat("Z", 5200)
+						_ = clientRef.SendEvents([]agentproto.Event{
+							{Kind: agentproto.EventItemStarted, ThreadID: "th-dm-1", TurnID: cmd.CommandID, ItemID: "msg-1", ItemKind: "assistant_message"},
+							{Kind: agentproto.EventItemDelta, ThreadID: "th-dm-1", TurnID: cmd.CommandID, ItemID: "msg-1", ItemKind: "assistant_message", Delta: longText[:3000]},
+							{Kind: agentproto.EventItemDelta, ThreadID: "th-dm-1", TurnID: cmd.CommandID, ItemID: "msg-1", ItemKind: "assistant_message", Delta: longText[3000:]},
+							{Kind: agentproto.EventItemCompleted, ThreadID: "th-dm-1", TurnID: cmd.CommandID, ItemID: "msg-1", ItemKind: "assistant_message", Preview: longText},
+							{Kind: agentproto.EventTurnCompleted, ThreadID: "th-dm-1", TurnID: cmd.CommandID, Status: "completed"},
+						})
+					}
+				case agentproto.CommandTurnInterrupt:
+					interruptCh <- cmd
+					_ = clientRef.SendEvents([]agentproto.Event{{
+						Kind:     agentproto.EventTurnCompleted,
+						ThreadID: "th-dm-1",
+						TurnID:   cmd.Target.TurnID,
+						Status:   "interrupted",
+					}})
+				case agentproto.CommandProcessExit:
+					go cCancel()
+				}
+				return nil
+			},
+		})
+		clientRef = client
+		clientsMu.Lock()
+		clients = append(clients, client)
+		cancels = append(cancels, cCancel)
+		pid := 8200 + len(clients)
+		cancelByPID[pid] = cCancel
+		clientsMu.Unlock()
+		go func() { _ = client.Run(cCtx) }()
+		return pid, nil
+	}
+	app.stopProcess = func(pid int, _ time.Duration) error {
+		clientsMu.Lock()
+		fn := cancelByPID[pid]
+		clientsMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		clientsMu.Lock()
+		for _, fn := range cancels {
+			fn()
+		}
+		clientsMu.Unlock()
+	})
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	go func() { _ = app.Run(runCtx) }()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.localRelayAgentURL() != "" {
+			break
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	if app.localRelayAgentURL() == "" {
+		t.Fatal("relay listener did not start in time")
+	}
+
+	// Send turn 1 -> verify env isolation + 5200-char untruncated response + session file persistence.
+	app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-re:user:ou_u1",
+		ChatID:           "oc_dm_chat",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_dm_1",
+		Text:             "帮我分析 libfoo.so",
+	})
+
+	var launch1 launchedInfo
+	select {
+	case launch1 = <-launchCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for turn 1 carrier prompt")
+	}
+
+	wantRoleHome := team.RoleHomeDir(stateDir, role.ID)
+	if got := envLookup(launch1.opts.Env, config.RoleHomeEnv); got != wantRoleHome {
+		t.Fatalf("%s = %q, want %q", config.RoleHomeEnv, got, wantRoleHome)
+	}
+	if got := envLookup(launch1.opts.Env, config.ClaudeAdditionalDirsEnv); got != wantRoleHome {
+		t.Fatalf("%s = %q, want %q", config.ClaudeAdditionalDirsEnv, got, wantRoleHome)
+	}
+	if gotPath := envLookup(launch1.opts.Env, "PATH"); !strings.HasPrefix(gotPath, filepath.Join(wantRoleHome, "bin")) {
+		t.Fatalf("expected PATH prefixed with role bin dir, got %q", gotPath)
+	}
+	for _, forbiddenEnv := range []string{"TEAMCTL_URL", "TEAMCTL_TOKEN", "TEAMCTL_TOKEN_FILE", "CODEX_REMOTE_TEAM_HOME"} {
+		if got := envLookup(launch1.opts.Env, forbiddenEnv); got != "" {
+			t.Fatalf("Role DM must NOT inject %s, got %q", forbiddenEnv, got)
+		}
+	}
+	sysPromptEnv := envLookup(launch1.opts.Env, config.ClaudeAppendSystemPromptEnv)
+	if !strings.Contains(sysPromptEnv, "SECRET_RE_SYSTEM_PROMPT") || !strings.Contains(sysPromptEnv, "严禁调用或提及 `teamctl`") {
+		t.Fatalf("unexpected Claude append system prompt: %q", sysPromptEnv)
+	}
+
+	// Wait until final card update delivers all 5200 Zs.
+	wantLong := strings.Repeat("Z", 5200)
+	longDeadline := time.Now().Add(5 * time.Second)
+	var sawLong bool
+	for time.Now().Before(longDeadline) {
+		for _, op := range gw.snapshotOps() {
+			if op.Kind == feishu.OperationUpdateCard && strings.Contains(op.CardBody, wantLong) {
+				sawLong = true
+				break
+			}
+		}
+		if sawLong {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawLong {
+		t.Fatalf("expected untruncated 5200-char reply card update, ops=%+v", gw.snapshotOps())
+	}
+
+	// Verify dm-sessions.json recorded nativeSessionId & turnCount=1.
+	sessPath := filepath.Join(wantRoleHome, roleDMSessionsFilename)
+	raw, err := os.ReadFile(sessPath)
+	if err != nil {
+		t.Fatalf("read dm-sessions.json: %v", err)
+	}
+	var records map[string]roleDMSessionRecord
+	if err := json.Unmarshal(raw, &records); err != nil {
+		t.Fatal(err)
+	}
+	if records["oc_dm_chat"].NativeSessionID != "th-dm-1" || records["oc_dm_chat"].TurnCount != 1 {
+		t.Fatalf("unexpected dm session record: %+v", records["oc_dm_chat"])
+	}
+
+	// Turn 2: reuses warm slot and responds to /stop via CommandTurnInterrupt.
+	app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-re:user:ou_u1",
+		ChatID:           "oc_dm_chat",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_dm_2",
+		Text:             "长耗时任务",
+	})
+	select {
+	case <-launchCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for turn 2 prompt")
+	}
+
+	app.HandleGatewayAction(context.Background(), control.Action{
+		Kind:             control.ActionStop,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-re:user:ou_u1",
+		ChatID:           "oc_dm_chat",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_stop_2",
+	})
+	select {
+	case <-interruptCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected CommandTurnInterrupt after /stop in Role DM")
+	}
+}

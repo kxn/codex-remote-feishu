@@ -80,6 +80,11 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 	if a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsFn(a.resolveClaudeBinary()) {
 		args = append(args, "--prompt-suggestions")
 	}
+	for _, dir := range splitExistingAdditionalDirs(os.Getenv(config.ClaudeAdditionalDirsEnv)) {
+		if !argsContainAddDir(args, dir) {
+			args = append(args, "--add-dir", dir)
+		}
+	}
 	if resume != nil && strings.TrimSpace(resume.ThreadID) != "" {
 		args = append(args, "--resume", strings.TrimSpace(resume.ThreadID))
 	}
