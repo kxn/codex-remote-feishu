@@ -28,6 +28,8 @@ type teamCarrierSlot struct {
 	runID               string
 	projectID           string
 	roleID              string
+	taskID              string
+	taskIsolated        bool
 	instanceID          string
 	carrierInstanceID   string
 	backend             agentproto.Backend
@@ -144,6 +146,8 @@ func (r *TeamCarrierRuntime) Launch(ctx context.Context, req team.CarrierLaunchR
 		runID:             req.RunID,
 		projectID:         req.ProjectID,
 		roleID:            req.RoleID,
+		taskID:            req.TaskID,
+		taskIsolated:      req.TaskIsolated,
 		instanceID:        instanceID,
 		carrierInstanceID: instanceID,
 		backend:           backend,
@@ -459,9 +463,7 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 		slot.helloOnce.Do(func() { close(slot.helloCh) })
 		delete(r.slots, slot.instanceID)
 		delete(r.carrierSlots, slot.carrierInstanceID)
-		if key := warmRoleKey(slot.projectID, slot.roleID); r.idleSlots != nil && r.idleSlots[key] == slot {
-			delete(r.idleSlots, key)
-		}
+		r.deleteIdleSlotIfMatchedLocked(slot)
 	}
 	r.mu.Unlock()
 
@@ -599,9 +601,7 @@ func (r *TeamCarrierRuntime) OnCarrierDisconnect(ctx context.Context, meta relay
 			slot.idleTimer.Stop()
 			slot.idleTimer = nil
 		}
-		if r.idleSlots != nil && r.idleSlots[warmRoleKey(slot.projectID, slot.roleID)] == slot {
-			delete(r.idleSlots, warmRoleKey(slot.projectID, slot.roleID))
-		}
+		r.deleteIdleSlotIfMatchedLocked(slot)
 		delete(r.carrierSlots, slot.carrierInstanceID)
 		slot.idle = false
 		slot.finished = true

@@ -189,6 +189,31 @@ func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
 		t.Fatalf("expected OpenCode steer to return (false, nil), got ok=%v err=%v", okOC, sErr)
 	}
 
+	// Multiple concurrent active slots for the same role -> SteerActiveTurn safely returns false so inbox routes by taskID.
+	connectSlot("team-steer-pool-1", "proj-steer", "r-pool", agentproto.BackendCodex, "th-pool-1", "turn-pool-1")
+	connectSlot("team-steer-pool-2", "proj-steer", "r-pool", agentproto.BackendCodex, "th-pool-2", "turn-pool-2")
+	if okMulti, mErr := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-pool", "ambiguous steer"); mErr != nil || okMulti {
+		t.Fatalf("expected multi-slot SteerActiveTurn to return (false, nil), got ok=%v err=%v", okMulti, mErr)
+	}
+	// Task-isolated warm pool slots keep separate keys and are both reclaimed cleanly by ReleaseWarmRole.
+	tr.Carrier.mu.Lock()
+	s1 := &teamCarrierSlot{projectID: "proj-steer", roleID: "r-pool", taskID: "task-1", taskIsolated: true, instanceID: "inst-w1", carrierInstanceID: "inst-w1"}
+	s2 := &teamCarrierSlot{projectID: "proj-steer", roleID: "r-pool", taskID: "task-2", taskIsolated: true, instanceID: "inst-w2", carrierInstanceID: "inst-w2"}
+	tr.Carrier.parkSlotLocked(s1, time.Minute)
+	tr.Carrier.parkSlotLocked(s2, time.Minute)
+	warmCount := len(tr.Carrier.idleSlots)
+	tr.Carrier.mu.Unlock()
+	if warmCount != 2 {
+		t.Fatalf("expected 2 independent task-isolated warm slots, got %d", warmCount)
+	}
+	tr.Carrier.ReleaseWarmRole("proj-steer", "r-pool")
+	tr.Carrier.mu.Lock()
+	afterRelease := len(tr.Carrier.idleSlots)
+	tr.Carrier.mu.Unlock()
+	if afterRelease != 0 {
+		t.Fatalf("expected ReleaseWarmRole to clear both task warm slots, got %d", afterRelease)
+	}
+
 	steerDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(steerDeadline) {
 		mu.Lock()

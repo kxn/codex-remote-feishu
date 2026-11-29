@@ -569,9 +569,10 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 		return activeMembers[i].RoleID < activeMembers[j].RoleID
 	})
 
-	runByRole := map[string]ActiveRunSnapshot{}
-	for _, run := range snap.ActiveRuns {
-		runByRole[run.RoleID] = run
+	memberLines, busyHeaderParts, busySlotCount := formatConcurrentMemberStatusLines(now, activeMembers, snap.Roles, snap.Tasks, snap.ActiveRuns)
+	busyRoleSet := map[string]bool{}
+	for _, r := range snap.ActiveRuns {
+		busyRoleSet[r.RoleID] = true
 	}
 
 	var openTasks []Task
@@ -593,23 +594,6 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 		return openTasks[i].ID < openTasks[j].ID
 	})
 	activeTaskTotal := len(snap.Tasks) - canceledCount
-
-	var busyHeaderParts []string
-	var memberLines []string
-	for _, m := range activeMembers {
-		role := snap.Roles[m.RoleID]
-		roleLabel := firstNonEmptyTrimmed(role.Name, m.RoleID)
-		if run, busy := runByRole[m.RoleID]; busy {
-			phase := firstNonEmptyTrimmed(run.Phase, "处理中")
-			elapsed := formatCompactDuration(now.Sub(run.StartedAt))
-			memberLines = append(memberLines, fmt.Sprintf("- **%s**：%s（%s）", roleLabel, phase, elapsed))
-			if len(busyHeaderParts) < 2 {
-				busyHeaderParts = append(busyHeaderParts, fmt.Sprintf("%s(%s/%s)", compactLine(roleLabel, 10), compactLine(phase, 8), elapsed))
-			}
-		} else {
-			memberLines = append(memberLines, fmt.Sprintf("- **%s**：空闲", roleLabel))
-		}
-	}
 
 	var title, theme, stateLabel string
 	switch {
@@ -638,7 +622,11 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 		theme = "success"
 		stateLabel = "空闲待命"
 	}
-	subtitle := fmt.Sprintf("%s · %d/%d 成员工作中 · %d 个未完成任务", stateLabel, len(runByRole), len(activeMembers), len(openTasks))
+	busySummary := fmt.Sprintf("%d/%d 成员工作中", len(busyRoleSet), len(activeMembers))
+	if busySlotCount > len(busyRoleSet) {
+		busySummary = fmt.Sprintf("%d/%d 成员工作中 (%d 个并发槽位)", len(busyRoleSet), len(activeMembers), busySlotCount)
+	}
+	subtitle := fmt.Sprintf("%s · %s · %d 个未完成任务", stateLabel, busySummary, len(openTasks))
 
 	var bodySections []string
 	if len(memberLines) > 0 {

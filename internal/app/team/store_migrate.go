@@ -14,6 +14,8 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 	}{
 		{col: "archetype", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "reviewer_isolation", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "specialties", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "max_concurrency", def: "INTEGER NOT NULL DEFAULT 1"},
 	}
 	for _, m := range roleMigrations {
 		if err := ensureColumnTx(ctx, tx, "roles", m.col, m.def); err != nil {
@@ -73,6 +75,10 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "workroom_card_msg_id", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "assignee_reason", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "revision", def: "INTEGER NOT NULL DEFAULT 1"},
+		{col: "worktree_path", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "git_branch", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "native_session_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "reject_count", def: "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, m := range taskMigrations {
 		if err := ensureColumnTx(ctx, tx, "tasks", m.col, m.def); err != nil {

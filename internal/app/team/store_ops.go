@@ -13,6 +13,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	role.ID = strings.TrimSpace(role.ID)
 	role.Name = strings.TrimSpace(role.Name)
 	role.Archetype = strings.TrimSpace(role.Archetype)
+	role.Specialties = strings.TrimSpace(role.Specialties)
+	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.Backend = strings.TrimSpace(role.Backend)
 	if role.ID == "" || role.Name == "" || role.Backend == "" {
 		return Role{}, ErrInvalidArgument
@@ -25,14 +27,16 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
-				id, name, archetype, is_leader, reviewer_isolation, responsibilities, backend, model_profile,
-				gateway_id, bot_app_id, bot_open_id, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency,
+				responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name = excluded.name,
 				archetype = excluded.archetype,
 				is_leader = excluded.is_leader,
 				reviewer_isolation = excluded.reviewer_isolation,
+				specialties = excluded.specialties,
+				max_concurrency = excluded.max_concurrency,
 				responsibilities = excluded.responsibilities,
 				backend = excluded.backend,
 				model_profile = excluded.model_profile,
@@ -41,7 +45,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				bot_open_id = excluded.bot_open_id,
 				updated_at = excluded.updated_at
 		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
-			role.Responsibilities, role.Backend, role.ModelProfile, role.GatewayID, role.BotAppID, role.BotOpenID,
+			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.Backend, role.ModelProfile,
+			role.GatewayID, role.BotAppID, role.BotOpenID,
 			formatTime(role.CreatedAt), formatTime(role.UpdatedAt))
 		return err
 	})
@@ -285,6 +290,50 @@ func (s *Store) UpdateMemberSessionAndWorktree(ctx context.Context, projectID, r
 	})
 }
 
+func (s *Store) UpdateTaskWorkspace(ctx context.Context, taskID, worktreePath, gitBranch string) error {
+	taskID = strings.TrimSpace(taskID)
+	worktreePath = strings.TrimSpace(worktreePath)
+	gitBranch = strings.TrimSpace(gitBranch)
+	if taskID == "" {
+		return ErrInvalidArgument
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE tasks
+			SET worktree_path = CASE WHEN ? != '' THEN ? ELSE worktree_path END,
+			    git_branch = CASE WHEN ? != '' THEN ? ELSE git_branch END
+			WHERE id = ?
+		`, worktreePath, worktreePath, gitBranch, gitBranch, taskID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) UpdateTaskSession(ctx context.Context, taskID, sessionID string) error {
+	taskID = strings.TrimSpace(taskID)
+	sessionID = strings.TrimSpace(sessionID)
+	if taskID == "" || sessionID == "" {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET native_session_id = ? WHERE id = ?
+		`, sessionID, taskID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task, InboxMessage, error) {
 	req.ProjectID = strings.TrimSpace(req.ProjectID)
 	req.Title = strings.TrimSpace(req.Title)
@@ -487,20 +536,35 @@ func (s *Store) ClaimNextInbox(ctx context.Context, now time.Time) (*InboxMessag
 			FROM inbox_messages im
 			JOIN projects p ON p.id = im.project_id
 			JOIN project_members pm ON pm.project_id = im.project_id AND pm.role_id = im.target_role_id
+			JOIN roles ro ON ro.id = im.target_role_id
 			LEFT JOIN tasks t ON t.id = im.task_id
 			WHERE im.status = ?
 			  AND p.status = ?
 			  AND pm.status = ?
 			  AND (im.task_id = '' OR (t.id IS NOT NULL AND t.status NOT IN ('waiting_human', 'done', 'canceled', 'failed')))
-			  AND NOT EXISTS (
-			      SELECT 1 FROM agent_runs r
+			  AND (
+			      SELECT COUNT(*) FROM agent_runs r
 			      WHERE r.project_id = im.project_id
 			        AND r.role_id = im.target_role_id
 			        AND r.status IN ('starting', 'running', 'stopping')
+			  ) < (
+			      CASE
+			          WHEN im.task_id = '' THEN 1
+			          WHEN COALESCE(ro.max_concurrency, 1) > ? THEN ?
+			          WHEN COALESCE(ro.max_concurrency, 1) > 1 THEN ro.max_concurrency
+			          ELSE 1
+			      END
+			  )
+			  AND NOT EXISTS (
+			      SELECT 1 FROM agent_runs r2
+			      WHERE r2.project_id = im.project_id
+			        AND r2.role_id = im.target_role_id
+			        AND r2.task_id = im.task_id
+			        AND r2.status IN ('starting', 'running', 'stopping')
 			  )
 			ORDER BY im.created_at ASC, im.id ASC
 			LIMIT 1
-		`, string(InboxPending), string(ProjectActive), string(MemberActive))
+		`, string(InboxPending), string(ProjectActive), string(MemberActive), MaxRoleConcurrencyLimit, MaxRoleConcurrencyLimit)
 		msg, err := scanInboxMessage(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

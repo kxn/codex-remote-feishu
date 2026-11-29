@@ -7,9 +7,10 @@ import (
 
 // RosterMemberInfo describes one teammate inside the current project channel.
 type RosterMemberInfo struct {
-	Role         Role
-	MemberStatus MemberStatus
-	ActiveBusy   bool
+	Role           Role
+	MemberStatus   MemberStatus
+	ActiveBusy     bool
+	ActiveRunCount int
 }
 
 // BuildStandingPrompt builds the Raft-aligned persistent system instruction
@@ -33,6 +34,12 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	if role.ReviewerIsolation {
 		fmt.Fprintf(&b, "- 独立验收视角: `true`（仅对照原始需求、代码/产物与真实运行结果下结论，不被实现者自述文本带偏）\n")
 	}
+	if spec := strings.TrimSpace(role.Specialties); spec != "" {
+		fmt.Fprintf(&b, "- 专长定位: %s\n", spec)
+	}
+	if maxConc := role.EffectiveMaxConcurrency(); maxConc > 1 {
+		fmt.Fprintf(&b, "- 并发容量: 最多同时承接 %d 个独立任务（每个任务自动隔离目录/Git 分支与会话）\n", maxConc)
+	}
 	if resp := strings.TrimSpace(role.Responsibilities); resp != "" {
 		fmt.Fprintf(&b, "- 核心职责: %s\n", resp)
 	}
@@ -53,6 +60,9 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	b.WriteString("   - 影响范围有限的偏好取舍：按合理默认值推进并在汇报中说明供人纠偏；\n")
 	b.WriteString("   - 不可逆变更、高风险外部发送/删除、目标不清或方案存在重大分歧：立即停手并通过 `teamctl decision ask` 发交互卡片请人拍板。\n")
 	b.WriteString("5. **带证据交接（Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须给出真实依据（改了哪些文件/符号、关键命令与实际输出/测试结论、未测范围与潜在风险、清晰下一步），禁止空口声称“已完成”。\n")
+	if role.ReviewerIsolation || strings.EqualFold(strings.TrimSpace(role.Archetype), "verify-gate") {
+		b.WriteString("6. **分级验收尺度与打回护栏（verify-gate）**：区隔 **P0 必打回**（结构错乱/遮挡裁切/已锁定文案被删改/功能或测试报错）与 **P2 不阻断**（1–2px 微差仅记录备注直接放行，严禁为细枝末节死磕）。同一任务连续打回达 3 轮时系统会自动升级给总负责人仲裁。\n")
+	}
 
 	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
 	b.WriteString("1. **决策卡必须自包含，发卡后立刻停步等拍板**：调用 `teamctl decision ask` 请人拍板时，务必用 `--context \"...\"` 或 `--context-file <path>`（支持最多 3500 字）把背景说明、选项利弊对比与你的推荐方案一次性写进同一张卡片，并在发卡后**立即结束本轮**等待人类回应；**后端会以 HTTP 409 直接拦截同轮再向 `#group` 补发重复文本**（决策卡已自带「补充意见」输入框，人类也可直接在群底文字补充，无需再发文本解释）。\n")
@@ -65,8 +75,8 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && len(roster) > 1 {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
 		b.WriteString("当团队花名册中已有开发与/或独立验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
-		b.WriteString("1. **派活即交棒（严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再用 `teamctl task create` / `delegate` 拆卡派给开发角色后**立刻结束本轮 turn**，等待系统在同事交工或人类拍板后自动唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
-		b.WriteString("2. **独立盲审不跳过**：开发角色提交带运行/测试证据的实现结果后，若花名册中配置了独立验收角色（如 `verify-gate` / 独立测试），自动将任务转交其做独立盲审核验并结束本轮等待。\n")
+		b.WriteString("1. **派活即交棒（按专长与并发波次，严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再对照花名册里的「专长」与「并发上限」派单——核心架构、跨模块重构、Git 分支合并与疑难排查交给强模型高级开发，多个文件边界清晰并附明确验收命令的独立小活可一次性派多张给高并发普通开发并行推进（每张任务会自动隔离工作目录与 Git 分支）。派完即**立刻结束本轮 turn**等系统唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
+		b.WriteString("2. **新界面先锁基准 + 独立盲审 + 打回仲裁**：全新页面或重视觉改版优先先让 `designer`（或前端专长角色）出静态 Mock + 截图交人类拍板锁基准，再让 `operator` 严格按基准还原；存量页面小改则直派前端 `operator`。开发提交带证据的结果后转交 `verify-gate` 独立盲审（若绑了 Git 仓先核对附带的分支 diff 与合并冲突预警并安排合流）。若同一任务连续打回达 3 轮触发 `[连续打回仲裁]`，立即评估：换强模型接手 / 补清约束重修 / 微差直接放行 / 发 `decision ask` 附截图请人类拍板。\n")
 		b.WriteString("3. **主群最底压轴发总结卡片**：全部任务验收通过并置为 `done` 后，由你统一汇总核查证据，并使用结构化卡片在主群最底部对人收口交付（系统会确保关键成品图先发在卡片上方、总结卡片稳居聊天最底部不被顶飞）：\n")
 		b.WriteString("   `teamctl msg send --to #group --card --title \"✅ <一句话总标题>\" --subtitle \"<关键结论/验证状态>\" --theme success --mention-owner [--image <验收通过最终截图>] [--file <最终成品>]`\n")
 		b.WriteString("   面向人类的正式长方案优先使用 `teamctl artifact publish --kind doc --notify`（仅总负责人面向人类交付的文档会自动挂群顶部云文档 Tab）。\n")
@@ -80,9 +90,18 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 			if state == "" {
 				state = string(MemberActive)
 			}
+			activeCount := item.ActiveRunCount
+			if activeCount == 0 && item.ActiveBusy {
+				activeCount = 1
+			}
+			maxConc := item.Role.EffectiveMaxConcurrency()
 			busyTag := "空闲"
-			if item.ActiveBusy {
-				busyTag = "执行中"
+			if item.ActiveBusy || activeCount > 0 {
+				if maxConc > 1 || activeCount > 1 {
+					busyTag = fmt.Sprintf("执行中(%d/%d)", activeCount, maxConc)
+				} else {
+					busyTag = "执行中"
+				}
 			}
 			leaderTag := ""
 			if item.Role.IsLeader {
@@ -92,9 +111,19 @@ func BuildStandingPrompt(project Project, role Role, roster []RosterMemberInfo, 
 			if item.Role.ID == role.ID {
 				selfTag = " (你)"
 			}
-			fmt.Fprintf(&b, "- `%s` | %s%s%s | backend=`%s` | 状态=%s/%s",
-				item.Role.ID, item.Role.Name, selfTag, leaderTag, item.Role.Backend, state, busyTag)
-			if resp := compactLine(item.Role.Responsibilities, 80); resp != "" {
+			archTag := ""
+			if arch := strings.TrimSpace(item.Role.Archetype); arch != "" {
+				archTag = fmt.Sprintf(" | 原型=`%s`", arch)
+			}
+			backendLabel := item.Role.Backend
+			if prof := strings.TrimSpace(item.Role.ModelProfile); prof != "" {
+				backendLabel += "/" + prof
+			}
+			fmt.Fprintf(&b, "- `%s` | %s%s%s%s | backend=`%s` | 并发=%d/%d | 状态=%s/%s",
+				item.Role.ID, item.Role.Name, selfTag, leaderTag, archTag, backendLabel, activeCount, maxConc, state, busyTag)
+			if spec := strings.Join(strings.Fields(strings.TrimSpace(item.Role.Specialties)), " "); spec != "" {
+				fmt.Fprintf(&b, " | 专长=%s", spec)
+			} else if resp := compactLine(item.Role.Responsibilities, 140); resp != "" {
 				fmt.Fprintf(&b, " | %s", resp)
 			}
 			b.WriteByte('\n')

@@ -1,8 +1,8 @@
 # 飞书手机端 AI 团队可见性与默认协作升级设计
 
 > Type: `inprogress`
-> Updated: `2026-11-28`
-> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停按钮与 13 天换卡兜底）、决策卡自包含对比/内置补充意见表单/群底纯文本自动闭环/同轮防重发硬拦与 @人强提醒、主云文档自动挂群 Tab 及协调者默认研发 SOP。
+> Updated: `2026-11-29`
+> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停/多并发槽位展示与 13 天换卡兜底）、决策卡自包含对比/内置补充意见表单/群底纯文本自动闭环/同轮防重发硬拦与 @人强提醒、主云文档自动挂群 Tab、多模型专长与同角色并发池（Task 级目录/Git 分支/会话隔离与连续打回 3 轮负责人仲裁）。
 
 ## 1. 背景与目标场景
 
@@ -96,3 +96,24 @@
 2. **群底纯文本自动闭环 + 多机器人去重**：[feishu_decision_flow.go](../../internal/app/team/feishu_decision_flow.go) 在无显式回复/工作间引用且未 `@` 其他角色时，自动用群底文本解决最新待拍板阻塞决策、原地 `PATCH` 封印旧卡并解锁任务与唤醒请求者，同一条 `MessageID` 在多机器人并发投递下仅处理一次（绝不劫持 `artifact_review` 或工作间回复）；
 3. **项目级新决策自动取代旧待拍板**：通过 [SupersedePendingProjectDecisions](../../internal/app/team/store_workflow.go) 将同项目尚未确认的旧项目级决策置为 `已被新的决策卡取代`（`system:superseded`）并 `PATCH` 旧卡为 `⚪ 已被新方案取代`，清除幽灵 `🟡 待你拍板` 计数且不产生伪唤醒；
 4. **同轮发卡后硬拦重复文本 + 人类拍板契约**：[GuardTracker](../../internal/app/team/guards.go) 与 [tool_api_raft.go](../../internal/app/team/tool_api_raft.go) 记录同轮 `DecisionAsked`，一旦调过 `decision ask` 再向 `#group` 发 `msg send` 直接返回 HTTP `409 decision_already_posted`；同时在 [standing_prompt.go](../../internal/app/team/standing_prompt.go) 与 Leader 响应中强化「停等拍板必发决策卡、长提案用 `--card`」契约。
+
+---
+
+## 8. 第一期：多模型专长分工、同角色并发池与打回仲裁
+
+为支持按不同模型/审美专长配置飞书角色，并让单个低成本执行角色同时并发承接多个独立小任务，同时不新增 SQLite 表，第一期落地以下 5 项能力：
+
+1. **角色专长与并发上限字段（[models.go](../../internal/app/team/models.go)、[store_migrate.go](../../internal/app/team/store_migrate.go)、[TeamSection.tsx](../../web/src/routes/admin/TeamSection.tsx)）**：
+   - `roles` 表幂等补列 `specialties` 与 `max_concurrency`（默认 `1`，上限 `6`）；
+   - Web 管理后台与 [admin_team.go](../../internal/app/daemon/admin_team.go) 支持配置并展示专长标签与并发上限；
+   - [standing_prompt.go](../../internal/app/team/standing_prompt.go) 花名册移除原 80 字截断限制，完整透传 `Specialties` 与 `并发=active/max`。
+2. **并发调度与 Task 级 4 项硬隔离（[store_ops.go](../../internal/app/team/store_ops.go)、[task_concurrency.go](../../internal/app/team/task_concurrency.go)、[team_runtime_pool.go](../../internal/app/daemon/team_runtime_pool.go)）**：
+   - `ClaimNextInbox` 按角色活跃 Run 数 `< max_concurrency` 与同一 `task_id`（含无任务群聊 `task_id=''`）互斥放行；
+   - `max_concurrency > 1` 且带 `task_id` 的任务启用 Task 级隔离：独立 `tasks.worktree_path` / `tasks.native_session_id`、独立 `tokens/<task_id>.token`（[memory_home.go](../../internal/app/team/memory_home.go)）、独立暖槽位 `warmSlotKey`；多槽位并发期间 `SteerActiveTurn` 拒绝盲投并回退安全入箱按 `task_id` 路由。
+3. **Git 仓并发保护带（[worktree.go](../../internal/app/team/worktree.go)、[tool_api.go](../../internal/app/team/tool_api.go)）**：
+   - 仅当群绑定了本地 Git 仓库且任务启用并发隔离时，按 `team/<proj>/task-<N>` 分配 `git worktree`；
+   - 任务更新为 `review`/`done` 时自动收集相对 `HEAD` 的 `diff --stat`、工作区脏改动与同项目未合并分支的 `merge-tree` 冲突预检摘要，附入交接通知。
+4. **视觉基准验收护栏与连续 3 轮打回负责人仲裁（[task_concurrency.go](../../internal/app/team/task_concurrency.go)、[store_messages.go](../../internal/app/team/store_messages.go)）**：
+   - `tasks.reject_count` 统计审核退回次数；第 1–2 轮退回照常迭代，第 3 轮打回拦截拉锯并自动升级改派给项目负责人触发 `[连续打回仲裁]`（评估换强模型、补约束重修、微差覆盖放行或发决策卡请人拍板），负责人重新 `task assign` 后清零计数。
+5. **新成员入群即时回执与状态卡并发展示（[feishu_ingress.go](../../internal/app/team/feishu_ingress.go)、[feishu_status_card.go](../../internal/app/team/feishu_status_card.go)）**：
+   - 向已有群临时拉入新机器人时在主群发轻量加入回执并刷新置顶状态卡；状态卡把多槽位并发成员聚合成 `角色 (busy/max)：#N 阶段(耗时)` 紧凑单行。

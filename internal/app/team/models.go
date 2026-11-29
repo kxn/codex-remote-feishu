@@ -149,12 +149,27 @@ const (
 	OutboxKindImage      OutboxMsgKind = "image"
 )
 
+const MaxRoleConcurrencyLimit = 6
+
+// NormalizeMaxConcurrency clamps per-role concurrency into [1, MaxRoleConcurrencyLimit].
+func NormalizeMaxConcurrency(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > MaxRoleConcurrencyLimit {
+		return MaxRoleConcurrencyLimit
+	}
+	return n
+}
+
 type Role struct {
 	ID                string    `json:"id"`
 	Name              string    `json:"name"`
 	Archetype         string    `json:"archetype,omitempty"`
 	IsLeader          bool      `json:"isLeader"`
 	ReviewerIsolation bool      `json:"reviewerIsolation,omitempty"`
+	Specialties       string    `json:"specialties,omitempty"`
+	MaxConcurrency    int       `json:"maxConcurrency,omitempty"`
 	Responsibilities  string    `json:"responsibilities"`
 	Backend           string    `json:"backend"`
 	ModelProfile      string    `json:"modelProfile"`
@@ -163,6 +178,11 @@ type Role struct {
 	BotOpenID         string    `json:"botOpenId"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+// EffectiveMaxConcurrency returns the normalized concurrency limit for this role.
+func (r Role) EffectiveMaxConcurrency() int {
+	return NormalizeMaxConcurrency(r.MaxConcurrency)
 }
 
 type Project struct {
@@ -208,6 +228,10 @@ type Task struct {
 	SourceMsgID       string     `json:"sourceMsgId,omitempty"`
 	ThreadRootMsgID   string     `json:"threadRootMsgId,omitempty"`
 	WorkroomCardMsgID string     `json:"workroomCardMsgId,omitempty"`
+	WorktreePath      string     `json:"worktreePath,omitempty"`
+	GitBranch         string     `json:"gitBranch,omitempty"`
+	NativeSessionID   string     `json:"nativeSessionId,omitempty"`
+	RejectCount       int        `json:"rejectCount,omitempty"`
 	SpecVersion       int        `json:"specVersion"`
 	Revision          int        `json:"revision,omitempty"`
 	Status            TaskStatus `json:"status"`

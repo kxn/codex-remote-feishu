@@ -139,6 +139,14 @@ func (g *GroupIngress) handleBotAdded(ctx context.Context, action control.Action
 	if chatID == "" {
 		return
 	}
+	var joinCandidate Role
+	if existingProj, pErr := g.store.GetProjectByChatID(ctx, chatID); pErr == nil && strings.TrimSpace(action.GatewayID) != "" {
+		if role, rErr := g.store.GetRoleByGatewayID(ctx, action.GatewayID); rErr == nil {
+			if mem, mErr := g.store.GetProjectMember(ctx, existingProj.ID, role.ID); errors.Is(mErr, ErrNotFound) || (mErr == nil && mem.Status == MemberRemoved) {
+				joinCandidate = role
+			}
+		}
+	}
 	project, leader, created, err := g.ensureGroupProject(ctx, chatID, action.GatewayID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) && strings.TrimSpace(action.GatewayID) != "" {
@@ -148,6 +156,20 @@ func (g *GroupIngress) handleBotAdded(ctx context.Context, action control.Action
 		return
 	}
 	if !created {
+		if joinCandidate.ID != "" {
+			if mem, mErr := g.store.GetProjectMember(ctx, project.ID, joinCandidate.ID); mErr == nil && mem.Status == MemberActive {
+				replyGW := firstNonEmptyTrimmed(joinCandidate.GatewayID, action.GatewayID, leader.GatewayID)
+				extra := ""
+				if spec := strings.TrimSpace(joinCandidate.Specialties); spec != "" {
+					extra = "｜专长：" + spec
+				}
+				g.enqueueTextNotice(ctx, replyGW, chatID, "",
+					fmt.Sprintf("➕ **%s** 已加入本项目协作（并发上限 %d%s）。", joinCandidate.Name, joinCandidate.EffectiveMaxConcurrency(), extra))
+				if g.coord != nil {
+					g.coord.NotifyStatusCard(project.ID, true)
+				}
+			}
+		}
 		return
 	}
 	replyGW := strings.TrimSpace(leader.GatewayID)

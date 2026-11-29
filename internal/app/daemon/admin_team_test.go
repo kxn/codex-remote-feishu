@@ -103,10 +103,12 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected created role: %+v", createdRole.Role)
 	}
 
-	// 3. Update role preserves CreatedAt and updates fields
+	// 3. Update role preserves CreatedAt and updates fields (including specialties & clamped maxConcurrency)
 	rec = doAdminTeamRequest(app, http.MethodPut, "/api/admin/team/roles/"+createdRole.Role.ID, `{
 		"name": "总架构师",
 		"isLeader": true,
+		"specialties": "系统架构设计与跨模块分支合流",
+		"maxConcurrency": 9,
 		"responsibilities": "负责架构与代码审核",
 		"backend": "claude",
 		"modelProfile": "default",
@@ -117,7 +119,9 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 	}
 	var updatedRole adminTeamRoleResponse
 	_ = json.NewDecoder(rec.Body).Decode(&updatedRole)
-	if updatedRole.Role.Name != "总架构师" || updatedRole.Role.Backend != "claude" {
+	if updatedRole.Role.Name != "总架构师" || updatedRole.Role.Backend != "claude" ||
+		updatedRole.Role.Specialties != "系统架构设计与跨模块分支合流" ||
+		updatedRole.Role.MaxConcurrency != team.MaxRoleConcurrencyLimit {
 		t.Fatalf("unexpected updated role: %+v", updatedRole.Role)
 	}
 

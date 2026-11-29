@@ -269,7 +269,21 @@ func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, caller
 	return updated, err
 }
 
+type AssignTaskOptions struct {
+	IncrementReject      bool
+	ResetReject          bool
+	InboxContentOverride string
+}
+
 func (s *Store) AssignTask(ctx context.Context, projectID, taskRef, toRoleID, reason, fromRoleID string) (Task, *InboxMessage, error) {
+	return s.AssignTaskWithOptions(ctx, projectID, taskRef, toRoleID, reason, fromRoleID, AssignTaskOptions{})
+}
+
+func (s *Store) AssignTaskWithOptions(
+	ctx context.Context,
+	projectID, taskRef, toRoleID, reason, fromRoleID string,
+	opts AssignTaskOptions,
+) (Task, *InboxMessage, error) {
 	projectID = strings.TrimSpace(projectID)
 	toRoleID = strings.TrimSpace(toRoleID)
 	reason = strings.TrimSpace(reason)
@@ -293,22 +307,33 @@ func (s *Store) AssignTask(ctx context.Context, projectID, taskRef, toRoleID, re
 		}
 		t.OwnerRoleID = toRoleID
 		t.AssigneeReason = reason
+		if opts.IncrementReject {
+			t.RejectCount++
+			if t.Status == TaskReview {
+				t.Status = TaskPending
+			}
+		} else if opts.ResetReject {
+			t.RejectCount = 0
+		}
 		if t.Status == TaskWaitingHuman {
 			t.Status = TaskPending
 		}
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, t.OwnerRoleID, t.AssigneeReason, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, t.AssigneeReason, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
 		}
-		content := fmt.Sprintf("[任务交棒 #%d] %s", t.TaskNumber, t.Title)
-		if reason != "" {
-			content += "\n需要你处理：" + reason
-		}
-		if t.Description != "" {
-			content += "\n\n" + t.Description
+		content := strings.TrimSpace(opts.InboxContentOverride)
+		if content == "" {
+			content = fmt.Sprintf("[任务交棒 #%d] %s", t.TaskNumber, t.Title)
+			if reason != "" {
+				content += "\n需要你处理：" + reason
+			}
+			if t.Description != "" {
+				content += "\n\n" + t.Description
+			}
 		}
 		msg, inserted, err := insertInboxTx(ctx, tx, InboxMessage{
 			DedupKey:     fmt.Sprintf("assign:%s:r%d:%s", t.ID, t.Revision, toRoleID),

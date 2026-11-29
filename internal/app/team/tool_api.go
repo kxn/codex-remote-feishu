@@ -298,23 +298,30 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, updated)
 	}
 	notifyTarget := resolveTaskCompletionNotifyRole(r.Context(), coord.store, caller, updated)
+	var gitReport string
+	var allTasks []Task
+	if updated.Status == TaskReview || updated.Status == TaskDone {
+		allTasks, _ = coord.store.ListTasks(r.Context(), caller.Project.ID)
+		gitReport = CollectTaskGitReport(r.Context(), caller.Project, updated, allTasks)
+	}
 	if notifyTarget != "" {
 		notifyContent := fmt.Sprintf("[子任务状态回报] 任务 #%d `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
 			updated.TaskNumber, updated.ID, updated.Title, updated.Status, caller.Role.ID)
 		if summary := strings.TrimSpace(updated.ResultSummary); summary != "" {
 			notifyContent += "\n结果摘要：\n" + summary
 		}
-		if updated.Status == TaskDone {
-			if allTasks, listErr := coord.store.ListTasks(r.Context(), caller.Project.ID); listErr == nil && len(allTasks) > 0 {
-				openCount := 0
-				for _, t := range allTasks {
-					if !IsTerminalTaskStatus(t.Status) {
-						openCount++
-					}
+		if gitReport != "" {
+			notifyContent += "\n\n" + gitReport
+		}
+		if updated.Status == TaskDone && len(allTasks) > 0 {
+			openCount := 0
+			for _, t := range allTasks {
+				if !IsTerminalTaskStatus(t.Status) {
+					openCount++
 				}
-				if openCount == 0 {
-					notifyContent += "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
-				}
+			}
+			if openCount == 0 {
+				notifyContent += "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
 			}
 		}
 		_, inserted, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
@@ -330,6 +337,9 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		}
 	}
 	resp := map[string]any{"ok": true, "task": updated}
+	if gitReport != "" {
+		resp["gitReport"] = gitReport
+	}
 	if workroomTarget != "" {
 		resp["target"] = workroomTarget
 	}

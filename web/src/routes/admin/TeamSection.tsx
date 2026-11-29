@@ -41,6 +41,8 @@ type RoleDraft = {
   archetype: string;
   isLeader: boolean;
   reviewerIsolation: boolean;
+  specialties: string;
+  maxConcurrency: number;
   responsibilities: string;
   backend: string;
   modelProfile: string;
@@ -90,6 +92,8 @@ export function TeamSection(props: TeamSectionProps) {
     archetype: "",
     isLeader: false,
     reviewerIsolation: false,
+    specialties: "",
+    maxConcurrency: 1,
     responsibilities: "",
     backend: "codex",
     modelProfile: "",
@@ -101,6 +105,8 @@ export function TeamSection(props: TeamSectionProps) {
     archetype: role.archetype ?? "",
     isLeader: Boolean(role.isLeader),
     reviewerIsolation: Boolean(role.reviewerIsolation),
+    specialties: role.specialties ?? "",
+    maxConcurrency: Math.min(6, Math.max(1, role.maxConcurrency ?? 1)),
     responsibilities: role.responsibilities ?? "",
     backend: role.backend || "codex",
     modelProfile: role.modelProfile ?? "",
@@ -219,6 +225,8 @@ export function TeamSection(props: TeamSectionProps) {
       archetype: draft.archetype.trim(),
       isLeader: draft.isLeader,
       reviewerIsolation: draft.reviewerIsolation,
+      specialties: draft.specialties.trim(),
+      maxConcurrency: Math.min(6, Math.max(1, Math.trunc(Number(draft.maxConcurrency) || 1))),
       responsibilities: draft.responsibilities.trim(),
       backend: draft.backend,
       modelProfile: draft.modelProfile.trim(),
@@ -549,6 +557,39 @@ export function TeamSection(props: TeamSectionProps) {
                     </select>
                   </label>
 
+                  <label className="field">
+                    <span>专长与适用场景</span>
+                    <input
+                      placeholder="例如：前端页面与样式还原，审美强；或：简单后端接口/单测，适合并发"
+                      value={draft.specialties}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, specialties: event.target.value }))
+                      }
+                    />
+                    <small className="field-hint">
+                      总负责人派单时会完整读取这段专长说明，用来区分不同开发或验收模型。
+                    </small>
+                  </label>
+
+                  <label className="field">
+                    <span>同时处理任务数上限</span>
+                    <input
+                      max={6}
+                      min={1}
+                      step={1}
+                      type="number"
+                      value={draft.maxConcurrency}
+                      onChange={(event) => {
+                        const raw = Number.parseInt(event.target.value, 10);
+                        const next = Number.isFinite(raw) ? Math.min(6, Math.max(1, raw)) : 1;
+                        setDraft((current) => ({ ...current, maxConcurrency: next }));
+                      }}
+                    />
+                    <small className="field-hint">
+                      默认 1；普通开发或调研可调为 2–4 同时接多个独立任务，负责人保持 1。
+                    </small>
+                  </label>
+
                   <label className="field form-grid-span-2">
                     <span>职责说明</span>
                     <textarea
@@ -596,9 +637,15 @@ export function TeamSection(props: TeamSectionProps) {
             }
             emptyLoadErrorTitle="无法读取 AI 团队配置"
             getItemSummary={(role) =>
-              `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}`
+              `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}${
+                role.specialties?.trim() ? ` · ${role.specialties.trim()}` : ""
+              }`
             }
-            getItemTag={(role) => (role.isLeader ? "负责人" : "成员")}
+            getItemTag={(role) =>
+              `${role.isLeader ? "负责人" : "成员"}${
+                (role.maxConcurrency ?? 1) > 1 ? ` · 并发×${role.maxConcurrency}` : ""
+              }`
+            }
             getItemTitle={(role) => role.name}
             items={roles}
             loadError={loadError}

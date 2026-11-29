@@ -28,6 +28,32 @@ func (m *WorkspaceManager) StateDir() string {
 	return m.stateDir
 }
 
+func resolveWorkspaceRoot(ctx context.Context, root string) (cleanRoot string, isGit bool, err error) {
+	root = filepath.Clean(strings.TrimSpace(root))
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", false, fmt.Errorf("project workspace %q is not an accessible directory: %w", root, err)
+	}
+	return root, isGitWorkTree(ctx, root), nil
+}
+
+func ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabel string) (string, error) {
+	if isGitWorkTree(ctx, dest) {
+		return dest, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return "", fmt.Errorf("create worktree parent: %w", err)
+	}
+	_, _, _ = runGit(ctx, root, "worktree", "prune")
+	if _, stderr, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
+		return "", fmt.Errorf("git repository %q needs an initial commit before creating worktrees: %s (%w)", root, stderr, err)
+	}
+	if _, stderr, err := runGit(ctx, root, "worktree", "add", "-B", branch, dest, "HEAD"); err != nil {
+		return "", fmt.Errorf("create %s worktree: %s (%w)", kindLabel, stderr, err)
+	}
+	return dest, nil
+}
+
 func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Project, roleID string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -42,32 +68,149 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 		}
 		return dir, nil
 	}
-
-	root = filepath.Clean(root)
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("project workspace %q is not an accessible directory: %w", root, err)
+	cleanRoot, isGit, err := resolveWorkspaceRoot(ctx, root)
+	if err != nil {
+		return "", err
 	}
-	if !isGitWorkTree(ctx, root) {
-		return root, nil
+	if !isGit {
+		return cleanRoot, nil
 	}
-
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
-	if isGitWorkTree(ctx, dest) {
-		return dest, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", fmt.Errorf("create worktree parent: %w", err)
-	}
-	_, _, _ = runGit(ctx, root, "worktree", "prune")
-	if _, stderr, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
-		return "", fmt.Errorf("git repository %q needs an initial commit before creating worktrees: %s (%w)", root, stderr, err)
-	}
 	branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-	if _, stderr, err := runGit(ctx, root, "worktree", "add", "-B", branch, dest, "HEAD"); err != nil {
-		return "", fmt.Errorf("create member worktree: %s (%w)", stderr, err)
+	return ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
+}
+
+// EnsureTaskWorkspace provisions an isolated directory (and git worktree/branch
+// when the project binds a git repository) for concurrent task execution.
+func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Project, task Task) (string, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return dest, nil
+	projToken := sanitizePathToken(project.ID, "project")
+	taskToken := sanitizePathToken(task.ID, "task")
+	if task.TaskNumber > 0 {
+		taskToken = fmt.Sprintf("task-%d", task.TaskNumber)
+	}
+	root := strings.TrimSpace(project.WorkspaceRoot)
+	if root == "" {
+		dir := filepath.Join(m.stateDir, "team-workspaces", projToken, taskToken)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", "", fmt.Errorf("create task workspace: %w", err)
+		}
+		return dir, "", nil
+	}
+	cleanRoot, isGit, err := resolveWorkspaceRoot(ctx, root)
+	if err != nil {
+		return "", "", err
+	}
+	if !isGit {
+		return cleanRoot, "", nil
+	}
+	branch := strings.TrimSpace(task.GitBranch)
+	if branch == "" {
+		branch = fmt.Sprintf("team/%s/%s", projToken, taskToken)
+	}
+	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) {
+		return existingWT, branch, nil
+	}
+	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
+	wt, err := ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "task")
+	if err != nil {
+		return "", "", err
+	}
+	return wt, branch, nil
+}
+
+// CollectTaskGitReport summarizes committed/working-tree file changes on a task's
+// isolated git branch and warns on file overlaps or merge-tree conflicts with peer branches.
+func CollectTaskGitReport(ctx context.Context, project Project, task Task, peerTasks []Task) string {
+	branch := strings.TrimSpace(task.GitBranch)
+	root := strings.TrimSpace(project.WorkspaceRoot)
+	if branch == "" || root == "" {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cleanRoot := filepath.Clean(root)
+	if !isGitWorkTree(ctx, cleanRoot) {
+		return ""
+	}
+	if _, _, err := runGit(ctx, cleanRoot, "rev-parse", "--verify", branch); err != nil {
+		return ""
+	}
+	var lines []string
+	lines = append(lines, fmt.Sprintf("[Git 分支摘要] branch=`%s`", branch))
+	if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+		lines = append(lines, fmt.Sprintf("worktree=`%s`", wt))
+		if isGitWorkTree(ctx, wt) {
+			if statusOut, _, sErr := runGit(ctx, wt, "status", "--short"); sErr == nil && strings.TrimSpace(statusOut) != "" {
+				lines = append(lines, "未提交改动：\n"+compactLine(statusOut, 260))
+			}
+		}
+	}
+	diffStat, _, dErr := runGit(ctx, cleanRoot, "diff", "--stat", "HEAD..."+branch)
+	if dErr == nil && strings.TrimSpace(diffStat) != "" {
+		lines = append(lines, "已提交改动（相对于 HEAD）：\n"+strings.TrimSpace(diffStat))
+	} else {
+		lines = append(lines, "已提交改动（相对于 HEAD）：无新提交")
+	}
+
+	myFilesOut, _, _ := runGit(ctx, cleanRoot, "diff", "--name-only", "HEAD..."+branch)
+	myFiles := nonEmptyLineSet(myFilesOut)
+	if len(myFiles) > 0 {
+		var warnings []string
+		for _, peer := range peerTasks {
+			peerBranch := strings.TrimSpace(peer.GitBranch)
+			if peer.ID == task.ID || peerBranch == "" || peerBranch == branch {
+				continue
+			}
+			if peer.Status == TaskCanceled || peer.Status == TaskFailed {
+				continue
+			}
+			// Skip peer branches already merged into HEAD.
+			if _, _, ancErr := runGit(ctx, cleanRoot, "merge-base", "--is-ancestor", peerBranch, "HEAD"); ancErr == nil {
+				continue
+			}
+			peerFilesOut, _, pErr := runGit(ctx, cleanRoot, "diff", "--name-only", "HEAD..."+peerBranch)
+			if pErr != nil {
+				continue
+			}
+			var overlaps []string
+			for f := range nonEmptyLineSet(peerFilesOut) {
+				if myFiles[f] {
+					overlaps = append(overlaps, f)
+				}
+			}
+			if len(overlaps) == 0 {
+				continue
+			}
+			conflictNote := "同改文件重叠"
+			if _, _, mtErr := runGit(ctx, cleanRoot, "merge-tree", "--write-tree", branch, peerBranch); mtErr != nil {
+				conflictNote = "存在潜在合并冲突（`merge-tree` 未净合）"
+			}
+			warnings = append(warnings, fmt.Sprintf("- 与 #%d (`%s`) %s：%s", peer.TaskNumber, peerBranch, conflictNote, strings.Join(overlaps, ", ")))
+		}
+		if len(warnings) > 0 {
+			lines = append(lines, "⚠ 并发合并预检：\n"+strings.Join(warnings, "\n"))
+		}
+	}
+	report := strings.Join(lines, "\n")
+	runes := []rune(report)
+	if len(runes) > 1200 {
+		return strings.TrimRight(string(runes[:1199]), "\n ") + "…"
+	}
+	return report
+}
+
+func nonEmptyLineSet(raw string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(raw, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out[trimmed] = true
+		}
+	}
+	return out
 }
 
 func (m *WorkspaceManager) RemoveMemberWorktree(ctx context.Context, project Project, worktreePath string) error {

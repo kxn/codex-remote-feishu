@@ -68,6 +68,34 @@ func ClearRoleTokenFile(homeDir string) {
 	_ = os.Remove(filepath.Join(homeDir, ".teamctl-token"))
 }
 
+// WriteTaskTokenFile writes an isolated per-task bearer token file inside TEAM_HOME
+// so concurrent runs owned by the same role do not overwrite each other's credentials.
+func WriteTaskTokenFile(homeDir, taskID, token string) string {
+	homeDir = strings.TrimSpace(homeDir)
+	taskID = strings.TrimSpace(taskID)
+	if homeDir == "" || taskID == "" {
+		return WriteRoleTokenFile(homeDir, token)
+	}
+	dir := filepath.Join(homeDir, "tokens")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	path := filepath.Join(dir, sanitizePathToken(taskID, "task")+".token")
+	if err := os.WriteFile(path, []byte(strings.TrimSpace(token)+"\n"), 0o600); err != nil {
+		return ""
+	}
+	return path
+}
+
+// ClearTokenFile removes a specific run token file if present.
+func ClearTokenFile(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 // ReadStartupMemoryIndex loads `MEMORY.md` (and lists `notes/*.md` filenames)
 // capped to 200 lines / 16KB for fresh or recycled sessions ONLY (preserving Prompt Cache on resume).
 func ReadStartupMemoryIndex(homeDir string) string {

@@ -705,6 +705,8 @@ export interface TeamRoleSummary {
   archetype?: string;
   isLeader: boolean;
   reviewerIsolation?: boolean;
+  specialties?: string;
+  maxConcurrency?: number;
   responsibilities: string;
   backend: "codex" | "claude" | "opencode" | "antigravity" | string;
   modelProfile: string;

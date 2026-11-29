@@ -29,6 +29,24 @@ func warmRoleKey(projectID, roleID string) string {
 	return strings.TrimSpace(projectID) + "::" + strings.TrimSpace(roleID)
 }
 
+func warmSlotKey(projectID, roleID, taskID string, taskIsolated bool) string {
+	base := warmRoleKey(projectID, roleID)
+	if taskIsolated && strings.TrimSpace(taskID) != "" {
+		return base + "::" + strings.TrimSpace(taskID)
+	}
+	return base
+}
+
+func (r *TeamCarrierRuntime) deleteIdleSlotIfMatchedLocked(slot *teamCarrierSlot) {
+	if r == nil || r.idleSlots == nil || slot == nil {
+		return
+	}
+	key := warmSlotKey(slot.projectID, slot.roleID, slot.taskID, slot.taskIsolated)
+	if r.idleSlots[key] == slot {
+		delete(r.idleSlots, key)
+	}
+}
+
 func (r *TeamCarrierRuntime) SetWarmIdleTTL(backend agentproto.Backend, ttl time.Duration) {
 	if r == nil {
 		return
@@ -84,7 +102,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 	if r == nil {
 		return 0, false
 	}
-	key := warmRoleKey(req.ProjectID, req.RoleID)
+	key := warmSlotKey(req.ProjectID, req.RoleID, req.TaskID, req.TaskIsolated)
 	tokenFilePath := strings.TrimSpace(req.TokenFilePath)
 	reqSession := strings.TrimSpace(req.SessionID)
 	wantPromptMode := ""
@@ -155,7 +173,7 @@ func (r *TeamCarrierRuntime) parkSlotLocked(slot *teamCarrierSlot, ttl time.Dura
 	if r.carrierSlots == nil {
 		r.carrierSlots = map[string]*teamCarrierSlot{}
 	}
-	key := warmRoleKey(slot.projectID, slot.roleID)
+	key := warmSlotKey(slot.projectID, slot.roleID, slot.taskID, slot.taskIsolated)
 	prev := r.idleSlots[key]
 	if prev != nil && prev != slot {
 		r.retireSlotLocked(prev)
@@ -199,18 +217,30 @@ func (r *TeamCarrierRuntime) ReleaseWarmRole(projectID, roleID string) {
 	if r == nil {
 		return
 	}
-	key := warmRoleKey(projectID, roleID)
-	r.mu.Lock()
-	slot := r.idleSlots[key]
-	if slot == nil {
-		r.mu.Unlock()
-		return
+	prefix := warmRoleKey(projectID, roleID)
+	type retired struct {
+		carrierID string
+		connID    uint64
+		pid       int
 	}
-	delete(r.idleSlots, key)
-	carrierID, connID, pid := r.retireSlotLocked(slot)
+	var targets []retired
+	r.mu.Lock()
+	for key, slot := range r.idleSlots {
+		if key != prefix && !strings.HasPrefix(key, prefix+"::") {
+			continue
+		}
+		delete(r.idleSlots, key)
+		if slot == nil {
+			continue
+		}
+		carrierID, connID, pid := r.retireSlotLocked(slot)
+		targets = append(targets, retired{carrierID: carrierID, connID: connID, pid: pid})
+	}
 	r.mu.Unlock()
 
-	r.cleanupFinishedCarrier(carrierID, connID, pid)
+	for _, t := range targets {
+		r.cleanupFinishedCarrier(t.carrierID, t.connID, t.pid)
+	}
 }
 
 func (r *TeamCarrierRuntime) ReleaseAllWarm() {
@@ -471,7 +501,7 @@ func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, projectID, roleI
 	}
 	r.mu.Lock()
 	var targetWSID, sessionID, turnID string
-	var matched bool
+	var matchedCount int
 	for _, slot := range r.slots {
 		if slot == nil || slot.finished || slot.stopping || slot.idle {
 			continue
@@ -485,17 +515,19 @@ func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, projectID, roleI
 		if strings.TrimSpace(slot.sessionID) == "" || strings.TrimSpace(slot.turnID) == "" || slot.connID == 0 {
 			continue
 		}
+		matchedCount++
+		if matchedCount > 1 {
+			break
+		}
 		targetWSID = slot.carrierInstanceID
 		if targetWSID == "" {
 			targetWSID = slot.instanceID
 		}
 		sessionID = slot.sessionID
 		turnID = slot.turnID
-		matched = true
-		break
 	}
 	r.mu.Unlock()
-	if !matched {
+	if matchedCount != 1 {
 		return false, nil
 	}
 	cmd := agentproto.Command{

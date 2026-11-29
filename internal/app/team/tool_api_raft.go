@@ -512,9 +512,9 @@ func handleChannelMembers(w http.ResponseWriter, r *http.Request, coord *Coordin
 		return
 	}
 	activeRuns, _ := coord.store.ListActiveRuns(r.Context(), caller.Project.ID)
-	busyRoles := map[string]bool{}
+	busyCounts := map[string]int{}
 	for _, run := range activeRuns {
-		busyRoles[run.RoleID] = true
+		busyCounts[run.RoleID]++
 	}
 	type memberView struct {
 		RoleID            string       `json:"roleId"`
@@ -522,10 +522,13 @@ func handleChannelMembers(w http.ResponseWriter, r *http.Request, coord *Coordin
 		Archetype         string       `json:"archetype,omitempty"`
 		IsLeader          bool         `json:"isLeader"`
 		ReviewerIsolation bool         `json:"reviewerIsolation,omitempty"`
+		Specialties       string       `json:"specialties,omitempty"`
+		MaxConcurrency    int          `json:"maxConcurrency"`
 		Backend           string       `json:"backend"`
 		Responsibilities  string       `json:"responsibilities"`
 		Status            MemberStatus `json:"status"`
 		Busy              bool         `json:"busy"`
+		ActiveRunCount    int          `json:"activeRunCount"`
 	}
 	out := make([]memberView, 0, len(members))
 	for _, m := range members {
@@ -533,16 +536,20 @@ func handleChannelMembers(w http.ResponseWriter, r *http.Request, coord *Coordin
 		if rErr != nil {
 			continue
 		}
+		cnt := busyCounts[role.ID]
 		out = append(out, memberView{
 			RoleID:            role.ID,
 			Name:              role.Name,
 			Archetype:         role.Archetype,
 			IsLeader:          role.IsLeader,
 			ReviewerIsolation: role.ReviewerIsolation,
+			Specialties:       role.Specialties,
+			MaxConcurrency:    role.EffectiveMaxConcurrency(),
 			Backend:           role.Backend,
 			Responsibilities:  role.Responsibilities,
 			Status:            m.Status,
-			Busy:              busyRoles[role.ID],
+			Busy:              cnt > 0,
+			ActiveRunCount:    cnt,
 		})
 	}
 	writeJSONOK(w, map[string]any{"ok": true, "projectId": caller.Project.ID, "members": out})
@@ -766,7 +773,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_assign", workroomTarget, true, req, minBaseline) {
 		return
 	}
-	updated, inbox, err := coord.store.AssignTask(r.Context(), caller.Project.ID, req.Task, req.ToRoleID, req.Reason, caller.Role.ID)
+	updated, inbox, escalatedToLeader, err := executeTaskAssignWithArbitration(r.Context(), coord, caller, existing, req)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
@@ -774,7 +781,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
 		SenderType: "system", SenderID: caller.Role.ID, SenderName: caller.Role.Name,
-		Kind: "system", Body: fmt.Sprintf("`%s` 将任务 #%d 交棒给 `%s`：%s", caller.Role.ID, updated.TaskNumber, req.ToRoleID, req.Reason), TaskID: updated.ID,
+		Kind: "system", Body: fmt.Sprintf("`%s` 将任务 #%d 交棒给 `%s`：%s", caller.Role.ID, updated.TaskNumber, updated.OwnerRoleID, updated.AssigneeReason), TaskID: updated.ID,
 	})
 	enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, updated)
 	if inbox != nil {
@@ -783,6 +790,10 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	resp := map[string]any{"ok": true, "task": updated, "target": workroomTarget}
 	if inbox != nil {
 		resp["inboxId"] = inbox.ID
+	}
+	if escalatedToLeader {
+		resp["escalatedToLeader"] = true
+		resp["rejectCount"] = updated.RejectCount
 	}
 	writeJSONOK(w, resp)
 }

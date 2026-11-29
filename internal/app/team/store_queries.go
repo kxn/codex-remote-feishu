@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
+	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency, responsibilities, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
 	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, status, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, decision, decided_by, decided_at`
-	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, spec_version, revision, status, result_summary, created_at, updated_at`
+	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`
 )
 
 func scanRoleRow(r rowScanner) (Role, error) {
@@ -21,7 +21,8 @@ func scanRoleRow(r rowScanner) (Role, error) {
 	var isLeader, isolation int
 	var createdAt, updatedAt string
 	err := r.Scan(
-		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation, &role.Responsibilities, &role.Backend,
+		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation,
+		&role.Specialties, &role.MaxConcurrency, &role.Responsibilities, &role.Backend,
 		&role.ModelProfile, &role.GatewayID, &role.BotAppID, &role.BotOpenID,
 		&createdAt, &updatedAt,
 	)
@@ -30,6 +31,7 @@ func scanRoleRow(r rowScanner) (Role, error) {
 	}
 	role.IsLeader = isLeader != 0
 	role.ReviewerIsolation = isolation != 0
+	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.CreatedAt = parseTime(createdAt)
 	role.UpdatedAt = parseTime(updatedAt)
 	return role, nil
@@ -75,7 +77,9 @@ func scanTaskRow(r rowScanner) (Task, error) {
 	var status, createdAt, updatedAt string
 	err := r.Scan(
 		&t.ID, &t.TaskNumber, &t.ProjectID, &t.ParentTaskID, &t.Title, &t.Description, &t.OwnerRoleID,
-		&t.AssigneeReason, &t.SourceMsgID, &t.ThreadRootMsgID, &t.WorkroomCardMsgID, &t.SpecVersion, &t.Revision,
+		&t.AssigneeReason, &t.SourceMsgID, &t.ThreadRootMsgID, &t.WorkroomCardMsgID,
+		&t.WorktreePath, &t.GitBranch, &t.NativeSessionID, &t.RejectCount,
+		&t.SpecVersion, &t.Revision,
 		&status, &t.ResultSummary, &createdAt, &updatedAt,
 	)
 	if err != nil {
