@@ -729,6 +729,73 @@ describe("SetupRoute", () => {
     expect(screen.queryByText("当前服务环境下无法解析 Codex 可执行文件。")).not.toBeInTheDocument();
   });
 
+  it("refreshes workflow with refresh=1 on retry and shows non-blocking stale-path warnings", async () => {
+    window.history.replaceState({}, "", "/setup");
+    const user = userEvent.setup();
+
+    let retried = false;
+    const { calls } = installMockFetch({
+      "/api/setup/bootstrap-state": { body: makeBootstrap() },
+      "/api/setup/onboarding/workflow": (call) => {
+        if (call.path.includes("refresh=1")) {
+          retried = true;
+        }
+        return {
+          body: makeOnboardingWorkflow({
+            currentStage: "runtime_requirements",
+            runtimeRequirements: makeRuntimeRequirementsDetect({
+              ready: retried,
+              summary: retried
+                ? "当前机器已满足基础运行条件，但仍有需要注意的配置风险。"
+                : "当前机器还不满足基础运行条件。",
+              backends: retried
+                ? [
+                    {
+                      backend: "codex",
+                      displayName: "Codex",
+                      available: true,
+                      mode: "manual_config",
+                      staleConfiguredPath: "/old/codex",
+                      resolvedPath: "/usr/local/bin/codex",
+                      warning: "Configured wrapper.codexRealBinary (/old/codex) does not exist; using /usr/local/bin/codex instead.",
+                    },
+                  ]
+                : [],
+              checks: retried
+                ? [
+                    {
+                      id: "codex_stale_path",
+                      title: "Codex 手动路径已失效",
+                      status: "warn",
+                      summary: "Configured wrapper.codexRealBinary (/old/codex) does not exist; using /usr/local/bin/codex instead.",
+                    },
+                  ]
+                : [
+                    {
+                      id: "real_codex_binary",
+                      title: "Codex 可执行文件",
+                      status: "fail",
+                      summary: "当前服务环境下无法解析 Codex 可执行文件。",
+                    },
+                  ],
+            }),
+            app: null,
+          }),
+        };
+      },
+    });
+
+    render(<SetupRoute />);
+
+    await user.click(await screen.findByRole("button", { name: "重新检查" }));
+
+    expect(calls.some((c) => c.path === "/api/setup/onboarding/workflow?refresh=1")).toBe(true);
+    expect(await screen.findByText("环境正常")).toBeInTheDocument();
+    expect(screen.getByText(/存在可恢复的配置提醒/)).toBeInTheDocument();
+    expect(screen.getByText(/Configured wrapper\.codexRealBinary/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "继续" })).toBeEnabled();
+  });
+
   it("posts setup complete from the done step", async () => {
     window.history.replaceState({}, "", "/setup");
     const user = userEvent.setup();

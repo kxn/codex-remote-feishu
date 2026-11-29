@@ -57,11 +57,13 @@ type roleDMQueuedItem struct {
 	chatID          string
 	actorOpenID     string
 	surfaceID       string
+	backend         agentproto.Backend
 }
 
 type roleDMActiveRun struct {
 	instanceID string
 	sessionID  string
+	backend    agentproto.Backend
 	cancel     context.CancelFunc
 }
 
@@ -228,8 +230,10 @@ func (c *RoleDMController) resolveStateDir() string {
 	if c.stateDir != "" {
 		return c.stateDir
 	}
-	if c.app != nil && strings.TrimSpace(c.app.headlessRuntime.Paths.StateDir) != "" {
-		return strings.TrimSpace(c.app.headlessRuntime.Paths.StateDir)
+	if c.app != nil {
+		if stateDir := strings.TrimSpace(c.app.snapshotHeadlessRuntime().Paths.StateDir); stateDir != "" {
+			return stateDir
+		}
 	}
 	return "."
 }
@@ -398,7 +402,30 @@ func (c *RoleDMController) handleHelpCommand(ctx context.Context, role team.Role
 	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📖 %s · 私聊使用说明", role.Name), body, "info")
 }
 
+func (c *RoleDMController) HasActiveRunsForBackend(backend agentproto.Backend) bool {
+	if c == nil {
+		return false
+	}
+	target := normalizeTeamBackend(backend)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, q := range c.chats {
+		if q == nil || q.active == nil {
+			continue
+		}
+		if normalizeTeamBackend(q.active.backend) == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *RoleDMController) enqueueTurn(role team.Role, sessionKey string, item roleDMQueuedItem) {
+	backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
+	if !ok {
+		backend = agentproto.BackendCodex
+	}
+	item.backend = backend
 	qKey := roleDMQueueKey(role.ID, sessionKey)
 	c.mu.Lock()
 	if c.stopped {
@@ -443,24 +470,50 @@ func (c *RoleDMController) drainQueue(roleID, sessionKey string) {
 		if err != nil {
 			continue
 		}
-		c.executeTurn(role, sessionKey, item)
+		backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
+		if !ok {
+			backend = agentproto.BackendCodex
+		}
+		if c.app != nil && c.app.isBackendUpgradeActive(backend) {
+			c.requeueDeferredItem(qKey, item)
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+		if requeue := c.executeTurn(role, sessionKey, item); requeue {
+			c.requeueDeferredItem(qKey, item)
+			time.Sleep(500 * time.Millisecond)
+		}
 	}
 }
 
-func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item roleDMQueuedItem) {
-	stateDir := c.resolveStateDir()
-	roleHome, err := team.EnsureRoleKitDirs(stateDir, role.ID)
-	if err != nil {
-		c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, fmt.Sprintf("❌ %s · 初始化失败", role.Name), err.Error(), "error")
+func (c *RoleDMController) requeueDeferredItem(qKey string, item roleDMQueuedItem) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopped {
 		return
 	}
-	rec := c.loadSessionRecord(role.ID, sessionKey)
-	workDir := c.effectiveWorkDir(roleHome, rec)
+	if q := c.chats[qKey]; q != nil {
+		q.pending = append([]roleDMQueuedItem{item}, q.pending...)
+	}
+}
 
+func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item roleDMQueuedItem) (requeueForUpgrade bool) {
 	backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
 	if !ok {
 		backend = agentproto.BackendCodex
 	}
+	if c.app != nil && c.app.isBackendUpgradeActive(backend) {
+		return true
+	}
+	stateDir := c.resolveStateDir()
+	roleHome, err := team.EnsureRoleKitDirs(stateDir, role.ID)
+	if err != nil {
+		c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, fmt.Sprintf("❌ %s · 初始化失败", role.Name), err.Error(), "error")
+		return false
+	}
+	rec := c.loadSessionRecord(role.ID, sessionKey)
+	workDir := c.effectiveWorkDir(roleHome, rec)
+
 	isFresh := strings.TrimSpace(rec.NativeSessionID) == ""
 	standingPrompt := team.BuildRoleDMSystemPrompt(role, roleHome, workDir)
 
@@ -493,6 +546,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		q.active = &roleDMActiveRun{
 			instanceID: instanceID,
 			sessionID:  rec.NativeSessionID,
+			backend:    backend,
 			cancel:     cancelRun,
 		}
 	}
@@ -544,13 +598,21 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	}
 	pid, err := c.carrier.LaunchWithSink(runCtx, launchReq, sink)
 	if err != nil {
+		if errors.Is(err, team.ErrBackendUpgradeInProgress) {
+			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
+			return true
+		}
 		c.finishTurnCard(role, item, progressMsgID, team.RunFailed, err.Error(), "")
-		return
+		return false
 	}
 	if _, err := c.carrier.SendPrompt(runCtx, instanceID, rec.NativeSessionID, workDir, fullPrompt); err != nil {
 		_ = c.carrier.Stop(context.Background(), instanceID, pid, time.Second)
+		if errors.Is(err, team.ErrBackendUpgradeInProgress) {
+			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
+			return true
+		}
 		c.finishTurnCard(role, item, progressMsgID, team.RunFailed, err.Error(), "")
-		return
+		return false
 	}
 
 	var result roleDMTurnResult
@@ -574,6 +636,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		})
 	}
 	c.finishTurnCard(role, item, progressMsgID, result.status, result.reason, sink.FinalText())
+	return false
 }
 
 func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem, progressMsgID string, status team.RunStatus, reason, replyText string) {

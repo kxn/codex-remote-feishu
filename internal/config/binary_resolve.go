@@ -1,15 +1,18 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
+
+var ErrSelfExecutableLoop = errors.New("resolved executable points to current binary")
 
 type BinaryResolveSource string
 
@@ -23,11 +26,13 @@ const (
 )
 
 type ResolvedBackendBinary struct {
-	Path       string              `json:"path"`
-	RealPath   string              `json:"realPath,omitempty"`
-	Source     BinaryResolveSource `json:"source"`
-	Configured string              `json:"configured,omitempty"`
-	EnvKey     string              `json:"envKey,omitempty"`
+	Path                string              `json:"path"`
+	RealPath            string              `json:"realPath,omitempty"`
+	Source              BinaryResolveSource `json:"source"`
+	Configured          string              `json:"configured,omitempty"`
+	EnvKey              string              `json:"envKey,omitempty"`
+	StaleConfiguredPath string              `json:"staleConfiguredPath,omitempty"`
+	FallbackWarning     string              `json:"fallbackWarning,omitempty"`
 }
 
 type backendBinaryResolveSpec struct {
@@ -49,10 +54,45 @@ func resolveBackendBinary(env []string, spec backendBinaryResolveSpec) (string, 
 	return resolved.Path, nil
 }
 
+func resolveBackendBinaryWithStaleFallback(env []string, spec backendBinaryResolveSpec) (ResolvedBackendBinary, error) {
+	resolved, err := resolveBackendBinaryDetailed(env, spec)
+	if err == nil {
+		return resolved, nil
+	}
+	for _, envName := range spec.EnvKeys {
+		if configured, ok := lookupPlatformEnv(env, envName); ok && strings.TrimSpace(configured) != "" {
+			return ResolvedBackendBinary{}, err
+		}
+	}
+	configured := strings.TrimSpace(spec.ConfiguredBinary)
+	if configured == "" || matchesSymbolicDefaultName(configured, spec.SymbolicDefaultNames) || !looksLikeExecutablePath(configured) {
+		return ResolvedBackendBinary{}, err
+	}
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) {
+		return ResolvedBackendBinary{}, err
+	}
+	fallbackSpec := spec
+	fallbackSpec.ConfiguredBinary = ""
+	fallbackResolved, fallbackErr := resolveBackendBinaryDetailed(env, fallbackSpec)
+	if fallbackErr != nil {
+		return ResolvedBackendBinary{}, err
+	}
+	fallbackResolved.Configured = configured
+	fallbackResolved.StaleConfiguredPath = configured
+	fallbackResolved.FallbackWarning = fmt.Sprintf(
+		"Configured %s (%s) does not exist; using %s (%s) instead.",
+		spec.ConfigFieldLabel,
+		configured,
+		fallbackResolved.Path,
+		fallbackResolved.Source,
+	)
+	return fallbackResolved, nil
+}
+
 func resolveBackendBinaryDetailed(env []string, spec backendBinaryResolveSpec) (ResolvedBackendBinary, error) {
 	env = ensureHomeEnv(append([]string{}, env...))
 	for _, envName := range spec.EnvKeys {
-		if configured, ok := envutil.Lookup(env, envName); ok && strings.TrimSpace(configured) != "" {
+		if configured, ok := lookupPlatformEnv(env, envName); ok && strings.TrimSpace(configured) != "" {
 			resolved, err := resolveNamedBinaryCandidate(env, configured)
 			if err != nil {
 				return ResolvedBackendBinary{}, fmt.Errorf("resolve %s %q: %w", envName, strings.TrimSpace(configured), err)
@@ -92,7 +132,7 @@ func resolveBackendBinaryDetailed(env []string, spec backendBinaryResolveSpec) (
 	}
 	if spec.ExtraFallbackDirs != nil {
 		if fallbackDirs := strings.TrimSpace(spec.ExtraFallbackDirs(env)); fallbackDirs != "" {
-			if resolved, err := resolveExecutableFromPATHValue(spec.DefaultBinaryName, fallbackDirs, envutil.LookupOrEmpty(env, "PATHEXT")); err == nil && strings.TrimSpace(resolved) != "" {
+			if resolved, err := resolveExecutableFromPATHValue(spec.DefaultBinaryName, fallbackDirs, lookupPlatformEnvOrEmpty(env, "PATHEXT")); err == nil && strings.TrimSpace(resolved) != "" {
 				return withRealExecutablePath(ResolvedBackendBinary{
 					Path:       resolved,
 					Source:     BinarySourceFallbackDir,
@@ -102,7 +142,7 @@ func resolveBackendBinaryDetailed(env []string, spec backendBinaryResolveSpec) (
 		}
 	}
 	if spec.FallbackResolver != nil {
-		if fallback, ok := spec.FallbackResolver(env, strings.TrimSpace(spec.ConfiguredBinary)); ok && strings.TrimSpace(fallback.Path) != "" {
+		if fallback, ok := spec.FallbackResolver(env, strings.TrimSpace(spec.ConfiguredBinary)); ok && strings.TrimSpace(fallback.Path) != "" && !isCurrentExecutablePath(fallback.Path) {
 			if fallback.Configured == "" {
 				fallback.Configured = strings.TrimSpace(spec.ConfiguredBinary)
 			}
@@ -148,12 +188,13 @@ func ResolveExecutableInEnv(env []string, name string) (string, error) {
 }
 
 func resolveNamedBinaryCandidate(env []string, value string) (string, error) {
-	value = strings.TrimSpace(value)
+	value = stripPathEntryQuotes(value)
 	if value == "" {
 		return "", fmt.Errorf("empty executable")
 	}
+	pathExt := lookupPlatformEnvOrEmpty(env, "PATHEXT")
 	if looksLikeExecutablePath(value) {
-		return resolveExplicitExecutablePath(value)
+		return resolveExplicitExecutablePathWithEnv(value, pathExt)
 	}
 	if resolved, err := resolveExecutableFromShellPATH(env, value); err == nil && strings.TrimSpace(resolved) != "" {
 		return resolved, nil
@@ -166,24 +207,27 @@ func resolveExecutableFromShellPATH(env []string, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return resolveExecutableFromPATHValue(name, pathValue, envutil.LookupOrEmpty(env, "PATHEXT"))
+	return resolveExecutableFromPATHValue(name, pathValue, lookupPlatformEnvOrEmpty(env, "PATHEXT"))
 }
 
 func resolveExecutableFromEnvPATH(env []string, name string) (string, error) {
-	return resolveExecutableFromPATHValue(name, envutil.LookupOrEmpty(env, "PATH"), envutil.LookupOrEmpty(env, "PATHEXT"))
+	return resolveExecutableFromPATHValue(name, lookupPlatformEnvOrEmpty(env, "PATH"), lookupPlatformEnvOrEmpty(env, "PATHEXT"))
 }
 
 func resolveExecutableFromPATHValue(name, pathValue, pathExt string) (string, error) {
-	name = strings.TrimSpace(name)
+	name = stripPathEntryQuotes(name)
 	if name == "" {
 		return "", fmt.Errorf("empty executable")
 	}
 	if looksLikeExecutablePath(name) {
-		return resolveExplicitExecutablePath(name)
+		return resolveExplicitExecutablePathWithEnv(name, pathExt)
 	}
 	for _, dir := range splitPathEntries(pathValue) {
 		for _, candidate := range executableCandidatesInDir(dir, name, pathExt) {
 			if resolved, ok := usableExecutablePath(candidate); ok {
+				if isCurrentExecutablePath(resolved) {
+					continue
+				}
 				return resolved, nil
 			}
 		}
@@ -195,9 +239,9 @@ func splitPathEntries(pathValue string) []string {
 	parts := strings.Split(pathValue, string(os.PathListSeparator))
 	values := make([]string, 0, len(parts))
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			part = "."
+		part = stripPathEntryQuotes(part)
+		if part == "" || part == "." || !filepath.IsAbs(part) {
+			continue
 		}
 		values = append(values, part)
 	}
@@ -264,27 +308,84 @@ func looksLikeExecutablePath(value string) bool {
 }
 
 func resolveExplicitExecutablePath(path string) (string, error) {
-	resolved, ok := usableExecutablePath(path)
-	if !ok {
-		return "", exec.ErrNotFound
+	return resolveExplicitExecutablePathWithEnv(path, os.Getenv("PATHEXT"))
+}
+
+func resolveExplicitExecutablePathWithEnv(path, pathExt string) (string, error) {
+	trimmed := stripPathEntryQuotes(path)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty executable: %w", exec.ErrNotFound)
 	}
-	return resolved, nil
+	candidates := []string{trimmed}
+	if runtime.GOOS == "windows" && filepath.Ext(trimmed) == "" {
+		exts := windowsExecutableExtensions(pathExt)
+		candidates = make([]string, 0, len(exts)+1)
+		for _, ext := range exts {
+			candidates = append(candidates, trimmed+ext)
+		}
+		candidates = append(candidates, trimmed)
+	}
+	var firstErr error
+	for _, candidate := range candidates {
+		resolved, err := statUsableExecutablePath(candidate)
+		if err == nil {
+			if isCurrentExecutablePath(resolved) {
+				return "", ErrSelfExecutableLoop
+			}
+			return resolved, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr == nil {
+		firstErr = exec.ErrNotFound
+	}
+	return "", firstErr
 }
 
 func usableExecutablePath(path string) (string, bool) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	resolved, err := statUsableExecutablePath(path)
+	if err != nil {
 		return "", false
+	}
+	return resolved, true
+}
+
+func statUsableExecutablePath(path string) (string, error) {
+	path = stripPathEntryQuotes(path)
+	if path == "" {
+		return "", fmt.Errorf("empty executable: %w", exec.ErrNotFound)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return "", false
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a directory", path)
 	}
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-		return "", false
+		return "", fmt.Errorf("%s is not executable", path)
+	}
+	if runtime.GOOS == "windows" && filepath.Ext(path) == "" && isPOSIXShebangFile(path) {
+		return "", fmt.Errorf("%s is a POSIX script without Windows extension: %w", path, exec.ErrNotFound)
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	return filepath.Clean(path), true
+	return filepath.Clean(path), nil
+}
+
+func isPOSIXShebangFile(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var buf [2]byte
+	n, err := io.ReadFull(file, buf[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	return n >= 2 && bytes.Equal(buf[:2], []byte("#!"))
 }

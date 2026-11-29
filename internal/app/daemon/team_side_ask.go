@@ -124,10 +124,17 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	}
 	claudeBin := strings.TrimSpace(e.binaryOverride)
 	if claudeBin == "" {
-		claudeBin, err = config.ResolveClaudeBinary(env)
-		if err != nil {
-			return "", err
+		configured := ""
+		if e.app != nil {
+			if loaded, cfgErr := e.app.loadAdminConfig(); cfgErr == nil {
+				configured = strings.TrimSpace(loaded.Config.Claude.BinaryPath)
+			}
 		}
+		resolved, resolveErr := config.ResolveClaudeBinaryWithStaleFallback(env, configured)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		claudeBin = resolved.Path
 	}
 
 	promptFile, err := os.CreateTemp("", "team-side-ask-prompt-*.md")
@@ -186,7 +193,7 @@ func buildClaudeSideAskArgs(sessionID, standingPromptFilePath string) []string {
 func (e *ClaudeForkSideAskExecutor) buildForkEnv(modelProfile string) ([]string, error) {
 	var env []string
 	if e.app != nil {
-		env = append(env, e.app.headlessRuntime.BaseEnv...)
+		env = e.app.effectiveHeadlessBaseEnv()
 	} else {
 		env = os.Environ()
 	}

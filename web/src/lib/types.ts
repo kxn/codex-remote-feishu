@@ -843,10 +843,13 @@ export interface BackendRuntimeInfo {
   available: boolean;
   mode: "follow_shell" | "manual_config" | "env_override" | string;
   configuredPath?: string;
+  staleConfiguredPath?: string;
+  envKey?: string;
   resolvedPath?: string;
   realPath?: string;
   source?: string;
   version?: string;
+  warning?: string;
   error?: string;
 }
 
@@ -891,6 +894,7 @@ export interface BackendUpgradeTransactionSnapshot {
   beforeVersion?: string;
   afterVersion?: string;
   targetVersion?: string;
+  changed?: boolean;
   strategy?: string;
   stoppedManagedCount: number;
   stoppedTeamCount: number;

@@ -296,6 +296,10 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		}
 		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
+			if errors.Is(err, ErrBackendUpgradeInProgress) {
+				deferredIDs = append(deferredIDs, msg.ID)
+				continue
+			}
 			return dispatched, err
 		}
 		dispatched++
@@ -508,6 +512,10 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		Prompt:         prompt,
 	})
 	if err != nil {
+		if errors.Is(err, ErrBackendUpgradeInProgress) {
+			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
+			return err
+		}
 		c.failLaunch(ctx, handle, pid, "launch_failed: "+err.Error())
 		return err
 	}
@@ -517,6 +525,10 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 	turnID, err := c.runtime.SendPrompt(ctx, instanceID, sessionID, worktreePath, prompt)
 	if err != nil {
+		if errors.Is(err, ErrBackendUpgradeInProgress) {
+			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
+			return err
+		}
 		c.failLaunch(ctx, handle, pid, "send_prompt_failed: "+err.Error())
 		return err
 	}

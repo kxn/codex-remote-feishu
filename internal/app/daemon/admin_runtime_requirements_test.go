@@ -10,7 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/testutil"
 )
 
@@ -536,6 +539,239 @@ func TestRuntimeRequirementsBackendInfosRefreshAndResetToFollowShell(t *testing.
 	}
 	if got := backendInfoByName(refreshed.Backends, "codex"); !testutil.SamePath(got.ResolvedPath, v22Codex) {
 		t.Fatalf("refreshed codex path = %q, want %q", got.ResolvedPath, v22Codex)
+	}
+}
+
+func TestAdminRuntimeRequirementsStaleConfiguredPathFallsBackWithWarningAndEnvKey(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	shellDir := filepath.Join(home, "shell-bin")
+	shellCodex := filepath.Join(shellDir, executableName("codex"))
+	shellClaude := filepath.Join(shellDir, executableName("claude"))
+	envClaude := filepath.Join(home, "env-bin", executableName("claude"))
+	writeExecutableFile(t, shellCodex, "shell-codex")
+	writeExecutableFile(t, shellClaude, "shell-claude")
+	writeExecutableFile(t, envClaude, "env-claude")
+	defer config.SetUserShellEnvLookupForTest(func(_ []string, key string) (string, error) {
+		if key == "PATH" {
+			return shellDir, nil
+		}
+		return "", nil
+	})()
+	t.Setenv("PATH", "")
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+
+	staleCodex := filepath.Join(home, "removed-nvm", "bin", executableName("codex"))
+	staleOpenCode := filepath.Join(home, "removed-opencode", executableName("opencode"))
+	shellOpenCode := filepath.Join(shellDir, executableName("opencode"))
+	writeExecutableFile(t, shellOpenCode, "shell-opencode")
+
+	app, configPath, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	app.headlessRuntime.DynamicShellEnv = true
+	app.headlessRuntime.BaseEnv = []string{
+		"HOME=" + home,
+		"PATH=",
+		config.ClaudeBinaryEnv + "=" + envClaude,
+	}
+
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	loaded.Config.Wrapper.CodexRealBinary = staleCodex
+	loaded.Config.OpenCode.BinaryPath = staleOpenCode
+	if err := config.WriteAppConfig(configPath, loaded.Config); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+
+	rec := performAdminRequest(t, app, http.MethodGet, "/api/admin/runtime-requirements/detect", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detect status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var payload runtimeRequirementsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode detect: %v", err)
+	}
+	if !payload.Ready {
+		t.Fatalf("expected stale configured path fallback to remain Ready, got %#v", payload)
+	}
+	if got := checkStatusByID(payload.Checks, "codex_stale_path"); got != runtimeRequirementStatusWarn {
+		t.Fatalf("codex_stale_path check = %q, want warn", got)
+	}
+	if got := checkStatusByID(payload.Checks, "opencode_stale_path"); got != runtimeRequirementStatusWarn {
+		t.Fatalf("opencode_stale_path check = %q, want warn", got)
+	}
+
+	codexInfo := backendInfoByName(payload.Backends, "codex")
+	if !codexInfo.Available || !testutil.SamePath(codexInfo.ResolvedPath, shellCodex) {
+		t.Fatalf("expected stale codex to fall back to %q, got %#v", shellCodex, codexInfo)
+	}
+	if codexInfo.StaleConfiguredPath != staleCodex || codexInfo.Warning == "" {
+		t.Fatalf("expected staleConfiguredPath and warning on codex, got %#v", codexInfo)
+	}
+
+	openCodeInfo := backendInfoByName(payload.Backends, "opencode")
+	if !openCodeInfo.Available || !testutil.SamePath(openCodeInfo.ResolvedPath, shellOpenCode) {
+		t.Fatalf("expected stale opencode to fall back to %q, got %#v", shellOpenCode, openCodeInfo)
+	}
+	if openCodeInfo.StaleConfiguredPath != staleOpenCode || openCodeInfo.Warning == "" {
+		t.Fatalf("expected staleConfiguredPath and warning on opencode, got %#v", openCodeInfo)
+	}
+
+	claudeInfo := backendInfoByName(payload.Backends, "claude")
+	if claudeInfo.Mode != "env_override" || claudeInfo.EnvKey != config.ClaudeBinaryEnv {
+		t.Fatalf("expected claude env_override with EnvKey=%q, got %#v", config.ClaudeBinaryEnv, claudeInfo)
+	}
+}
+
+func TestAdminRuntimeRequirementsBackendUpdateValidationAndBusyGuards(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+	validCodex := filepath.Join(home, "bin", executableName("codex"))
+	writeExecutableFile(t, validCodex, "real-codex")
+	vscodeBundleCodex := filepath.Join(home, testRuntimeBundleExtensionRoot(), "openai.chatgpt-1.0.0", "bin", executableName("codex"))
+	writeExecutableFile(t, vscodeBundleCodex, "vscode-codex")
+
+	app, configPath, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+
+	// 1. Relative path must be rejected with 400 binary_path_relative.
+	relRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", `{"binaryPath":"bin/codex"}`)
+	if relRec.Code != http.StatusBadRequest || !strings.Contains(relRec.Body.String(), "binary_path_relative") {
+		t.Fatalf("expected 400 binary_path_relative, got %d body=%s", relRec.Code, relRec.Body.String())
+	}
+
+	// 2. Self-executable path must be rejected with 400 binary_path_self_loop.
+	selfRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, binaryPath))
+	if selfRec.Code != http.StatusBadRequest || !strings.Contains(selfRec.Body.String(), "binary_path_self_loop") {
+		t.Fatalf("expected 400 binary_path_self_loop, got %d body=%s", selfRec.Code, selfRec.Body.String())
+	}
+
+	// 3. VS Code bundle path must be rejected with 400 binary_path_vscode_bundle.
+	bundleRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, vscodeBundleCodex))
+	if bundleRec.Code != http.StatusBadRequest || !strings.Contains(bundleRec.Body.String(), "binary_path_vscode_bundle") {
+		t.Fatalf("expected 400 binary_path_vscode_bundle, got %d body=%s", bundleRec.Code, bundleRec.Body.String())
+	}
+
+	// 4. Busy backend (active turn) rejects PUT with 409 backend_busy.
+	app.service.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-codex-busy",
+		Backend:       agentproto.BackendCodex,
+		WorkspaceRoot: "/tmp/ws",
+		WorkspaceKey:  "/tmp/ws",
+		Source:        "headless",
+		Managed:       true,
+		Online:        true,
+		ActiveTurnID:  "turn-1",
+		Threads:       map[string]*state.ThreadRecord{},
+	})
+	busyRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, validCodex))
+	if busyRec.Code != http.StatusConflict || !strings.Contains(busyRec.Body.String(), "backend_busy") {
+		t.Fatalf("expected 409 backend_busy on active turn, got %d body=%s", busyRec.Code, busyRec.Body.String())
+	}
+	app.service.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-codex-busy",
+		Backend:       agentproto.BackendCodex,
+		WorkspaceRoot: "/tmp/ws",
+		WorkspaceKey:  "/tmp/ws",
+		Source:        "headless",
+		Managed:       true,
+		Online:        true,
+		ActiveTurnID:  "",
+		Threads:       map[string]*state.ThreadRecord{},
+	})
+
+	// 5. Active upgrade transaction on same backend rejects PUT with 409 backend_busy.
+	app.mu.Lock()
+	app.codexUpgradeRuntime.Active = &codexupgraderuntime.Transaction{ID: "up-1", Backend: agentproto.BackendCodex}
+	app.mu.Unlock()
+	upBusyRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, validCodex))
+	if upBusyRec.Code != http.StatusConflict || !strings.Contains(upBusyRec.Body.String(), "backend_busy") {
+		t.Fatalf("expected 409 backend_busy during upgrade, got %d body=%s", upBusyRec.Code, upBusyRec.Body.String())
+	}
+	app.mu.Lock()
+	app.codexUpgradeRuntime.Active = nil
+	app.mu.Unlock()
+
+	// 6. Surrounding quotes are trimmed before saving cleanly.
+	quoted := `"` + validCodex + `"`
+	quoteRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, quoted))
+	if quoteRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on quoted valid path, got %d body=%s", quoteRec.Code, quoteRec.Body.String())
+	}
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath: %v", err)
+	}
+	if loaded.Config.Wrapper.CodexRealBinary != validCodex {
+		t.Fatalf("saved CodexRealBinary = %q, want unquoted %q", loaded.Config.Wrapper.CodexRealBinary, validCodex)
+	}
+}
+
+func TestOnboardingWorkflowSkipsVersionSubprocessAndSupportsRefresh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script --version marker test targets POSIX shells")
+	}
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	v1Dir := filepath.Join(home, "v1", "bin")
+	v2Dir := filepath.Join(home, "v2", "bin")
+	versionMarker := filepath.Join(home, "version-called.marker")
+	v1Codex := filepath.Join(v1Dir, "codex")
+	v2Codex := filepath.Join(v2Dir, "codex")
+	writeExecutableFile(t, v1Codex, fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo called >> %q; echo \"codex-cli 0.170.0\"; fi\n", versionMarker))
+	writeExecutableFile(t, v2Codex, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli 0.180.0\"; fi\n")
+
+	activeShellDir := v1Dir
+	defer config.SetUserShellEnvLookupForTest(func(_ []string, key string) (string, error) {
+		if key == "PATH" {
+			return activeShellDir, nil
+		}
+		return "", nil
+	})()
+	t.Setenv("PATH", "")
+
+	binaryPath := filepath.Join(home, "codex-remote")
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+
+	app, _, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	app.headlessRuntime.BaseEnv = []string{"HOME=" + home, "PATH="}
+	app.headlessRuntime.DynamicShellEnv = true
+
+	// Onboarding workflow must skip spawning --version subprocesses.
+	rec := performAdminRequest(t, app, http.MethodGet, "/api/setup/onboarding/workflow", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("onboarding status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(versionMarker); !os.IsNotExist(err) {
+		t.Fatalf("expected onboarding workflow to skip --version subprocess, marker err=%v", err)
+	}
+
+	// Switch shell PATH and call onboarding?refresh=1 -> refreshes resolved path.
+	activeShellDir = v2Dir
+	refreshRec := performAdminRequest(t, app, http.MethodGet, "/api/setup/onboarding/workflow?refresh=1", "")
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("onboarding refresh status = %d, want 200 body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var wf onboardingWorkflowResponse
+	if err := json.NewDecoder(refreshRec.Body).Decode(&wf); err != nil {
+		t.Fatalf("decode workflow: %v", err)
+	}
+	if got := backendInfoByName(wf.RuntimeRequirements.Backends, "codex"); !testutil.SamePath(got.ResolvedPath, v2Codex) {
+		t.Fatalf("expected refreshed onboarding codex path %q, got %#v", v2Codex, got)
+	}
+
+	// Detect endpoint still runs --version.
+	activeShellDir = v1Dir
+	_ = performAdminRequest(t, app, http.MethodGet, "/api/admin/runtime-requirements/detect?refresh=1", "")
+	if _, err := os.Stat(versionMarker); err != nil {
+		t.Fatalf("expected admin detect to run --version, marker err=%v", err)
 	}
 }
 

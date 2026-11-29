@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,8 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	defer os.Remove(paths.IdentityFile)
 	repairInstallStateOnStartup(paths, identity)
 
+	baseEnv := buildDaemonHeadlessBaseEnv(os.Environ(), capturedProxyEnv)
+	syncProcessPATHFromEnv(baseEnv)
 	env := envMap(os.Environ())
 	startup := buildStartupAccessPlan(loadedConfig, cfg, identity.BinaryPath, env)
 	envOverrideActive := (strings.TrimSpace(os.Getenv(config.FeishuAppIDEnv)) != "" || strings.TrimSpace(os.Getenv(config.FeishuAppSecretEnv)) != "") &&
@@ -99,8 +102,6 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 		gateway,
 		identity,
 	)
-	baseEnv := buildDaemonHeadlessBaseEnv(os.Environ(), capturedProxyEnv)
-	syncProcessPATHFromEnv(baseEnv)
 	codexRealBinary := strings.TrimSpace(loadedConfig.Config.Wrapper.CodexRealBinary)
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		BinaryPath:      identity.BinaryPath,
@@ -230,7 +231,10 @@ func buildDaemonHeadlessBaseEnv(currentEnv, proxyEnv []string) []string {
 func syncProcessPATHFromEnv(env []string) {
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok || key != "PATH" || strings.TrimSpace(value) == "" {
+		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		if key != "PATH" && !(runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
 			continue
 		}
 		// Keep daemon-owned command resolution aligned with the headless env.

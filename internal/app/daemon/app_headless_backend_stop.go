@@ -128,7 +128,9 @@ func (a *App) collectManagedHeadlessForBackendLocked(backend agentproto.Backend)
 			continue
 		}
 		procBackend := agentproto.BackendCodex
-		if b, ok := pendingBackendByInstance[instanceID]; ok {
+		if parsed, ok := agentproto.ParseBackend(proc.Backend); ok {
+			procBackend = parsed
+		} else if b, ok := pendingBackendByInstance[instanceID]; ok {
 			procBackend = b
 		}
 		if procBackend != targetBackend {
@@ -153,6 +155,9 @@ func (a *App) stopManagedHeadlessTargets(targets []managedHeadlessStopTarget, re
 	}
 
 	a.mu.Lock()
+	// Snapshot resume targets BEFORE marking StatusStopping or tearing down instances
+	// so attached surfaces automatically reattach/resume after the upgrade completes.
+	a.syncSurfaceResumeStateLocked(nil)
 	grace := a.headlessRuntime.KillGrace
 	if grace <= 0 {
 		grace = 2 * time.Second

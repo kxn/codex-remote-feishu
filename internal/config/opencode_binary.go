@@ -1,12 +1,29 @@
 package config
 
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
 func openCodeBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
 	return backendBinaryResolveSpec{
-		EnvKeys:           []string{OpenCodeBinaryEnv},
-		ConfiguredBinary:  configuredBinary,
-		ConfigFieldLabel:  "openCode.binaryPath",
-		DefaultBinaryName: "opencode",
-		NotFoundMessage:   "opencode executable not found",
+		EnvKeys:              []string{OpenCodeBinaryEnv},
+		ConfiguredBinary:     configuredBinary,
+		ConfigFieldLabel:     "openCode.binaryPath",
+		DefaultBinaryName:    "opencode",
+		SymbolicDefaultNames: []string{"opencode", "opencode.exe", "opencode.cmd"},
+		ExtraFallbackDirs: func(env []string) string {
+			home := homeDirFromEnv(env)
+			if home == "" {
+				return ""
+			}
+			return strings.Join([]string{
+				filepath.Join(home, ".opencode", "bin"),
+				filepath.Join(home, ".local", "bin"),
+			}, string(os.PathListSeparator))
+		},
+		NotFoundMessage: "opencode executable not found",
 	}
 }
 
@@ -21,4 +38,10 @@ func ResolveOpenCodeBinary(env []string, configuredBinary string) (string, error
 // and canonical real path.
 func ResolveOpenCodeBinaryDetailed(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
 	return resolveBackendBinaryDetailed(env, openCodeBinaryResolveSpec(configuredBinary))
+}
+
+// ResolveOpenCodeBinaryWithStaleFallback resolves OpenCode while gracefully falling
+// back to shell/process PATH when an explicit configured path no longer exists on disk.
+func ResolveOpenCodeBinaryWithStaleFallback(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
+	return resolveBackendBinaryWithStaleFallback(env, openCodeBinaryResolveSpec(configuredBinary))
 }

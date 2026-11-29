@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-29`
-> Summary: 移除 `codexmanaged` 私有下载路径，统一 4 个后端（Codex/Claude Code/OpenCode/Antigravity）以用户登录 Shell `PATH` 为优先基准解析主机 CLI 并支持动态刷新与回归跟随；把 `/upgrade` 外部 CLI 升级与 `G10` 门禁扩展到 4 个后端，落地严格 Option B 忙态拒绝、先停空闲/预热实例再升级以及显式确认后安全终止同用户外部进程；其余明确目标选择器草稿导航、next-prompt suggestion 与配置漂移对账等边界保持不变。
+> Summary: 移除 `codexmanaged` 私有下载路径，统一 4 个后端（Codex/Claude Code/OpenCode/Antigravity）以用户登录 Shell `PATH` 为优先基准解析主机 CLI 并支持动态刷新、启动期优先同步与失效手动路径非阻塞回退警告；把 `/upgrade` 外部 CLI 升级与 `G10` 门禁扩展到 4 个后端，落地严格 Option B 忙态拒绝（含 pending compact、Team/Role DM/side-ask 协同与升级期延迟重入队）、升级/切路径前停空闲与预热实例以及显式确认后安全终止同用户外部进程；其余明确目标选择器草稿导航、next-prompt suggestion 与配置漂移对账等边界保持不变。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1627,10 +1627,10 @@ G1 PendingHeadlessStarting
 主机 CLI 二进制解析与外部 CLI 升级边界（2026-11-29）：
 
 1. 已移除 `codexmanaged` 私有 Codex 自动下载与 `StateDir/codex-runtime/` 自动接管逻辑；daemon/wrapper 启动的 4 个后端（Codex、Claude Code、OpenCode、Antigravity `agy`）统一与用户主机命令行环境对齐，不单独拉起私有版本，也保留磁盘上既有历史目录不做破坏性删除。
-2. 登录 Shell `PATH` 采样使用洁净基线环境变量运行交互式登录 Shell（兼容 bash/zsh/sh/fish，Windows 读取系统与用户 `Path` 注册表并按 Shell > 进程基线合并），保留 20 秒短期缓存并在环境刷新或 CLI 升级后主动失效；`CODEX_REMOTE_PREPEND_PATH` 继续只用于内部 role-kit wrapper 优先级，确保不会永久冻结过期 `nvm` 等运行时路径。
-3. 除显式 `manual_config`（自定义绝对路径）与环境变量覆盖外，4 个后端默认采用 `follow_shell` 解析主机 `PATH` 中的可执行文件；wrapper 与 daemon 每次启动真实子进程或执行检测前均动态采样并刷新有效 `PATH`，`runtime-requirements/backends/{backend}` 支持写入或清空自定义路径并切回跟随 Shell。
-4. daemon 与 wrapper 对接管型 headless 仍强制隔离上游 transport，所有本机 config/OAuth/capability probes 显式使用 stdio 并保留原有 `CODEX_HOME` 与既有凭据；VS Code host-bound 客户端继续独立由 VS Code 更新，不走独立 CLI 升级流程。
-5. 主机 CLI 手动升级入口现覆盖 `codex`、`claude`、`opencode`、`antigravity`（`agy`）四个后端：仅针对当前目标 backend 的在线会话、surface 队列与 AI Team 槽位/Claude side-ask 做严格 Option B 忙态校验，任一相关任务活跃即禁止开始升级；通过校验后先停止该 backend 的空闲托管实例与 AI Team 预热槽再执行升级命令；若预检扫描到同用户、同解析路径/包根目录的外部进程（已排除 daemon 与受控子进程树），需由用户显式确认（飞书二次按钮或 Web 未默认勾选的复选框）才按 `(PID, StartTime)` 核验防复用后终止。
+2. 登录 Shell `PATH` 采样使用洁净基线环境变量运行交互式登录 Shell（`setsid` 隔离控制终端信号，兼容 bash/zsh/sh/fish；Windows 读取系统与用户 `Path` 注册表并按 Shell > 进程基线合并且大小写不敏感匹配 `PATH`），保留 20 秒短期缓存并在环境刷新或 CLI 升级后主动失效；daemon 启动阶段在计算 `setup` 状态前先同步登录 Shell `PATH` 至当前进程与非累积 `InitialBasePATH`，onboarding 探测跳过 `--version` 子进程并支持 `?refresh=1` 主动重采，`CODEX_REMOTE_PREPEND_PATH` 继续只用于内部 role-kit wrapper 优先级。
+3. 除显式 `manual_config`（自定义绝对路径）与环境变量覆盖外，4 个后端默认采用 `follow_shell` 解析主机 `PATH` 中的可执行文件；运行时、wrapper 与环境探测在 `config.json` 记录的手动路径失效（如 `nvm` 目录迁移删除）时自动回退到 Shell/`PATH` 可用版本，并在 `/api/admin/runtime-requirements/detect`、`backends[].staleConfiguredPath`/`warning` 与 `checks` 中发出非阻塞 `warn` 告警（保持 `ready=true`，支持一键清空恢复跟随 Shell），而环境变量覆盖（含记录 `envKey`）与 `PUT /api/admin/runtime-requirements/backends/{backend}` 显式保存仍保持严格校验（裁剪引号、拒绝相对路径、`ErrSelfExecutableLoop`/自指与 VS Code bundle 路径，并在目标 backend 升级中或忙态下返回 `409 Conflict`、保存后先释放 `adminConfigMu` 再回收空闲 Team/headless 槽位）。
+4. daemon 与 wrapper 对接管型 headless 仍强制隔离上游 transport，所有本机 config/OAuth/capability probes 显式使用 stdio 并保留原有 `CODEX_HOME` 与既有凭据（且在无显式 `BaseEnv`/`HOME` 的测试环境维持未探测兼容边界）；VS Code host-bound 客户端继续独立由 VS Code 更新，不走独立 CLI 升级流程。
+5. 主机 CLI 手动升级入口现覆盖 `codex`、`claude`、`opencode`、`antigravity`（`agy`）四个后端：仅针对当前目标 backend 的在线会话、surface 队列（含 `pending_compact`）、AI Team 预热槽位/Coordinator 活跃运行/Role DM/Claude side-ask 做严格 Option B 忙态校验，任一相关任务活跃即禁止开始升级（升级期间的 Team 派发延迟重入队，不计入 crash breaker）；通过校验后先停止该 backend 的空闲托管实例与 AI Team 预热槽再执行升级命令；若预检扫描到同用户、同解析路径/包根目录的外部进程（已排除 daemon 与受控子进程树），需由用户显式确认（飞书二次按钮或 Web 未默认勾选的复选框）才按 `(PID, StartTime)` 核验防复用与后序子孙树清理后终止；升级结果区分 `changed=false` 无变更与真实版本升级，HTTP 接口按错误语义映射 `409 Conflict` / `400 Bad Request`。
 
 daemon startup 的 headless resume 额外规则：
 

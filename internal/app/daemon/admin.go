@@ -562,9 +562,10 @@ func (a *App) bootstrapState(auth requestAuthState) (bootstrapStatePayload, erro
 
 	a.mu.Lock()
 	admin := a.admin
+	headlessBin := a.headlessRuntime.BinaryPath
 	a.mu.Unlock()
 
-	setupRequired := requiresSetup(loaded.Config, admin.services, a.headlessRuntime.BinaryPath)
+	setupRequired := requiresSetup(loaded.Config, admin.services, headlessBin)
 	if auth.Scope == adminauth.ScopeSetup {
 		workflow, err := a.buildOnboardingWorkflow("")
 		if err != nil {

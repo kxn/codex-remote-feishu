@@ -387,14 +387,34 @@ func TestShellLookupArgsKeepLoginShellForSh(t *testing.T) {
 	}
 }
 
-func TestShellLookupArgsUseLoginShellForFish(t *testing.T) {
+func TestShellLookupArgsUseInteractiveLoginShellForFish(t *testing.T) {
 	got := shellLookupArgs(codexShellFish, "PATH")
-	want := []string{"-lc", shellLookupScript(codexShellFish, "PATH")}
+	want := []string{"-ilc", shellLookupScript(codexShellFish, "PATH")}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("shellLookupArgs(fish) = %#v, want %#v", got, want)
 	}
 	if !strings.Contains(got[1], "string join ':'") {
 		t.Fatalf("fish PATH script missing string join: %q", got[1])
+	}
+}
+
+func TestShellLookupScriptAvoidsDuplicateZshSource(t *testing.T) {
+	script := shellLookupScript(codexShellZsh, "PATH")
+	if strings.Contains(script, ".zshrc") {
+		t.Fatalf("zsh -ilc script should not explicitly re-source .zshrc: %q", script)
+	}
+}
+
+func TestParseShellLookupValueRequiresSentinels(t *testing.T) {
+	if _, err := parseShellLookupValue([]byte("only-banner-no-sentinels")); err == nil {
+		t.Fatal("expected error when lookup sentinels are missing")
+	}
+	value, err := parseShellLookupValue([]byte("banner\n" + codexShellLookupValueStart + "  /usr/local/bin  " + codexShellLookupValueEnd + "\ntrailer\n"))
+	if err != nil {
+		t.Fatalf("parseShellLookupValue: %v", err)
+	}
+	if value != "/usr/local/bin" {
+		t.Fatalf("value = %q, want /usr/local/bin", value)
 	}
 }
 

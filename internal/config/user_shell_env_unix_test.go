@@ -76,3 +76,39 @@ func TestLookupUserShellEnvValueRealCachesPATHAndInvalidates(t *testing.T) {
 		t.Fatalf("expected invalidated shell PATH to start with %q, got %q", marker2, got)
 	}
 }
+
+func TestLookupUserShellEnvValueRealCachesErrorUntilInvalidated(t *testing.T) {
+	InvalidateUserShellEnvCache()
+	t.Cleanup(InvalidateUserShellEnvCache)
+
+	home := t.TempDir()
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeBash := filepath.Join(binDir, "bash")
+	if err := os.WriteFile(fakeBash, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + home, "SHELL=" + fakeBash}
+
+	if _, err := lookupUserShellEnvValueReal(env, "PATH"); err == nil {
+		t.Fatal("expected initial lookup failure when shell exits non-zero")
+	}
+	// Replace fakeBash with valid sentinel emitter - cached error should persist until invalidated.
+	wrapper := filepath.Join(home, "bin-wrap")
+	if err := os.WriteFile(fakeBash, []byte("#!/bin/sh\nprintf '%s' '"+codexShellLookupValueStart+wrapper+codexShellLookupValueEnd+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookupUserShellEnvValueReal(env, "PATH"); err == nil {
+		t.Fatal("expected cached lookup error before cache invalidation")
+	}
+	InvalidateUserShellEnvCache()
+	got, err := lookupUserShellEnvValueReal(env, "PATH")
+	if err != nil {
+		t.Fatalf("expected lookup to succeed after invalidation: %v", err)
+	}
+	if got != wrapper {
+		t.Fatalf("got = %q, want %q", got, wrapper)
+	}
+}

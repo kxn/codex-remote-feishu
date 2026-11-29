@@ -1,10 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +118,65 @@ func TestResolveCodexBinaryDetailedPrecedenceAndSymbolicFollowShell(t *testing.T
 		}
 		assertResolvedExecutablePath(t, gotSym.Path, link)
 		assertResolvedExecutablePath(t, gotSym.RealPath, target)
+	}
+}
+
+func TestResolveCodexBinaryWithStaleFallbackAndGuards(t *testing.T) {
+	origLookup := lookupUserShellEnvValue
+	defer func() { lookupUserShellEnvValue = origLookup }()
+
+	root := t.TempDir()
+	shellDir := filepath.Join(root, "shell-bin")
+	shellCodex := filepath.Join(shellDir, executableNameForTest("codex"))
+	writeExecutableFileForTest(t, shellCodex)
+	lookupUserShellEnvValue = func(env []string, key string) (string, error) {
+		return shellDir, nil
+	}
+
+	stalePath := filepath.Join(root, "deleted-nvm", "bin", executableNameForTest("codex"))
+	got, err := ResolveCodexBinaryWithStaleFallback([]string{"HOME=" + root, "PATH=" + shellDir}, stalePath, nil)
+	if err != nil {
+		t.Fatalf("ResolveCodexBinaryWithStaleFallback: %v", err)
+	}
+	assertResolvedExecutablePath(t, got.Path, shellCodex)
+	if got.StaleConfiguredPath != stalePath || !strings.Contains(got.FallbackWarning, stalePath) {
+		t.Fatalf("expected stale fallback metadata, got %#v", got)
+	}
+
+	// Explicit env override must still fail strictly rather than silently falling back.
+	if _, err := ResolveCodexBinaryWithStaleFallback([]string{
+		"HOME=" + root,
+		"PATH=" + shellDir,
+		CodexRealBinaryEnv + "=" + stalePath,
+	}, stalePath, nil); err == nil {
+		t.Fatal("expected explicit CODEX_REAL_BINARY override to fail strictly when missing")
+	}
+
+	// Self-executable path must fail with ErrSelfExecutableLoop.
+	selfPath, err := os.Executable()
+	if err == nil && strings.TrimSpace(selfPath) != "" {
+		if _, err := ResolveCodexBinaryWithStaleFallback([]string{"HOME=" + root, "PATH=" + shellDir}, selfPath, nil); !errors.Is(err, ErrSelfExecutableLoop) {
+			t.Fatalf("expected ErrSelfExecutableLoop for self path %q, got %v", selfPath, err)
+		}
+	}
+
+	// Empty or relative PATH entries must never resolve binaries from CWD.
+	cwdDir := t.TempDir()
+	cwdCodex := filepath.Join(cwdDir, executableNameForTest("codex"))
+	writeExecutableFileForTest(t, cwdCodex)
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(cwdDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+
+	lookupUserShellEnvValue = func(env []string, key string) (string, error) {
+		return "", fmt.Errorf("shell unavailable")
+	}
+	if _, err := ResolveCodexBinaryDetailed([]string{"HOME=" + root, "PATH=" + string(os.PathListSeparator) + "."}, "", nil); err == nil {
+		t.Fatal("expected empty/relative PATH entries not to execute from CWD")
 	}
 }

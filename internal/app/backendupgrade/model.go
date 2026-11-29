@@ -63,6 +63,7 @@ type Inspection struct {
 	ResolvedBinary   string                     `json:"resolvedBinary,omitempty"`
 	RealBinary       string                     `json:"realBinary,omitempty"`
 	PackageRoot      string                     `json:"packageRoot,omitempty"`
+	ExtraMatchRoots  []string                   `json:"-"`
 	Source           string                     `json:"source,omitempty"`
 	CurrentVersion   string                     `json:"currentVersion,omitempty"`
 	LatestVersion    string                     `json:"latestVersion,omitempty"`

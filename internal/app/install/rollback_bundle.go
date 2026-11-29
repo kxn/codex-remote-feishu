@@ -88,9 +88,19 @@ func restoreConfigSnapshots(snapshots []ConfigSnapshot) error {
 }
 
 func liveConfigPaths(stateValue InstallState) []string {
-	trimmed := strings.TrimSpace(stateValue.ConfigPath)
-	if trimmed == "" {
-		return nil
+	var paths []string
+	seen := make(map[string]struct{})
+	for _, raw := range []string{stateValue.ConfigPath, stateValue.ServiceUnitPath} {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		cleaned := filepath.Clean(trimmed)
+		if _, ok := seen[cleaned]; ok {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		paths = append(paths, cleaned)
 	}
-	return []string{filepath.Clean(trimmed)}
+	return paths
 }

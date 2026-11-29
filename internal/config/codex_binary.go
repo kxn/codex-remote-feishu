@@ -10,7 +10,7 @@ func codexBinaryResolveSpec(configuredBinary string, fallback CodexFallbackResol
 		ConfiguredBinary:     configuredBinary,
 		ConfigFieldLabel:     "wrapper.codexRealBinary",
 		DefaultBinaryName:    "codex",
-		SymbolicDefaultNames: []string{"codex", "codex.exe"},
+		SymbolicDefaultNames: []string{"codex", "codex.exe", "codex.cmd"},
 		FallbackResolver:     fallback,
 		NotFoundMessage:      "codex executable not found",
 	}
@@ -27,4 +27,10 @@ func ResolveCodexBinary(env []string, configuredBinary string, fallback CodexFal
 // resolution source and canonical symlink target.
 func ResolveCodexBinaryDetailed(env []string, configuredBinary string, fallback CodexFallbackResolver) (ResolvedBackendBinary, error) {
 	return resolveBackendBinaryDetailed(env, codexBinaryResolveSpec(configuredBinary, fallback))
+}
+
+// ResolveCodexBinaryWithStaleFallback resolves Codex while gracefully falling
+// back to shell/process PATH when an explicit configured path no longer exists on disk.
+func ResolveCodexBinaryWithStaleFallback(env []string, configuredBinary string, fallback CodexFallbackResolver) (ResolvedBackendBinary, error) {
+	return resolveBackendBinaryWithStaleFallback(env, codexBinaryResolveSpec(configuredBinary, fallback))
 }

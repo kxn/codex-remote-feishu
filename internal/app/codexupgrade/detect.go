@@ -16,8 +16,9 @@ import (
 )
 
 func Inspect(ctx context.Context, opts InspectOptions) Installation {
+	hasExplicitEnv := len(opts.Env) > 0
 	env := opts.Env
-	if len(env) == 0 {
+	if !hasExplicitEnv {
 		env = os.Environ()
 	}
 	info := Installation{
@@ -26,13 +27,8 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 		PackageName:      defaultPackageName,
 		SourceKind:       SourceUnknown,
 	}
-	// Freeze the actual installer location in confirmation fingerprints.
-	if resolved, err := config.ResolveExecutableInEnv(env, info.NPMCommand); err == nil {
-		info.NPMCommand = resolved
-	} else if resolved, err := exec.LookPath(info.NPMCommand); err == nil {
-		info.NPMCommand = resolved
-	}
 	if info.ConfiguredBinary == "" {
+		info.NPMCommand = resolveNPMCommand(env, hasExplicitEnv, info.NPMCommand, "", "")
 		info.Problem = "missing configured codex binary"
 		return info
 	}
@@ -44,11 +40,15 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 	} else {
 		info.EffectiveBinary = strings.TrimSpace(effectiveResolved.Path)
 	}
-	if resolved, err := resolveExecutablePathWithEnv(env, info.EffectiveBinary); err == nil {
+	if resolved, err := resolveExecutablePathWithEnv(env, hasExplicitEnv, info.EffectiveBinary); err == nil {
 		info.ResolvedBinary = resolved
 	} else if info.Problem == "" {
 		info.Problem = err.Error()
 	}
+
+	// Resolve npm sibling to the active codex binary first, then freeze the
+	// actual installer location in confirmation fingerprints.
+	info.NPMCommand = resolveNPMCommand(env, hasExplicitEnv, info.NPMCommand, info.EffectiveBinary, info.ResolvedBinary)
 
 	if looksLikeBundle(info.EffectiveBinary) || looksLikeBundle(info.ResolvedBinary) {
 		info.SourceKind = SourceVSCodeBundle
@@ -73,8 +73,64 @@ func Inspect(ctx context.Context, opts InspectOptions) Installation {
 	return info
 }
 
+func resolveNPMCommand(env []string, hasExplicitEnv bool, configuredNPM string, binaryCandidates ...string) string {
+	configuredNPM = xutil.FirstNonEmpty(strings.TrimSpace(configuredNPM), defaultNPMCommand)
+	if !strings.ContainsAny(configuredNPM, `/\`) {
+		for _, candidate := range binaryCandidates {
+			cleaned := strings.TrimSpace(candidate)
+			if cleaned == "" {
+				continue
+			}
+			dir := filepath.Dir(cleaned)
+			if dir != "" && dir != "." {
+				if sibling := findSiblingNPMInDir(dir); sibling != "" {
+					return sibling
+				}
+			}
+		}
+	}
+	if resolved, err := resolveExecutablePathWithEnv(env, hasExplicitEnv, configuredNPM); err == nil {
+		return resolved
+	}
+	return configuredNPM
+}
+
+func findSiblingNPMInDir(dir string) string {
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{"npm.cmd", "npm.exe", "npm"}
+	} else {
+		names = []string{"npm"}
+	}
+	for _, name := range names {
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+			continue
+		}
+		return filepath.Clean(candidate)
+	}
+	return ""
+}
+
 func loadNPMPrefix(ctx context.Context, npmCommand string, env []string) string {
-	out, err := runCommandWithEnv(ctx, env, npmCommand, "config", "get", "prefix", "--json")
+	out, err := runCommandStdoutWithEnv(ctx, env, npmCommand, "config", "get", "prefix", "--json")
+	if err == nil {
+		cleaned := cleanCommandOutput(out)
+		if strings.HasPrefix(cleaned, `"`) && strings.HasSuffix(cleaned, `"`) {
+			var decoded string
+			if decErr := json.Unmarshal([]byte(cleaned), &decoded); decErr == nil {
+				cleaned = strings.TrimSpace(decoded)
+			}
+		}
+		if cleaned != "" && cleaned != "undefined" && cleaned != "null" {
+			return cleaned
+		}
+	}
+	out, err = runCommandStdoutWithEnv(ctx, env, npmCommand, "prefix", "-g")
 	if err != nil {
 		return ""
 	}
@@ -82,7 +138,7 @@ func loadNPMPrefix(ctx context.Context, npmCommand string, env []string) string 
 }
 
 func loadNPMRoot(ctx context.Context, npmCommand string, env []string) string {
-	out, err := runCommandWithEnv(ctx, env, npmCommand, "root", "-g")
+	out, err := runCommandStdoutWithEnv(ctx, env, npmCommand, "root", "-g")
 	if err != nil {
 		return ""
 	}
@@ -142,17 +198,18 @@ func matchesGlobalNPMInstallation(info Installation) bool {
 	if info.PackageRoot == "" || info.PackageVersion == "" {
 		return false
 	}
-	for _, candidate := range []string{
-		info.ResolvedBinary,
-		info.EffectiveBinary,
-		info.PackageBinPath,
-		info.GlobalBinScript,
-		info.GlobalBinPath,
-	} {
+	activeCandidates := make([]string, 0, 2)
+	if strings.TrimSpace(info.ResolvedBinary) != "" {
+		activeCandidates = append(activeCandidates, info.ResolvedBinary)
+	}
+	if strings.TrimSpace(info.EffectiveBinary) != "" {
+		activeCandidates = append(activeCandidates, info.EffectiveBinary)
+	}
+	for _, candidate := range activeCandidates {
 		if samePath(candidate, info.PackageBinPath) || samePath(candidate, info.GlobalBinScript) || samePath(candidate, info.GlobalBinPath) {
 			return true
 		}
-		if pathWithinRoot(candidate, info.PackageRoot) {
+		if samePath(candidate, info.PackageRoot) || pathWithinRoot(candidate, info.PackageRoot) {
 			return true
 		}
 	}
@@ -176,13 +233,15 @@ func looksLikeBundle(path string) bool {
 	return wrapper.LooksLikeVSCodeBundleCodexPath(path)
 }
 
-func resolveExecutablePathWithEnv(env []string, value string) (string, error) {
+func resolveExecutablePathWithEnv(env []string, hasExplicitEnv bool, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", exec.ErrNotFound
 	}
 	if resolved, err := config.ResolveExecutableInEnv(env, value); err == nil {
 		return canonicalPath(resolved), nil
+	} else if hasExplicitEnv {
+		return "", err
 	}
 	resolved, err := exec.LookPath(value)
 	if err != nil {

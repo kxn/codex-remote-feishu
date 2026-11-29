@@ -280,3 +280,50 @@ func TestCoordinatorRestartRecoveryAndPauseResume(t *testing.T) {
 		t.Fatalf("disconnected run should be failed, got %+v err=%v", afterDisconnect, err)
 	}
 }
+
+type upgradeBlockedCarrierRuntime struct {
+	fakeCarrierRuntime
+	blockOnce atomic.Bool
+}
+
+func (u *upgradeBlockedCarrierRuntime) Launch(ctx context.Context, req CarrierLaunchRequest) (int, error) {
+	if u.blockOnce.CompareAndSwap(true, false) {
+		return 0, ErrBackendUpgradeInProgress
+	}
+	return u.fakeCarrierRuntime.Launch(ctx, req)
+}
+
+func TestCoordinatorRequeuesInboxWithoutCrashBreakerOnUpgrade(t *testing.T) {
+	store := openTestStore(t)
+	proj, _, eng := seedTestProject(t, store)
+	wsMgr := NewWorkspaceManager(t.TempDir())
+	tokens := NewTokenRegistry()
+	rt := &upgradeBlockedCarrierRuntime{}
+	rt.blockOnce.Store(true)
+	coord := NewCoordinator(store, nil, wsMgr, tokens, rt, CoordinatorConfig{
+		ToolBaseURL: "http://127.0.0.1:9999",
+		TeamctlPath: "/usr/local/bin/codex-remote",
+	})
+	ctx := context.Background()
+
+	if _, _, err := store.EnqueueInbox(ctx, InboxMessage{
+		DedupKey: "msg:upgrade-defer:1", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "wait for upgrade",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := coord.DispatchOnce(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("expected deferred dispatch (0, nil), got (%d, %v)", n, err)
+	}
+	if blocked, _ := coord.crashBreaker.IsBlocked(proj.ID, eng.ID); blocked {
+		t.Fatal("upgrade deferral must not trip wake crash-loop breaker")
+	}
+	if pending := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); pending != 1 {
+		t.Fatalf("expected message requeued back to pending, got count=%d", pending)
+	}
+	// Next dispatch after upgrade finishes succeeds cleanly.
+	n, err = coord.DispatchOnce(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("expected dispatch to succeed after upgrade finishes, got (%d, %v)", n, err)
+	}
+}

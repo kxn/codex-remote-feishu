@@ -143,3 +143,60 @@ func TestAdminBackendUpgradeHTTPFlow(t *testing.T) {
 		t.Fatalf("expected external PID 9101 terminated, got %#v", killed)
 	}
 }
+
+func TestAdminBackendUpgradeHTTPErrorStatusMapping(t *testing.T) {
+	app := newBackendUpgradeTestApp(t)
+	startT := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+	upgradeable := true
+	latestVersion := "2.1.0"
+	app.codexUpgradeRuntime.InspectBackend = func(_ context.Context, opts backendupgrade.InspectOptions) backendupgrade.Inspection {
+		return backendupgrade.Inspection{
+			Backend:        opts.Backend,
+			DisplayName:    backendupgrade.DisplayName(opts.Backend),
+			ResolvedBinary: "/tmp/bin/claude",
+			RealBinary:     "/tmp/bin/claude",
+			CurrentVersion: "1.0.0",
+			LatestVersion:  latestVersion,
+			TargetVersion:  latestVersion,
+			Strategy:       backendupgrade.StrategyCLISelfUpdate,
+			CommandSummary: "claude update",
+			Upgradeable:    upgradeable,
+			HasUpdate:      true,
+		}
+	}
+	app.codexUpgradeRuntime.ListProcesses = func() ([]relayruntime.HostProcess, error) {
+		return []relayruntime.HostProcess{
+			{PID: 9101, PPID: 1, StartTime: startT, ExePath: "/tmp/bin/claude", CmdLine: "claude"},
+		}, nil
+	}
+
+	// 1. ExpectedVersion mismatch -> 409 Conflict (backend_upgrade_blocked).
+	mismatchRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/backends/claude/upgrade/start", `{"expectedVersion":"2.0.0"}`)
+	if mismatchRec.Code != http.StatusConflict {
+		t.Fatalf("version mismatch status = %d, want 409 body=%s", mismatchRec.Code, mismatchRec.Body.String())
+	}
+
+	// 2. Unauthorized external PID target -> 400 Bad Request (backend_upgrade_invalid).
+	badTargetRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/backends/claude/upgrade/start", `{"killExternal":true,"externalTargets":[{"pid":9999,"startTime":"2026-11-29T12:00:00Z"}]}`)
+	if badTargetRec.Code != http.StatusBadRequest {
+		t.Fatalf("unauthorized target status = %d, want 400 body=%s", badTargetRec.Code, badTargetRec.Body.String())
+	}
+
+	// 3. Unsupported upgrade state -> 400 Bad Request.
+	upgradeable = false
+	unsupportedRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/backends/claude/upgrade/start", `{}`)
+	if unsupportedRec.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported upgrade status = %d, want 400 body=%s", unsupportedRec.Code, unsupportedRec.Body.String())
+	}
+	upgradeable = true
+
+	// 4. Active upgrade transaction -> 409 Conflict.
+	app.mu.Lock()
+	app.codexUpgradeRuntime.Active = &codexupgraderuntime.Transaction{ID: "tx-active", Backend: agentproto.BackendCodex}
+	app.mu.Unlock()
+	activeRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/backends/claude/upgrade/start", `{}`)
+	if activeRec.Code != http.StatusConflict {
+		t.Fatalf("active upgrade status = %d, want 409 body=%s", activeRec.Code, activeRec.Body.String())
+	}
+}

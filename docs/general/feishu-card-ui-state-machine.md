@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-11-29`
-> Summary: 扩展 `/upgrade` 卡片与 `upgrade_owner_flow` 至 Codex/Claude/OpenCode/Antigravity 四后端，支持按需检查与 `confirm_kill_external` 外部进程确认；继续明确目标选择器草稿导航与回复卡 Next Prompt Suggestion 保护规则。
+> Summary: 扩展 `/upgrade` 卡片与多窗口 `upgrade_owner_flow`（`ActiveFlows` + reopen 覆盖旧卡）至 Codex/Claude/OpenCode/Antigravity 四后端，支持按需检查、`confirm_kill_external` 外部进程确认与无变更升级结果表达；继续明确目标选择器草稿导航与回复卡 Next Prompt Suggestion 保护规则。
 
 ## 1. 文档定位
 
@@ -655,7 +655,7 @@ MCP request 卡片当前新增的可视语义：
 - bare `/upgrade`、bare `/debug`、bare `/cron`、bare `/vscode-migrate` 当前已经退出 bare continuation 与提交态锚点；它们统一改成 page contract 根页/子页模型，stamped current-card callback 会直接把下一张 page 同位替回当前卡，非法参数也继续留在当前页内报错。
 - `/upgrade` 命令族当前还明确收成“page vs execute”两类共享分类：`/upgrade` 与 `/upgrade track` 属于 page subpage，会继续命中 stamped current-card replace；`/upgrade latest`、`/upgrade dev`、`/upgrade local`、`/upgrade codex`、`/upgrade claude`、`/upgrade opencode`、`/upgrade agy`（含 `antigravity` alias）与 `/upgrade track <track>` 都属于立即执行分支，不再依赖零散 token heuristics 区分。
 - `/upgrade latest` 当前不走 callback 同步 replace；但只要进入 daemon owner-card 流，同一张升级卡会继续通过 `message.patch` 在 `checking -> confirm -> running/cancelling -> restarting(sealed)` 之间推进，不再依赖“再次发送 `/upgrade latest`”。
-- `/upgrade codex`、`/upgrade claude`、`/upgrade opencode` 与 `/upgrade agy` 当前也属于立即执行命令，不走 callback 同步 replace；若入口来自 stamped `/upgrade` 根页当前卡，daemon 会直接把这张根页卡交给对应 backend 的 upgrade owner-card flow。升级卡片当前先即时打开，不自动跑最新版本查询或外部进程扫描；只有点击 `检查更新` 才会异步预检版本、目标 backend 活动会话及外部同路径进程。检查结果无论是“已是最新”“发现新版本但暂时不能升级（严格 Option B：相关会话或 AI Team 繁忙时禁止升级）”还是“发现可升级状态（有外部进程时分流仅升级 / 结束外部进程并升级）”，都会回到同一张可再次检查的 owner card；真正进入升级后先停止空闲托管实例与 AI Team 预热槽、按确认结果核验并终止外部进程，再执行升级命令并只在 initiator surface 的同卡上继续 patch `running -> success/failed`，其它同 backend surface 保持静默并在主动输入时给出对应提示。
+- `/upgrade codex`、`/upgrade claude`、`/upgrade opencode` 与 `/upgrade agy` 当前也属于立即执行命令，不走 callback 同步 replace；若入口来自 stamped `/upgrade` 根页当前卡，daemon 会直接把这张根页卡交给对应 backend 的 upgrade owner-card flow。daemon 通过 `ActiveFlows` 按 `flowID` 跟踪多会话/多 backend 的并发 owner-card，并在同一 `(surface, backend)` 重开升级卡时自动使该会话同 backend 旧卡失效（携带 `ActorUserID` 维持发起者鉴权），而全局升级事务仍只允许同时运行一个。升级卡片当前先即时打开，不自动跑最新版本查询或外部进程扫描；只有点击 `检查更新` 才会异步预检版本、目标 backend 活动会话及外部同路径进程。检查结果无论是“已是最新”“发现新版本但暂时不能升级（严格 Option B：含 `pending_compact`、AI Team 槽位/Coordinator/Role DM/side-ask 繁忙时禁止升级）”还是“发现可升级状态（有外部进程时分流仅升级 / 结束外部进程并升级）”，都会回到同一张可再次检查的 owner card；真正进入升级后先停止空闲托管实例与 AI Team 预热槽、按确认结果核验并终止外部进程，再执行升级命令并只在 initiator surface 的同卡上继续 patch `running -> success/failed`（明确区分 `changed=false` 已是最新无版本变化与实际版本号递增），其它同 backend surface 保持静默并在主动输入时给出对应提示。
 - turn-owned 的投递策略当前已经改成“可见结果按各自车道投递，但共享过程卡会在前台边界前主动切段”：
   - `当前计划`、request prompt、图片输出、preview supplement、turn-owned notice、普通/最终 assistant 文本，当前都会各自按事件自己的 delivery 规则选择 reply-thread 或顶层 append；shared progress 自身仍维持独立 patchable progress-card family
   - 文本触发 `/history` 的首张 patchable history card 仍保持顶层 append；它属于 owner-card / history 混合路径，也不跟随 turn reply anchor

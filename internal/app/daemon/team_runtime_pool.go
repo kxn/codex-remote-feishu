@@ -107,7 +107,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 	reqSession := strings.TrimSpace(req.SessionID)
 	wantPromptMode := ""
 	if backend == agentproto.BackendAntigravity && r.app != nil {
-		wantPromptMode = r.app.effectiveAntigravityPromptInjectionMode(r.app.headlessRuntime.BaseEnv)
+		wantPromptMode = r.app.effectiveAntigravityPromptInjectionMode(r.app.effectiveHeadlessBaseEnv())
 	}
 
 	r.mu.Lock()

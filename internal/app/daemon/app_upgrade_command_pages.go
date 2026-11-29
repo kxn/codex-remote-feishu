@@ -55,16 +55,16 @@ type upgradeRootBackendButton struct {
 
 func (a *App) visibleUpgradeRootBackendButtonsLocked() []upgradeRootBackendButton {
 	var out []upgradeRootBackendButton
-	if a.standaloneCodexUpgradeVisibleLocked() {
+	if a.cachedUpgradeVisibleLocked(agentproto.BackendCodex) {
 		out = append(out, upgradeRootBackendButton{Label: "Codex 升级", CommandText: "/upgrade codex"})
 	}
-	if a.backendUpgradeVisibleLocked(agentproto.BackendClaude) {
+	if a.cachedUpgradeVisibleLocked(agentproto.BackendClaude) {
 		out = append(out, upgradeRootBackendButton{Label: "Claude 升级", CommandText: "/upgrade claude"})
 	}
-	if a.backendUpgradeVisibleLocked(agentproto.BackendOpenCode) {
+	if a.cachedUpgradeVisibleLocked(agentproto.BackendOpenCode) {
 		out = append(out, upgradeRootBackendButton{Label: "OpenCode 升级", CommandText: "/upgrade opencode"})
 	}
-	if a.backendUpgradeVisibleLocked(agentproto.BackendAntigravity) {
+	if a.cachedUpgradeVisibleLocked(agentproto.BackendAntigravity) {
 		out = append(out, upgradeRootBackendButton{Label: "Antigravity 升级", CommandText: "/upgrade agy"})
 	}
 	return out

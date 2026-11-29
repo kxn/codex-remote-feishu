@@ -42,6 +42,7 @@ type TransactionSnapshot struct {
 	BeforeVersion       string             `json:"beforeVersion,omitempty"`
 	AfterVersion        string             `json:"afterVersion,omitempty"`
 	TargetVersion       string             `json:"targetVersion,omitempty"`
+	Changed             bool               `json:"changed"`
 	Strategy            string             `json:"strategy,omitempty"`
 	StoppedManagedCount int                `json:"stoppedManagedCount"`
 	StoppedTeamCount    int                `json:"stoppedTeamCount"`
@@ -61,6 +62,7 @@ type Transaction struct {
 	BeforeVersion       string
 	AfterVersion        string
 	TargetVersion       string
+	Changed             bool
 	Strategy            string
 	InitiatorSurface    string
 	InitiatorUserID     string
@@ -94,6 +96,7 @@ func (tx *Transaction) Snapshot(finishedAt *time.Time) TransactionSnapshot {
 		BeforeVersion:       tx.BeforeVersion,
 		AfterVersion:        tx.AfterVersion,
 		TargetVersion:       tx.TargetVersion,
+		Changed:             tx.Changed,
 		Strategy:            tx.Strategy,
 		StoppedManagedCount: tx.StoppedManagedCount,
 		StoppedTeamCount:    tx.StoppedTeamCount,
@@ -141,6 +144,11 @@ type OwnerCardFlowRecord struct {
 	ExpiresAt         time.Time
 }
 
+type VisibilityCacheEntry struct {
+	Upgradeable bool
+	CheckedAt   time.Time
+}
+
 type State struct {
 	Inspect           InspectFunc
 	LatestLookup      func(context.Context) (string, error)
@@ -154,6 +162,8 @@ type State struct {
 	NextSeq           int64
 	NextFlowSeq       int64
 	ActiveFlow        *OwnerCardFlowRecord
+	ActiveFlows       map[string]*OwnerCardFlowRecord
+	VisibilityCache   map[agentproto.Backend]VisibilityCacheEntry
 }
 
 func NewState() State {

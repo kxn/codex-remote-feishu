@@ -25,9 +25,103 @@ func processAlive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
+func terminateVerifiedProcess(target ProcessTarget, grace time.Duration) error {
+	if target.PID <= 0 {
+		return nil
+	}
+	if err := verifyUnixProcessStartTime(target); err != nil {
+		return err
+	}
+	if !processAlive(target.PID) || isZombieProcess(target.PID) {
+		return nil
+	}
+	if reaped, err := reapExitedChild(target.PID); err != nil {
+		return err
+	} else if reaped {
+		return nil
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	process, err := os.FindProcess(target.PID)
+	if err != nil {
+		return err
+	}
+	if err := process.Signal(syscall.SIGTERM); err != nil && !processSignalDone(err) {
+		return err
+	}
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		if reaped, err := reapExitedChild(target.PID); err != nil {
+			return err
+		} else if reaped {
+			return nil
+		}
+		if !processAlive(target.PID) || isZombieProcess(target.PID) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if reaped, err := reapExitedChild(target.PID); err != nil {
+		return err
+	} else if reaped {
+		return nil
+	}
+	if !processAlive(target.PID) || isZombieProcess(target.PID) {
+		return nil
+	}
+	// Re-verify process identity right before SIGKILL in case the original process exited and the PID was reused during grace.
+	if err := verifyUnixProcessStartTime(target); err != nil {
+		return err
+	}
+	if err := process.Signal(syscall.SIGKILL); err != nil && !processSignalDone(err) {
+		return err
+	}
+	killDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(killDeadline) {
+		if reaped, err := reapExitedChild(target.PID); err != nil {
+			return err
+		} else if reaped {
+			return nil
+		}
+		if !processAlive(target.PID) || isZombieProcess(target.PID) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !processAlive(target.PID) || isZombieProcess(target.PID) {
+		return nil
+	}
+	return fmt.Errorf("process %d still alive after SIGKILL timeout", target.PID)
+}
+
+func verifyUnixProcessStartTime(target ProcessTarget) error {
+	if !processAlive(target.PID) || isZombieProcess(target.PID) {
+		return nil
+	}
+	actual, ok := processStartTime(target.PID)
+	if !ok {
+		if !processAlive(target.PID) || isZombieProcess(target.PID) {
+			return nil
+		}
+		return fmt.Errorf("%w: pid=%d start time unavailable while process alive", ErrProcessPIDReused, target.PID)
+	}
+	diff := actual.Sub(target.StartTime)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > 2*time.Second {
+		return fmt.Errorf("%w: pid=%d expected=%s actual=%s", ErrProcessPIDReused, target.PID, target.StartTime.UTC().Format(time.RFC3339Nano), actual.UTC().Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
 func terminateProcess(pid int, grace time.Duration) error {
 	if pid <= 0 {
 		return nil
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
 	}
 	process, err := os.FindProcess(pid)
 	if err != nil {

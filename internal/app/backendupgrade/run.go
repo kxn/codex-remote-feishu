@@ -51,6 +51,7 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 		cmd := execlaunch.CommandContext(ctx, binary, args...)
 		cmd.Stdin = nil
 		cmd.Env = append([]string{}, env...)
+		prepareUpgradeProcess(cmd)
 		buf := &tailRingBuffer{max: maxUpgradeOutputTailBytes}
 		cmd.Stdout = buf
 		cmd.Stderr = buf
@@ -62,6 +63,9 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 				return result, fmt.Errorf("%s 升级命令失败: %w", ins.DisplayName, runErr)
 			}
 			return result, fmt.Errorf("%s 升级命令失败: %w: %s", ins.DisplayName, runErr, truncateTail(tail, 512))
+		}
+		if silentErr := detectSelfUpdateSilentFailure(ins.Backend, tail); silentErr != nil {
+			return result, fmt.Errorf("%s 升级命令未成功: %w", ins.DisplayName, silentErr)
 		}
 	default:
 		return result, fmt.Errorf("不支持的升级方式: %s", ins.Strategy)
@@ -78,9 +82,13 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 	if strings.TrimSpace(post.ResolvedBinary) == "" {
 		return result, fmt.Errorf("%s 升级后无法解析新的可执行文件：%s", ins.DisplayName, xutil.FirstNonEmpty(post.Problem, "unknown error"))
 	}
+	if strings.TrimSpace(post.CurrentVersion) == "" {
+		return result, fmt.Errorf("%s 升级后无法读取新版本：%s", ins.DisplayName, xutil.FirstNonEmpty(post.Problem, "version output unavailable"))
+	}
 	if ins.Strategy == StrategyNPMGlobal {
-		target := xutil.FirstNonEmpty(strings.TrimSpace(targetVersion), strings.TrimSpace(ins.TargetVersion))
-		if target != "" && target != "latest" && strings.TrimSpace(post.CurrentVersion) != "" && strings.TrimSpace(post.CurrentVersion) != target {
+		target := strings.TrimPrefix(strings.TrimPrefix(xutil.FirstNonEmpty(strings.TrimSpace(targetVersion), strings.TrimSpace(ins.TargetVersion)), "v"), "V")
+		afterVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(post.CurrentVersion), "v"), "V")
+		if target != "" && target != "latest" && afterVer != target {
 			return result, fmt.Errorf("codex upgrade finished with version %s, want %s", post.CurrentVersion, target)
 		}
 	}
@@ -90,6 +98,35 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 	result.Changed = (result.AfterVersion != "" && result.AfterVersion != result.BeforeVersion) ||
 		(result.AfterPath != "" && result.AfterPath != result.BeforePath)
 	return result, nil
+}
+
+func detectSelfUpdateSilentFailure(backend Backend, output string) error {
+	cleaned := strings.ToLower(stripANSI(output))
+	if strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
+	for _, needle := range []string{
+		"upgrade failed",
+		"install anyways",
+		"failed to download",
+		"failed to update",
+		"failed to install",
+		"permission denied",
+		"eacces:",
+	} {
+		if strings.Contains(cleaned, needle) {
+			return fmt.Errorf("output reported %q", needle)
+		}
+	}
+	if backend == BackendOpenCode {
+		for _, line := range strings.Split(strings.ReplaceAll(cleaned, "\r\n", "\n"), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "error:") || strings.HasPrefix(trimmed, "failed to ") {
+				return fmt.Errorf("%s", truncateTail(trimmed, 240))
+			}
+		}
+	}
+	return nil
 }
 
 func selfUpdateArgs(backend Backend) ([]string, error) {

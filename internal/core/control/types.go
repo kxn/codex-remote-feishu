@@ -690,6 +690,7 @@ type DaemonCommand struct {
 	Kind                         DaemonCommandKind
 	GatewayID                    string
 	SurfaceSessionID             string
+	ActorUserID                  string
 	SourceMessageID              string
 	FromCardAction               bool
 	PickerID                     string

@@ -61,8 +61,55 @@ func TestMatchBackendExternalProcessesPrecision(t *testing.T) {
 	if len(matched) != 3 {
 		t.Fatalf("matched %d external processes, want 3: %#v", len(matched), matched)
 	}
-	if matched[0].PID != 10 || matched[1].PID != 11 || matched[2].PID != 12 {
-		t.Fatalf("unexpected matched PIDs: %#v", matched)
+	if matched[0].PID != 12 || matched[1].PID != 11 || matched[2].PID != 10 {
+		t.Fatalf("unexpected matched PIDs (want descending post-order): %#v", matched)
+	}
+}
+
+func TestMatchBackendExternalProcessesHardenedEdgeCases(t *testing.T) {
+	root := t.TempDir()
+	pkgRoot := filepath.Join(root, "node_modules", "@openai", "codex")
+	siblingPkg := filepath.Join(root, "node_modules", "@openai", "codex-linux-x64")
+	lookalikePkg := filepath.Join(root, "node_modules", "@openai", "codex2")
+	realEntry := filepath.Join(pkgRoot, "bin", "codex.js")
+	siblingBin := filepath.Join(siblingPkg, "vendor", "bin", "codex")
+	lookalikeBin := filepath.Join(lookalikePkg, "bin", "codex")
+	otherScript := filepath.Join(root, "other", "helper.js")
+	nodeBin := "/usr/bin/node"
+	selfExe, _ := os.Executable()
+
+	t0 := time.Unix(1_700_000_000, 0)
+	procs := []HostProcess{
+		{PID: 10, PPID: 1, StartTime: t0, ExePath: nodeBin, Args: []string{nodeBin, "bin/codex.js"}, CWD: pkgRoot},        // relative entrypoint via CWD -> match
+		{PID: 20, PPID: 10, StartTime: t0.Add(time.Second), ExePath: siblingBin, RealExe: siblingBin},                     // child matched via ExtraMatchRoots -> sorted BEFORE parent 10
+		{PID: 30, PPID: 1, StartTime: t0, ExePath: lookalikeBin, RealExe: lookalikeBin},                                   // lookalike prefix codex2 -> MUST NOT match
+		{PID: 31, PPID: 1, StartTime: t0, ExePath: nodeBin, Args: []string{nodeBin, otherScript, realEntry}},              // codex.js only as CLI arg -> MUST NOT match
+		{PID: 32, PPID: 1, StartTime: t0, ExePath: nodeBin, Args: []string{nodeBin, "-e", "console.log('x')", realEntry}}, // inline eval -> MUST NOT match
+		{PID: 33, PPID: 1, StartTime: t0, ExePath: selfExe, RealExe: selfExe},                                             // os.Executable -> MUST NOT match
+	}
+
+	matched := MatchBackendExternalProcesses(procs, BackendProcessMatchOptions{
+		Backend:         "codex",
+		ResolvedBinary:  filepath.Join(root, "bin", "codex"),
+		RealBinary:      realEntry,
+		ExtraMatchRoots: []string{siblingPkg},
+	})
+	if len(matched) != 2 {
+		t.Fatalf("matched %d processes, want 2: %#v", len(matched), matched)
+	}
+	if matched[0].PID != 20 || matched[1].PID != 10 {
+		t.Fatalf("expected child PID 20 before parent PID 10, got %#v", matched)
+	}
+
+	// ExpandProcessTreePIDs ignores PID-reuse child whose startTime precedes parent.
+	treeProcs := []HostProcess{
+		{PID: 500, PPID: 1, StartTime: t0},
+		{PID: 501, PPID: 500, StartTime: t0.Add(-10 * time.Second)},
+		{PID: 502, PPID: 500, StartTime: t0.Add(time.Second)},
+	}
+	tree := ExpandProcessTreePIDs(treeProcs, []int{500})
+	if tree[501] || !tree[502] {
+		t.Fatalf("unexpected tree expansion for PID reuse check: %#v", tree)
 	}
 }
 
@@ -110,6 +157,11 @@ func TestListCurrentUserProcessesAndTerminateVerified(t *testing.T) {
 	startTime, ok := processStartTime(childPID)
 	if !ok {
 		t.Fatalf("expected startTime for child PID %d", childPID)
+	}
+
+	// Zero startTime must fail closed when process is still alive (PID-reuse protection).
+	if err := TerminateVerifiedProcess(ProcessTarget{PID: childPID}, time.Second); !errors.Is(err, ErrProcessPIDReused) {
+		t.Fatalf("expected ErrProcessPIDReused for zero startTime, got %v", err)
 	}
 
 	// Wrong startTime must refuse to kill (PID-reuse safety).

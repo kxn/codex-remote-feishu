@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 const (
@@ -47,7 +45,7 @@ func NormalizeAntigravityPromptInjectionMode(value string) string {
 // EnvAntigravityPromptInjectionMode returns the normalized prompt injection
 // mode configured in env, or "" if unset or invalid.
 func EnvAntigravityPromptInjectionMode(env []string) string {
-	val, ok := envutil.Lookup(env, AntigravityPromptInjectionModeEnv)
+	val, ok := lookupPlatformEnv(env, AntigravityPromptInjectionModeEnv)
 	if !ok {
 		return ""
 	}
@@ -68,12 +66,13 @@ func EffectiveAntigravityPromptInjectionMode(env []string, configured string) st
 
 func antigravityBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
 	return backendBinaryResolveSpec{
-		EnvKeys:           []string{AntigravityConfiguredBinaryEnv, AntigravityBinaryEnv, AntigravityAltBinaryEnv},
-		ConfiguredBinary:  configuredBinary,
-		ConfigFieldLabel:  "antigravity.binaryPath",
-		DefaultBinaryName: "agy",
+		EnvKeys:              []string{AntigravityConfiguredBinaryEnv, AntigravityBinaryEnv, AntigravityAltBinaryEnv},
+		ConfiguredBinary:     configuredBinary,
+		ConfigFieldLabel:     "antigravity.binaryPath",
+		DefaultBinaryName:    "agy",
+		SymbolicDefaultNames: []string{"agy", "agy.exe", "agy.cmd", "antigravity", "antigravity.exe", "antigravity.cmd"},
 		ExtraFallbackDirs: func(env []string) string {
-			home := strings.TrimSpace(envutil.LookupOrEmpty(env, "HOME"))
+			home := homeDirFromEnv(env)
 			if home == "" {
 				return ""
 			}
@@ -98,4 +97,10 @@ func ResolveAntigravityBinary(env []string, configuredBinary string) (string, er
 // and canonical real path.
 func ResolveAntigravityBinaryDetailed(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
 	return resolveBackendBinaryDetailed(env, antigravityBinaryResolveSpec(configuredBinary))
+}
+
+// ResolveAntigravityBinaryWithStaleFallback resolves `agy` while gracefully falling
+// back to shell/process PATH when an explicit configured path no longer exists on disk.
+func ResolveAntigravityBinaryWithStaleFallback(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
+	return resolveBackendBinaryWithStaleFallback(env, antigravityBinaryResolveSpec(configuredBinary))
 }

@@ -1,12 +1,22 @@
 package config
 
+import "path/filepath"
+
 func claudeBinaryResolveSpec(configuredBinary string) backendBinaryResolveSpec {
 	return backendBinaryResolveSpec{
-		EnvKeys:           []string{ClaudeBinaryEnv},
-		ConfiguredBinary:  configuredBinary,
-		ConfigFieldLabel:  "claude.binaryPath",
-		DefaultBinaryName: "claude",
-		NotFoundMessage:   "claude executable not found",
+		EnvKeys:              []string{ClaudeBinaryEnv},
+		ConfiguredBinary:     configuredBinary,
+		ConfigFieldLabel:     "claude.binaryPath",
+		DefaultBinaryName:    "claude",
+		SymbolicDefaultNames: []string{"claude", "claude.exe", "claude.cmd"},
+		ExtraFallbackDirs: func(env []string) string {
+			home := homeDirFromEnv(env)
+			if home == "" {
+				return ""
+			}
+			return filepath.Join(home, ".local", "bin")
+		},
+		NotFoundMessage: "claude executable not found",
 	}
 }
 
@@ -27,4 +37,10 @@ func ResolveClaudeBinaryWithConfig(env []string, configuredBinary string) (strin
 // resolution source and canonical symlink target.
 func ResolveClaudeBinaryDetailed(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
 	return resolveBackendBinaryDetailed(env, claudeBinaryResolveSpec(configuredBinary))
+}
+
+// ResolveClaudeBinaryWithStaleFallback resolves Claude while gracefully falling
+// back to shell/process PATH when an explicit configured path no longer exists on disk.
+func ResolveClaudeBinaryWithStaleFallback(env []string, configuredBinary string) (ResolvedBackendBinary, error) {
+	return resolveBackendBinaryWithStaleFallback(env, claudeBinaryResolveSpec(configuredBinary))
 }

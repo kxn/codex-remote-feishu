@@ -21,6 +21,8 @@ func (a *App) newRelayChildCodexRestartCommand(instanceID string) (agentproto.Co
 	if instanceID == "" {
 		return agentproto.Command{}, fmt.Errorf("missing instance id for child restart")
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.sendAgentCommand == nil {
 		return agentproto.Command{}, fmt.Errorf("agent command sender is unavailable")
 	}
@@ -51,8 +53,11 @@ func (a *App) sendRelayChildRestartCommand(instanceID string, command agentproto
 	if command.Kind != agentproto.CommandProcessChildRestart {
 		return fmt.Errorf("unexpected child restart command kind: %s", command.Kind)
 	}
-	if a.sendAgentCommand == nil {
+	a.mu.Lock()
+	sendFn := a.sendAgentCommand
+	a.mu.Unlock()
+	if sendFn == nil {
 		return fmt.Errorf("agent command sender is unavailable")
 	}
-	return a.sendAgentCommand(instanceID, command)
+	return sendFn(instanceID, command)
 }

@@ -50,10 +50,14 @@ func (a *App) probeClaudeNativeAvailabilityLocked() (bool, string) {
 	if a == nil {
 		return false, ""
 	}
-	if a.probeClaudeNative != nil {
-		return a.probeClaudeNative(a.headlessRuntime.BaseEnv)
+	var baseEnv []string
+	if len(a.headlessRuntime.BaseEnv) > 0 {
+		baseEnv = append([]string(nil), a.headlessRuntime.BaseEnv...)
 	}
-	return probeClaudeNativeAvailability(a.headlessRuntime.BaseEnv)
+	if a.probeClaudeNative != nil {
+		return a.probeClaudeNative(baseEnv)
+	}
+	return probeClaudeNativeAvailability(baseEnv)
 }
 
 func (a *App) syncClaudeProfilesCatalogLocked(cfg config.AppConfig) {
@@ -61,9 +65,13 @@ func (a *App) syncClaudeProfilesCatalogLocked(cfg config.AppConfig) {
 		return
 	}
 	nativeAvailable, nativeStatusCode := a.probeClaudeNativeAvailabilityLocked()
+	var baseEnv []string
+	if len(a.headlessRuntime.BaseEnv) > 0 {
+		baseEnv = append([]string(nil), a.headlessRuntime.BaseEnv...)
+	}
 	a.service.MaterializeClaudeProfiles(materializeClaudeProfileRecordsWithNativeAvailability(
 		cfg,
-		claudeSystemReasoningEffortFromEnv(a.headlessRuntime.BaseEnv),
+		claudeSystemReasoningEffortFromEnv(baseEnv),
 		nativeAvailable,
 		nativeStatusCode,
 	))

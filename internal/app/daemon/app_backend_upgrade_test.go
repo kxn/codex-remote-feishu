@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -535,6 +537,200 @@ func TestFeishuBackendUpgradeOwnerFlowClaudeAndAgyKillExternal(t *testing.T) {
 	})
 	waitForCodexUpgradeOperation(t, gateway, func(op feishu.Operation) bool {
 		return op.CardTitle == "Antigravity 升级"
+	})
+}
+
+func TestBackendUpgradeHardeningExternalAuthBusyChecksAndContinuity(t *testing.T) {
+	t.Run("strict externalTargets authorization rejects arbitrary PID", func(t *testing.T) {
+		app := newBackendUpgradeTestApp(t)
+		startT := time.Unix(1_700_000_000, 0)
+		app.codexUpgradeRuntime.InspectBackend = func(_ context.Context, opts backendupgrade.InspectOptions) backendupgrade.Inspection {
+			return backendupgrade.Inspection{
+				Backend:        opts.Backend,
+				DisplayName:    backendupgrade.DisplayName(opts.Backend),
+				ResolvedBinary: "/tmp/bin/claude",
+				RealBinary:     "/tmp/bin/claude",
+				CurrentVersion: "1.0.0",
+				Strategy:       backendupgrade.StrategyCLISelfUpdate,
+				CommandSummary: "claude update",
+				Upgradeable:    true,
+				HasUpdate:      true,
+			}
+		}
+		app.codexUpgradeRuntime.ListProcesses = func() ([]relayruntime.HostProcess, error) {
+			return []relayruntime.HostProcess{
+				{PID: 7001, PPID: 99, StartTime: startT, ExePath: "/tmp/bin/claude"},
+			}, nil
+		}
+
+		_, err := app.startBackendUpgrade(context.Background(), backendUpgradeStartRequest{
+			Backend:      agentproto.BackendClaude,
+			KillExternal: true,
+			ExternalTargets: []relayruntime.ProcessTarget{
+				{PID: 9999, StartTime: startT},
+			},
+		})
+		if !errors.Is(err, ErrBackendUpgradeInvalidExternalTarget) {
+			t.Fatalf("expected ErrBackendUpgradeInvalidExternalTarget, got %v", err)
+		}
+	})
+
+	t.Run("expanded Option B busy checks block upgrade", func(t *testing.T) {
+		app := newBackendUpgradeTestApp(t)
+		app.codexUpgradeRuntime.InspectBackend = func(_ context.Context, opts backendupgrade.InspectOptions) backendupgrade.Inspection {
+			return backendupgrade.Inspection{
+				Backend:        opts.Backend,
+				DisplayName:    backendupgrade.DisplayName(opts.Backend),
+				ResolvedBinary: "/tmp/bin/claude",
+				CurrentVersion: "1.0.0",
+				Strategy:       backendupgrade.StrategyCLISelfUpdate,
+				Upgradeable:    true,
+				HasUpdate:      true,
+			}
+		}
+		app.service.MaterializeSurface("surface-busy", "", "chat-b", "user-b")
+		surf := app.service.Surface("surface-busy")
+		surf.Backend = agentproto.BackendClaude
+		surf.AttachedInstanceID = "inst-claude-busy"
+		app.service.UpsertInstance(&state.InstanceRecord{
+			InstanceID:    "inst-claude-busy",
+			Backend:       agentproto.BackendClaude,
+			WorkspaceRoot: "/tmp/ws-b",
+			WorkspaceKey:  "/tmp/ws-b",
+			Source:        "headless",
+			Managed:       true,
+			Online:        true,
+			Threads:       map[string]*state.ThreadRecord{},
+		})
+
+		surf.ReviewSession = &state.ReviewSessionRecord{Phase: state.ReviewSessionPhaseActive}
+		preflight, err := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true)
+		if err != nil || preflight.CanUpgrade {
+			t.Fatalf("expected active review to block upgrade, got preflight=%#v err=%v", preflight, err)
+		}
+		surf.ReviewSession = nil
+
+		surf.AutoContinue.Episode = &state.PendingAutoContinueEpisodeRecord{State: state.AutoContinueEpisodeScheduled}
+		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
+			t.Fatal("expected scheduled AutoContinue to block upgrade")
+		}
+		surf.AutoContinue.Episode = nil
+
+		surf.AutoWhip.PendingReason = state.AutoWhipReasonIncompleteStop
+		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
+			t.Fatal("expected pending AutoWhip to block upgrade")
+		}
+		surf.AutoWhip.PendingReason = ""
+
+		surf.PromptSuggestion = &state.PromptSuggestionRecord{PendingCodexTurn: "turn-ps"}
+		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
+			t.Fatal("expected pending PromptSuggestion to block upgrade")
+		}
+		surf.PromptSuggestion = nil
+
+		app.service.RestoreGoalInterlockLeases([]orchestrator.GoalInterlockLease{{
+			InstanceID: "inst-claude-busy",
+			ThreadID:   "t-1",
+			Phase:      orchestrator.GoalInterlockDraining,
+		}})
+		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
+			t.Fatal("expected GoalInterlock lease to block upgrade")
+		}
+		app.service.RestoreGoalInterlockLeases(nil)
+
+		app.mu.Lock()
+		app.pendingThreadHistoryReads["req-h1"] = pendingThreadHistoryRead{InstanceID: "inst-claude-busy"}
+		app.mu.Unlock()
+		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
+			t.Fatal("expected pendingThreadHistoryReads to block upgrade")
+		}
+	})
+
+	t.Run("failed upgrade leaves AfterVersion empty and disconnects during stopping suppress offline notice", func(t *testing.T) {
+		gateway := newLifecycleGateway()
+		app, _ := newUpgradeTestApp(t, gateway)
+		app.codexUpgradeRuntime.InspectBackend = func(_ context.Context, opts backendupgrade.InspectOptions) backendupgrade.Inspection {
+			return backendupgrade.Inspection{
+				Backend:        opts.Backend,
+				DisplayName:    backendupgrade.DisplayName(opts.Backend),
+				ResolvedBinary: "/tmp/bin/opencode",
+				CurrentVersion: "1.0.0",
+				TargetVersion:  "1.1.0",
+				Strategy:       backendupgrade.StrategyCLISelfUpdate,
+				Upgradeable:    true,
+				HasUpdate:      true,
+			}
+		}
+		app.codexUpgradeRuntime.RunBackendUpgrade = func(_ context.Context, _ backendupgrade.Inspection, _ string, _ []string, _ string) (backendupgrade.RunResult, error) {
+			return backendupgrade.RunResult{BeforeVersion: "1.0.0", OutputTail: "Upgrade failed"}, fmt.Errorf("upgrade failed")
+		}
+
+		doneCh := make(chan codexupgraderuntime.TransactionSnapshot, 1)
+		_, err := app.startBackendUpgrade(context.Background(), backendUpgradeStartRequest{
+			Backend: agentproto.BackendOpenCode,
+			OnComplete: func(snap codexupgraderuntime.TransactionSnapshot, _ error) {
+				doneCh <- snap
+			},
+		})
+		if err != nil {
+			t.Fatalf("startBackendUpgrade: %v", err)
+		}
+		snap := <-doneCh
+		if snap.AfterVersion != "" || snap.Changed {
+			t.Fatalf("expected empty AfterVersion and Changed=false on failure, got %#v", snap)
+		}
+
+		// Disconnect during StatusStopping suppresses offline notice.
+		app.service.MaterializeSurface("surf-stop", "", "chat-stop", "user-stop")
+		surf := app.service.Surface("surf-stop")
+		surf.AttachedInstanceID = "inst-oc-stop"
+		app.service.UpsertInstance(&state.InstanceRecord{
+			InstanceID:    "inst-oc-stop",
+			Backend:       agentproto.BackendOpenCode,
+			WorkspaceRoot: "/tmp/ws-oc",
+			WorkspaceKey:  "/tmp/ws-oc",
+			Source:        "headless",
+			Managed:       true,
+			Online:        true,
+			Threads:       map[string]*state.ThreadRecord{},
+		})
+		app.mu.Lock()
+		app.managedHeadlessRuntime.Processes["inst-oc-stop"] = &headlessruntime.Process{
+			InstanceID: "inst-oc-stop",
+			Backend:    agentproto.BackendOpenCode,
+			PID:        4242,
+			Status:     headlessruntime.StatusStopping,
+		}
+		app.mu.Unlock()
+		before := len(gateway.snapshotOperations())
+		app.onDisconnect(context.Background(), "inst-oc-stop")
+		for _, op := range gateway.snapshotOperations()[before:] {
+			if strings.Contains(op.CardBody, "离线") {
+				t.Fatalf("expected offline notice suppressed during StatusStopping, got %#v", op)
+			}
+		}
+	})
+
+	t.Run("InitialBasePATH prevents PATH accumulation across repeated refreshes", func(t *testing.T) {
+		defer config.SetUserShellEnvLookupForTest(func(env []string, key string) (string, error) {
+			if key == "PATH" {
+				return "/shell/bin:/usr/bin", nil
+			}
+			return "", nil
+		})()
+		app := newBackendUpgradeTestApp(t)
+		app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+			BinaryPath:      "codex-remote",
+			DynamicShellEnv: true,
+			BaseEnv:         []string{"PATH=/usr/local/bin:/usr/bin"},
+		})
+		e1 := app.effectiveHeadlessBaseEnv()
+		e2 := app.effectiveHeadlessBaseEnv()
+		p1 := lookupEnvPATH(e1)
+		p2 := lookupEnvPATH(e2)
+		if p1 != p2 || p1 == "" {
+			t.Fatalf("expected idempotent PATH across refreshes, got p1=%q p2=%q", p1, p2)
+		}
 	})
 }
 

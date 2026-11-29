@@ -333,3 +333,47 @@ func TestRunServiceStatusUsesWorkspaceBindingWhenStatePathOmitted(t *testing.T) 
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
+
+func TestSystemdUserServicePATHMergesShellAndProcessPATHAndIncludesServiceUnitRollback(t *testing.T) {
+	origLookup := systemdShellEnvLookup
+	origGOOS := serviceRuntimeGOOS
+	defer func() {
+		systemdShellEnvLookup = origLookup
+		serviceRuntimeGOOS = origGOOS
+	}()
+
+	serviceRuntimeGOOS = "linux"
+	systemdShellEnvLookup = func(_ []string, key string) (string, error) {
+		if key != "PATH" {
+			return "", nil
+		}
+		return "/custom/nvm/bin:/usr/bin", nil
+	}
+	t.Setenv("PATH", "/usr/bin:/usr/local/sbin")
+	t.Setenv("SHELL", "/bin/zsh")
+
+	merged := systemdUserServicePATH()
+	if merged != "/custom/nvm/bin:/usr/bin:/usr/local/sbin" {
+		t.Fatalf("systemdUserServicePATH() = %q", merged)
+	}
+
+	baseDir := t.TempDir()
+	state := InstallState{
+		InstanceID:        "stable",
+		BaseDir:           baseDir,
+		ConfigPath:        filepath.Join(baseDir, "config.json"),
+		ServiceUnitPath:   filepath.Join(baseDir, "codex-remote.service"),
+		CurrentBinaryPath: filepath.Join(baseDir, "codex-remote"),
+	}
+	unitText, err := renderSystemdUserUnit(state)
+	if err != nil {
+		t.Fatalf("renderSystemdUserUnit: %v", err)
+	}
+	if !strings.Contains(unitText, "Environment=SHELL=/bin/zsh") {
+		t.Fatalf("expected Environment=SHELL in unit:\n%s", unitText)
+	}
+	paths := liveConfigPaths(state)
+	if len(paths) != 2 {
+		t.Fatalf("liveConfigPaths() = %#v, want config + service unit", paths)
+	}
+}

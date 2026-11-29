@@ -145,7 +145,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		backend = agentproto.BackendCodex
 	}
 	if r.app.isBackendUpgradeActive(backend) {
-		return 0, fmt.Errorf("backend %s upgrade is in progress", backend)
+		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
 	}
 
 	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {
@@ -190,7 +190,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		r.mu.Unlock()
 	}
 
-	cfg := r.app.headlessRuntime
+	cfg := r.app.snapshotHeadlessRuntime()
 	env := r.app.effectiveHeadlessBaseEnv()
 	env = config.UpsertEnvValue(env, config.CodexRemoteInstanceIDEnv, instanceID)
 	env = config.UpsertEnvValue(env, "CODEX_REMOTE_INSTANCE_SOURCE", "headless")
@@ -298,6 +298,11 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		}
 	}
 
+	if r.app.isBackendUpgradeActive(backend) {
+		cleanupSlot()
+		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
+	}
+
 	pid, err := r.app.startHeadless(relayruntime.HeadlessLaunchOptions{
 		BinaryPath: cfg.BinaryPath,
 		ConfigPath: cfg.ConfigPath,
@@ -311,6 +316,13 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	if err != nil {
 		cleanupSlot()
 		return 0, err
+	}
+	if r.app.isBackendUpgradeActive(backend) {
+		cleanupSlot()
+		if pid > 0 && r.app.stopProcess != nil {
+			_ = r.app.stopProcess(pid, cfg.KillGrace)
+		}
+		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
 	}
 
 	r.mu.Lock()

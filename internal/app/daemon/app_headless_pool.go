@@ -30,6 +30,9 @@ func (a *App) syncManagedHeadlessLocked(now time.Time) {
 		}
 		inst := a.service.Instance(instanceID)
 		if inst != nil {
+			if parsedBackend, ok := agentproto.ParseBackend(inst.Backend); ok {
+				managed.Backend = parsedBackend
+			}
 			if inst.PID > 0 {
 				managed.PID = inst.PID
 			}
@@ -229,6 +232,7 @@ func (a *App) reservePoolManagedHeadlessLaunchLocked(now time.Time, seq int) hea
 	)
 	a.managedHeadlessRuntime.Processes[instanceID] = &headlessruntime.Process{
 		InstanceID:    instanceID,
+		Backend:       agentproto.BackendCodex,
 		RequestedAt:   now,
 		StartedAt:     now,
 		ThreadCWD:     workDir,
@@ -243,6 +247,11 @@ func (a *App) reservePoolManagedHeadlessLaunchLocked(now time.Time, seq int) hea
 }
 
 func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.PrewarmLaunch) error {
+	if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
+		delete(a.managedHeadlessRuntime.Processes, launch.InstanceID)
+		return fmt.Errorf("backend %s upgrade is in progress", agentproto.BackendCodex)
+	}
+	killGrace := a.headlessRuntime.KillGrace
 	a.mu.Unlock()
 	if a.dynamicShellEnvEnabled() {
 		launch.Options.Env = config.SupplementDetachedPATH(launch.Options.Env)
@@ -254,15 +263,19 @@ func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.Prew
 		return err
 	}
 	managed := a.managedHeadlessRuntime.Processes[launch.InstanceID]
-	if managed == nil || a.shuttingDown {
+	if managed == nil || a.shuttingDown || a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
+		delete(a.managedHeadlessRuntime.Processes, launch.InstanceID)
 		a.mu.Unlock()
-		stopErr := a.stopProcess(pid, a.headlessRuntime.KillGrace)
+		stopErr := a.stopProcess(pid, killGrace)
 		a.mu.Lock()
 		if stopErr != nil {
 			log.Printf("managed headless prewarm cleanup failed: instance=%s pid=%d err=%v", launch.InstanceID, pid, stopErr)
 		}
 		if a.shuttingDown {
 			return fmt.Errorf("daemon is shutting down during prewarm launch")
+		}
+		if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
+			return fmt.Errorf("backend %s upgrade started during prewarm launch", agentproto.BackendCodex)
 		}
 		return fmt.Errorf("prewarm reservation missing after launch: %s", launch.InstanceID)
 	}

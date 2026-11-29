@@ -120,6 +120,18 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 		}
 		return a.handleManagedHeadlessLaunchFailure(command, errInfo, now)
 	}
+	if a.isBackendUpgradeActiveLocked(backend) {
+		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfo{
+			Code:             "backend_upgrade_in_progress",
+			Layer:            "daemon",
+			Stage:            "headless_start",
+			Operation:        "start_headless",
+			Message:          fmt.Sprintf("正在升级 %s，暂时不能启动新的托管实例，请稍后重试。", backend),
+			SurfaceSessionID: command.SurfaceSessionID,
+			ThreadID:         command.ThreadID,
+			Retryable:        true,
+		}, now)
+	}
 	if backend == agentproto.BackendCodex && a.profileCatalogMigrationErr != nil {
 		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfoFromError(a.profileCatalogMigrationErr, agentproto.ErrorInfo{
 			Code:             "profile_catalog_degraded",
@@ -301,6 +313,7 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 
 	a.managedHeadlessRuntime.Processes[command.InstanceID] = &headlessruntime.Process{
 		InstanceID:    command.InstanceID,
+		Backend:       backend,
 		PID:           pid,
 		RequestedAt:   now,
 		StartedAt:     now,
@@ -583,10 +596,14 @@ func (a *App) observeManagedHeadless(inst *state.InstanceRecord) {
 	if managed == nil {
 		managed = &headlessruntime.Process{
 			InstanceID:  inst.InstanceID,
+			Backend:     normalizeDaemonBackend(inst.Backend),
 			RequestedAt: now,
 			StartedAt:   now,
 		}
 		a.managedHeadlessRuntime.Processes[inst.InstanceID] = managed
+	}
+	if parsedBackend, ok := agentproto.ParseBackend(inst.Backend); ok {
+		managed.Backend = parsedBackend
 	}
 	if inst.PID > 0 {
 		managed.PID = inst.PID
@@ -609,6 +626,7 @@ type managedHeadlessShutdownTarget struct {
 
 func (a *App) shutdownManagedHeadless(skipStop map[string]struct{}) error {
 	a.mu.Lock()
+	killGrace := a.headlessRuntime.KillGrace
 	targets := a.collectManagedHeadlessShutdownTargetsLocked()
 	a.mu.Unlock()
 
@@ -621,7 +639,7 @@ func (a *App) shutdownManagedHeadless(skipStop map[string]struct{}) error {
 		if _, handled := skipStop[target.InstanceID]; handled {
 			log.Printf("managed headless shutdown cleanup: instance=%s handled by relay drain", target.InstanceID)
 		} else if target.PID > 0 {
-			if err := a.stopProcess(target.PID, a.headlessRuntime.KillGrace); err != nil {
+			if err := a.stopProcess(target.PID, killGrace); err != nil {
 				log.Printf("managed headless shutdown cleanup failed: instance=%s pid=%d err=%v", target.InstanceID, target.PID, err)
 				errs = append(errs, fmt.Errorf("stop managed headless %s (pid %d): %w", target.InstanceID, target.PID, err))
 			} else {

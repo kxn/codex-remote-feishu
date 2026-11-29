@@ -95,6 +95,23 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 	label := launchdLabelForInstance(state.InstanceID)
 	logPath := normalizeServicePathValue(filepath.Join(layout.StateDir, "logs", "codex-remote-relayd.log"))
 
+	envVars := []string{
+		`        <key>XDG_CONFIG_HOME</key>`,
+		`        <string>` + xmlEscape(configHome) + `</string>`,
+		`        <key>XDG_DATA_HOME</key>`,
+		`        <string>` + xmlEscape(dataHome) + `</string>`,
+		`        <key>XDG_STATE_HOME</key>`,
+		`        <string>` + xmlEscape(stateHome) + `</string>`,
+		`        <key>PATH</key>`,
+		`        <string>` + xmlEscape(systemdUserServicePATH()) + `</string>`,
+	}
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		envVars = append(envVars,
+			`        <key>SHELL</key>`,
+			`        <string>`+xmlEscape(shell)+`</string>`,
+		)
+	}
+
 	lines := []string{
 		`<?xml version="1.0" encoding="UTF-8"?>`,
 		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
@@ -111,14 +128,9 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 		`    <string>` + xmlEscape(normalizeServicePathValue(state.BaseDir)) + `</string>`,
 		`    <key>EnvironmentVariables</key>`,
 		`    <dict>`,
-		`        <key>XDG_CONFIG_HOME</key>`,
-		`        <string>` + xmlEscape(configHome) + `</string>`,
-		`        <key>XDG_DATA_HOME</key>`,
-		`        <string>` + xmlEscape(dataHome) + `</string>`,
-		`        <key>XDG_STATE_HOME</key>`,
-		`        <string>` + xmlEscape(stateHome) + `</string>`,
-		`        <key>PATH</key>`,
-		`        <string>` + xmlEscape(systemdUserServicePATH()) + `</string>`,
+	}
+	lines = append(lines, envVars...)
+	lines = append(lines,
 		`    </dict>`,
 		`    <key>RunAtLoad</key>`,
 		`    <true/>`,
@@ -128,13 +140,13 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 		`        <false/>`,
 		`    </dict>`,
 		`    <key>StandardOutPath</key>`,
-		`    <string>` + xmlEscape(logPath) + `</string>`,
+		`    <string>`+xmlEscape(logPath)+`</string>`,
 		`    <key>StandardErrorPath</key>`,
-		`    <string>` + xmlEscape(logPath) + `</string>`,
+		`    <string>`+xmlEscape(logPath)+`</string>`,
 		`</dict>`,
 		`</plist>`,
 		``,
-	}
+	)
 	return strings.Join(lines, "\n"), nil
 }
 

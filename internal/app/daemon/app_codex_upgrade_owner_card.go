@@ -56,24 +56,67 @@ func (a *App) nextCodexUpgradeOwnerFlowIDLocked() string {
 	return fmt.Sprintf("%s%d", codexUpgradeOwnerFlowPrefix, a.codexUpgradeRuntime.NextFlowSeq)
 }
 
+func (a *App) pruneExpiredCodexUpgradeOwnerFlowsLocked(now time.Time) {
+	if a == nil {
+		return
+	}
+	for flowID, flow := range a.codexUpgradeRuntime.ActiveFlows {
+		if flow == nil || (!flow.ExpiresAt.IsZero() && !flow.ExpiresAt.After(now)) {
+			delete(a.codexUpgradeRuntime.ActiveFlows, flowID)
+			if a.codexUpgradeRuntime.ActiveFlow == flow {
+				a.codexUpgradeRuntime.ActiveFlow = nil
+			}
+		}
+	}
+	if flow := a.codexUpgradeRuntime.ActiveFlow; flow != nil {
+		if !flow.ExpiresAt.IsZero() && !flow.ExpiresAt.After(now) {
+			a.codexUpgradeRuntime.ActiveFlow = nil
+		}
+	}
+}
+
 func (a *App) activeCodexUpgradeOwnerFlowLocked() *codexupgraderuntime.OwnerCardFlowRecord {
-	flow := a.codexUpgradeRuntime.ActiveFlow
-	if flow == nil {
-		return nil
+	now := time.Now().UTC()
+	a.pruneExpiredCodexUpgradeOwnerFlowsLocked(now)
+	return a.codexUpgradeRuntime.ActiveFlow
+}
+
+func (a *App) activeCodexUpgradeOwnerFlowByIDLocked(flowID string) *codexupgraderuntime.OwnerCardFlowRecord {
+	trimmedID := strings.TrimSpace(flowID)
+	if trimmedID == "" {
+		return a.activeCodexUpgradeOwnerFlowLocked()
 	}
-	if !flow.ExpiresAt.IsZero() && !flow.ExpiresAt.After(time.Now().UTC()) {
-		a.clearCodexUpgradeOwnerFlowLocked()
-		return nil
+	now := time.Now().UTC()
+	a.pruneExpiredCodexUpgradeOwnerFlowsLocked(now)
+	if flow, ok := a.codexUpgradeRuntime.ActiveFlows[trimmedID]; ok && flow != nil {
+		return flow
 	}
-	return flow
+	if flow := a.codexUpgradeRuntime.ActiveFlow; flow != nil && strings.TrimSpace(flow.FlowID) == trimmedID {
+		return flow
+	}
+	return nil
 }
 
 func (a *App) newBackendUpgradeOwnerFlowLocked(backend agentproto.Backend, surfaceID, ownerUserID, messageID string) *codexupgraderuntime.OwnerCardFlowRecord {
 	now := time.Now().UTC()
+	a.pruneExpiredCodexUpgradeOwnerFlowsLocked(now)
+	normalizedBackend := normalizeDaemonBackend(backend)
+	trimmedSurfaceID := strings.TrimSpace(surfaceID)
+	for flowID, existing := range a.codexUpgradeRuntime.ActiveFlows {
+		if existing == nil || (strings.TrimSpace(existing.SurfaceSessionID) == trimmedSurfaceID && normalizeOwnerFlowBackend(existing) == normalizedBackend) {
+			delete(a.codexUpgradeRuntime.ActiveFlows, flowID)
+			if a.codexUpgradeRuntime.ActiveFlow == existing {
+				a.codexUpgradeRuntime.ActiveFlow = nil
+			}
+		}
+	}
+	if active := a.codexUpgradeRuntime.ActiveFlow; active != nil && strings.TrimSpace(active.SurfaceSessionID) == trimmedSurfaceID && normalizeOwnerFlowBackend(active) == normalizedBackend {
+		a.codexUpgradeRuntime.ActiveFlow = nil
+	}
 	flow := &codexupgraderuntime.OwnerCardFlowRecord{
 		FlowID:           a.nextCodexUpgradeOwnerFlowIDLocked(),
-		Backend:          normalizeDaemonBackend(backend),
-		SurfaceSessionID: strings.TrimSpace(surfaceID),
+		Backend:          normalizedBackend,
+		SurfaceSessionID: trimmedSurfaceID,
 		OwnerUserID:      strings.TrimSpace(ownerUserID),
 		MessageID:        strings.TrimSpace(messageID),
 		Stage:            codexupgraderuntime.OwnerFlowStageOpen,
@@ -81,6 +124,10 @@ func (a *App) newBackendUpgradeOwnerFlowLocked(backend agentproto.Backend, surfa
 		UpdatedAt:        now,
 		ExpiresAt:        now.Add(codexUpgradeOwnerFlowTTL),
 	}
+	if a.codexUpgradeRuntime.ActiveFlows == nil {
+		a.codexUpgradeRuntime.ActiveFlows = make(map[string]*codexupgraderuntime.OwnerCardFlowRecord)
+	}
+	a.codexUpgradeRuntime.ActiveFlows[flow.FlowID] = flow
 	a.codexUpgradeRuntime.ActiveFlow = flow
 	return flow
 }
@@ -95,12 +142,23 @@ func (a *App) refreshCodexUpgradeOwnerFlowLocked(flow *codexupgraderuntime.Owner
 	flow.ExpiresAt = now.Add(codexUpgradeOwnerFlowTTL)
 }
 
+func (a *App) clearCodexUpgradeOwnerFlowByIDLocked(flowID string) {
+	trimmedID := strings.TrimSpace(flowID)
+	if trimmedID != "" {
+		delete(a.codexUpgradeRuntime.ActiveFlows, trimmedID)
+	}
+	if a.codexUpgradeRuntime.ActiveFlow != nil && (trimmedID == "" || strings.TrimSpace(a.codexUpgradeRuntime.ActiveFlow.FlowID) == trimmedID) {
+		a.codexUpgradeRuntime.ActiveFlow = nil
+	}
+}
+
 func (a *App) clearCodexUpgradeOwnerFlowLocked() {
-	a.codexUpgradeRuntime.ActiveFlow = nil
+	a.clearCodexUpgradeOwnerFlowByIDLocked("")
+	a.codexUpgradeRuntime.ActiveFlows = nil
 }
 
 func (a *App) recordCodexUpgradeOwnerCardMessageLocked(trackingKey, messageID string) {
-	flow := a.activeCodexUpgradeOwnerFlowLocked()
+	flow := a.activeCodexUpgradeOwnerFlowByIDLocked(trackingKey)
 	if flow == nil {
 		return
 	}
@@ -121,7 +179,7 @@ func ownerCardExpiredEvent(surfaceID string, flow *codexupgraderuntime.OwnerCard
 }
 
 func (a *App) requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, actorUserID string) (*codexupgraderuntime.OwnerCardFlowRecord, []eventcontract.Event) {
-	flow := a.activeCodexUpgradeOwnerFlowLocked()
+	flow := a.activeCodexUpgradeOwnerFlowByIDLocked(flowID)
 	if flow == nil {
 		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, nil)}
 	}
@@ -139,6 +197,23 @@ func (a *App) requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, actorUserID 
 	default:
 		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, flow)}
 	}
+}
+
+func (a *App) requireInternalCodexUpgradeOwnerFlowLocked(surfaceID, flowID string) (*codexupgraderuntime.OwnerCardFlowRecord, []eventcontract.Event) {
+	flow := a.activeCodexUpgradeOwnerFlowByIDLocked(flowID)
+	if flow == nil {
+		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, nil)}
+	}
+	verdict := owneridentity.VerifyOwnerCard(owneridentity.OwnerCardClaims{
+		FlowID:           flow.FlowID,
+		SurfaceSessionID: flow.SurfaceSessionID,
+		OwnerUserID:      flow.OwnerUserID,
+		ExpiresAt:        flow.ExpiresAt,
+	}, surfaceID, flowID, flow.OwnerUserID, flow.OwnerUserID, time.Now().UTC())
+	if verdict != owneridentity.OwnerCardOK {
+		return nil, []eventcontract.Event{ownerCardExpiredEvent(surfaceID, flow)}
+	}
+	return flow, nil
 }
 
 func codexUpgradeOwnerButton(label, flowID, optionID, style string) control.CommandCatalogButton {
@@ -356,8 +431,7 @@ func codexUpgradeOwnerTerminalEvent(surfaceID string, flow *codexupgraderuntime.
 }
 
 func (a *App) standaloneCodexUpgradeVisibleLocked() bool {
-	installation, err := a.inspectStandaloneCodexInstallationLocked(context.Background())
-	return err == nil && installation.Upgradeable()
+	return a.cachedUpgradeVisibleLocked(agentproto.BackendCodex)
 }
 
 func (a *App) openCodexUpgradeOwnerFlowLocked(command control.DaemonCommand) []eventcontract.Event {
@@ -373,8 +447,30 @@ func (a *App) openBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, b
 		}
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_running", fmt.Sprintf("当前正在升级 %s。只有发起升级的窗口会继续显示进度。", txDisplayName))}
 	}
-	ins, err := a.inspectBackendForUpgradeLocked(context.Background(), backend, false)
+	messageID := ""
+	if command.FromCardAction {
+		messageID = command.SourceMessageID
+	}
+	ownerUserID := xutil.FirstNonEmpty(strings.TrimSpace(command.ActorUserID), a.service.SurfaceActorUserID(command.SurfaceSessionID))
 	displayName := backendupgrade.DisplayName(backend)
+
+	if !a.hasInlineUpgradeInspectStubLocked() {
+		flow := a.newBackendUpgradeOwnerFlowLocked(backend, command.SurfaceSessionID, ownerUserID, messageID)
+		a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageChecking)
+		go a.finishBackendUpgradeOwnerOpen(flow.FlowID, backend, command.SurfaceSessionID)
+		return []eventcontract.Event{codexUpgradeOwnerCardEvent(
+			command.SurfaceSessionID,
+			flow,
+			fmt.Sprintf("正在检查 %s 环境", displayName),
+			"progress",
+			codexUpgradeOwnerContextSections(flow),
+			codexUpgradeOwnerNoticeSections(fmt.Sprintf("正在确认本机 %s 安装路径与版本信息。", displayName)),
+			nil,
+			false,
+		)}
+	}
+
+	ins, err := a.inspectBackendForUpgradeLocked(context.Background(), backend, false)
 	if err != nil {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_detect_failed", fmt.Sprintf("读取 %s 安装状态失败：%v", displayName, err))}
 	}
@@ -384,20 +480,61 @@ func (a *App) openBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, b
 		}
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_unavailable", xutil.FirstNonEmpty(ins.Problem, fmt.Sprintf("当前 %s 环境不支持在这里一键升级。", displayName)))}
 	}
-	messageID := ""
-	if command.FromCardAction {
-		messageID = command.SourceMessageID
-	}
-	flow := a.newBackendUpgradeOwnerFlowLocked(backend, command.SurfaceSessionID, a.service.SurfaceActorUserID(command.SurfaceSessionID), messageID)
+	flow := a.newBackendUpgradeOwnerFlowLocked(backend, command.SurfaceSessionID, ownerUserID, messageID)
 	flow.Inspection = ins
 	flow.CurrentVersion = ins.CurrentVersion
 	return []eventcontract.Event{codexUpgradeOwnerOpenEvent(command.SurfaceSessionID, flow)}
 }
 
+func (a *App) finishBackendUpgradeOwnerOpen(flowID string, backend agentproto.Backend, surfaceID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), codexUpgradeCheckTimeout)
+	defer cancel()
+
+	ins, err := a.inspectBackendForUpgrade(ctx, backend, false)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.shuttingDown {
+		return
+	}
+	flow, blocked := a.requireInternalCodexUpgradeOwnerFlowLocked(surfaceID, flowID)
+	if blocked != nil {
+		return
+	}
+	displayName := backendupgrade.DisplayName(backend)
+	if err != nil {
+		ev := codexUpgradeOwnerTerminalEvent(surfaceID, flow, fmt.Sprintf("%s 升级不可用", displayName), "error", fmt.Sprintf("读取 %s 安装状态失败：%v", displayName, err))
+		a.clearCodexUpgradeOwnerFlowByIDLocked(flow.FlowID)
+		a.handleUIEventsLocked(context.Background(), []eventcontract.Event{ev})
+		return
+	}
+	if !ins.Upgradeable {
+		reason := xutil.FirstNonEmpty(ins.Problem, fmt.Sprintf("当前 %s 环境不支持在这里一键升级。", displayName))
+		if ins.Strategy == backendupgrade.StrategyVSCodeBundle {
+			reason = "当前 Codex 不是可在这里升级的独立安装，因此不会显示这个升级入口。"
+		}
+		ev := codexUpgradeOwnerTerminalEvent(surfaceID, flow, fmt.Sprintf("%s 升级不可用", displayName), "error", reason)
+		a.clearCodexUpgradeOwnerFlowByIDLocked(flow.FlowID)
+		a.handleUIEventsLocked(context.Background(), []eventcontract.Event{ev})
+		return
+	}
+	flow.Inspection = ins
+	flow.CurrentVersion = ins.CurrentVersion
+	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageOpen)
+	a.handleUIEventsLocked(context.Background(), []eventcontract.Event{codexUpgradeOwnerOpenEvent(surfaceID, flow)})
+}
+
 func (a *App) startCodexUpgradeOwnerCheckLocked(command control.DaemonCommand) []eventcontract.Event {
-	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
+	actorUserID := xutil.FirstNonEmpty(strings.TrimSpace(command.ActorUserID), a.service.SurfaceActorUserID(command.SurfaceSessionID))
+	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, actorUserID)
 	if blocked != nil {
 		return blocked
+	}
+	if flow.Stage == codexupgraderuntime.OwnerFlowStageChecking || flow.Stage == codexupgraderuntime.OwnerFlowStageRunning {
+		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "codex_upgrade_check_busy", fmt.Sprintf("正在检查或升级 %s，请稍候。", ownerFlowDisplayName(flow)))}
+	}
+	if flow.Stage == codexupgraderuntime.OwnerFlowStageSucceeded || flow.Stage == codexupgraderuntime.OwnerFlowStageFailed {
+		return []eventcontract.Event{ownerCardExpiredEvent(command.SurfaceSessionID, flow)}
 	}
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageChecking)
 	backend := normalizeOwnerFlowBackend(flow)
@@ -428,7 +565,7 @@ func (a *App) runBackendUpgradeOwnerCheck(flowID string, backend agentproto.Back
 }
 
 func (a *App) finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID string, preflight backendUpgradePreflightResult, extraLine string) []eventcontract.Event {
-	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, a.service.SurfaceActorUserID(surfaceID))
+	flow, blocked := a.requireInternalCodexUpgradeOwnerFlowLocked(surfaceID, flowID)
 	if blocked != nil {
 		return blocked
 	}
@@ -450,15 +587,18 @@ func (a *App) finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID string, pre
 	if strings.TrimSpace(extraLine) != "" {
 		lines = append(lines, strings.TrimSpace(extraLine))
 	}
-	if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle {
+	if strings.TrimSpace(preflight.Problem) != "" && (strings.TrimSpace(extraLine) == "" || !strings.Contains(extraLine, strings.TrimSpace(preflight.Problem))) {
+		if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle {
+			lines = append(lines, "当前 Codex 由 VS Code bundle 提供，不走这里的独立升级流程。")
+		} else if !preflight.Upgradeable {
+			lines = append(lines, fmt.Sprintf("当前 %s 不支持这里升级：%s", ownerFlowDisplayName(flow), strings.TrimSpace(preflight.Problem)))
+		} else {
+			lines = append(lines, strings.TrimSpace(preflight.Problem))
+		}
+	} else if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle {
 		lines = append(lines, "当前 Codex 由 VS Code bundle 提供，不走这里的独立升级流程。")
-		flow.Checked = false
-		flow.HasUpdate = false
-		flow.CanUpgrade = false
-		flow.LatestVersion = ""
-		flow.TargetVersion = ""
-	} else if !preflight.Upgradeable && strings.TrimSpace(preflight.Problem) != "" {
-		lines = append(lines, fmt.Sprintf("当前 %s 不支持这里升级：%s", ownerFlowDisplayName(flow), strings.TrimSpace(preflight.Problem)))
+	}
+	if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle || !preflight.Upgradeable {
 		flow.Checked = false
 		flow.HasUpdate = false
 		flow.CanUpgrade = false
@@ -472,7 +612,8 @@ func (a *App) finishBackendUpgradeOwnerCheckLocked(surfaceID, flowID string, pre
 }
 
 func (a *App) confirmBackendUpgradeOwnerFlowLocked(command control.DaemonCommand, killExternal bool) []eventcontract.Event {
-	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
+	actorUserID := xutil.FirstNonEmpty(strings.TrimSpace(command.ActorUserID), a.service.SurfaceActorUserID(command.SurfaceSessionID))
+	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, actorUserID)
 	if blocked != nil {
 		return blocked
 	}
@@ -497,7 +638,7 @@ func (a *App) confirmBackendUpgradeOwnerFlowLocked(command control.DaemonCommand
 
 func (a *App) runBackendUpgradeOwnerConfirm(flowID string, backend agentproto.Backend, surfaceID string, killExternal bool) {
 	a.mu.Lock()
-	flow := a.activeCodexUpgradeOwnerFlowLocked()
+	flow := a.activeCodexUpgradeOwnerFlowByIDLocked(flowID)
 	targetVersion := ""
 	actorUserID := ""
 	var extTargets []relayruntime.ProcessTarget
@@ -560,8 +701,11 @@ func (a *App) runBackendUpgradeOwnerConfirm(flowID string, backend agentproto.Ba
 	if a.shuttingDown {
 		return
 	}
-	flow = a.activeCodexUpgradeOwnerFlowLocked()
+	flow = a.activeCodexUpgradeOwnerFlowByIDLocked(flowID)
 	if flow == nil || strings.TrimSpace(flow.FlowID) != strings.TrimSpace(flowID) {
+		return
+	}
+	if flow.Stage == codexupgraderuntime.OwnerFlowStageSucceeded || flow.Stage == codexupgraderuntime.OwnerFlowStageFailed || !a.isBackendUpgradeActiveLocked(backend) {
 		return
 	}
 	a.refreshCodexUpgradeOwnerFlowLocked(flow, codexupgraderuntime.OwnerFlowStageRunning)
@@ -569,7 +713,7 @@ func (a *App) runBackendUpgradeOwnerConfirm(flowID string, backend agentproto.Ba
 }
 
 func (a *App) finishBackendUpgradeOwnerRunLocked(surfaceID, flowID string, snap codexupgraderuntime.TransactionSnapshot, runErr error) []eventcontract.Event {
-	flow, blocked := a.requireCodexUpgradeOwnerFlowLocked(surfaceID, flowID, a.service.SurfaceActorUserID(surfaceID))
+	flow, blocked := a.requireInternalCodexUpgradeOwnerFlowLocked(surfaceID, flowID)
 	if blocked != nil {
 		return blocked
 	}
@@ -589,7 +733,7 @@ func (a *App) finishBackendUpgradeOwnerRunLocked(surfaceID, flowID string, snap 
 			"error",
 			lines...,
 		)
-		a.clearCodexUpgradeOwnerFlowLocked()
+		a.clearCodexUpgradeOwnerFlowByIDLocked(flow.FlowID)
 		return []eventcontract.Event{event}
 	}
 	flow.CurrentVersion = xutil.FirstNonEmpty(strings.TrimSpace(snap.AfterVersion), strings.TrimSpace(flow.TargetVersion), strings.TrimSpace(flow.LatestVersion), strings.TrimSpace(flow.CurrentVersion))
@@ -616,7 +760,7 @@ func (a *App) finishBackendUpgradeOwnerRunLocked(surfaceID, flowID string, snap 
 		"success",
 		lines...,
 	)
-	a.clearCodexUpgradeOwnerFlowLocked()
+	a.clearCodexUpgradeOwnerFlowByIDLocked(flow.FlowID)
 	return []eventcontract.Event{event}
 }
 

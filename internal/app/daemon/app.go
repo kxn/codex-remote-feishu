@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/renderer"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/externalaccess"
 	"github.com/kxn/codex-remote-feishu/internal/modelcard"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
@@ -36,6 +38,7 @@ type HeadlessRuntimeConfig struct {
 	BinaryPath      string
 	CodexRealBinary string
 	ConfigPath      string
+	InitialBasePATH string
 	BaseEnv         []string
 	DynamicShellEnv bool
 	Paths           relayruntime.Paths
@@ -330,8 +333,15 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	}
 	cfg.BaseEnv = append([]string{}, cfg.BaseEnv...)
 	cfg.LaunchArgs = append([]string{}, cfg.LaunchArgs...)
-	a.headlessRuntime = cfg
+	if strings.TrimSpace(cfg.InitialBasePATH) == "" && len(cfg.BaseEnv) > 0 {
+		if runtime.GOOS == "windows" {
+			cfg.InitialBasePATH = strings.TrimSpace(envutil.LookupFoldOrEmpty(cfg.BaseEnv, "PATH"))
+		} else {
+			cfg.InitialBasePATH = strings.TrimSpace(envutil.LookupOrEmpty(cfg.BaseEnv, "PATH"))
+		}
+	}
 	a.mu.Lock()
+	a.headlessRuntime = cfg
 	a.configureFeishuBotIdentityStateLocked(cfg.Paths.StateDir)
 	a.configureFeishuFactsStateLocked(cfg.Paths.StateDir)
 	a.configureBotCapabilitySettingsStateLocked(cfg.Paths.StateDir)
@@ -348,6 +358,18 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	a.mu.Unlock()
 	a.configureModelCardStore(cfg.Paths.StateDir)
 	a.reconcileProfileCatalogMigration()
+}
+
+func (a *App) snapshotHeadlessRuntime() HeadlessRuntimeConfig {
+	if a == nil {
+		return HeadlessRuntimeConfig{}
+	}
+	a.mu.Lock()
+	cfg := a.headlessRuntime
+	cfg.BaseEnv = append([]string(nil), cfg.BaseEnv...)
+	cfg.LaunchArgs = append([]string(nil), cfg.LaunchArgs...)
+	a.mu.Unlock()
+	return cfg
 }
 
 func (a *App) SetToolRuntime(cfg toolruntime.Config) {

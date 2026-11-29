@@ -72,13 +72,16 @@ func (a *App) handleBackendUpgradeStart(w http.ResponseWriter, r *http.Request) 
 		msg := err.Error()
 		status := http.StatusBadRequest
 		code := "backend_upgrade_invalid"
-		if strings.Contains(msg, "正在") ||
-			strings.Contains(msg, "busy") ||
-			strings.Contains(msg, "已有") ||
-			strings.Contains(msg, "running") ||
-			strings.Contains(msg, "确认升级失败") {
+		switch {
+		case errors.Is(err, ErrBackendUpgradeActive),
+			errors.Is(err, ErrBackendUpgradeBusy),
+			errors.Is(err, ErrBackendUpgradeVersionMismatch):
 			status = http.StatusConflict
 			code = "backend_upgrade_blocked"
+		case errors.Is(err, ErrBackendUpgradeInvalidExternalTarget),
+			errors.Is(err, ErrBackendUpgradeUnsupported):
+			status = http.StatusBadRequest
+			code = "backend_upgrade_invalid"
 		}
 		writeAPIError(w, status, apiError{
 			Code:    code,

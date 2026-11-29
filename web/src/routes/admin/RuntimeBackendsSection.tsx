@@ -278,7 +278,12 @@ export function RuntimeBackendsSection() {
             <strong>
               最近一次升级（{lastTx.backend}）：{stageLabel(lastTx.stage)}
             </strong>
-            {lastTx.beforeVersion || lastTx.afterVersion ? (
+            {lastTx.stage === "succeeded" && lastTx.changed === false ? (
+              <span>
+                {" "}
+                · 当前已是最新版本{lastTx.beforeVersion ? ` ${lastTx.beforeVersion}` : ""}（未发生版本变更）
+              </span>
+            ) : lastTx.beforeVersion || lastTx.afterVersion ? (
               <span>
                 {" "}
                 · {lastTx.beforeVersion || "未知"} → {lastTx.afterVersion || lastTx.targetVersion || "最新"}
@@ -333,7 +338,10 @@ export function RuntimeBackendsSection() {
                       <span className={`badge ${item.available ? "good" : "warn"}`}>
                         {item.available ? "可用" : "未检测到"}
                       </span>
-                      <span className="badge neutral">{modeLabel(item.mode)}</span>
+                      <span className="badge neutral">
+                        {modeLabel(item.mode)}
+                        {item.mode === "env_override" && item.envKey ? ` (${item.envKey})` : ""}
+                      </span>
                       {item.version ? <span className="detail">版本 {item.version}</span> : null}
                     </div>
                     {item.resolvedPath ? (
@@ -350,6 +358,24 @@ export function RuntimeBackendsSection() {
                     {!item.available && item.error ? (
                       <div className="detail" style={{ marginTop: "4px" }}>
                         原因：{item.error}
+                      </div>
+                    ) : null}
+                    {item.warning || item.staleConfiguredPath ? (
+                      <div className="notice-banner warn" style={{ marginTop: "8px" }}>
+                        <div style={{ overflowWrap: "anywhere" }}>
+                          {item.warning ||
+                            `配置的手动路径（${item.staleConfiguredPath}）已失效，已自动回退到当前可用版本。`}
+                        </div>
+                        <div className="button-row" style={{ marginTop: "8px" }}>
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            disabled={savingBackend === item.backend}
+                            onClick={() => void updateBackendPath(item.backend, "")}
+                          >
+                            清除失效路径并恢复跟随 Shell
+                          </button>
+                        </div>
                       </div>
                     ) : null}
                   </div>

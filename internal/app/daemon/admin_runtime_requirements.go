@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -50,16 +52,19 @@ type runtimeRequirementsResponse struct {
 }
 
 type backendRuntimeInfo struct {
-	Backend        string `json:"backend"`
-	DisplayName    string `json:"displayName"`
-	Available      bool   `json:"available"`
-	Mode           string `json:"mode"`
-	ConfiguredPath string `json:"configuredPath,omitempty"`
-	ResolvedPath   string `json:"resolvedPath,omitempty"`
-	RealPath       string `json:"realPath,omitempty"`
-	Source         string `json:"source,omitempty"`
-	Version        string `json:"version,omitempty"`
-	Error          string `json:"error,omitempty"`
+	Backend             string `json:"backend"`
+	DisplayName         string `json:"displayName"`
+	Available           bool   `json:"available"`
+	Mode                string `json:"mode"`
+	ConfiguredPath      string `json:"configuredPath,omitempty"`
+	StaleConfiguredPath string `json:"staleConfiguredPath,omitempty"`
+	EnvKey              string `json:"envKey,omitempty"`
+	ResolvedPath        string `json:"resolvedPath,omitempty"`
+	RealPath            string `json:"realPath,omitempty"`
+	Source              string `json:"source,omitempty"`
+	Version             string `json:"version,omitempty"`
+	Warning             string `json:"warning,omitempty"`
+	Error               string `json:"error,omitempty"`
 }
 
 type runtimeRequirementCheck struct {
@@ -75,7 +80,7 @@ func (a *App) handleRuntimeRequirementsDetect(w http.ResponseWriter, r *http.Req
 	if refresh {
 		a.refreshRuntimeEnvironmentState()
 	}
-	payload, err := a.buildRuntimeRequirementsResponse()
+	payload, err := a.buildRuntimeRequirementsResponseWithOptions(true)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "runtime_requirements_detect_failed",
@@ -95,9 +100,29 @@ func (a *App) refreshRuntimeEnvironmentState() {
 	}
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
+		a.mu.Lock()
+		a.codexUpgradeRuntime.VisibilityCache = nil
+		if !a.codexRuntimeCapability.checking {
+			a.codexRuntimeCapability.checked = false
+			a.codexRuntimeCapability.failedAt = time.Time{}
+		}
+		if !a.codexNativeConnection.checking {
+			a.codexNativeConnection.checked = false
+			a.codexNativeConnection.failedAt = time.Time{}
+		}
+		a.mu.Unlock()
 		return
 	}
 	a.mu.Lock()
+	a.codexUpgradeRuntime.VisibilityCache = nil
+	if !a.codexRuntimeCapability.checking {
+		a.codexRuntimeCapability.checked = false
+		a.codexRuntimeCapability.failedAt = time.Time{}
+	}
+	if !a.codexNativeConnection.checking {
+		a.codexNativeConnection.checked = false
+		a.codexNativeConnection.failedAt = time.Time{}
+	}
 	if a.service != nil {
 		a.service.SetAntigravityAvailability(resolveAntigravityAvailability(baseEnv, loaded.Config.Antigravity.BinaryPath))
 		a.syncClaudeProfilesCatalogLocked(loaded.Config)
@@ -138,24 +163,28 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		})
 		return
 	}
-	nextPath := strings.TrimSpace(*req.BinaryPath)
-
-	a.adminConfigMu.Lock()
-	defer a.adminConfigMu.Unlock()
-
-	loaded, err := a.loadAdminConfig()
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, apiError{
-			Code:    "config_unavailable",
-			Message: "failed to load config",
-			Details: err.Error(),
+	nextPath := sanitizeConfiguredBinaryPathInput(*req.BinaryPath)
+	if nextPath != "" && !filepath.IsAbs(nextPath) {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "binary_path_relative",
+			Message: "指定的 CLI 路径必须是绝对路径",
+			Details: nextPath,
 		})
 		return
 	}
 
 	baseEnv := a.effectiveHeadlessBaseEnv()
 	if nextPath != "" {
-		if _, err := resolveConfiguredBackendForValidation(backend, baseEnv, nextPath); err != nil {
+		resolved, err := resolveConfiguredBackendForValidation(backend, baseEnv, nextPath)
+		if errors.Is(err, config.ErrSelfExecutableLoop) {
+			writeAPIError(w, http.StatusBadRequest, apiError{
+				Code:    "binary_path_self_loop",
+				Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
+				Details: err.Error(),
+			})
+			return
+		}
+		if err != nil {
 			writeAPIError(w, http.StatusBadRequest, apiError{
 				Code:    "binary_path_invalid",
 				Message: "指定的 CLI 路径不可执行或不存在",
@@ -163,6 +192,51 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 			})
 			return
 		}
+		if currentBinary, binErr := a.currentBinaryPath(); binErr == nil && strings.TrimSpace(currentBinary) != "" &&
+			(sameExecutablePath(currentBinary, resolved.Path) || sameExecutablePath(currentBinary, resolved.RealPath)) {
+			writeAPIError(w, http.StatusBadRequest, apiError{
+				Code:    "binary_path_self_loop",
+				Message: "指定的 CLI 路径指向当前 codex-remote 本身，会形成递归启动",
+				Details: resolved.Path,
+			})
+			return
+		}
+		if backend == agentproto.BackendCodex && (wrapper.LooksLikeVSCodeBundleCodexPath(resolved.Path) || wrapper.LooksLikeVSCodeBundleCodexPath(resolved.RealPath)) {
+			writeAPIError(w, http.StatusBadRequest, apiError{
+				Code:    "binary_path_vscode_bundle",
+				Message: "不能把独立 Codex 路径手动指向 VS Code 扩展内置二进制",
+				Details: resolved.Path,
+			})
+			return
+		}
+	}
+
+	if a.isBackendUpgradeActive(backend) {
+		writeAPIError(w, http.StatusConflict, apiError{
+			Code:    "backend_busy",
+			Message: fmt.Sprintf("正在升级 %s，暂时不能修改 CLI 路径", backend),
+		})
+		return
+	}
+	if busyReasons := a.collectBackendUpgradeBusyReasons(backend); len(busyReasons) > 0 {
+		writeAPIError(w, http.StatusConflict, apiError{
+			Code:    "backend_busy",
+			Message: fmt.Sprintf("%s 当前有活动会话或后台任务正在运行，请等待空闲后再修改 CLI 路径", backend),
+			Details: strings.Join(busyReasons, "；"),
+		})
+		return
+	}
+
+	a.adminConfigMu.Lock()
+	loaded, err := a.loadAdminConfig()
+	if err != nil {
+		a.adminConfigMu.Unlock()
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "config_unavailable",
+			Message: "failed to load config",
+			Details: err.Error(),
+		})
+		return
 	}
 
 	switch backend {
@@ -181,6 +255,7 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 	}
 
 	if err := config.WriteAppConfig(loaded.Path, loaded.Config); err != nil {
+		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "config_write_failed",
 			Message: "failed to save config",
@@ -198,9 +273,21 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		a.admin.antigravityModelsCache = nil
 		a.admin.antigravityModelsMu.Unlock()
 	}
+	a.adminConfigMu.Unlock()
+
+	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
+		tr.Carrier.StopIdleSlotsForBackend(backend, 2*time.Second)
+	}
+	a.mu.Lock()
+	var idleTargets []managedHeadlessStopTarget
+	if len(a.backendUpgradeBusyReasonsLocked(backend, "")) == 0 {
+		idleTargets = a.collectManagedHeadlessForBackendLocked(backend)
+	}
+	a.mu.Unlock()
+	a.stopManagedHeadlessTargets(idleTargets, nil)
 
 	a.refreshRuntimeEnvironmentState()
-	payload, err := a.buildRuntimeRequirementsResponse()
+	payload, err := a.buildRuntimeRequirementsResponseWithOptions(true)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "runtime_requirements_detect_failed",
@@ -210,6 +297,17 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func sanitizeConfiguredBinaryPathInput(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 {
+		if (trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"') ||
+			(trimmed[0] == '\'' && trimmed[len(trimmed)-1] == '\'') {
+			trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		}
+	}
+	return trimmed
 }
 
 func normalizeRuntimeRequirementBackend(raw string) (agentproto.Backend, bool) {
@@ -236,6 +334,10 @@ func resolveConfiguredBackendForValidation(backend agentproto.Backend, env []str
 }
 
 func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, error) {
+	return a.buildRuntimeRequirementsResponseWithOptions(true)
+}
+
+func (a *App) buildRuntimeRequirementsResponseWithOptions(includeBackendVersions bool) (runtimeRequirementsResponse, error) {
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
@@ -244,14 +346,14 @@ func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, e
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
 	}
-	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, a.effectiveHeadlessBaseEnv())
+	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, a.effectiveHeadlessBaseEnv(), includeBackendVersions)
 }
 
-func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string, baseEnv []string) (runtimeRequirementsResponse, error) {
+func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string, baseEnv []string, includeBackendVersions bool) (runtimeRequirementsResponse, error) {
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
 	}
-	codexRealBinary, source := resolvedCodexRealBinarySetting(loaded)
+	codexRealBinary, source := resolvedCodexRealBinarySettingWithEnv(loaded, baseEnv)
 	lookupMode := codexBinaryLookupMode(codexRealBinary)
 	codexDetailed, resolveErr := wrapper.ResolveNormalCodexBinaryPreviewWithEnv(baseEnv, codexRealBinary)
 	resolvedRealBinary := ""
@@ -391,7 +493,7 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	if source == "default" || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex") || strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.exe") {
 		codexConfigured = ""
 	}
-	backends := buildBackendRuntimeInfos(baseEnv, []backendRuntimeProbeSpec{
+	specs := []backendRuntimeProbeSpec{
 		{
 			Backend:        string(agentproto.BackendCodex),
 			DisplayName:    "Codex",
@@ -424,7 +526,21 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Resolved:       antigravityDetailed,
 			ResolveErr:     antigravityResolveErr,
 		},
-	})
+	}
+	backends := buildBackendRuntimeInfos(baseEnv, specs, includeBackendVersions)
+	for _, info := range backends {
+		if !info.Available || (strings.TrimSpace(info.StaleConfiguredPath) == "" && strings.TrimSpace(info.Warning) == "") {
+			continue
+		}
+		hasWarn = true
+		checks = append(checks, runtimeRequirementCheck{
+			ID:      info.Backend + "_stale_path",
+			Title:   info.DisplayName + " 手动路径已失效",
+			Status:  runtimeRequirementStatusWarn,
+			Summary: strings.TrimSpace(info.Warning),
+			Detail:  strings.TrimSpace(info.StaleConfiguredPath),
+		})
+	}
 
 	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady)
 	summary := "当前机器已满足基础运行条件，可以继续后面的可选配置。"
@@ -466,27 +582,30 @@ type backendRuntimeProbeSpec struct {
 	ResolveErr     error
 }
 
-func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec) []backendRuntimeInfo {
+func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec, includeBackendVersions bool) []backendRuntimeInfo {
 	out := make([]backendRuntimeInfo, len(specs))
 	var wg sync.WaitGroup
 	for i, spec := range specs {
-		mode := backendResolutionMode(baseEnv, spec)
+		mode, envKey := backendResolutionMode(baseEnv, spec)
 		info := backendRuntimeInfo{
-			Backend:        spec.Backend,
-			DisplayName:    spec.DisplayName,
-			Available:      spec.ResolveErr == nil && strings.TrimSpace(spec.Resolved.Path) != "",
-			Mode:           mode,
-			ConfiguredPath: strings.TrimSpace(spec.ConfiguredPath),
-			ResolvedPath:   strings.TrimSpace(spec.Resolved.Path),
-			RealPath:       strings.TrimSpace(spec.Resolved.RealPath),
-			Source:         string(spec.Resolved.Source),
-			Error:          errorDetail(spec.ResolveErr),
+			Backend:             spec.Backend,
+			DisplayName:         spec.DisplayName,
+			Available:           spec.ResolveErr == nil && strings.TrimSpace(spec.Resolved.Path) != "",
+			Mode:                mode,
+			ConfiguredPath:      strings.TrimSpace(spec.ConfiguredPath),
+			StaleConfiguredPath: strings.TrimSpace(spec.Resolved.StaleConfiguredPath),
+			EnvKey:              strings.TrimSpace(envKey),
+			ResolvedPath:        strings.TrimSpace(spec.Resolved.Path),
+			RealPath:            strings.TrimSpace(spec.Resolved.RealPath),
+			Source:              string(spec.Resolved.Source),
+			Warning:             strings.TrimSpace(spec.Resolved.FallbackWarning),
+			Error:               errorDetail(spec.ResolveErr),
 		}
 		if info.RealPath == "" && info.ResolvedPath != "" {
 			info.RealPath = canonicalSymlinkOrClean(info.ResolvedPath)
 		}
 		out[i] = info
-		if info.Available {
+		if info.Available && includeBackendVersions {
 			idx := i
 			binaryPath := info.ResolvedPath
 			wg.Add(1)
@@ -502,24 +621,34 @@ func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec)
 	return out
 }
 
-func backendResolutionMode(baseEnv []string, spec backendRuntimeProbeSpec) string {
-	if spec.Resolved.Source == config.BinarySourceEnvOverride {
-		return "env_override"
+func lookupRuntimeEnv(env []string, key string) string {
+	if runtime.GOOS == "windows" {
+		return envutil.LookupFoldOrEmpty(env, key)
 	}
-	if spec.EnvOverrideKey != "" && strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, spec.EnvOverrideKey)) != "" {
-		return "env_override"
+	return envutil.LookupOrEmpty(env, key)
+}
+
+func backendResolutionMode(baseEnv []string, spec backendRuntimeProbeSpec) (string, string) {
+	if envKey := strings.TrimSpace(spec.Resolved.EnvKey); envKey != "" {
+		return "env_override", envKey
+	}
+	if spec.EnvOverrideKey != "" && strings.TrimSpace(lookupRuntimeEnv(baseEnv, spec.EnvOverrideKey)) != "" {
+		return "env_override", spec.EnvOverrideKey
 	}
 	if spec.Backend == string(agentproto.BackendAntigravity) {
 		for _, k := range []string{config.AntigravityConfiguredBinaryEnv, config.AntigravityBinaryEnv, config.AntigravityAltBinaryEnv} {
-			if strings.TrimSpace(envutil.LookupOrEmpty(baseEnv, k)) != "" {
-				return "env_override"
+			if strings.TrimSpace(lookupRuntimeEnv(baseEnv, k)) != "" {
+				return "env_override", k
 			}
 		}
 	}
-	if spec.Resolved.Source == config.BinarySourceConfigOverride || strings.TrimSpace(spec.ConfiguredPath) != "" {
-		return "manual_config"
+	if spec.Resolved.Source == config.BinarySourceEnvOverride {
+		return "env_override", spec.EnvOverrideKey
 	}
-	return "follow_shell"
+	if spec.Resolved.Source == config.BinarySourceConfigOverride || strings.TrimSpace(spec.ConfiguredPath) != "" {
+		return "manual_config", ""
+	}
+	return "follow_shell", ""
 }
 
 func probeCLIVersionString(ctx context.Context, binaryPath string, baseEnv []string) string {
@@ -594,7 +723,7 @@ func resolveClaudeForRequirements(baseEnv []string, configured string) (config.R
 			Source:   config.BinarySourceUserShellPATH,
 		}, nil
 	}
-	return config.ResolveClaudeBinaryDetailed(baseEnv, configured)
+	return config.ResolveClaudeBinaryWithStaleFallback(baseEnv, configured)
 }
 
 func resolveOpenCodeForRequirements(baseEnv []string, configured string) (config.ResolvedBackendBinary, error) {
@@ -609,7 +738,7 @@ func resolveOpenCodeForRequirements(baseEnv []string, configured string) (config
 			Source:   config.BinarySourceUserShellPATH,
 		}, nil
 	}
-	return config.ResolveOpenCodeBinaryDetailed(baseEnv, configured)
+	return config.ResolveOpenCodeBinaryWithStaleFallback(baseEnv, configured)
 }
 
 func resolveAntigravityForRequirements(baseEnv []string, configured string) (config.ResolvedBackendBinary, error) {
@@ -624,7 +753,7 @@ func resolveAntigravityForRequirements(baseEnv []string, configured string) (con
 			Source:   config.BinarySourceUserShellPATH,
 		}, nil
 	}
-	return config.ResolveAntigravityBinaryDetailed(baseEnv, configured)
+	return config.ResolveAntigravityBinaryWithStaleFallback(baseEnv, configured)
 }
 
 func checkBackendBinaryRequirement(id, title, subject, resolved string, resolveErr error) (runtimeRequirementCheck, bool) {
@@ -654,7 +783,11 @@ func errorDetail(err error) string {
 }
 
 func resolvedCodexRealBinarySetting(loaded config.LoadedAppConfig) (string, string) {
-	if value := strings.TrimSpace(os.Getenv(config.CodexRealBinaryEnv)); value != "" {
+	return resolvedCodexRealBinarySettingWithEnv(loaded, os.Environ())
+}
+
+func resolvedCodexRealBinarySettingWithEnv(loaded config.LoadedAppConfig, baseEnv []string) (string, string) {
+	if value := strings.TrimSpace(lookupRuntimeEnv(baseEnv, config.CodexRealBinaryEnv)); value != "" {
 		return value, "env_override"
 	}
 	if value := strings.TrimSpace(loaded.Config.Wrapper.CodexRealBinary); value != "" {

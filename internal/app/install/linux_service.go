@@ -134,15 +134,20 @@ func renderSystemdUserUnit(state InstallState) (string, error) {
 		"Environment=XDG_CONFIG_HOME=" + systemdEscapeValue(configHome),
 		"Environment=XDG_DATA_HOME=" + systemdEscapeValue(dataHome),
 		"Environment=XDG_STATE_HOME=" + systemdEscapeValue(stateHome),
+	}
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		lines = append(lines, "Environment=SHELL="+systemdEscapeValue(shell))
+	}
+	lines = append(lines,
 		"Restart=on-failure",
 		"RestartSec=2s",
-		"StandardOutput=append:" + serviceLogPath,
-		"StandardError=append:" + serviceLogPath,
+		"StandardOutput=append:"+serviceLogPath,
+		"StandardError=append:"+serviceLogPath,
 		"",
 		"[Install]",
 		"WantedBy=default.target",
 		"",
-	}
+	)
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -319,17 +324,37 @@ func systemdEscapeExecWord(value string) string {
 }
 
 func systemdUserServicePATH() string {
-	if shellPath, err := systemdShellEnvLookup(os.Environ(), "PATH"); err == nil {
-		parts := normalizePathList(shellPath)
-		if len(parts) > 0 {
-			return strings.Join(parts, servicePathListSeparator())
-		}
+	candidates := make([]string, 0, 2)
+	if shellPath, err := systemdShellEnvLookup(os.Environ(), "PATH"); err == nil && strings.TrimSpace(shellPath) != "" {
+		candidates = append(candidates, shellPath)
 	}
-	parts := normalizePathList(os.Getenv("PATH"))
+	if currentPath := strings.TrimSpace(os.Getenv("PATH")); currentPath != "" {
+		candidates = append(candidates, currentPath)
+	}
+	parts := mergeNormalizedPathLists(candidates...)
 	if len(parts) == 0 {
 		return strings.Join(defaultSystemdUserPATH, servicePathListSeparator())
 	}
 	return strings.Join(parts, servicePathListSeparator())
+}
+
+func mergeNormalizedPathLists(values ...string) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, value := range values {
+		for _, part := range normalizePathList(value) {
+			key := part
+			if serviceRuntimeGOOS == "windows" {
+				key = strings.ToLower(key)
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func normalizePathList(value string) []string {

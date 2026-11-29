@@ -49,7 +49,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	}
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
-		stateDir = strings.TrimSpace(a.headlessRuntime.Paths.StateDir)
+		stateDir = strings.TrimSpace(a.snapshotHeadlessRuntime().Paths.StateDir)
 	}
 	if stateDir == "" {
 		stateDir = "."

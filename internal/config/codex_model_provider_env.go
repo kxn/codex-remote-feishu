@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -56,7 +57,7 @@ const (
 
 const (
 	codexConfigFileName        = "config.toml"
-	codexShellLookupTimeout    = 10 * time.Second
+	codexShellLookupTimeout    = 4 * time.Second
 	codexShellLookupValueStart = "__CODEX_REMOTE_ENV_VALUE_START__"
 	codexShellLookupValueEnd   = "__CODEX_REMOTE_ENV_VALUE_END__"
 	userShellPATHCacheTTL      = 20 * time.Second
@@ -64,6 +65,7 @@ const (
 
 type userShellPATHCacheEntry struct {
 	value     string
+	err       error
 	fetchedAt time.Time
 }
 
@@ -71,6 +73,7 @@ var (
 	lookupUserShellEnvValue = lookupUserShellEnvValueReal
 	userShellPATHCacheMu    sync.Mutex
 	userShellPATHCache      = map[string]userShellPATHCacheEntry{}
+	userShellPATHInflight   = map[string]chan struct{}{}
 )
 
 // InvalidateUserShellEnvCache clears the short-lived cache of user shell PATH
@@ -78,6 +81,7 @@ var (
 func InvalidateUserShellEnvCache() {
 	userShellPATHCacheMu.Lock()
 	clear(userShellPATHCache)
+	clear(userShellPATHInflight)
 	userShellPATHCacheMu.Unlock()
 }
 
@@ -126,18 +130,18 @@ func buildCodexChildEnv(currentEnv, proxyEnv, args []string, supplementProvider 
 
 func SupplementDetachedPATH(env []string) []string {
 	separator := string(os.PathListSeparator)
-	prependParts := normalizePathListBySeparator(envutil.LookupOrEmpty(env, PrependPATHOverrideEnv), separator)
+	prependParts := normalizePathListBySeparator(lookupPlatformEnvOrEmpty(env, PrependPATHOverrideEnv), separator)
 	var base string
 	if shellPath, err := lookupUserShellEnvValue(env, "PATH"); err == nil {
-		base = mergePATHValue(envutil.LookupOrEmpty(env, "PATH"), shellPath)
+		base = mergePATHValue(lookupPlatformEnvOrEmpty(env, "PATH"), shellPath)
 	} else {
-		base = strings.Join(normalizePathListBySeparator(envutil.LookupOrEmpty(env, "PATH"), separator), separator)
+		base = strings.Join(normalizePathListBySeparator(lookupPlatformEnvOrEmpty(env, "PATH"), separator), separator)
 	}
 	merged := mergePATHLists(separator, prependParts, normalizePathListBySeparator(base, separator))
 	if strings.TrimSpace(merged) == "" {
 		return env
 	}
-	return envutil.Upsert(env, "PATH", merged)
+	return upsertPlatformEnv(env, "PATH", merged)
 }
 
 func ResolveCodexModelProviderEnv(args []string, env []string) (CodexModelProviderEnvInfo, error) {
@@ -378,44 +382,53 @@ func lookupUserShellEnvValueReal(env []string, key string) (string, error) {
 	}
 	if strings.EqualFold(strings.TrimSpace(key), "PATH") {
 		cacheKey := userShellPATHCacheKey(env)
-		userShellPATHCacheMu.Lock()
-		entry, ok := userShellPATHCache[cacheKey]
-		userShellPATHCacheMu.Unlock()
-		if ok && time.Since(entry.fetchedAt) < userShellPATHCacheTTL && strings.TrimSpace(entry.value) != "" {
-			return entry.value, nil
-		}
-		value, err := lookupPlatformShellEnvValue(env, key)
-		if err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(value) != "" {
+		for {
 			userShellPATHCacheMu.Lock()
-			userShellPATHCache[cacheKey] = userShellPATHCacheEntry{
-				value:     value,
-				fetchedAt: time.Now(),
+			if entry, ok := userShellPATHCache[cacheKey]; ok && time.Since(entry.fetchedAt) < userShellPATHCacheTTL {
+				userShellPATHCacheMu.Unlock()
+				return entry.value, entry.err
 			}
+			if waitCh, inFlight := userShellPATHInflight[cacheKey]; inFlight {
+				userShellPATHCacheMu.Unlock()
+				<-waitCh
+				continue
+			}
+			waitCh := make(chan struct{})
+			userShellPATHInflight[cacheKey] = waitCh
 			userShellPATHCacheMu.Unlock()
+
+			value, err := lookupPlatformShellEnvValue(env, key)
+			if err == nil && strings.TrimSpace(value) == "" {
+				err = fmt.Errorf("lookup codex env %q: shell returned empty PATH", key)
+			}
+
+			userShellPATHCacheMu.Lock()
+			// Only populate cache if the inflight slot was not invalidated mid-probe.
+			if userShellPATHInflight[cacheKey] == waitCh {
+				userShellPATHCache[cacheKey] = userShellPATHCacheEntry{
+					value:     value,
+					err:       err,
+					fetchedAt: time.Now(),
+				}
+				delete(userShellPATHInflight, cacheKey)
+			}
+			close(waitCh)
+			userShellPATHCacheMu.Unlock()
+			return value, err
 		}
-		return value, nil
 	}
 	return lookupPlatformShellEnvValue(env, key)
 }
 
 func userShellPATHCacheKey(env []string) string {
-	home := strings.TrimSpace(envutil.LookupOrEmpty(env, "HOME"))
-	if home == "" {
-		home = strings.TrimSpace(envutil.LookupOrEmpty(env, "USERPROFILE"))
-	}
-	if home == "" {
-		home = currentUserHomeDir()
-	}
-	return home + "\x00" + strings.TrimSpace(envutil.LookupOrEmpty(env, "SHELL")) + "\x00" + strings.TrimSpace(envutil.LookupOrEmpty(env, "ZDOTDIR"))
+	home := homeDirFromEnv(env)
+	return home + "\x00" + strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "SHELL")) + "\x00" + strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "ZDOTDIR"))
 }
 
 func shellLookupArgs(shellType codexShellType, key string) []string {
 	script := shellLookupScript(shellType, key)
 	switch shellType {
-	case codexShellBash, codexShellZsh:
+	case codexShellBash, codexShellZsh, codexShellFish:
 		return []string{"-ilc", script}
 	default:
 		return []string{"-lc", script}
@@ -423,17 +436,28 @@ func shellLookupArgs(shellType codexShellType, key string) []string {
 }
 
 func detectUserShell(env []string) (codexShellType, string) {
-	envMap := envutil.ToMap(env)
-	candidates := []string{
-		currentUserShellFromPasswd(),
-		strings.TrimSpace(envMap["SHELL"]),
-		"/bin/bash",
-		"/bin/zsh",
-		"/usr/bin/fish",
-		"/opt/homebrew/bin/fish",
-		"/bin/sh",
+	if explicit := strings.TrimSpace(lookupPlatformEnvOrEmpty(env, "SHELL")); explicit != "" {
+		if shellType, shellPath := supportedShell(explicit); shellPath != "" {
+			return shellType, shellPath
+		}
 	}
-	for _, candidate := range candidates {
+	if macShell := macOSUserLoginShell(env); macShell != "" {
+		if shellType, shellPath := supportedShell(macShell); shellPath != "" {
+			return shellType, shellPath
+		}
+	}
+	if passwdShell := currentUserShellFromPasswd(); passwdShell != "" {
+		if shellType, shellPath := supportedShell(passwdShell); shellPath != "" {
+			return shellType, shellPath
+		}
+	}
+	var fallbacks []string
+	if runtime.GOOS == "darwin" {
+		fallbacks = []string{"/bin/zsh", "/bin/bash", "/opt/homebrew/bin/fish", "/usr/bin/fish", "/bin/sh"}
+	} else {
+		fallbacks = []string{"/bin/zsh", "/bin/bash", "/usr/bin/fish", "/opt/homebrew/bin/fish", "/bin/sh"}
+	}
+	for _, candidate := range fallbacks {
 		shellType, shellPath := supportedShell(candidate)
 		if shellPath != "" {
 			return shellType, shellPath
@@ -503,9 +527,6 @@ func shellLookupScript(shellType codexShellType, key string) string {
 	switch shellType {
 	case codexShellBash:
 		builder.WriteString("if [ -z \"$BASH_ENV\" ] && [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\" >/dev/null 2>&1 || true; fi\n")
-	case codexShellZsh:
-		builder.WriteString("if [ -n \"$ZDOTDIR\" ]; then rc=\"$ZDOTDIR/.zshrc\"; else rc=\"$HOME/.zshrc\"; fi\n")
-		builder.WriteString("if [ -r \"$rc\" ]; then . \"$rc\" >/dev/null 2>&1 || true; fi\n")
 	case codexShellFish:
 		builder.WriteString("printf '%s' '" + codexShellLookupValueStart + "'\n")
 		if strings.EqualFold(strings.TrimSpace(key), "PATH") {
@@ -524,18 +545,18 @@ func shellLookupScript(shellType codexShellType, key string) string {
 	return builder.String()
 }
 
-func parseShellLookupValue(raw []byte) string {
+func parseShellLookupValue(raw []byte) (string, error) {
 	output := string(raw)
 	start := strings.LastIndex(output, codexShellLookupValueStart)
 	if start < 0 {
-		return ""
+		return "", fmt.Errorf("missing shell lookup start sentinel")
 	}
 	start += len(codexShellLookupValueStart)
 	end := strings.Index(output[start:], codexShellLookupValueEnd)
 	if end < 0 {
-		return ""
+		return "", fmt.Errorf("missing shell lookup end sentinel")
 	}
-	return output[start : start+end]
+	return strings.TrimSpace(output[start : start+end]), nil
 }
 
 func ensureHomeEnv(env []string) []string {
@@ -606,8 +627,8 @@ func normalizePathListBySeparator(value, separator string) []string {
 	seen := make(map[string]struct{}, len(parts))
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
+		part = stripPathEntryQuotes(part)
+		if part == "" || part == "." {
 			continue
 		}
 		key := part

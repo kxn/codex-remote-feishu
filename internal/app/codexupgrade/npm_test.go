@@ -53,3 +53,43 @@ func TestInstallGlobalRunsExpectedNPMCommand(t *testing.T) {
 		t.Fatalf("command = %q", got)
 	}
 }
+
+func TestLookupLatestVersionUsesNPMRCAndNoProxy(t *testing.T) {
+	var gotAccept string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAccept = r.Header.Get("Accept")
+		_, _ = w.Write([]byte(`{"dist-tags":{"latest":"0.170.0"}}`))
+	}))
+	defer server.Close()
+
+	home := t.TempDir()
+	npmrc := filepath.Join(home, ".npmrc")
+	if err := os.WriteFile(npmrc, []byte("@openai:registry="+server.URL+"\nregistry=http://127.0.0.1:9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid HTTP_PROXY must be bypassed when NO_PROXY matches 127.0.0.1.
+	env := []string{
+		"HOME=" + home,
+		"HTTP_PROXY=http://127.0.0.1:1",
+		"HTTPS_PROXY=http://127.0.0.1:1",
+		"NO_PROXY=127.0.0.1,localhost",
+	}
+	ver, err := LookupLatestVersion(context.Background(), LatestVersionOptions{
+		PackageName: "@openai/codex",
+		Env:         env,
+	})
+	if err != nil {
+		t.Fatalf("LookupLatestVersion via .npmrc + NO_PROXY: %v", err)
+	}
+	if ver != "0.170.0" {
+		t.Fatalf("ver = %q, want 0.170.0", ver)
+	}
+	if !strings.Contains(gotAccept, "application/vnd.npm.install-v1+json") {
+		t.Fatalf("expected install-v1 Accept header, got %q", gotAccept)
+	}
+
+	// npm_config_registry overrides .npmrc.
+	if resolved := resolveNPMRegistryURL("", "@openai/codex", append(env, "npm_config_registry=https://override.example")); resolved != "https://override.example" {
+		t.Fatalf("resolved registry = %q", resolved)
+	}
+}

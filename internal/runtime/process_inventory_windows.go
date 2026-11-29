@@ -3,10 +3,18 @@
 package relayruntime
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
+	"unicode"
 	"unsafe"
 
+	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	"golang.org/x/sys/windows"
 )
 
@@ -36,10 +44,14 @@ func listCurrentUserProcesses() ([]HostProcess, error) {
 	}
 
 	procs := make([]HostProcess, 0, 64)
+	hasJSRuntime := false
 	for {
 		pid := int(entry.ProcessID)
 		if pid > 0 {
 			if proc, ok := inspectWindowsUserProcess(pid, int(entry.ParentProcessID), selfSID); ok {
+				if isJSRuntimeExecutable(proc.ExePath) {
+					hasJSRuntime = true
+				}
 				procs = append(procs, proc)
 			}
 		}
@@ -51,6 +63,9 @@ func listCurrentUserProcesses() ([]HostProcess, error) {
 			break
 		}
 		break
+	}
+	if hasJSRuntime {
+		enrichWindowsJSRuntimeCommandLines(procs)
 	}
 	return procs, nil
 }
@@ -85,13 +100,8 @@ func inspectWindowsUserProcess(pid, ppid int, selfSID *windows.SID) (HostProcess
 		return HostProcess{}, false
 	}
 
-	buf := make([]uint16, 1024)
-	size := uint32(len(buf))
-	exePath := ""
-	if err := windows.QueryFullProcessImageName(hProc, 0, &buf[0], &size); err == nil {
-		exePath = windows.UTF16ToString(buf[:size])
-	}
-	startTime, _ := processStartTime(pid)
+	exePath := queryWindowsProcessImagePath(hProc)
+	startTime, _ := processStartTimeFromHandle(hProc)
 	return HostProcess{
 		PID:       pid,
 		PPID:      ppid,
@@ -100,4 +110,106 @@ func inspectWindowsUserProcess(pid, ppid int, selfSID *windows.SID) (HostProcess
 		RealExe:   canonicalInventoryPath(exePath),
 		CmdLine:   filepath.Base(exePath),
 	}, true
+}
+
+func queryWindowsProcessImagePath(hProc windows.Handle) string {
+	size := uint32(1024)
+	for size <= 32768 {
+		buf := make([]uint16, size)
+		n := uint32(len(buf))
+		err := windows.QueryFullProcessImageName(hProc, 0, &buf[0], &n)
+		if err == nil {
+			return windows.UTF16ToString(buf[:n])
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+			return ""
+		}
+		size *= 2
+	}
+	return ""
+}
+
+type windowsCIMProcessInfo struct {
+	ProcessId       int    `json:"ProcessId"`
+	ParentProcessId int    `json:"ParentProcessId"`
+	CommandLine     string `json:"CommandLine"`
+}
+
+func enrichWindowsJSRuntimeCommandLines(procs []HostProcess) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := execlaunch.CommandContext(ctx,
+		"powershell.exe",
+		"-NoProfile",
+		"-NonInteractive",
+		"-Command",
+		"Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress",
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return
+	}
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 {
+		return
+	}
+	var items []windowsCIMProcessInfo
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return
+		}
+	} else {
+		var single windowsCIMProcessInfo
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return
+		}
+		items = []windowsCIMProcessInfo{single}
+	}
+	byPID := make(map[int]windowsCIMProcessInfo, len(items))
+	for _, item := range items {
+		if item.ProcessId > 0 && strings.TrimSpace(item.CommandLine) != "" {
+			byPID[item.ProcessId] = item
+		}
+	}
+	for i := range procs {
+		if !isJSRuntimeExecutable(procs[i].ExePath) {
+			continue
+		}
+		info, ok := byPID[procs[i].PID]
+		if !ok {
+			continue
+		}
+		if procs[i].PPID > 0 && info.ParentProcessId > 0 && procs[i].PPID != info.ParentProcessId {
+			continue
+		}
+		procs[i].CmdLine = strings.TrimSpace(info.CommandLine)
+		procs[i].Args = splitWindowsCommandLine(info.CommandLine)
+	}
+}
+
+func splitWindowsCommandLine(raw string) []string {
+	var args []string
+	var cur strings.Builder
+	inQuote := false
+	hasToken := false
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r == '"':
+			inQuote = !inQuote
+			hasToken = true
+		case !inQuote && unicode.IsSpace(r):
+			if hasToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		default:
+			cur.WriteRune(r)
+			hasToken = true
+		}
+	}
+	if hasToken {
+		args = append(args, cur.String())
+	}
+	return args
 }

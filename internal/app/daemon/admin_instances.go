@@ -8,6 +8,7 @@ import (
 	"time"
 
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -37,7 +38,10 @@ func (a *App) createManagedHeadlessInstance(workspaceRoot, displayName string) (
 	if err != nil {
 		return adminInstanceSummary{}, err
 	}
-	cfg := a.headlessRuntime
+	if a.isBackendUpgradeActive(agentproto.BackendCodex) {
+		return adminInstanceSummary{}, fmt.Errorf("codex upgrade is in progress")
+	}
+	cfg := a.snapshotHeadlessRuntime()
 	if strings.TrimSpace(cfg.BinaryPath) == "" {
 		return adminInstanceSummary{}, fmt.Errorf("headless binary is not configured")
 	}
@@ -64,8 +68,17 @@ func (a *App) createManagedHeadlessInstance(workspaceRoot, displayName string) (
 
 	requestedAt := time.Now().UTC()
 	a.mu.Lock()
+	if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) || a.shuttingDown {
+		killGrace := a.headlessRuntime.KillGrace
+		a.mu.Unlock()
+		if pid > 0 && a.stopProcess != nil {
+			_ = a.stopProcess(pid, killGrace)
+		}
+		return adminInstanceSummary{}, fmt.Errorf("codex upgrade is in progress")
+	}
 	a.managedHeadlessRuntime.Processes[instanceID] = &headlessruntime.Process{
 		InstanceID:    instanceID,
+		Backend:       agentproto.BackendCodex,
 		PID:           pid,
 		RequestedAt:   requestedAt,
 		StartedAt:     requestedAt,

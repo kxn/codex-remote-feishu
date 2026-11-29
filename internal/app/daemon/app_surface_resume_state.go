@@ -676,6 +676,9 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 		if recovery == nil {
 			continue
 		}
+		if a.isBackendUpgradeActiveLocked(normalizeDaemonBackend(agentproto.Backend(recovery.Entry.Backend))) {
+			continue
+		}
 		if !surfaceResumeRecoveryDue(recovery, now) {
 			continue
 		}

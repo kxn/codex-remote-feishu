@@ -36,10 +36,14 @@ func (a *App) probeCodexNativeAvailabilityLocked() (bool, string) {
 	}
 	evidence, _, reservedEnvKeys, _ := a.effectiveCodexNativeConnectionLocked()
 	oauth, oauthPresent := a.codexOAuthProfileState.current()
-	if a.probeCodexNative != nil {
-		return a.probeCodexNative(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
+	var baseEnv []string
+	if len(a.headlessRuntime.BaseEnv) > 0 {
+		baseEnv = append([]string(nil), a.headlessRuntime.BaseEnv...)
 	}
-	return probeCodexNativeAvailability(a.headlessRuntime.BaseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
+	if a.probeCodexNative != nil {
+		return a.probeCodexNative(baseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
+	}
+	return probeCodexNativeAvailability(baseEnv, evidence, reservedEnvKeys, oauth, oauthPresent)
 }
 
 func (a *App) materializeCodexProfileSummariesLocked(cfg config.AppConfig) []state.CodexProfileSummary {

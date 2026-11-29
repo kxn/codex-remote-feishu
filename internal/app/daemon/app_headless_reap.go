@@ -27,13 +27,14 @@ func (a *App) reapIdleHeadless(now time.Time) {
 	if len(targets) == 0 {
 		return
 	}
+	killGrace := a.headlessRuntime.KillGrace
 
 	results := make([]managedHeadlessIdleStopResult, 0, len(targets))
 	a.mu.Unlock()
 	for _, target := range targets {
 		results = append(results, managedHeadlessIdleStopResult{
 			Target: target,
-			Err:    a.stopProcess(target.PID, a.headlessRuntime.KillGrace),
+			Err:    a.stopProcess(target.PID, killGrace),
 		})
 	}
 	a.mu.Lock()

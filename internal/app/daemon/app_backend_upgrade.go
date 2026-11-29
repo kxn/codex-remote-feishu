@@ -228,13 +228,9 @@ func (a *App) preflightBackendUpgrade(ctx context.Context, backend agentproto.Ba
 	result.HasUpdate = ins.HasUpdate
 	result.Problem = ins.Problem
 
-	// Query TeamCarrierRuntime strictly outside a.mu to preserve lock order.
-	var busyTeam []teamBackendBusySlot
-	var idleTeam []teamBackendIdleSlot
-	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
-		busyTeam, idleTeam = tr.Carrier.InspectBackendSlots(backend)
-	}
-	result.TeamIdleCount = len(idleTeam)
+	// Query TeamRuntime strictly outside a.mu to preserve lock order.
+	teamBusyReasons, blockedReasons, teamIdleCount := a.collectTeamBusyReasons(backend)
+	result.TeamIdleCount = teamIdleCount
 
 	a.mu.Lock()
 	listProcsFn := a.codexUpgradeRuntime.ListProcesses
@@ -245,46 +241,44 @@ func (a *App) preflightBackendUpgrade(ctx context.Context, backend agentproto.Ba
 
 	result.ManagedIdleCount = len(managedIdleTargets)
 
-	blockedReasons := make([]string, 0, len(sessionBusy)+len(busyTeam)+1)
+	var allBlocked []string
+	var allBusy []codexUpgradeBusyReason
 	if activeTx != nil {
 		activeBackend := normalizeDaemonBackend(activeTx.Backend)
 		result.ActiveUpgradeBackend = string(activeBackend)
-		sessionBusy = append([]codexUpgradeBusyReason{{
+		allBusy = append(allBusy, codexUpgradeBusyReason{
 			SurfaceID: activeTx.InitiatorSurface,
 			Reason:    "upgrade_running",
-		}}, sessionBusy...)
-		blockedReasons = append(blockedReasons, fmt.Sprintf("当前正在升级 %s", backendupgrade.DisplayName(activeBackend)))
+		})
+		allBlocked = append(allBlocked, fmt.Sprintf("当前正在升级 %s", backendupgrade.DisplayName(activeBackend)))
 	}
 	for _, r := range sessionBusy {
 		if r.Reason == "upgrade_running" {
 			continue
 		}
-		blockedReasons = append(blockedReasons, describeBusyReasonHuman(r))
+		allBusy = append(allBusy, r)
+		allBlocked = append(allBlocked, describeBusyReasonHuman(r))
 	}
-	for _, slot := range busyTeam {
-		sessionBusy = append(sessionBusy, codexUpgradeBusyReason{
-			InstanceID: slot.InstanceID,
-			Reason:     "team_slot_active",
-		})
-		blockedReasons = append(blockedReasons, fmt.Sprintf("AI Team 角色 %s 正在运行中", xutil.FirstNonEmpty(strings.TrimSpace(slot.RoleID), strings.TrimSpace(slot.InstanceID))))
-	}
-	result.BusyReasons = sessionBusy
-	result.BlockedReasons = dedupeNonEmptyStrings(blockedReasons)
+	allBusy = append(allBusy, teamBusyReasons...)
+	allBlocked = append(allBlocked, blockedReasons...)
+	result.BusyReasons = allBusy
+	result.BlockedReasons = dedupeNonEmptyStrings(allBlocked)
 
 	if listProcsFn == nil {
 		listProcsFn = relayruntime.ListCurrentUserProcesses
 	}
-	if ins.ResolvedBinary != "" || ins.RealBinary != "" || ins.PackageRoot != "" {
+	if ins.ResolvedBinary != "" || ins.RealBinary != "" || ins.PackageRoot != "" || len(ins.ExtraMatchRoots) > 0 {
 		if procs, procErr := listProcsFn(); procErr == nil {
-			managedRoots := a.allManagedDaemonPIDs()
+			managedRoots := append(a.allManagedDaemonPIDs(), os.Getpid())
 			excludePIDs := relayruntime.ExpandProcessTreePIDs(procs, managedRoots)
 			excludePIDs[os.Getpid()] = true
 			ext := relayruntime.MatchBackendExternalProcesses(procs, relayruntime.BackendProcessMatchOptions{
-				Backend:        string(backend),
-				ResolvedBinary: ins.ResolvedBinary,
-				RealBinary:     ins.RealBinary,
-				PackageRoot:    ins.PackageRoot,
-				ExcludePIDs:    excludePIDs,
+				Backend:         string(backend),
+				ResolvedBinary:  ins.ResolvedBinary,
+				RealBinary:      ins.RealBinary,
+				PackageRoot:     ins.PackageRoot,
+				ExtraMatchRoots: ins.ExtraMatchRoots,
+				ExcludePIDs:     excludePIDs,
 			})
 			result.ExternalProcesses = toExternalProcessInfos(ext)
 		} else {
@@ -305,55 +299,55 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 		return codexupgraderuntime.TransactionSnapshot{}, err
 	}
 	if preflight.ActiveUpgradeBackend != "" {
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("已有 %s 升级任务正在运行中", backendupgrade.DisplayName(normalizeDaemonBackend(agentproto.Backend(preflight.ActiveUpgradeBackend))))
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 已有 %s 升级任务正在运行中", ErrBackendUpgradeActive, backendupgrade.DisplayName(normalizeDaemonBackend(agentproto.Backend(preflight.ActiveUpgradeBackend))))
 	}
 	if !preflight.Upgradeable {
 		if preflight.Inspection.Strategy == backendupgrade.StrategyVSCodeBundle {
-			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("current codex binary is backed by a vscode bundle")
+			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: current codex binary is backed by a vscode bundle", ErrBackendUpgradeUnsupported)
 		}
 		if strings.TrimSpace(preflight.Problem) != "" {
-			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%s", preflight.Problem)
+			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: %s", ErrBackendUpgradeUnsupported, preflight.Problem)
 		}
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("当前 %s 环境不支持自动升级", displayName)
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 当前 %s 环境不支持自动升级", ErrBackendUpgradeUnsupported, displayName)
 	}
 
 	targetVersion := strings.TrimSpace(preflight.TargetVersion)
 	if strings.TrimSpace(req.ExpectedVersion) != "" {
+		if strings.TrimSpace(preflight.LatestVersion) != "" && !sameVersionLabel(req.ExpectedVersion, preflight.LatestVersion) {
+			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 目标版本已变为 %s（请求为 %s），请刷新后重试", ErrBackendUpgradeVersionMismatch, preflight.LatestVersion, strings.TrimSpace(req.ExpectedVersion))
+		}
 		targetVersion = strings.TrimSpace(req.ExpectedVersion)
 	}
 	if preflight.Inspection.Strategy == backendupgrade.StrategyNPMGlobal {
 		if targetVersion == "" {
-			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("missing target version for %s upgrade", displayName)
+			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: missing target version for %s upgrade", ErrBackendUpgradeUnsupported, displayName)
 		}
 		hasUpdate := preflight.HasUpdate || (strings.TrimSpace(req.ExpectedVersion) != "" && strings.TrimSpace(preflight.LatestVersion) == "" && targetVersion != strings.TrimSpace(preflight.CurrentVersion))
 		if !hasUpdate || targetVersion == preflight.CurrentVersion {
-			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("当前 %s 已是版本 %s", displayName, xutil.FirstNonEmpty(preflight.CurrentVersion, "latest"))
+			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 当前 %s 已是版本 %s", ErrBackendUpgradeVersionMismatch, displayName, xutil.FirstNonEmpty(preflight.CurrentVersion, "latest"))
 		}
 	} else if !preflight.HasUpdate {
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("当前 %s 暂无可用更新", displayName)
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: 当前 %s 暂无可用更新", ErrBackendUpgradeUnsupported, displayName)
 	}
 
 	if len(preflight.BlockedReasons) > 0 {
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%s", strings.Join(preflight.BlockedReasons, "；"))
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: %s", ErrBackendUpgradeBusy, strings.Join(preflight.BlockedReasons, "；"))
 	}
 
-	// Re-check team busy slots outside a.mu before committing transaction.
-	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
-		busyTeam, _ := tr.Carrier.InspectBackendSlots(backend)
-		if len(busyTeam) > 0 {
-			return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("AI Team 角色 %s 正在运行中", xutil.FirstNonEmpty(strings.TrimSpace(busyTeam[0].RoleID), strings.TrimSpace(busyTeam[0].InstanceID)))
-		}
+	extTargets, extErr := authorizeExternalTargets(req.KillExternal, req.ExternalTargets, preflight.ExternalProcesses)
+	if extErr != nil {
+		return codexupgraderuntime.TransactionSnapshot{}, extErr
 	}
 
 	a.mu.Lock()
 	if a.codexUpgradeRuntime.Active != nil {
 		a.mu.Unlock()
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("another upgrade transaction is already running")
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: another upgrade transaction is already running", ErrBackendUpgradeActive)
 	}
 	busyReasons := a.backendUpgradeBusyReasonsLocked(backend, strings.TrimSpace(req.SurfaceSessionID))
 	if len(busyReasons) > 0 {
 		a.mu.Unlock()
-		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("other instances are still busy: %s", formatCodexUpgradeBusyReasons(busyReasons))
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: other instances are still busy: %s", ErrBackendUpgradeBusy, formatCodexUpgradeBusyReasons(busyReasons))
 	}
 
 	managedTargets := a.collectManagedHeadlessForBackendLocked(backend)
@@ -365,18 +359,6 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 	var installCopy codexupgrade.Installation
 	if preflight.Inspection.CodexInstall != nil {
 		installCopy = *preflight.Inspection.CodexInstall
-	}
-
-	var extTargets []relayruntime.ProcessTarget
-	if req.KillExternal {
-		if len(req.ExternalTargets) > 0 {
-			extTargets = append([]relayruntime.ProcessTarget(nil), req.ExternalTargets...)
-		} else if len(preflight.ExternalProcesses) > 0 {
-			extTargets = make([]relayruntime.ProcessTarget, 0, len(preflight.ExternalProcesses))
-			for _, proc := range preflight.ExternalProcesses {
-				extTargets = append(extTargets, relayruntime.ProcessTarget{PID: proc.PID, StartTime: proc.StartTime})
-			}
-		}
 	}
 
 	tx := &codexupgraderuntime.Transaction{
@@ -400,6 +382,24 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 	}
 	a.pauseBackendUpgradeSurfacesLocked(tx)
 	a.codexUpgradeRuntime.Active = tx
+	a.mu.Unlock()
+
+	// Final non-a.mu Team busy recheck after committing Active so no new team launch can sneak in (TOCTOU closed).
+	_, lateBlocked, _ := a.collectTeamBusyReasons(backend)
+	if len(lateBlocked) > 0 {
+		a.mu.Lock()
+		if a.codexUpgradeRuntime.Active == tx {
+			resumeEvents := a.finishBackendUpgradeLocked(tx)
+			if len(resumeEvents) != 0 {
+				a.queueDaemonAsyncUIEventsLocked(resumeEvents)
+			}
+		}
+		a.mu.Unlock()
+		a.runQueuedDaemonAsyncResults()
+		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: %s", ErrBackendUpgradeBusy, strings.Join(lateBlocked, "；"))
+	}
+
+	a.mu.Lock()
 	snap := tx.Snapshot(nil)
 	a.mu.Unlock()
 
@@ -424,6 +424,52 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 			req.OnStageChange(snap)
 		}
 	}
+
+	var (
+		runErr    error
+		runResult backendupgrade.RunResult
+		finalSnap codexupgraderuntime.TransactionSnapshot
+	)
+	defer func() {
+		if r := recover(); r != nil {
+			runErr = fmt.Errorf("upgrade panicked: %v", r)
+		}
+		finishedAt := time.Now().UTC()
+		a.mu.Lock()
+		tx.OutputTail = strings.TrimSpace(runResult.OutputTail)
+		if runErr != nil {
+			tx.AfterVersion = ""
+			tx.Changed = false
+			tx.Stage = codexupgraderuntime.TxStageFailed
+			tx.Error = runErr.Error()
+			tx.Message = fmt.Sprintf("%s 升级失败：%v", displayName, runErr)
+		} else {
+			tx.AfterVersion = strings.TrimSpace(runResult.AfterVersion)
+			tx.Changed = runResult.Changed || (tx.AfterVersion != "" && tx.AfterVersion != tx.BeforeVersion)
+			tx.Stage = codexupgraderuntime.TxStageSucceeded
+			tx.Error = ""
+			tx.Message = fmt.Sprintf("%s 升级完成。", displayName)
+		}
+		finalSnap = tx.Snapshot(&finishedAt)
+		a.codexUpgradeRuntime.Last = &finalSnap
+
+		events := a.finishBackendUpgradeLocked(tx)
+		a.ensureMinIdleManagedHeadlessLocked(finishedAt)
+		recoveryEvents := a.runSurfaceRecoveryPipelineLocked(context.Background(), finishedAt, surfaceRecoveryPipelineOptions{
+			RunHeadlessRecovery:       true,
+			SyncAllSurfaceResumeState: true,
+		})
+		events = append(events, recoveryEvents...)
+		if len(events) != 0 {
+			a.queueDaemonAsyncUIEventsLocked(events)
+		}
+		a.mu.Unlock()
+		a.runQueuedDaemonAsyncResults()
+
+		if req.OnComplete != nil {
+			req.OnComplete(finalSnap, runErr)
+		}
+	}()
 
 	a.mu.Lock()
 	pausedCopy := make(map[string]bool, len(tx.PausedSurfaceIDs))
@@ -453,7 +499,6 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 	a.mu.Unlock()
 
 	// Step 2: Terminate confirmed same-user external processes (if approved by user).
-	var runErr error
 	killedExt := 0
 	if tx.KillExternal && len(tx.ExternalTargets) > 0 {
 		publishStage(codexupgraderuntime.TxStageKillingExt, fmt.Sprintf("正在结束已确认的外部 %s 进程...", displayName))
@@ -464,7 +509,7 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 					continue
 				}
 				runErr = fmt.Errorf("结束外部进程 pid=%d 失败：%w", target.PID, err)
-				break
+				return
 			}
 			killedExt++
 		}
@@ -474,103 +519,76 @@ func (a *App) runBackendUpgrade(tx *codexupgraderuntime.Transaction, managedTarg
 	}
 
 	// Step 3: Run CLI upgrade command & re-inspect.
-	var runResult backendupgrade.RunResult
-	if runErr == nil {
-		publishStage(codexupgraderuntime.TxStageUpgrading, fmt.Sprintf("正在执行 %s 升级...", displayName))
-		freshEnv := a.effectiveHeadlessBaseEnv()
-		configuredBinary, _ := a.loadConfiguredBackendBinary(tx.Backend)
-		switch {
-		case tx.Backend == agentproto.BackendCodex && legacyInstall != nil:
-			if err := legacyInstall(ctx, tx.Install, tx.TargetVersion); err != nil {
-				runErr = err
-			} else {
-				var verified backendupgrade.Inspection
-				var vErr error
-				if legacyInspect != nil {
-					inst, err := legacyInspect(ctx, codexupgrade.InspectOptions{
-						ConfiguredBinary: tx.Install.ConfiguredBinary,
-						NPMCommand:       tx.Install.NPMCommand,
-						Env:              freshEnv,
-					})
-					if err != nil {
-						vErr = err
-					} else {
-						verified = codexInstallationToBackendInspection(inst)
-					}
-				} else {
-					verified = backendupgrade.Inspect(ctx, backendupgrade.InspectOptions{
-						Backend:          agentproto.BackendCodex,
-						ConfiguredBinary: tx.Install.ConfiguredBinary,
-						NPMCommand:       tx.Install.NPMCommand,
-						Env:              freshEnv,
-					})
-				}
-				if vErr != nil {
-					runErr = fmt.Errorf("verify codex installation after upgrade: %w", vErr)
-				} else if !verified.Upgradeable {
-					runErr = fmt.Errorf("codex upgrade finished but runtime binary is no longer upgradeable")
-				} else if tx.TargetVersion != "" && verified.CurrentVersion != tx.TargetVersion {
-					runErr = fmt.Errorf("codex upgrade finished with version %s, want %s", xutil.FirstNonEmpty(verified.CurrentVersion, "unknown"), tx.TargetVersion)
-				} else {
-					runResult.BeforeVersion = tx.BeforeVersion
-					runResult.AfterVersion = verified.CurrentVersion
-				}
-			}
-		case overrideRun != nil:
-			runResult, runErr = overrideRun(ctx, tx.Inspection, tx.TargetVersion, freshEnv, configuredBinary)
-		default:
-			runResult, runErr = backendupgrade.RunUpgrade(ctx, tx.Inspection, tx.TargetVersion, freshEnv, configuredBinary)
-		}
-	}
-
-	// Step 4: Refresh runtime shell PATH cache and restart remaining synthetic instances.
-	if runErr == nil {
-		a.refreshRuntimeEnvironmentState()
-		if after := strings.TrimSpace(runResult.AfterVersion); after == "" {
-			if recheck, err := a.inspectBackendForUpgrade(ctx, tx.Backend, false); err == nil {
-				runResult.AfterVersion = recheck.CurrentVersion
-			}
-		}
-		if len(tx.RestartInstanceIDs) > 0 {
-			publishStage(codexupgraderuntime.TxStageRestarting, fmt.Sprintf("正在重启关联 %s 实例...", displayName))
-			for _, instanceID := range tx.RestartInstanceIDs {
-				restartCtx, restartCancel := context.WithTimeout(ctx, childRestartOutcomeTimeout)
-				err := a.restartRelayChildCodexAndWait(restartCtx, instanceID)
-				restartCancel()
+	publishStage(codexupgraderuntime.TxStageUpgrading, fmt.Sprintf("正在执行 %s 升级...", displayName))
+	freshEnv := a.effectiveHeadlessBaseEnv()
+	configuredBinary, _ := a.loadConfiguredBackendBinary(tx.Backend)
+	switch {
+	case tx.Backend == agentproto.BackendCodex && legacyInstall != nil:
+		if err := legacyInstall(ctx, tx.Install, tx.TargetVersion); err != nil {
+			runErr = err
+		} else {
+			var verified backendupgrade.Inspection
+			var vErr error
+			if legacyInspect != nil {
+				inst, err := legacyInspect(ctx, codexupgrade.InspectOptions{
+					ConfiguredBinary: tx.Install.ConfiguredBinary,
+					NPMCommand:       tx.Install.NPMCommand,
+					Env:              freshEnv,
+				})
 				if err != nil {
-					runErr = fmt.Errorf("restart child %s for %s: %w", tx.Backend, instanceID, err)
-					break
+					vErr = err
+				} else {
+					verified = codexInstallationToBackendInspection(inst)
 				}
+			} else {
+				verified = backendupgrade.Inspect(ctx, backendupgrade.InspectOptions{
+					Backend:          agentproto.BackendCodex,
+					ConfiguredBinary: tx.Install.ConfiguredBinary,
+					NPMCommand:       tx.Install.NPMCommand,
+					Env:              freshEnv,
+				})
+			}
+			if vErr != nil {
+				runErr = fmt.Errorf("verify codex installation after upgrade: %w", vErr)
+			} else if !verified.Upgradeable {
+				runErr = fmt.Errorf("codex upgrade finished but runtime binary is no longer upgradeable")
+			} else if tx.TargetVersion != "" && verified.CurrentVersion != tx.TargetVersion {
+				runErr = fmt.Errorf("codex upgrade finished with version %s, want %s", xutil.FirstNonEmpty(verified.CurrentVersion, "unknown"), tx.TargetVersion)
+			} else {
+				runResult.BeforeVersion = tx.BeforeVersion
+				runResult.AfterVersion = verified.CurrentVersion
+				runResult.Changed = verified.CurrentVersion != "" && verified.CurrentVersion != tx.BeforeVersion
 			}
 		}
+	case overrideRun != nil:
+		runResult, runErr = overrideRun(ctx, tx.Inspection, tx.TargetVersion, freshEnv, configuredBinary)
+	default:
+		runResult, runErr = backendupgrade.RunUpgrade(ctx, tx.Inspection, tx.TargetVersion, freshEnv, configuredBinary)
 	}
-
-	finishedAt := time.Now().UTC()
-	a.mu.Lock()
-	tx.AfterVersion = xutil.FirstNonEmpty(strings.TrimSpace(runResult.AfterVersion), strings.TrimSpace(tx.AfterVersion), strings.TrimSpace(tx.TargetVersion))
-	tx.OutputTail = strings.TrimSpace(runResult.OutputTail)
 	if runErr != nil {
-		tx.Stage = codexupgraderuntime.TxStageFailed
-		tx.Error = runErr.Error()
-		tx.Message = fmt.Sprintf("%s 升级失败：%v", displayName, runErr)
-	} else {
-		tx.Stage = codexupgraderuntime.TxStageSucceeded
-		tx.Error = ""
-		tx.Message = fmt.Sprintf("%s 升级完成。", displayName)
+		return
 	}
-	finalSnap := tx.Snapshot(&finishedAt)
-	a.codexUpgradeRuntime.Last = &finalSnap
 
-	events := a.finishBackendUpgradeLocked(tx)
-	a.ensureMinIdleManagedHeadlessLocked(finishedAt)
-	if len(events) != 0 {
-		a.queueDaemonAsyncUIEventsLocked(events)
+	// Step 4: Refresh runtime shell PATH cache and restart remaining synthetic instances with a fresh budget.
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer verifyCancel()
+	a.refreshRuntimeEnvironmentState()
+	if after := strings.TrimSpace(runResult.AfterVersion); after == "" {
+		if recheck, err := a.inspectBackendForUpgrade(verifyCtx, tx.Backend, false); err == nil {
+			runResult.AfterVersion = recheck.CurrentVersion
+		}
 	}
-	a.mu.Unlock()
-	a.runQueuedDaemonAsyncResults()
-
-	if req.OnComplete != nil {
-		req.OnComplete(finalSnap, runErr)
+	if len(tx.RestartInstanceIDs) > 0 {
+		publishStage(codexupgraderuntime.TxStageRestarting, fmt.Sprintf("正在重启关联 %s 实例...", displayName))
+		for _, instanceID := range tx.RestartInstanceIDs {
+			restartCtx, restartCancel := context.WithTimeout(verifyCtx, childRestartOutcomeTimeout)
+			err := a.restartRelayChildCodexAndWait(restartCtx, instanceID)
+			restartCancel()
+			if err != nil {
+				runErr = fmt.Errorf("restart child %s for %s: %w", tx.Backend, instanceID, err)
+				return
+			}
+		}
 	}
 }
 
@@ -620,45 +638,6 @@ func (a *App) affectedRestartInstanceIDsLocked(backend agentproto.Backend, stopp
 	}
 	sort.Strings(values)
 	return values
-}
-
-func (a *App) backendUpgradeBusyReasonsLocked(backend agentproto.Backend, initiatorSurfaceID string) []codexUpgradeBusyReason {
-	backend = normalizeDaemonBackend(backend)
-	var reasons []codexUpgradeBusyReason
-	for _, inst := range a.service.Instances() {
-		if inst == nil || !inst.Online || !backendUpgradeAffectsInstance(backend, inst) {
-			continue
-		}
-		if strings.TrimSpace(inst.ActiveTurnID) != "" {
-			reasons = append(reasons, codexUpgradeBusyReason{
-				InstanceID: inst.InstanceID,
-				Reason:     "active_turn",
-			})
-		}
-	}
-	for _, pending := range a.service.PendingRemoteTurns() {
-		if !a.backendUpgradeAffectsInstanceIDLocked(backend, pending.InstanceID) {
-			continue
-		}
-		reasons = append(reasons, codexUpgradeBusyReason{
-			InstanceID: pending.InstanceID,
-			SurfaceID:  pending.SurfaceSessionID,
-			Reason:     "pending_remote_dispatch",
-		})
-	}
-	for _, surface := range a.service.Surfaces() {
-		if surface == nil || !a.backendUpgradeAffectsSurfaceLocked(backend, surface) {
-			continue
-		}
-		if reason := codexUpgradeSurfaceBusyReason(surface, ""); reason != "" {
-			reasons = append(reasons, codexUpgradeBusyReason{
-				InstanceID: strings.TrimSpace(surface.AttachedInstanceID),
-				SurfaceID:  strings.TrimSpace(surface.SurfaceSessionID),
-				Reason:     reason,
-			})
-		}
-	}
-	return reasons
 }
 
 func (a *App) backendUpgradeStatusSnapshot() (active *codexupgraderuntime.TransactionSnapshot, last *codexupgraderuntime.TransactionSnapshot) {
@@ -723,6 +702,26 @@ func describeBusyReasonHuman(reason codexUpgradeBusyReason) string {
 		action = "正在等待输入补充"
 	case "pending_requests":
 		action = "仍有待确认请求未处理"
+	case "pending_compact":
+		action = "正在压缩上下文"
+	case "review_session":
+		action = "正在进行代码审查"
+	case "auto_continue":
+		action = "自动续跑正在处理中"
+	case "auto_whip":
+		action = "AutoWhip 调度正在处理中"
+	case "prompt_suggestion":
+		action = "建议提示仍在等待执行"
+	case "goal_interlock":
+		action = "Goal 互锁事务正在进行"
+	case "thread_history_read":
+		action = "正在读取会话历史"
+	case "mcp_oauth_login":
+		action = "正在进行 MCP OAuth 登录"
+	case "headless_starting":
+		action = "托管实例正在启动中"
+	case "codex_probe_in_flight":
+		action = "正在探测 Codex 运行时状态"
 	default:
 		action = xutil.FirstNonEmpty(strings.TrimSpace(reason.Reason), "正在忙碌中")
 	}

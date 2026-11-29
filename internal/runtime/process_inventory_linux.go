@@ -35,8 +35,15 @@ func listCurrentUserProcesses() ([]HostProcess, error) {
 		if !ok || st.Uid != uid {
 			continue
 		}
-		ppid := readLinuxProcPPID(filepath.Join(procDir, "stat"))
-		startTime, _ := processStartTime(pid)
+		statRaw, err := os.ReadFile(filepath.Join(procDir, "stat"))
+		if err != nil {
+			continue
+		}
+		state, ppid, ticks, ok := parseLinuxProcStat(statRaw)
+		if !ok || state == 'Z' || state == 'X' {
+			continue
+		}
+		startTime, _ := linuxStartTimeFromTicks(ticks)
 		exePath, _ := os.Readlink(filepath.Join(procDir, "exe"))
 		exePath = strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)")
 		realExe := canonicalInventoryPath(exePath)
@@ -54,28 +61,6 @@ func listCurrentUserProcesses() ([]HostProcess, error) {
 		})
 	}
 	return procs, nil
-}
-
-func readLinuxProcPPID(statPath string) int {
-	raw, err := os.ReadFile(statPath)
-	if err != nil {
-		return 0
-	}
-	text := string(raw)
-	cut := strings.LastIndex(text, ")")
-	if cut < 0 || cut+2 > len(text) {
-		return 0
-	}
-	fields := strings.Fields(text[cut+2:])
-	// fields[0] is state (field 3), fields[1] is ppid (field 4).
-	if len(fields) < 2 {
-		return 0
-	}
-	ppid, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return 0
-	}
-	return ppid
 }
 
 func readLinuxProcArgs(cmdlinePath string) []string {

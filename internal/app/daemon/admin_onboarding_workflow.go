@@ -100,6 +100,10 @@ type onboardingWorkflowAppView struct {
 }
 
 func (a *App) handleOnboardingWorkflow(w http.ResponseWriter, r *http.Request) {
+	refresh := r != nil && (strings.EqualFold(r.URL.Query().Get("refresh"), "1") || strings.EqualFold(r.URL.Query().Get("refresh"), "true"))
+	if refresh {
+		a.refreshRuntimeEnvironmentState()
+	}
 	payload, err := a.buildOnboardingWorkflow(strings.TrimSpace(r.URL.Query().Get("app")))
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
@@ -121,7 +125,7 @@ func (a *App) buildOnboardingWorkflow(preferredAppID string) (onboardingWorkflow
 	if err != nil {
 		return onboardingWorkflowResponse{}, err
 	}
-	runtimeReqs, err := a.buildRuntimeRequirementsResponse()
+	runtimeReqs, err := a.buildRuntimeRequirementsResponseWithOptions(false)
 	if err != nil {
 		return onboardingWorkflowResponse{}, err
 	}

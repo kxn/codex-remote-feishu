@@ -109,3 +109,51 @@ func writeFakeNPMScript(t *testing.T, path, prefix, npmRoot string) {
 		t.Fatal(err)
 	}
 }
+
+func TestInspectVersionParsingSemverAndUnsupportedGuards(t *testing.T) {
+	if got := parseVersionOutput("\x1b[33mNotice: update available\x1b[0m\nopencode (cli) v1.18.15\n"); got != "1.18.15" {
+		t.Fatalf("parseVersionOutput = %q, want 1.18.15", got)
+	}
+	if got := parseVersionOutput("unexpected fatal banner without version"); got != "" {
+		t.Fatalf("parseVersionOutput unexpected non-empty = %q", got)
+	}
+	if isNewerSemver("0.169.1", "0.170.0") {
+		t.Fatal("expected current 0.170.0 not to report update to 0.169.1")
+	}
+	if !isNewerSemver("0.170.0", "0.170.0-alpha.1") {
+		t.Fatal("expected release 0.170.0 to be newer than prerelease 0.170.0-alpha.1")
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("uses unix shell script fixtures")
+	}
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Codex without `update` support (exits 2 on `codex update --help`).
+	codexScript := filepath.Join(binDir, "codex")
+	if err := os.WriteFile(codexScript, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codex-cli 0.169.1'; exit 0; fi\necho \"unrecognized subcommand 'update'\" >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Broken --version on claude.
+	claudeScript := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(claudeScript, []byte("#!/bin/sh\necho 'broken binary' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return binDir, nil
+	})()
+	env := []string{"HOME=" + root, "PATH=" + binDir}
+
+	codexIns := Inspect(context.Background(), InspectOptions{Backend: BackendCodex, Env: env})
+	if codexIns.Upgradeable || codexIns.Strategy != StrategyUnsupported {
+		t.Fatalf("expected non-npm codex without update subcommand to be unsupported, got %#v", codexIns)
+	}
+	claudeIns := Inspect(context.Background(), InspectOptions{Backend: BackendClaude, Env: env})
+	if claudeIns.Upgradeable || claudeIns.Problem == "" {
+		t.Fatalf("expected broken --version claude to be non-upgradeable, got %#v", claudeIns)
+	}
+}

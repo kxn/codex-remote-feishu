@@ -78,7 +78,7 @@ func effectiveSetupURL(plan startupAccessPlan) string {
 func requiresSetup(appConfig config.AppConfig, services config.ServicesConfig, currentBinary string) bool {
 	runtimeReqs, err := buildRuntimeRequirementsResponseForLoaded(config.LoadedAppConfig{
 		Config: appConfig,
-	}, currentBinary, os.Environ())
+	}, currentBinary, os.Environ(), false)
 	if err != nil || !runtimeReqs.Ready {
 		return true
 	}

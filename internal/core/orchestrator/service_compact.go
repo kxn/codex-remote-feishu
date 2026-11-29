@@ -90,6 +90,14 @@ func (s *Service) handleCompactCommand(surface *state.SurfaceConsoleRecord, acti
 	return events
 }
 
+func (s *Service) SurfaceHasPendingCompact(surfaceID string) bool {
+	if s == nil {
+		return false
+	}
+	surface := s.root.Surfaces[strings.TrimSpace(surfaceID)]
+	return surface != nil && s.progress.surfaceHasPendingCompact(surface)
+}
+
 func (s *Service) bindPendingCompactCommand(surface *state.SurfaceConsoleRecord, commandID string) bool {
 	if s == nil || s.turns == nil || surface == nil {
 		return false

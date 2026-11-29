@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -54,7 +55,11 @@ func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []st
 	if len(env) == 0 {
 		env = os.Environ()
 	}
-	if envOverride := strings.TrimSpace(envutil.LookupOrEmpty(env, config.CodexRealBinaryEnv)); envOverride != "" {
+	envOverride := envutil.LookupOrEmpty(env, config.CodexRealBinaryEnv)
+	if runtime.GOOS == "windows" {
+		envOverride = envutil.LookupFoldOrEmpty(env, config.CodexRealBinaryEnv)
+	}
+	if strings.TrimSpace(envOverride) != "" {
 		return config.ResolveCodexBinaryDetailed(env, configured, nil)
 	}
 	if configured == "" {
@@ -92,12 +97,15 @@ func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []st
 		return resolved, nil
 	}
 
-	resolved, err := config.ResolveCodexBinaryDetailed(env, configured, fallback)
+	resolved, err := config.ResolveCodexBinaryWithStaleFallback(env, configured, fallback)
 	if err != nil {
 		if looksLikePATHCodexCommand(configured) {
 			return config.ResolvedBackendBinary{}, fmt.Errorf("configured codex binary %q is not available in PATH and no usable vscode bundle codex is available", configured)
 		}
 		return config.ResolvedBackendBinary{}, err
+	}
+	if resolved.FallbackWarning != "" {
+		log.Printf("wrapper: %s", resolved.FallbackWarning)
 	}
 	if looksLikePATHCodexCommand(configured) && resolved.Source == config.BinarySourceVSCodeBundle {
 		log.Printf("wrapper: PATH codex binary %q is unavailable; temporarily using vscode bundle codex %q", configured, resolved.Path)
@@ -107,7 +115,7 @@ func resolveNormalCodexBinaryWithOptions(configPath, configured string, env []st
 
 func looksLikePATHCodexCommand(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "codex", "codex.exe":
+	case "codex", "codex.exe", "codex.cmd":
 		return true
 	default:
 		return false

@@ -9,6 +9,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
@@ -850,6 +851,7 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 	}
 	now := time.Now().UTC()
 	a.markStartupThreadsRefreshSettledLocked(instanceID)
+	managed := a.managedHeadlessRuntime.Processes[instanceID]
 	inst := a.service.Instance(instanceID)
 	if inst == nil {
 		a.noteManagedHeadlessDisconnectedLocked(instanceID)
@@ -861,7 +863,11 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 		})
 		return
 	}
-	uiEvents := a.service.ApplyInstanceDisconnected(instanceID)
+	suppressUpgradeOfflineNotice := (managed != nil && managed.Status == headlessruntime.StatusStopping) ||
+		(inst.Managed && a.isBackendUpgradeActiveLocked(inst.Backend))
+	uiEvents := a.service.ApplyInstanceDisconnectedWithOptions(instanceID, orchestrator.InstanceDisconnectOptions{
+		SuppressOfflineNotice: suppressUpgradeOfflineNotice,
+	})
 	a.failChildRestartWaitersForInstanceLocked(instanceID, agentproto.ErrorInfo{
 		Layer:     "daemon",
 		Stage:     "instance_disconnect",
@@ -880,7 +886,7 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 	)
 	a.handleUIEventsLocked(ctx, uiEvents)
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-		RunHeadlessRecovery:              true,
+		RunHeadlessRecovery:              !suppressUpgradeOfflineNotice,
 		HandleEvents:                     true,
 		SyncAllSurfaceResumeState:        true,
 		SyncWorkspaceSurfaceContextFiles: true,

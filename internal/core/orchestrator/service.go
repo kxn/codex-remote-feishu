@@ -449,6 +449,7 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 				Kind:             control.DaemonCommandUpgradeOwnerFlow,
 				GatewayID:        surface.GatewayID,
 				SurfaceSessionID: surface.SurfaceSessionID,
+				ActorUserID:      strings.TrimSpace(action.ActorUserID),
 				SourceMessageID:  action.MessageID,
 				FromCardAction:   action.IsCardAction(),
 				PickerID:         ownerFlow.FlowID,

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -50,6 +51,7 @@ func StatusOnlineState(status string) OnlineState {
 
 type Process struct {
 	InstanceID    string
+	Backend       agentproto.Backend
 	PID           int
 	RequestedAt   time.Time
 	StartedAt     time.Time

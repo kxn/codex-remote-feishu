@@ -56,9 +56,106 @@ func processAlive(pid int) bool {
 	return exitCode == windowsStillActive
 }
 
+func windowsHandleAlive(handle windows.Handle) bool {
+	if handle == 0 {
+		return false
+	}
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil {
+		return false
+	}
+	return exitCode == windowsStillActive
+}
+
+func verifyWindowsHandleStartTime(pid int, handle windows.Handle, expected time.Time) error {
+	actual, ok := processStartTimeFromHandle(handle)
+	if !ok {
+		if !windowsHandleAlive(handle) {
+			return nil
+		}
+		return fmt.Errorf("%w: pid=%d start time unavailable while process alive", ErrProcessPIDReused, pid)
+	}
+	diff := actual.Sub(expected)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > 2*time.Second {
+		return fmt.Errorf("%w: pid=%d expected=%s actual=%s", ErrProcessPIDReused, pid, expected.UTC().Format(time.RFC3339Nano), actual.UTC().Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
+func terminateVerifiedProcess(target ProcessTarget, grace time.Duration) error {
+	if target.PID <= 0 {
+		return nil
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	rootHandle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(target.PID))
+	if err != nil {
+		if !processAlive(target.PID) {
+			return nil
+		}
+		return err
+	}
+	defer windows.CloseHandle(rootHandle)
+	if err := verifyWindowsHandleStartTime(target.PID, rootHandle, target.StartTime); err != nil {
+		return err
+	}
+	if !windowsHandleAlive(rootHandle) {
+		return nil
+	}
+
+	pids, treeErr := processTreePostOrder(target.PID)
+	if treeErr != nil {
+		pids = []int{target.PID}
+	}
+	for _, currentPID := range pids {
+		if currentPID <= 0 || currentPID == target.PID {
+			continue
+		}
+		childHandle, openErr := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(currentPID))
+		if openErr != nil {
+			continue
+		}
+		childStart, ok := processStartTimeFromHandle(childHandle)
+		if !windowsHandleAlive(childHandle) || (ok && childStart.Before(target.StartTime.Add(-2*time.Second))) {
+			windows.CloseHandle(childHandle)
+			continue
+		}
+		_ = windows.TerminateProcess(childHandle, 1)
+		_, _ = windows.WaitForSingleObject(childHandle, 200)
+		windows.CloseHandle(childHandle)
+	}
+
+	if err := verifyWindowsHandleStartTime(target.PID, rootHandle, target.StartTime); err != nil {
+		return err
+	}
+	if windowsHandleAlive(rootHandle) {
+		if err := windows.TerminateProcess(rootHandle, 1); err != nil && windowsHandleAlive(rootHandle) {
+			return err
+		}
+		waitResult, err := windows.WaitForSingleObject(rootHandle, waitTimeoutMillis(grace))
+		if err != nil {
+			return err
+		}
+		if waitResult == uint32(windows.WAIT_TIMEOUT) && windowsHandleAlive(rootHandle) {
+			return fmt.Errorf("process %d still alive after terminate timeout", target.PID)
+		}
+		if windowsHandleAlive(rootHandle) {
+			return fmt.Errorf("process %d still alive after terminate", target.PID)
+		}
+	}
+	return nil
+}
+
 func terminateProcess(pid int, grace time.Duration) error {
 	if pid <= 0 {
 		return nil
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
 	}
 	pids, err := processTreePostOrder(pid)
 	if err != nil {
@@ -163,7 +260,7 @@ func processTreePostOrder(rootPID int) ([]int, error) {
 	if rootPID <= 0 {
 		return nil, nil
 	}
-	relations, err := snapshotProcessParents()
+	relations, startTimes, err := snapshotProcessParents()
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +272,11 @@ func processTreePostOrder(rootPID int) ([]int, error) {
 			return
 		}
 		seen[pid] = true
+		parentStart, hasParentStart := startTimes[pid]
 		for _, child := range relations[pid] {
+			if childStart, hasChildStart := startTimes[child]; hasParentStart && hasChildStart && childStart.Before(parentStart.Add(-2*time.Second)) {
+				continue
+			}
 			visit(child)
 		}
 		ordered = append(ordered, pid)
@@ -184,13 +285,13 @@ func processTreePostOrder(rootPID int) ([]int, error) {
 	return ordered, nil
 }
 
-func snapshotProcessParents() (map[int][]int, error) {
+func snapshotProcessParents() (map[int][]int, map[int]time.Time, error) {
 	handle, _, callErr := procCreateToolhelp32Snapshot.Call(th32csSnapProcess, 0)
 	if handle == invalidHandle {
 		if callErr != nil && callErr != windows.ERROR_SUCCESS {
-			return nil, callErr
+			return nil, nil, callErr
 		}
-		return nil, syscall.EINVAL
+		return nil, nil, syscall.EINVAL
 	}
 	snapshot := windows.Handle(handle)
 	defer windows.CloseHandle(snapshot)
@@ -199,17 +300,21 @@ func snapshotProcessParents() (map[int][]int, error) {
 	ret, _, callErr := procProcess32FirstW.Call(uintptr(snapshot), uintptr(unsafe.Pointer(&entry)))
 	if ret == 0 {
 		if callErr != nil && callErr != windows.ERROR_SUCCESS {
-			return nil, callErr
+			return nil, nil, callErr
 		}
-		return map[int][]int{}, nil
+		return map[int][]int{}, map[int]time.Time{}, nil
 	}
 
 	relations := map[int][]int{}
+	startTimes := map[int]time.Time{}
 	for {
 		parent := int(entry.ParentProcessID)
 		child := int(entry.ProcessID)
 		if child > 0 {
 			relations[parent] = append(relations[parent], child)
+			if st, ok := processStartTime(child); ok {
+				startTimes[child] = st
+			}
 		}
 		ret, _, callErr = procProcess32NextW.Call(uintptr(snapshot), uintptr(unsafe.Pointer(&entry)))
 		if ret != 0 {
@@ -219,9 +324,9 @@ func snapshotProcessParents() (map[int][]int, error) {
 			break
 		}
 		if callErr != nil && callErr != windows.ERROR_SUCCESS {
-			return nil, callErr
+			return nil, nil, callErr
 		}
 		break
 	}
-	return relations, nil
+	return relations, startTimes, nil
 }

@@ -218,12 +218,16 @@ export function SetupRoute() {
     preferredAppID?: string;
     preserveDisplayedStep?: boolean;
     showEnvironmentAdvanceNotice?: boolean;
+    refresh?: boolean;
   }) {
     if (!options?.preserveDisplayedStep) {
       setLoading(true);
     }
     setLoadError("");
-    const workflowPath = buildOnboardingWorkflowPath(options?.preferredAppID || selectedAppID);
+    const workflowPath = buildOnboardingWorkflowPath(
+      options?.preferredAppID || selectedAppID,
+      options?.refresh,
+    );
     const [bootstrapState, workflowState] = await Promise.all([
       requestJSON<BootstrapState>("/api/setup/bootstrap-state"),
       requestJSON<OnboardingWorkflowResponse>(workflowPath),
@@ -268,6 +272,7 @@ export function SetupRoute() {
     await loadSetupPage({
       preferredAppID: activeApp?.id || selectedAppID,
       showEnvironmentAdvanceNotice: true,
+      refresh: true,
     });
   }
 
@@ -688,6 +693,22 @@ export function SetupRoute() {
 
   function renderEnvironmentStep() {
     const blockingChecks = buildEnvironmentActionItems(runtimeRequirements);
+    const envWarnings = runtimeRequirements?.ready
+      ? Array.from(
+          new Set([
+            ...(runtimeRequirements.backends ?? [])
+              .filter((item) => Boolean(item.warning || item.staleConfiguredPath))
+              .map(
+                (item) =>
+                  item.warning ||
+                  `${item.displayName} 手动路径（${item.staleConfiguredPath}）已失效，已自动回退到当前可用版本。`,
+              ),
+            ...(runtimeRequirements.checks ?? [])
+              .filter((check) => check.status === "warn")
+              .map((check) => check.summary),
+          ]),
+        )
+      : [];
     return (
       <section className="step-section">
         <div className="step-stage-head">
@@ -700,6 +721,16 @@ export function SetupRoute() {
             {runtimeRequirements?.summary || "当前服务还在检查中，请稍候。"}
           </div>
         )}
+        {envWarnings.length > 0 ? (
+          <div className="notice-banner warn" role="status">
+            <strong>存在可恢复的配置提醒：</strong>
+            <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+              {envWarnings.map((msg) => (
+                <li key={msg}>{msg}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {blockingChecks.length > 0 ? (
           <div className="req-group">
             <div className="req-group-title danger">当前需要处理</div>
@@ -1260,12 +1291,17 @@ function renderSetupProgress(
   );
 }
 
-function buildOnboardingWorkflowPath(preferredAppID: string): string {
+function buildOnboardingWorkflowPath(preferredAppID: string, refresh?: boolean): string {
+  const params = new URLSearchParams();
   const appID = preferredAppID.trim();
-  if (!appID) {
-    return "/api/setup/onboarding/workflow";
+  if (appID) {
+    params.set("app", appID);
   }
-  return `/api/setup/onboarding/workflow?app=${encodeURIComponent(appID)}`;
+  if (refresh) {
+    params.set("refresh", "1");
+  }
+  const qs = params.toString();
+  return qs ? `/api/setup/onboarding/workflow?${qs}` : "/api/setup/onboarding/workflow";
 }
 
 function normalizeSetupStepID(value: string | undefined): SetupStepID {

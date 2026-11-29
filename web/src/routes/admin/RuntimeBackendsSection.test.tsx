@@ -313,4 +313,91 @@ describe("RuntimeBackendsSection", () => {
     expect(screen.getByText(/2\.1\.0 → 2\.2\.0/)).toBeInTheDocument();
     expect(calls.some((c) => c.path.endsWith("/api/admin/runtime-requirements/detect?refresh=1"))).toBe(true);
   });
+
+  it("renders stale configured path warning with one-click reset, envKey badge, and no-op upgrade clarity", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+
+    const { calls } = installMockFetch({
+      "/api/admin/runtime-requirements/detect": () => ({
+        body: {
+          ready: true,
+          summary: "就绪",
+          backends: [
+            {
+              backend: "codex",
+              displayName: "Codex",
+              available: true,
+              mode: "manual_config",
+              configuredPath: "/old/nvm/bin/codex",
+              staleConfiguredPath: "/old/nvm/bin/codex",
+              resolvedPath: "/opt/homebrew/bin/codex",
+              warning: "Configured wrapper.codexRealBinary (/old/nvm/bin/codex) does not exist; using /opt/homebrew/bin/codex (user_shell_path) instead.",
+              version: "0.175.0",
+            },
+            {
+              backend: "claude",
+              displayName: "Claude Code",
+              available: true,
+              mode: "env_override",
+              envKey: "CLAUDE_BIN",
+              resolvedPath: "/custom/claude",
+              version: "2.1.0",
+            },
+          ],
+          checks: [],
+        },
+      }),
+      "/api/admin/backends/upgrade/status": () => ({
+        body: {
+          active: null,
+          last: {
+            id: "codex-upgrade-noop",
+            backend: "codex",
+            stage: "succeeded",
+            beforeVersion: "0.175.0",
+            afterVersion: "0.175.0",
+            changed: false,
+            stoppedManagedCount: 0,
+            stoppedTeamCount: 0,
+            killedExternalCount: 0,
+            startedAt: "2026-11-29T10:10:00Z",
+            finishedAt: "2026-11-29T10:10:02Z",
+          },
+        },
+      }),
+      "/api/admin/runtime-requirements/backends/codex": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        expect(body.binaryPath).toBe("");
+        return {
+          body: {
+            ready: true,
+            summary: "就绪",
+            backends: [
+              {
+                backend: "codex",
+                displayName: "Codex",
+                available: true,
+                mode: "follow_shell",
+                configuredPath: "codex",
+                resolvedPath: "/opt/homebrew/bin/codex",
+                version: "0.175.0",
+              },
+            ],
+            checks: [],
+          },
+        };
+      },
+    });
+
+    render(<RuntimeBackendsSection />);
+
+    expect(await screen.findByText(/Configured wrapper\.codexRealBinary/)).toBeInTheDocument();
+    expect(screen.getByText(/环境变量覆盖 \(CLAUDE_BIN\)/)).toBeInTheDocument();
+    expect(screen.getByText(/当前已是最新版本 0\.175\.0（未发生版本变更）/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "清除失效路径并恢复跟随 Shell" }));
+    expect(await screen.findByText("已恢复跟随当前 Shell 环境。")).toBeInTheDocument();
+    expect(calls.some((c) => c.path === "/api/admin/runtime-requirements/backends/codex" && c.method === "PUT")).toBe(true);
+  });
 });

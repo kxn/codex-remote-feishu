@@ -112,3 +112,71 @@ func TestInspectTreatsLiveBundleBinaryAsBundleBacked(t *testing.T) {
 		t.Fatalf("SourceKind = %q, want %q", info.SourceKind, SourceVSCodeBundle)
 	}
 }
+
+func TestInspectPrefersSiblingNPMIgnoresStderrNoiseAndRejectsUnrelatedNPM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses unix shell scripts")
+	}
+
+	root := t.TempDir()
+	defer config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
+		return "", os.ErrNotExist
+	})()
+
+	// Unrelated standalone codex in homebrew-like dir vs separate npm global installation.
+	brewBin := filepath.Join(root, "brew", "bin")
+	npmBin := filepath.Join(root, "node", "bin")
+	pkgRoot := filepath.Join(root, "node", "lib", "node_modules", "@openai", "codex")
+	for _, dir := range []string{brewBin, npmBin, filepath.Join(pkgRoot, "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(pkgRoot, "package.json"), []byte(`{"name":"@openai/codex","version":"0.169.1","bin":{"codex":"bin/codex.js"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgRoot, "bin", "codex.js"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brewCodex := filepath.Join(brewBin, "codex")
+	if err := os.WriteFile(brewCodex, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Sibling npm in brewBin vs npmBin; also emits stderr npm warning and JSON-quoted prefix.
+	npmScript := func(tag string) string {
+		return "#!/bin/sh\n" +
+			"echo 'npm warn noisy stderr' >&2\n" +
+			"if [ \"$1\" = \"config\" ] && [ \"$2\" = \"get\" ]; then\n" +
+			"  printf '\"%s\"\\n' \"" + filepath.Join(root, "node") + "\"\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"if [ \"$1\" = \"root\" ] && [ \"$2\" = \"-g\" ]; then\n" +
+			"  printf '%s\\n' \"" + filepath.Join(root, "node", "lib", "node_modules") + "\"\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"exit 1\n"
+	}
+	siblingNPM := filepath.Join(brewBin, "npm")
+	if err := os.WriteFile(siblingNPM, []byte(npmScript("brew")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherNPM := filepath.Join(npmBin, "npm")
+	if err := os.WriteFile(otherNPM, []byte(npmScript("node")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	env := []string{"HOME=" + root, "PATH=" + npmBin + string(os.PathListSeparator) + brewBin}
+	info := Inspect(context.Background(), InspectOptions{
+		ConfiguredBinary: brewCodex,
+		Env:              env,
+	})
+	if info.NPMCommand != canonicalPath(siblingNPM) {
+		t.Fatalf("NPMCommand = %q, want sibling %q", info.NPMCommand, siblingNPM)
+	}
+	if info.NPMPrefix != filepath.Join(root, "node") {
+		t.Fatalf("expected JSON-unquoted stderr-clean NPMPrefix, got %q", info.NPMPrefix)
+	}
+	if info.SourceKind != SourceStandaloneOther {
+		t.Fatalf("expected non-matching global npm not to claim brew codex: got %q (%#v)", info.SourceKind, info)
+	}
+}

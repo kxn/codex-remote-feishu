@@ -19,6 +19,10 @@ func processStartTime(pid int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	defer windows.CloseHandle(handle)
+	return processStartTimeFromHandle(handle)
+}
+
+func processStartTimeFromHandle(handle windows.Handle) (time.Time, bool) {
 	var creation, exit, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(handle, &creation, &exit, &kernel, &user); err != nil {
 		return time.Time{}, false
