@@ -383,3 +383,48 @@ func TestRoleDMCarrierExecutionPreservesRoleKitAndLongReplyAndStop(t *testing.T)
 		t.Fatal("expected CommandTurnInterrupt after /stop in Role DM")
 	}
 }
+
+func TestApplyTeamControlEnvPathPrecedence(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	roleHome, err := team.EnsureRoleKitDirs(stateDir, "role-re")
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamBin := filepath.Join(stateDir, "team-bin")
+	baseEnv := []string{"PATH=/usr/bin:/bin"}
+
+	groupEnv := applyTeamControlEnv(baseEnv, agentproto.BackendCodex, team.CarrierLaunchRequest{
+		TeamBinDir:  teamBin,
+		ToolBaseURL: "http://127.0.0.1:9999",
+		ToolToken:   "tok-1",
+		TeamHomeDir: filepath.Join(roleHome, "projects", "proj-1"),
+		RoleHomeDir: roleHome,
+	})
+	groupPath := envLookup(groupEnv, "PATH")
+	roleBin := filepath.Join(roleHome, "bin")
+	wantGroupPrefix := teamBin + string(os.PathListSeparator) + roleBin + string(os.PathListSeparator)
+	if !strings.HasPrefix(groupPath, wantGroupPrefix) {
+		t.Fatalf("group PATH = %q, want prefix %q", groupPath, wantGroupPrefix)
+	}
+
+	dmEnv := applyTeamControlEnv(baseEnv, agentproto.BackendCodex, team.CarrierLaunchRequest{
+		TeamBinDir:   teamBin,
+		ToolBaseURL:  "http://127.0.0.1:9999",
+		ToolToken:    "tok-1",
+		TeamHomeDir:  filepath.Join(roleHome, "projects", "proj-1"),
+		RoleHomeDir:  roleHome,
+		IsDirectChat: true,
+	})
+	dmPath := envLookup(dmEnv, "PATH")
+	if !strings.HasPrefix(dmPath, roleBin+string(os.PathListSeparator)) {
+		t.Fatalf("Role DM PATH = %q, want prefix %q", dmPath, roleBin)
+	}
+	if strings.Contains(dmPath, teamBin) {
+		t.Fatalf("Role DM PATH must not include team-bin: %q", dmPath)
+	}
+	for _, k := range []string{"TEAMCTL_URL", "TEAMCTL_TOKEN", "CODEX_REMOTE_TEAM_HOME"} {
+		if v := envLookup(dmEnv, k); v != "" {
+			t.Fatalf("Role DM env must omit %s, got %q", k, v)
+		}
+	}
+}

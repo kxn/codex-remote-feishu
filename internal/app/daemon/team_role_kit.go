@@ -17,6 +17,7 @@ type roleDMRunSink interface {
 }
 
 func applyTeamControlEnv(env []string, backend agentproto.Backend, req team.CarrierLaunchRequest) []string {
+	env = applyRoleKitLaunchEnv(env, backend, req.RoleHomeDir)
 	if !req.IsDirectChat {
 		if strings.TrimSpace(req.ToolBaseURL) != "" {
 			env = config.UpsertEnvValue(env, "TEAMCTL_URL", strings.TrimSpace(req.ToolBaseURL))
@@ -37,7 +38,7 @@ func applyTeamControlEnv(env []string, backend agentproto.Backend, req team.Carr
 			env = team.PrependPathEnv(env, req.TeamBinDir)
 		}
 	}
-	return applyRoleKitLaunchEnv(env, backend, req.RoleHomeDir)
+	return env
 }
 
 func applyRoleKitLaunchEnv(env []string, backend agentproto.Backend, roleHomeDir string) []string {

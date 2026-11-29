@@ -25,7 +25,7 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 		ID:          "claude-custom",
 		Name:        "Claude Custom",
 		Model:       "sonnet",
-		Instruction: "Profile rule: keep diffs minimal.",
+		Instruction: "Legacy profile rule should be ignored.",
 	}}
 	configPath := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "config.json")
 
@@ -82,6 +82,7 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 		ID:                "eng-claude",
 		Name:              "ClaudeEng",
 		Archetype:         "operator",
+		SystemPrompt:      "Role rule: keep diffs minimal.",
 		Backend:           "claude",
 		ModelProfile:      "claude-custom",
 		GatewayID:         "gw-claude",
@@ -288,8 +289,11 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 		t.Fatalf("expected CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	}
 	claudeSysPrompt := envLookup(claudeCap.opts.Env, config.ClaudeAppendSystemPromptEnv)
-	if !strings.Contains(claudeSysPrompt, "Profile rule: keep diffs minimal.") || !strings.Contains(claudeSysPrompt, "AI 团队协作常驻守则") {
+	if !strings.Contains(claudeSysPrompt, "Role rule: keep diffs minimal.") || !strings.Contains(claudeSysPrompt, "AI 团队协作常驻守则") {
 		t.Fatalf("expected merged Claude appendSystemPrompt, got %q", claudeSysPrompt)
+	}
+	if strings.Contains(claudeSysPrompt, "Legacy profile rule should be ignored.") {
+		t.Fatalf("expected legacy profile.Instruction NOT to leak into Claude appendSystemPrompt: %q", claudeSysPrompt)
 	}
 
 	cancelRun()
