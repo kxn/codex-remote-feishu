@@ -11,9 +11,28 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 )
+
+type daemonTeamCardPreviewer struct {
+	app *App
+}
+
+func (p daemonTeamCardPreviewer) RewriteFinalBlock(ctx context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
+	if p.app == nil {
+		return previewpkg.FinalBlockPreviewResult{Block: req.Block}, nil
+	}
+	p.app.mu.Lock()
+	previewer := p.app.finalBlockPreviewer
+	shuttingDown := p.app.shuttingDown
+	p.app.mu.Unlock()
+	if previewer == nil || shuttingDown {
+		return previewpkg.FinalBlockPreviewResult{Block: req.Block}, nil
+	}
+	return previewer.RewriteFinalBlock(ctx, req)
+}
 
 type TeamRuntimeOptions struct {
 	StateDir     string
@@ -65,9 +84,14 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	}
 	workspaces := team.NewWorkspaceManager(stateDir)
 	tokens := team.NewTokenRegistry()
-	outboxSender := team.NewFeishuOutboxSender(a.gateway)
+	outboxSender := team.NewFeishuOutboxSender(a.gateway).ConfigureCardPreview(team.FeishuOutboxPreviewOptions{
+		Previewer:  daemonTeamCardPreviewer{app: a},
+		Store:      store,
+		Workspaces: workspaces,
+	})
 	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
-		OnSent: team.NewTeamOutboxSentHook(store),
+		SendTimeout: 25 * time.Second,
+		OnSent:      team.NewTeamOutboxSentHook(store),
 	})
 
 	var docDeliverer team.DocDeliverer

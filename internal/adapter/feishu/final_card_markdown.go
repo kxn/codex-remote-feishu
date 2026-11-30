@@ -19,6 +19,13 @@ func finalReplyCardDocument(title, subtitle, body, themeKey string, extraElement
 	return newCardDocumentWithHeader(title, cardTextTagPlainText, subtitle, cardTextTagLarkMarkdown, themeKey, components...)
 }
 
+// FormatFinalCardMarkdown applies Feishu CardKit v2 markdown safety guards
+// (overflowing >5 tables to fenced text blocks and neutralizing unresolved
+// local markdown link targets) to a card markdown body.
+func FormatFinalCardMarkdown(text string) string {
+	return renderFinalCardMarkdown(normalizeFinalCardSource(text))
+}
+
 func renderFinalCardMarkdown(text string) string {
 	segments := markdown.SplitFenceSegments(text)
 	if len(segments) == 0 {

@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu/cardkit"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	frontstagecontract "github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 )
@@ -23,7 +25,13 @@ type FeishuOutboxClient interface {
 }
 
 type FeishuOutboxSender struct {
-	client FeishuOutboxClient
+	client              FeishuOutboxClient
+	previewer           previewpkg.FinalBlockPreviewService
+	store               *Store
+	workspaces          *WorkspaceManager
+	previewTimeout      time.Duration
+	secondChanceTimeout time.Duration
+	applyTimeout        time.Duration
 }
 
 func NewFeishuOutboxSender(client FeishuOutboxClient) *FeishuOutboxSender {
@@ -115,11 +123,25 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 	if err != nil {
 		return "", false, err
 	}
+	var (
+		previewPrep teamCardPreviewPreparation
+		opForPatch  feishu.Operation
+	)
+	if (op.Kind == feishu.OperationSendCard || op.Kind == feishu.OperationUpdateCard) && strings.TrimSpace(op.CardBody) != "" {
+		previewPrep = s.prepareCardBodyForSend(ctx, item, &op)
+		if previewPrep.rewriteErr != nil {
+			opForPatch = feishu.CloneOperationForCardMutation(op)
+		}
+	}
 	ops := []feishu.Operation{op}
 	if err := s.client.Apply(ctx, ops); err != nil {
 		return "", ClassifyFeishuOutboxError(err), err
 	}
-	return strings.TrimSpace(ops[0].MessageID), false, nil
+	externalMsgID := strings.TrimSpace(ops[0].MessageID)
+	if previewPrep.shouldScheduleSecondChance(opForPatch, externalMsgID) {
+		go s.runSecondChanceCardPreviewPatch(previewPrep, opForPatch, externalMsgID)
+	}
+	return externalMsgID, false, nil
 }
 
 type outboxCardPayload struct {

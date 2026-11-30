@@ -1,0 +1,424 @@
+package team
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
+	"github.com/kxn/codex-remote-feishu/internal/core/render"
+)
+
+const (
+	defaultTeamCardPreviewTimeout      = 10 * time.Second
+	defaultTeamCardSecondChanceTimeout = 25 * time.Second
+	defaultTeamCardApplyTimeout        = 15 * time.Second
+	minTeamCardApplyReserve            = 5 * time.Second
+)
+
+// FeishuOutboxPreviewOptions configures local file/doc preview rewriting and
+// CardKit markdown safety formatting for outbound team cards.
+type FeishuOutboxPreviewOptions struct {
+	Previewer           previewpkg.FinalBlockPreviewService
+	Store               *Store
+	Workspaces          *WorkspaceManager
+	PreviewTimeout      time.Duration
+	SecondChanceTimeout time.Duration
+	ApplyTimeout        time.Duration
+}
+
+// ConfigureCardPreview attaches single-chat preview/Drive-upload rewriting and
+// async second-chance patching to FeishuOutboxSender.
+func (s *FeishuOutboxSender) ConfigureCardPreview(opts FeishuOutboxPreviewOptions) *FeishuOutboxSender {
+	if s == nil {
+		return nil
+	}
+	s.previewer = opts.Previewer
+	s.store = opts.Store
+	s.workspaces = opts.Workspaces
+	s.previewTimeout = opts.PreviewTimeout
+	s.secondChanceTimeout = opts.SecondChanceTimeout
+	s.applyTimeout = opts.ApplyTimeout
+	return s
+}
+
+type teamCardPreviewPreparation struct {
+	rawBody        string
+	sentBody       string
+	previewReq     previewpkg.FinalBlockPreviewRequest
+	rewriteErr     error
+	decisionID     string
+	workroomTaskID string
+}
+
+func (p teamCardPreviewPreparation) shouldScheduleSecondChance(op feishu.Operation, externalMsgID string) bool {
+	if op.Kind != feishu.OperationSendCard || strings.TrimSpace(externalMsgID) == "" {
+		return false
+	}
+	if p.rewriteErr == nil || previewpkg.IsDriveAccessDeniedError(p.rewriteErr) {
+		return false
+	}
+	if strings.TrimSpace(p.workroomTaskID) != "" {
+		return false
+	}
+	return strings.TrimSpace(p.rawBody) != ""
+}
+
+func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item OutboxItem, op *feishu.Operation) teamCardPreviewPreparation {
+	if op == nil {
+		return teamCardPreviewPreparation{}
+	}
+	rawBody := op.CardBody
+	if strings.TrimSpace(rawBody) == "" {
+		return teamCardPreviewPreparation{}
+	}
+	var payload outboxCardPayload
+	_ = json.Unmarshal([]byte(item.PayloadJSON), &payload)
+
+	rewrittenBody := rawBody
+	var (
+		previewReq previewpkg.FinalBlockPreviewRequest
+		rewriteErr error
+	)
+	if s.previewer != nil {
+		actorUserID, threadCWD, workspaceRoot, extraRoots := resolveTeamCardPreviewContext(ctx, s.store, s.workspaces, item, payload)
+		previewReq = previewpkg.FinalBlockPreviewRequest{
+			GatewayID:        op.GatewayID,
+			SurfaceSessionID: op.SurfaceSessionID,
+			ChatID:           op.ChatID,
+			ActorUserID:      actorUserID,
+			WorkspaceRoot:    workspaceRoot,
+			ThreadCWD:        threadCWD,
+			ExtraRoots:       extraRoots,
+			PreviewGrantKey:  teamCardPreviewGrantKey(item, rawBody),
+			Block: render.Block{
+				Kind:  render.BlockAssistantMarkdown,
+				Final: true,
+				Text:  rawBody,
+			},
+		}
+		budget := teamCardPreviewBudget(ctx, s.previewTimeout)
+		previewCtx, cancel := context.WithTimeout(ctx, budget)
+		result, err := s.previewer.RewriteFinalBlock(previewCtx, previewReq)
+		cancel()
+		rewriteErr = err
+		if strings.TrimSpace(result.Block.Text) != "" {
+			rewrittenBody = result.Block.Text
+		}
+		if err != nil {
+			log.Printf(
+				"team card preview rewrite failed (continuing without full preview rewrite): outbox=%s gateway=%s chat=%s err=%v",
+				strings.TrimSpace(item.ID),
+				strings.TrimSpace(op.GatewayID),
+				strings.TrimSpace(op.ChatID),
+				err,
+			)
+		}
+	}
+
+	op.CardBody = feishu.FormatFinalCardMarkdown(rewrittenBody)
+	return teamCardPreviewPreparation{
+		rawBody:        rawBody,
+		sentBody:       op.CardBody,
+		previewReq:     previewReq,
+		rewriteErr:     rewriteErr,
+		decisionID:     strings.TrimSpace(payload.DecisionID),
+		workroomTaskID: strings.TrimSpace(payload.WorkroomTaskID),
+	}
+}
+
+func (s *FeishuOutboxSender) runSecondChanceCardPreviewPatch(prep teamCardPreviewPreparation, op feishu.Operation, externalMsgID string) {
+	if s == nil || s.client == nil || s.previewer == nil || strings.TrimSpace(externalMsgID) == "" {
+		return
+	}
+	secondTimeout := s.secondChanceTimeout
+	if secondTimeout <= 0 {
+		secondTimeout = defaultTeamCardSecondChanceTimeout
+	}
+	previewCtx, cancelPreview := context.WithTimeout(context.Background(), secondTimeout)
+	result, err := s.previewer.RewriteFinalBlock(previewCtx, prep.previewReq)
+	cancelPreview()
+
+	nextRaw := strings.TrimSpace(result.Block.Text)
+	if nextRaw == "" {
+		if err != nil {
+			log.Printf("team card second-chance preview rewrite failed: gateway=%s chat=%s message=%s err=%v", op.GatewayID, op.ChatID, externalMsgID, err)
+		}
+		return
+	}
+	formattedNext := feishu.FormatFinalCardMarkdown(result.Block.Text)
+	if formattedNext == prep.sentBody {
+		return
+	}
+	if err != nil && nextRaw == strings.TrimSpace(prep.rawBody) {
+		log.Printf("team card second-chance preview rewrite failed: gateway=%s chat=%s message=%s err=%v", op.GatewayID, op.ChatID, externalMsgID, err)
+		return
+	}
+
+	applyTimeout := s.applyTimeout
+	if applyTimeout <= 0 {
+		applyTimeout = defaultTeamCardApplyTimeout
+	}
+	if prep.decisionID != "" && s.store != nil {
+		checkCtx, cancelCheck := context.WithTimeout(context.Background(), applyTimeout)
+		dec, decErr := s.store.GetDecision(checkCtx, prep.decisionID)
+		cancelCheck()
+		if decErr != nil || dec.Status != DecisionPending {
+			return
+		}
+	}
+
+	patchOp := feishu.CloneOperationForCardMutation(op)
+	patchOp.Kind = feishu.OperationUpdateCard
+	patchOp.MessageID = strings.TrimSpace(externalMsgID)
+	patchOp.ReplyToMessageID = ""
+	patchOp.ReplyInThread = false
+	patchOp.CardBody = formattedNext
+
+	applyCtx, cancelApply := context.WithTimeout(context.Background(), applyTimeout)
+	applyErr := s.client.Apply(applyCtx, []feishu.Operation{patchOp})
+	cancelApply()
+	if applyErr != nil {
+		log.Printf("team card second-chance patch failed: gateway=%s chat=%s message=%s err=%v", op.GatewayID, op.ChatID, externalMsgID, applyErr)
+	}
+}
+
+func resolveTeamCardPreviewContext(
+	ctx context.Context,
+	store *Store,
+	workspaces *WorkspaceManager,
+	item OutboxItem,
+	payload outboxCardPayload,
+) (actorUserID, threadCWD, workspaceRoot string, extraRoots []string) {
+	actorUserID = validFeishuOpenID(payload.MentionOpenID)
+	if store == nil || strings.TrimSpace(item.ChatID) == "" {
+		return actorUserID, "", "", nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	project, err := store.GetProjectByChatID(ctx, item.ChatID)
+	if err != nil {
+		return actorUserID, "", "", nil
+	}
+	if actorUserID == "" {
+		actorUserID = validFeishuOpenID(project.OwnerOpenID)
+	}
+
+	primaryRoleID := firstNonEmptyTrimmed(payload.RoleID, payload.OwnerRoleID)
+	if primaryRoleID == "" && strings.TrimSpace(item.GatewayID) != "" {
+		if role, rErr := store.GetRoleByGatewayID(ctx, item.GatewayID); rErr == nil {
+			primaryRoleID = strings.TrimSpace(role.ID)
+		}
+	}
+	primaryTaskID := firstNonEmptyTrimmed(payload.TaskID, payload.WorkroomTaskID)
+
+	tasks, _ := store.ListTasks(ctx, project.ID)
+	members, _ := store.ListProjectMembers(ctx, project.ID)
+	rolesList, _ := store.ListRoles(ctx)
+	rolesByID := make(map[string]Role, len(rolesList))
+	for _, r := range rolesList {
+		rolesByID[r.ID] = r
+	}
+	membersByRole := make(map[string]ProjectMember, len(members))
+	for _, m := range members {
+		membersByRole[m.RoleID] = m
+	}
+
+	stateDir := ""
+	if workspaces != nil {
+		stateDir = strings.TrimSpace(workspaces.StateDir())
+	}
+	projToken := sanitizePathToken(project.ID, "project")
+
+	seen := map[string]bool{}
+	roots := make([]string, 0, 8)
+	addRoot := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if seen[clean] || !isExistingDir(clean) {
+			return
+		}
+		seen[clean] = true
+		roots = append(roots, clean)
+	}
+	addTaskRoots := func(t Task) {
+		addRoot(t.WorktreePath)
+		if stateDir == "" || t.ID == "" {
+			return
+		}
+		taskToken := sanitizePathToken(t.ID, "task")
+		if t.TaskNumber > 0 {
+			taskToken = fmt.Sprintf("task-%d", t.TaskNumber)
+		}
+		addRoot(filepath.Join(stateDir, "team-workspaces", projToken, taskToken))
+		addRoot(filepath.Join(stateDir, "team-worktrees", projToken, taskToken))
+	}
+	addRoleRoots := func(roleID string, member *ProjectMember) {
+		if member != nil {
+			addRoot(member.WorktreePath)
+		}
+		roleID = strings.TrimSpace(roleID)
+		if stateDir == "" || roleID == "" {
+			return
+		}
+		roleToken := sanitizePathToken(roleID, "role")
+		addRoot(filepath.Join(stateDir, "team-workspaces", projToken, roleToken))
+		addRoot(filepath.Join(stateDir, "team-worktrees", projToken, roleToken))
+	}
+
+	var primaryTask *Task
+	if primaryTaskID != "" {
+		for i := range tasks {
+			if tasks[i].ID == primaryTaskID {
+				primaryTask = &tasks[i]
+				break
+			}
+		}
+		if primaryTask != nil {
+			addTaskRoots(*primaryTask)
+		}
+	}
+
+	if primaryRoleID != "" {
+		var mPtr *ProjectMember
+		if m, ok := membersByRole[primaryRoleID]; ok {
+			mPtr = &m
+		}
+		addRoleRoots(primaryRoleID, mPtr)
+	}
+
+	if primaryTask != nil && strings.TrimSpace(primaryTask.OwnerRoleID) != "" && primaryTask.OwnerRoleID != primaryRoleID {
+		var mPtr *ProjectMember
+		if m, ok := membersByRole[primaryTask.OwnerRoleID]; ok {
+			mPtr = &m
+		}
+		addRoleRoots(primaryTask.OwnerRoleID, mPtr)
+	}
+
+	projectWS := strings.TrimSpace(project.WorkspaceRoot)
+	if projectWS != "" && isExistingDir(projectWS) {
+		projectWS = filepath.Clean(projectWS)
+	} else {
+		projectWS = ""
+	}
+	addRoot(projectWS)
+
+	remainingTasks := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		if primaryTask != nil && t.ID == primaryTask.ID {
+			continue
+		}
+		remainingTasks = append(remainingTasks, t)
+	}
+	sort.Slice(remainingTasks, func(i, j int) bool {
+		if !remainingTasks[i].UpdatedAt.Equal(remainingTasks[j].UpdatedAt) {
+			return remainingTasks[i].UpdatedAt.After(remainingTasks[j].UpdatedAt)
+		}
+		if remainingTasks[i].TaskNumber != remainingTasks[j].TaskNumber {
+			return remainingTasks[i].TaskNumber < remainingTasks[j].TaskNumber
+		}
+		return remainingTasks[i].ID < remainingTasks[j].ID
+	})
+	for _, t := range remainingTasks {
+		addTaskRoots(t)
+	}
+
+	remainingMembers := make([]ProjectMember, 0, len(members))
+	for _, m := range members {
+		if m.Status != MemberActive || m.RoleID == primaryRoleID {
+			continue
+		}
+		remainingMembers = append(remainingMembers, m)
+	}
+	sort.Slice(remainingMembers, func(i, j int) bool {
+		ri, rj := rolesByID[remainingMembers[i].RoleID], rolesByID[remainingMembers[j].RoleID]
+		li, lj := ri.ID == project.LeaderRoleID || ri.IsLeader, rj.ID == project.LeaderRoleID || rj.IsLeader
+		if li != lj {
+			return !li
+		}
+		return remainingMembers[i].RoleID < remainingMembers[j].RoleID
+	})
+	for _, m := range remainingMembers {
+		mc := m
+		addRoleRoots(m.RoleID, &mc)
+	}
+
+	if stateDir != "" {
+		addRoot(filepath.Join(stateDir, "team-workspaces", projToken))
+		addRoot(filepath.Join(stateDir, "team-worktrees", projToken))
+	}
+
+	if len(roots) == 0 {
+		return actorUserID, "", "", nil
+	}
+	threadCWD = roots[0]
+	if projectWS != "" && projectWS != threadCWD {
+		workspaceRoot = projectWS
+		for _, r := range roots[1:] {
+			if r == workspaceRoot {
+				continue
+			}
+			extraRoots = append(extraRoots, r)
+		}
+	} else if len(roots) > 1 {
+		workspaceRoot = roots[1]
+		extraRoots = append(extraRoots, roots[2:]...)
+	}
+	return actorUserID, threadCWD, workspaceRoot, extraRoots
+}
+
+func teamCardPreviewGrantKey(item OutboxItem, rawBody string) string {
+	if id := strings.TrimSpace(item.ID); id != "" {
+		return "team|outbox|" + id
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(item.GatewayID) + "|" + strings.TrimSpace(item.ChatID) + "|" + strings.TrimSpace(rawBody)))
+	return "team|outbox|fallback|" + hex.EncodeToString(sum[:8])
+}
+
+func teamCardPreviewBudget(ctx context.Context, configured time.Duration) time.Duration {
+	budget := configured
+	if budget <= 0 {
+		budget = defaultTeamCardPreviewTimeout
+	}
+	if ctx == nil {
+		return budget
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return budget
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 500 * time.Millisecond
+	}
+	if remaining > minTeamCardApplyReserve+time.Second {
+		if capBudget := remaining - minTeamCardApplyReserve; capBudget < budget {
+			return capBudget
+		}
+		return budget
+	}
+	if remaining > 500*time.Millisecond {
+		if capBudget := remaining / 2; capBudget < budget {
+			return capBudget
+		}
+	}
+	return budget
+}
+
+func isExistingDir(dir string) bool {
+	info, err := os.Stat(strings.TrimSpace(dir))
+	return err == nil && info.IsDir()
+}

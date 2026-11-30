@@ -952,7 +952,11 @@ func (p *DriveMarkdownPreviewer) resolvePreviewPath(rawTarget string, req Markdo
 		return "", false, nil
 	}
 
-	roots := previewAllowedRoots(req.ThreadCWD, req.WorkspaceRoot, p.config.ProcessCWD)
+	rawRoots := make([]string, 0, len(req.ExtraRoots)+3)
+	rawRoots = append(rawRoots, req.ThreadCWD, req.WorkspaceRoot)
+	rawRoots = append(rawRoots, req.ExtraRoots...)
+	rawRoots = append(rawRoots, p.config.ProcessCWD)
+	roots := previewAllowedRoots(rawRoots...)
 	candidates := previewPathCandidates(cleanTarget, roots)
 	for _, candidate := range candidates {
 		resolved, err := previewCanonicalPath(candidate)

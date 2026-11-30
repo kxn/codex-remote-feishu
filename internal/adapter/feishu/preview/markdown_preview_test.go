@@ -1852,3 +1852,53 @@ func sha256Hex(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
 }
+
+func TestDriveMarkdownPreviewerResolvesExtraRootsAndRejectsOutside(t *testing.T) {
+	threadRoot := t.TempDir()
+	workspaceRoot := t.TempDir()
+	extraRoot := t.TempDir()
+	outsideRoot := t.TempDir()
+
+	relDoc := writePreviewFile(t, filepath.Join(extraRoot, "docs", "rel-spec.md"), "# Relative Spec\n")
+	absDoc := writePreviewFile(t, filepath.Join(extraRoot, "plans", "abs-plan.md"), "# Absolute Plan\n")
+	outsideDoc := writePreviewFile(t, filepath.Join(outsideRoot, "secret.md"), "# Outside\n")
+
+	api := newFakePreviewAPI()
+	previewer := NewDriveMarkdownPreviewer(api, MarkdownPreviewConfig{
+		GatewayID:  "main",
+		StatePath:  filepath.Join(t.TempDir(), "preview.json"),
+		ProcessCWD: t.TempDir(),
+	})
+
+	body := fmt.Sprintf("Rel: `docs/rel-spec.md`\nAbs: `%s`\nOut: `%s`", absDoc, outsideDoc)
+	result, err := previewer.RewriteFinalBlock(context.Background(), FinalBlockPreviewRequest{
+		GatewayID:        "main",
+		SurfaceSessionID: "feishu:main:chat:oc_extra",
+		ChatID:           "oc_extra",
+		ActorUserID:      "ou_owner",
+		WorkspaceRoot:    workspaceRoot,
+		ThreadCWD:        threadRoot,
+		ExtraRoots:       []string{extraRoot},
+		Block: render.Block{
+			Kind:  render.BlockAssistantMarkdown,
+			Final: true,
+			Text:  body,
+		},
+	})
+	if err != nil {
+		t.Fatalf("RewriteFinalBlock returned error: %v", err)
+	}
+	if !strings.Contains(result.Block.Text, "[docs/rel-spec.md](https://preview/file-1)") {
+		t.Fatalf("expected relative ExtraRoots path to rewrite, got %q", result.Block.Text)
+	}
+	wantAbsLink := fmt.Sprintf("[%s](https://preview/file-2)", absDoc)
+	if !strings.Contains(result.Block.Text, wantAbsLink) {
+		t.Fatalf("expected absolute ExtraRoots path to rewrite, got %q", result.Block.Text)
+	}
+	if strings.Contains(result.Block.Text, "file-3") || !strings.Contains(result.Block.Text, "`"+outsideDoc+"`") {
+		t.Fatalf("expected outside path to remain unuploaded, got %q", result.Block.Text)
+	}
+	if len(api.uploadFileCalls) != 2 {
+		t.Fatalf("expected 2 uploaded files (%s, %s), got %d", relDoc, absDoc, len(api.uploadFileCalls))
+	}
+}

@@ -428,3 +428,54 @@ func TestApplyTeamControlEnvPathPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleDMFinalCardRewritesLocalDocsAndSafetyMarkdown(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-preview"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	previewer := &stubMarkdownPreviewer{
+		text: "报告已生成：[report.md](https://feishu.example/docx/dm_1)\n\n无效：[miss](docs/miss.md)",
+	}
+	app.SetFinalBlockPreviewer(previewer)
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	workDir := t.TempDir()
+	roleHome := t.TempDir()
+	role := team.Role{ID: "role-re", Name: "逆向专家", GatewayID: "gw-re", DirectChatEnabled: true}
+	item := roleDMQueuedItem{
+		action:      control.Action{MessageID: "om_user_1"},
+		chatID:      "oc_dm_chat",
+		actorOpenID: "ou_u1",
+		surfaceID:   "feishu:gw-re:user:ou_u1",
+	}
+
+	tr.RoleDM.finishTurnCard(role, item, workDir, roleHome, "dmrun_1", "om_prog_1", team.RunDone, "", "报告：`report.md`\n\n[miss](docs/miss.md)")
+
+	if len(previewer.requests) != 1 {
+		t.Fatalf("expected 1 previewer request, got %d", len(previewer.requests))
+	}
+	req := previewer.requests[0]
+	if req.WorkspaceRoot != workDir || req.ThreadCWD != workDir || len(req.ExtraRoots) != 1 || req.ExtraRoots[0] != roleHome {
+		t.Fatalf("unexpected workspace roots: %+v", req)
+	}
+	if req.PreviewGrantKey != "team|dm|role-re|dmrun_1" {
+		t.Fatalf("unexpected PreviewGrantKey: %q", req.PreviewGrantKey)
+	}
+	ops := gw.snapshotOps()
+	if len(ops) != 1 || ops[0].Kind != feishu.OperationUpdateCard {
+		t.Fatalf("expected 1 UpdateCard op, got %+v", ops)
+	}
+	if !strings.Contains(ops[0].CardBody, "[report.md](https://feishu.example/docx/dm_1)") {
+		t.Fatalf("expected rewritten link in Role DM card, got %q", ops[0].CardBody)
+	}
+	if !strings.Contains(ops[0].CardBody, "miss (`docs/miss.md`)") || strings.Contains(ops[0].CardBody, "[miss](docs/miss.md)") {
+		t.Fatalf("expected unresolved link neutralized in Role DM card, got %q", ops[0].CardBody)
+	}
+}

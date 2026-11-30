@@ -23,6 +23,7 @@ type FinalBlockPreviewRequest struct {
 	ActorUserID      string
 	WorkspaceRoot    string
 	ThreadCWD        string
+	ExtraRoots       []string
 	PreviewGrantKey  string
 	TurnDiffSnapshot *control.TurnDiffSnapshot
 	Block            render.Block

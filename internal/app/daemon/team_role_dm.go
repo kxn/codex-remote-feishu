@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/render"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 )
 
@@ -602,7 +604,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
 			return true
 		}
-		c.finishTurnCard(role, item, progressMsgID, team.RunFailed, err.Error(), "")
+		c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, team.RunFailed, err.Error(), "")
 		return false
 	}
 	if _, err := c.carrier.SendPrompt(runCtx, instanceID, rec.NativeSessionID, workDir, fullPrompt); err != nil {
@@ -611,7 +613,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
 			return true
 		}
-		c.finishTurnCard(role, item, progressMsgID, team.RunFailed, err.Error(), "")
+		c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, team.RunFailed, err.Error(), "")
 		return false
 	}
 
@@ -635,11 +637,11 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 			r.TurnCount++
 		})
 	}
-	c.finishTurnCard(role, item, progressMsgID, result.status, result.reason, sink.FinalText())
+	c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, result.status, result.reason, sink.FinalText())
 	return false
 }
 
-func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem, progressMsgID string, status team.RunStatus, reason, replyText string) {
+func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem, workDir, roleHome, runID, progressMsgID string, status team.RunStatus, reason, replyText string) {
 	replyText = strings.TrimSpace(replyText)
 	title := role.Name
 	theme := "final"
@@ -668,6 +670,7 @@ func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem,
 		}
 	}
 
+	replyText = c.rewriteRoleDMFinalBody(role, item, workDir, roleHome, runID, replyText)
 	chunks := splitRoleDMCardChunks(replyText, roleDMMaxCardBodyRunes)
 	for i, chunk := range chunks {
 		chunkTitle := title
@@ -681,6 +684,48 @@ func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem,
 		}
 		c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, chunkTitle, chunk, theme)
 	}
+}
+
+func (c *RoleDMController) rewriteRoleDMFinalBody(role team.Role, item roleDMQueuedItem, workDir, roleHome, runID, body string) string {
+	if strings.TrimSpace(body) == "" {
+		return body
+	}
+	if c != nil && c.app != nil {
+		c.app.mu.Lock()
+		previewer := c.app.finalBlockPreviewer
+		shuttingDown := c.app.shuttingDown
+		c.app.mu.Unlock()
+		if previewer != nil && !shuttingDown {
+			var extraRoots []string
+			if strings.TrimSpace(roleHome) != "" {
+				extraRoots = []string{roleHome}
+			}
+			previewCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			result, err := previewer.RewriteFinalBlock(previewCtx, previewpkg.FinalBlockPreviewRequest{
+				GatewayID:        strings.TrimSpace(role.GatewayID),
+				SurfaceSessionID: strings.TrimSpace(item.surfaceID),
+				ChatID:           strings.TrimSpace(item.chatID),
+				ActorUserID:      strings.TrimSpace(item.actorOpenID),
+				WorkspaceRoot:    workDir,
+				ThreadCWD:        workDir,
+				ExtraRoots:       extraRoots,
+				PreviewGrantKey:  "team|dm|" + strings.TrimSpace(role.ID) + "|" + strings.TrimSpace(runID),
+				Block: render.Block{
+					Kind:  render.BlockAssistantMarkdown,
+					Final: true,
+					Text:  body,
+				},
+			})
+			cancel()
+			if strings.TrimSpace(result.Block.Text) != "" {
+				body = result.Block.Text
+			}
+			if err != nil {
+				log.Printf("role dm final block preview rewrite failed (continuing): role=%s chat=%s err=%v", role.ID, item.chatID, err)
+			}
+		}
+	}
+	return feishu.FormatFinalCardMarkdown(body)
 }
 
 func (c *RoleDMController) buildRoleDMStartupMemoryBlock(roleID, roleHome string) string {
