@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-29T00:00:00Z",
+  "updatedAt": "2026-11-30T13:04:52Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1201,6 +1201,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "deepseek-v3.2",
+      "displayName": "siliconflow/deepseek-v3.2",
+      "family": "deepseek",
+      "contextWindow": 163840,
+      "maxOutputTokens": 65536,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "deepseek-v4-1-flash-1017",
       "displayName": "DeepSeek V4.1 Flash 1017",
       "family": "deepseek-flash",
@@ -2149,12 +2164,42 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "glm-4.6v",
+      "displayName": "GLM-4.6V",
+      "family": "glmv",
+      "contextWindow": 128000,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "glm-4.6v-flash",
       "displayName": "GLM-4.6V-Flash",
       "family": "glmv-flash",
       "contextWindow": 128000,
       "maxOutputTokens": 32768,
       "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-4.7",
+      "displayName": "GLM-4.7",
+      "family": "glm",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
       "reasoning": true,
       "reasoningEfforts": [
         "low",
@@ -2449,11 +2494,31 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "gpt-4.1",
+      "displayName": "GPT-4.1",
+      "family": "gpt",
+      "contextWindow": 1047576,
+      "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
       "id": "gpt-4.1-mini",
       "displayName": "GPT-4.1 mini",
       "family": "gpt-mini",
       "contextWindow": 1047576,
       "maxOutputTokens": 32768,
+      "vision": true,
+      "reasoning": false,
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-4o",
+      "displayName": "GPT-4o",
+      "family": "gpt",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
       "vision": true,
       "reasoning": false,
       "supportsPriceGuard272K": true
@@ -2612,6 +2677,23 @@
       "displayName": "GPT-5.3 Codex",
       "family": "gpt-codex",
       "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
+    },
+    {
+      "id": "gpt-5.4",
+      "displayName": "GPT-5.4",
+      "family": "gpt",
+      "contextWindow": 1050000,
       "maxOutputTokens": 128000,
       "vision": true,
       "reasoning": true,
@@ -3501,6 +3583,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "minimax-m2.5",
+      "displayName": "MiniMax-M2.5",
+      "family": "minimax-m",
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "minimax-m2.5-highspeed",
       "displayName": "MiniMax-M2.5-highspeed",
       "family": "minimax-m",
@@ -3883,6 +3980,22 @@
         "high"
       ],
       "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "o3",
+      "displayName": "o3",
+      "family": "o",
+      "contextWindow": 200000,
+      "maxOutputTokens": 100000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high",
+      "supportsPriceGuard272K": true
     },
     {
       "id": "o3-pro",
