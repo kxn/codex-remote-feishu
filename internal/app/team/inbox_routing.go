@@ -1,0 +1,56 @@
+package team
+
+import (
+	"context"
+	"strings"
+)
+
+// resolveInboxTaskBinding returns candidateTaskID only when the task exists in
+// projectID, is actively owned by targetRoleID, and is neither waiting_human
+// nor terminal. Otherwise it returns "" so ClaimNextInbox will not silently
+// drop cross-role wakes, escalations, or reminders and non-owners will not
+// execute inside the owner's task-isolated session or worktree.
+func resolveInboxTaskBinding(ctx context.Context, store *Store, projectID, targetRoleID, candidateTaskID string) string {
+	candidateTaskID = strings.TrimSpace(candidateTaskID)
+	projectID = strings.TrimSpace(projectID)
+	targetRoleID = strings.TrimSpace(targetRoleID)
+	if candidateTaskID == "" || store == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	t, err := store.GetTask(ctx, candidateTaskID)
+	if err != nil {
+		return ""
+	}
+	if projectID != "" && t.ProjectID != projectID {
+		return ""
+	}
+	if IsTerminalTaskStatus(t.Status) || t.Status == TaskWaitingHuman {
+		return ""
+	}
+	if targetRoleID == "" || strings.TrimSpace(t.OwnerRoleID) != targetRoleID {
+		return ""
+	}
+	return t.ID
+}
+
+// resolveOptionalParentTaskID resolves a user/agent-supplied parent task ref
+// (such as "#6" or a task ID) into its canonical task ID, returning "" when blank
+// or unresolved so parent_task_id never stores unjoined display shorthands.
+func resolveOptionalParentTaskID(ctx context.Context, store *Store, projectID, rawParent string) string {
+	rawParent = strings.TrimSpace(rawParent)
+	projectID = strings.TrimSpace(projectID)
+	if rawParent == "" || store == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	t, err := store.GetTaskByRef(ctx, projectID, rawParent)
+	if err != nil || (projectID != "" && t.ProjectID != projectID) {
+		return ""
+	}
+	return t.ID
+}

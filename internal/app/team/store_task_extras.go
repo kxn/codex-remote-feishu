@@ -65,6 +65,9 @@ func (s *Store) DeleteTask(ctx context.Context, projectID, taskRef, callerRoleID
 		`, string(InboxCanceled), t.ID, string(InboxPending)); err != nil {
 			return err
 		}
+		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已撤消", t.TaskNumber), "system:canceled", now); err != nil {
+			return err
+		}
 		updated = t
 		return nil
 	})

@@ -306,6 +306,7 @@ func handleChannelInvite(w http.ResponseWriter, r *http.Request, coord *Coordina
 	chatID := strings.TrimSpace(caller.Project.ChatID)
 	leaderGW := strings.TrimSpace(caller.Role.GatewayID)
 	if coord.cfg.MemberInviter == nil || chatID == "" || leaderGW == "" {
+		w.Header().Set("X-Team-Activity-Skip", "1")
 		writeJSONOK(w, map[string]any{
 			"ok":               false,
 			"fallbackRequired": true,
@@ -342,6 +343,7 @@ func handleChannelInvite(w http.ResponseWriter, r *http.Request, coord *Coordina
 			for _, rem := range toInvite[i:] {
 				failedRoles = append(failedRoles, inviteRoleSummary(rem))
 			}
+			w.Header().Set("X-Team-Activity-Skip", "1")
 			writeJSONOK(w, map[string]any{
 				"ok":               false,
 				"fallbackRequired": true,

@@ -304,7 +304,7 @@ func (g *GroupIngress) handleDecisionAction(ctx context.Context, action control.
 	dec, err := g.coord.ResolveDecision(ctx, decisionID, choice, action.ActorUserID)
 	if err != nil {
 		existing, getErr := g.store.GetDecision(ctx, decisionID)
-		if getErr != nil || existing.Status != DecisionDecided {
+		if getErr != nil || (existing.Status != DecisionDecided && existing.Status != DecisionCanceled) {
 			return nil
 		}
 		dec = existing
@@ -567,6 +567,12 @@ func (g *GroupIngress) formatStatusText(ctx context.Context, project Project, le
 	runs, _ := g.store.ListActiveRuns(ctx, project.ID)
 	tasks, _ := g.store.ListTasks(ctx, project.ID)
 	decisions, _ := g.store.ListPendingDecisions(ctx, project.ID)
+	blockingDecisions := 0
+	for _, d := range decisions {
+		if d.DecisionKind != "artifact_review" {
+			blockingDecisions++
+		}
+	}
 
 	openTasks := 0
 	for _, t := range tasks {
@@ -584,7 +590,7 @@ func (g *GroupIngress) formatStatusText(ctx context.Context, project Project, le
 		fmt.Fprintf(&b, "Leader：%s (`%s`)\n", leader.Name, leader.ID)
 	}
 	fmt.Fprintf(&b, "工作区：%s\n", ws)
-	fmt.Fprintf(&b, "运行中：%d | 未完成任务：%d | 待确认决策：%d\n", len(runs), openTasks, len(decisions))
+	fmt.Fprintf(&b, "运行中：%d | 未完成任务：%d | 待确认决策：%d\n", len(runs), openTasks, blockingDecisions)
 	fmt.Fprintf(&b, "常用命令：`/status`、`/tasks`、`/ask [角色] <问题>`、`/pause`、`/resume`、`/stop [#N|task_id]`、`/workspace <路径>`、`/update <#N|task_id> <新要求>`")
 	return b.String()
 }

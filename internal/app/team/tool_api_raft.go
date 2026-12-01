@@ -129,10 +129,11 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 			writeJSONError(w, http.StatusForbidden, "member_inactive", "target role is not an active project member")
 			return
 		}
+		dmTaskID := resolveInboxTaskBinding(r.Context(), coord.store, caller.Project.ID, ref.PeerRoleID, caller.Auth.TaskID)
 		msg, _, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
 			DedupKey:        "peer:" + caller.Auth.RunID + ":" + NewID("m"),
 			ProjectID:       caller.Project.ID,
-			TaskID:          caller.Auth.TaskID,
+			TaskID:          dmTaskID,
 			TargetRoleID:    ref.PeerRoleID,
 			FromActor:       "role:" + caller.Role.ID,
 			Content:         effectiveText,
@@ -299,7 +300,8 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		resp["mentionHint"] = "中间过程消息默认不直接 @ 人类，请先向总负责人汇报，由总负责人在最终验收后统一汇总 @ 人类交付。"
 	}
 	if ref.Kind == TargetGroup && caller.Role.IsLeader && !coord.HasDecisionAsked(caller.Auth.RunID) {
-		if looksLikeWaitingForHumanConfirmation(req.Text) {
+		if looksLikeWaitingForHumanConfirmation(req.Title + "\n" + req.Subtitle + "\n" + req.Text) {
+			coord.RecordConfirmationHint(caller.Auth.RunID)
 			resp["confirmCardHint"] = "若你本轮要停下等待人类拍板/确认开工，请立刻调用 `teamctl decision ask` 发出带确认按钮与意见框的决策卡，不要只留纯文本让用户猜何时可回。"
 		}
 		if !useCard && len([]rune(req.Text)) >= 300 {
@@ -321,9 +323,19 @@ func looksLikeWaitingForHumanConfirmation(text string) bool {
 		"是否开工",
 		"等你确认",
 		"等你拍板",
+		"需要你拍板",
+		"需要你确认",
+		"需要你决定",
 		"请拍板",
+		"请你拍板",
+		"请你确认",
+		"你回复这",
+		"请回复",
+		"是否认可",
 		"选哪个",
 		"选哪条",
+		"选哪种",
+		"哪种方案",
 		"确认一下",
 		"同意吗",
 		"可以开工吗",
@@ -370,10 +382,11 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 		if err != nil || mem.Status != MemberActive {
 			continue
 		}
+		inboxTaskID := resolveInboxTaskBinding(ctx, coord.store, project.ID, rid, ref.TaskID)
 		_, inserted, _ := coord.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("msg:%s:%s", msg.ID, rid),
 			ProjectID:    project.ID,
-			TaskID:       ref.TaskID,
+			TaskID:       inboxTaskID,
 			TargetRoleID: rid,
 			FromActor:    "role:" + sender.ID,
 			SourceMsgID:  msg.ShortID,
@@ -665,9 +678,10 @@ func handleTaskCreate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		}
 	}
 
+	parentTaskID := resolveOptionalParentTaskID(r.Context(), coord.store, caller.Project.ID, req.ParentTaskID)
 	task, inbox, err := coord.store.CreateTask(r.Context(), CreateTaskRequest{
 		ProjectID:       caller.Project.ID,
-		ParentTaskID:    req.ParentTaskID,
+		ParentTaskID:    parentTaskID,
 		Title:           req.Title,
 		Description:     req.Description,
 		OwnerRoleID:     req.ToRoleID,
@@ -715,11 +729,13 @@ func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_claim", workroomTarget, true, req, minBaseline) {
 		return
 	}
+	canceledDecisions, _ := coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已被认领", existing.TaskNumber), "system:canceled")
 	updated, err := coord.store.ClaimTask(r.Context(), caller.Project.ID, req.Task, caller.Role.ID)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
 		SenderType: "system", SenderID: caller.Role.ID, SenderName: caller.Role.Name,
@@ -737,11 +753,16 @@ func handleTaskUnclaim(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	var canceledDecisions []HumanDecision
+	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, req.Task); gErr == nil {
+		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已释放认领", existing.TaskNumber), "system:canceled")
+	}
 	updated, err := coord.store.UnclaimTask(r.Context(), caller.Project.ID, req.Task, caller.Role.ID, caller.Role.IsLeader)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	unseen := collectAttachUnseen(r.Context(), coord.store, coord.ledger, caller, workroomTarget, true)
 	enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, updated)
@@ -782,11 +803,13 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_assign", workroomTarget, true, req, minBaseline) {
 		return
 	}
+	canceledDecisions, _ := coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已重新派单", existing.TaskNumber), "system:canceled")
 	updated, inbox, escalatedToLeader, err := executeTaskAssignWithArbitration(r.Context(), coord, caller, existing, req)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
 		SenderType: "system", SenderID: caller.Role.ID, SenderName: caller.Role.Name,

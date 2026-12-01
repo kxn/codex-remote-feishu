@@ -595,10 +595,17 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 	})
 	activeTaskTotal := len(snap.Tasks) - canceledCount
 
+	var blockingDecisions []HumanDecision
+	for _, d := range snap.Decisions {
+		if strings.TrimSpace(d.DecisionKind) != "artifact_review" {
+			blockingDecisions = append(blockingDecisions, d)
+		}
+	}
+
 	var title, theme, stateLabel string
 	switch {
-	case len(snap.Decisions) > 0:
-		title = fmt.Sprintf("🟡 待你拍板 (%d) · %s", len(snap.Decisions), projectName)
+	case len(blockingDecisions) > 0:
+		title = fmt.Sprintf("🟡 待你拍板 (%d) · %s", len(blockingDecisions), projectName)
 		theme = "warn"
 		stateLabel = "待你拍板"
 	case snap.Project.Status == ProjectPaused:
@@ -652,15 +659,11 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 		bodySections = append(bodySections, "**活跃任务**\n"+strings.Join(taskLines, "\n"))
 	}
 
-	if len(snap.Decisions) > 0 {
-		decisions := append([]HumanDecision(nil), snap.Decisions...)
-		sort.Slice(decisions, func(i, j int) bool {
-			return decisions[i].ID < decisions[j].ID
-		})
+	if len(blockingDecisions) > 0 {
 		var decLines []string
-		limit := minInt(len(decisions), 3)
+		limit := minInt(len(blockingDecisions), 3)
 		for i := 0; i < limit; i++ {
-			d := decisions[i]
+			d := blockingDecisions[i]
 			requester := firstNonEmptyTrimmed(snap.Roles[d.RequestedByRoleID].Name, d.RequestedByRoleID)
 			if requester != "" {
 				decLines = append(decLines, fmt.Sprintf("- %s（%s）", compactLine(d.Question, 36), requester))
@@ -668,8 +671,8 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 				decLines = append(decLines, fmt.Sprintf("- %s", compactLine(d.Question, 40)))
 			}
 		}
-		if len(decisions) > limit {
-			decLines = append(decLines, fmt.Sprintf("- …另 %d 项待拍板", len(decisions)-limit))
+		if len(blockingDecisions) > limit {
+			decLines = append(decLines, fmt.Sprintf("- …另 %d 项待拍板", len(blockingDecisions)-limit))
 		}
 		bodySections = append(bodySections, "**待你拍板**\n"+strings.Join(decLines, "\n"))
 	}

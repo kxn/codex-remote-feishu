@@ -123,6 +123,13 @@ func (c *Coordinator) HasDecisionAsked(runID string) bool {
 	return c.guards.HasDecisionAsked(runID)
 }
 
+func (c *Coordinator) RecordConfirmationHint(runID string) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordConfirmationHint(runID)
+}
+
 func (c *Coordinator) RecordAssistantText(runID, text string) {
 	if c == nil || c.guards == nil {
 		return
@@ -287,6 +294,32 @@ func (c *Coordinator) handleRunGuardOutcome(ctx context.Context, run AgentRun, o
 			c.Wake()
 		}
 		return
+	}
+
+	if out.NeedConfirmCardNudge {
+		hasBlockingDecision := false
+		if decisions, dErr := c.store.ListPendingDecisions(ctx, run.ProjectID); dErr == nil {
+			for _, d := range decisions {
+				if d.DecisionKind != "artifact_review" {
+					hasBlockingDecision = true
+					break
+				}
+			}
+		}
+		if !hasBlockingDecision {
+			_, inserted, err := c.store.EnqueueInbox(ctx, InboxMessage{
+				DedupKey:     fmt.Sprintf("confirm-card-nudge:%s:%s", run.ProjectID, run.ID),
+				ProjectID:    run.ProjectID,
+				TaskID:       "",
+				TargetRoleID: run.RoleID,
+				FromActor:    "system:decision-guard",
+				SourceMsgID:  out.SourceMsgID,
+				Content:      "【系统提醒：请补发交互决策卡】你上一条发往主群的消息包含待人类拍板/确认/回复的内容，但未调用 `teamctl decision ask`，手机端不会出现交互确认卡片与补充意见框。请立刻调用 `teamctl decision ask --question \"...\" --context \"...\" --option \"...\"` 发出决策卡（若有多个关联问题可汇总在一个关键决策或分卡说明），发出后立即结束本轮等待人类回应。",
+			})
+			if err == nil && inserted {
+				c.Wake()
+			}
+		}
 	}
 
 	if strings.TrimSpace(out.FallbackRelayText) != "" {
@@ -547,7 +580,7 @@ func (c *Coordinator) checkLiveStalledRuns(ctx context.Context, now time.Time) {
 					_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
 						DedupKey:     fmt.Sprintf("live-stall-esc:%s:%d", cand.run.ID, seq),
 						ProjectID:    cand.run.ProjectID,
-						TaskID:       cand.run.TaskID,
+						TaskID:       "",
 						TargetRoleID: leader.ID,
 						FromActor:    "system:stall-guard",
 						Content:      notice,
@@ -625,6 +658,7 @@ func (c *Coordinator) checkDueReminders(ctx context.Context) {
 				taskID = t.ID
 			}
 		}
+		taskID = resolveInboxTaskBinding(ctx, c.store, rem.ProjectID, rem.RoleID, taskID)
 		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("reminder:%s:%d", rem.ID, item.FireSeq),
 			ProjectID:    rem.ProjectID,
@@ -701,10 +735,11 @@ func (c *Coordinator) handleRunTimeoutRecovery(ctx context.Context, run AgentRun
 	}
 	if isLeaderRun {
 		c.postGuardFeishuNotice(ctx, run.ProjectID, run.RoleID, "⏱ 负责人本轮运行超过 30 分钟已被自动中断，正在自动续接检查进度与收口…", false)
+		leaderRecoverTaskID := resolveInboxTaskBinding(ctx, c.store, run.ProjectID, run.RoleID, run.TaskID)
 		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     "run-timeout-recover:" + run.ID,
 			ProjectID:    run.ProjectID,
-			TaskID:       run.TaskID,
+			TaskID:       leaderRecoverTaskID,
 			TargetRoleID: run.RoleID,
 			FromActor:    "system:timeout-guard",
 			Content: "你的上一轮运行因超过 30 分钟被系统自动中断（为防止长时间死等造成“断线感”）。请立即执行 `teamctl task list` 检查项目状态：\n" +
@@ -730,7 +765,7 @@ func (c *Coordinator) handleRunTimeoutRecovery(ctx context.Context, run AgentRun
 		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     "member-timeout:" + run.ID,
 			ProjectID:    run.ProjectID,
-			TaskID:       run.TaskID,
+			TaskID:       "",
 			TargetRoleID: leader.ID,
 			FromActor:    "system:timeout-guard",
 			Content:      fmt.Sprintf("[超时告警] 成员 %s 执行轮次%s已运行满 30 分钟被系统强制中止，请检查其进展、催办或改派，并适时向人类汇报情况。", roleName, taskHint),
@@ -792,6 +827,7 @@ func (c *Coordinator) maybeNudgeLeaderFinalSummary(ctx context.Context, run Agen
 		ProjectID: run.ProjectID,
 		Target:    "#group",
 		Limit:     30,
+		Latest:    true,
 	})
 	if mErr != nil {
 		return

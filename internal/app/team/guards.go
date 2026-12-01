@@ -25,20 +25,21 @@ func DefaultGuardConfig() GuardConfig {
 }
 
 type RunTelemetry struct {
-	RunID             string
-	ProjectID         string
-	RoleID            string
-	TaskID            string
-	MsgKey            string
-	TriggerKind       string
-	ReplyTarget       string
-	SourceMsgID       string
-	OutboundToolCalls int
-	TaskMutations     int
-	LocalToolCalls    int
-	ReadToolCalls     int
-	DecisionAsked     bool
-	LastAssistantText string
+	RunID              string
+	ProjectID          string
+	RoleID             string
+	TaskID             string
+	MsgKey             string
+	TriggerKind        string
+	ReplyTarget        string
+	SourceMsgID        string
+	OutboundToolCalls  int
+	TaskMutations      int
+	LocalToolCalls     int
+	ReadToolCalls      int
+	DecisionAsked      bool
+	ConfirmHintPending bool
+	LastAssistantText  string
 }
 
 type roleGuardState struct {
@@ -48,6 +49,7 @@ type roleGuardState struct {
 	ParkReasons     map[string]string
 	StallRestarts   map[string]int
 	AntiSilenceSent map[string]int
+	ConfirmNudged   map[string]bool
 	ContextTokens   int
 	ContextPct      int
 }
@@ -107,6 +109,7 @@ func (g *GuardTracker) roleStateLocked(projectID, roleID string) *roleGuardState
 			ParkReasons:     map[string]string{},
 			StallRestarts:   map[string]int{},
 			AntiSilenceSent: map[string]int{},
+			ConfirmNudged:   map[string]bool{},
 		}
 		g.roles[key] = st
 	}
@@ -146,6 +149,7 @@ func (g *GuardTracker) RecordToolActivity(runID string, outbound, taskMutated bo
 	}
 	if taskMutated {
 		rt.TaskMutations++
+		rt.ConfirmHintPending = false
 	}
 	if outbound || taskMutated {
 		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
@@ -188,6 +192,19 @@ func (g *GuardTracker) RecordDecisionAsked(runID string) {
 	g.decisionAsked[runID] = true
 	if rt := g.runs[runID]; rt != nil {
 		rt.DecisionAsked = true
+		rt.ConfirmHintPending = false
+	}
+	g.mu.Unlock()
+}
+
+func (g *GuardTracker) RecordConfirmationHint(runID string) {
+	runID = strings.TrimSpace(runID)
+	if g == nil || runID == "" {
+		return
+	}
+	g.mu.Lock()
+	if rt := g.runs[runID]; rt != nil && !rt.DecisionAsked {
+		rt.ConfirmHintPending = true
 	}
 	g.mu.Unlock()
 }
@@ -326,6 +343,7 @@ type RunGuardOutcome struct {
 	NoProgressStreak     int
 	BackoffUntil         time.Time
 	NeedAntiSilenceNudge bool
+	NeedConfirmCardNudge bool
 	FallbackRelayText    string
 	ReplyTarget          string
 	SourceMsgID          string
@@ -355,13 +373,11 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 		TaskID:      rt.TaskID,
 	}
 
-	if rt.OutboundToolCalls > 0 || rt.TaskMutations > 0 || rt.LocalToolCalls > 0 || rt.ReadToolCalls > 0 {
+	madeLoopProgress := rt.OutboundToolCalls > 0 || rt.TaskMutations > 0 || rt.LocalToolCalls > 0 || rt.ReadToolCalls > 0
+	if madeLoopProgress {
 		g.resetProgressStateLocked(st, rt.TaskID)
-		return out
-	}
-
-	// Only count unexpected/idle endings (not explicit cancellation from human/spec change).
-	if status == RunDone || status == RunFailed {
+	} else if status == RunDone || status == RunFailed {
+		// Only count unexpected/idle endings (not explicit cancellation from human/spec change).
 		msgKey := firstNonEmpty(rt.MsgKey, rt.SourceMsgID)
 		if msgKey == "" {
 			msgKey = rt.RunID
@@ -381,7 +397,8 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 		}
 	}
 
-	// Only check anti-silence communication gap when the agent made no outward communication/mutation.
+	// Anti-silence runs whenever no outward communication or task mutation happened,
+	// even if the agent invoked local/read tools before writing only assistant text.
 	if (rt.TriggerKind == "human" || rt.TriggerKind == "anti-silence") && status == RunDone &&
 		rt.OutboundToolCalls == 0 && rt.TaskMutations == 0 {
 		triggerKey := rt.SourceMsgID
@@ -393,6 +410,19 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 			out.NeedAntiSilenceNudge = true
 		} else if strings.TrimSpace(rt.LastAssistantText) != "" {
 			out.FallbackRelayText = rt.LastAssistantText
+		}
+	}
+	if status == RunDone && rt.ConfirmHintPending && !rt.DecisionAsked {
+		triggerKey := firstNonEmpty(rt.MsgKey, rt.SourceMsgID)
+		if triggerKey == "" {
+			triggerKey = rt.RunID
+		}
+		if st.ConfirmNudged == nil {
+			st.ConfirmNudged = map[string]bool{}
+		}
+		if !st.ConfirmNudged[triggerKey] {
+			st.ConfirmNudged[triggerKey] = true
+			out.NeedConfirmCardNudge = true
 		}
 	}
 	return out

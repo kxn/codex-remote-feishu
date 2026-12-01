@@ -660,9 +660,14 @@ func (c *Coordinator) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequ
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	updated, activeRuns, err := c.store.UpdateTaskSpec(ctx, req)
+	updated, activeRuns, canceledDecisions, err := c.store.updateTaskSpecWithDecisions(ctx, req)
 	if err != nil {
 		return Task{}, err
+	}
+	if len(canceledDecisions) > 0 {
+		if proj, pErr := c.store.GetProject(ctx, updated.ProjectID); pErr == nil {
+			enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
+		}
 	}
 	for _, run := range activeRuns {
 		c.stopRun(ctx, run, RunCanceled, "superseded_by_spec_change", false)
@@ -712,9 +717,13 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	canceledDecisions, _ := c.store.CancelPendingTaskDecisions(ctx, taskID, "任务已取消", "system:canceled")
 	canceledTask, err := c.store.UpdateTaskStatus(ctx, taskID, TaskCanceled, "canceled")
 	if err != nil {
 		return err
+	}
+	if proj, pErr := c.store.GetProject(ctx, canceledTask.ProjectID); pErr == nil {
+		enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
 	}
 	runs, err := c.store.ListActiveRuns(ctx, "")
 	if err != nil {
@@ -771,13 +780,16 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 	if err != nil {
 		return 0, err
 	}
+	proj, _ := c.store.GetProject(ctx, projectID)
 	canceled := 0
 	for _, task := range tasks {
 		if IsTerminalTaskStatus(task.Status) {
 			continue
 		}
+		canceledDecisions, _ := c.store.CancelPendingTaskDecisions(ctx, task.ID, "任务已被用户停止", "system:canceled")
 		if _, err := c.store.UpdateTaskStatus(ctx, task.ID, TaskCanceled, "stopped_by_user"); err == nil {
 			canceled++
+			enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
 		}
 	}
 	runs, err := c.store.ListActiveRuns(ctx, projectID)
@@ -912,6 +924,7 @@ func (c *Coordinator) collectWakeWorkroomMessages(ctx context.Context, projectID
 		ProjectID: projectID,
 		Target:    workroomTarget,
 		Limit:     10,
+		Latest:    true,
 	})
 	if err != nil || len(msgs) == 0 {
 		return nil

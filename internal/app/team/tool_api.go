@@ -33,15 +33,13 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 			}
 			rec := &toolStatusRecorder{ResponseWriter: w, status: http.StatusOK}
 			fn(rec, r, caller)
-			if rec.status >= 200 && rec.status < 300 {
+			if rec.status >= 200 && rec.status < 300 && w.Header().Get("X-Team-Activity-Skip") != "1" {
 				outbound, mutated := classifyToolActivityPath(r.URL.Path)
 				if outbound || mutated {
 					coord.RecordRunActivity(caller.Auth.RunID, outbound, mutated)
 				} else if classifyToolReadPath(r.URL.Path) {
 					coord.RecordReadActivity(caller.Auth.RunID)
 				}
-			} else if rec.status == http.StatusConflict && classifyToolHeldWritePath(r.URL.Path) {
-				coord.RecordReadActivity(caller.Auth.RunID)
 			}
 		}
 	}
@@ -221,9 +219,10 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	parentTaskID := resolveOptionalParentTaskID(r.Context(), coord.store, caller.Project.ID, req.ParentTaskID)
 	task, inbox, err := coord.store.DelegateTask(r.Context(), DelegateTaskRequest{
 		ProjectID:       caller.Project.ID,
-		ParentTaskID:    req.ParentTaskID,
+		ParentTaskID:    parentTaskID,
 		Title:           req.Title,
 		Description:     req.Description,
 		OwnerRoleID:     req.ToRoleID,
@@ -276,11 +275,16 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusNotFound, "not_found", "task not found in project")
 		return
 	}
+	var canceledDecisions []HumanDecision
+	if req.Status != TaskWaitingHuman {
+		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 状态已更新为 %s", existing.TaskNumber, req.Status), "system:canceled")
+	}
 	updated, err := coord.store.UpdateTaskStatus(r.Context(), existing.ID, req.Status, req.ResultSummary)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	var workroomTarget string
 	var unseen *FreshnessResult
 	if updated.TaskNumber > 0 {
@@ -305,6 +309,24 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		allTasks, _ = coord.store.ListTasks(r.Context(), caller.Project.ID)
 		gitReport = CollectTaskGitReport(r.Context(), caller.Project, updated, allTasks)
 	}
+	var (
+		allClosed         bool
+		closureReminder   string
+		resolvedNotifyBox = resolveInboxTaskBinding(r.Context(), coord.store, caller.Project.ID, notifyTarget, updated.ParentTaskID)
+	)
+	leader, hasLeader := coord.resolveProjectLeader(r.Context(), caller.Project.ID)
+	if updated.Status == TaskDone && len(allTasks) > 0 {
+		openCount := 0
+		for _, t := range allTasks {
+			if !IsTerminalTaskStatus(t.Status) {
+				openCount++
+			}
+		}
+		allClosed = openCount == 0
+		if allClosed {
+			closureReminder = "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
+		}
+	}
 	if notifyTarget != "" {
 		notifyContent := fmt.Sprintf("[子任务状态回报] 任务 #%d `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
 			updated.TaskNumber, updated.ID, updated.Title, updated.Status, caller.Role.ID)
@@ -314,27 +336,40 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		if gitReport != "" {
 			notifyContent += "\n\n" + gitReport
 		}
-		if updated.Status == TaskDone && len(allTasks) > 0 {
-			openCount := 0
-			for _, t := range allTasks {
-				if !IsTerminalTaskStatus(t.Status) {
-					openCount++
-				}
-			}
-			if openCount == 0 {
-				notifyContent += "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
-			}
+		if allClosed && hasLeader && notifyTarget == leader.ID {
+			notifyContent += closureReminder
 		}
 		_, inserted, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
 			DedupKey:     fmt.Sprintf("task-status:%s:%s:%s", updated.ID, updated.Status, formatTime(updated.UpdatedAt)),
 			ProjectID:    caller.Project.ID,
-			TaskID:       updated.ParentTaskID,
+			TaskID:       resolvedNotifyBox,
 			TargetRoleID: notifyTarget,
 			FromActor:    "role:" + caller.Role.ID,
 			Content:      notifyContent,
 		})
 		if enqErr == nil && inserted {
 			coord.Wake()
+		}
+	}
+	if allClosed {
+		if hasLeader && leader.ID != "" && leader.ID != caller.Role.ID && leader.ID != notifyTarget {
+			closureContent := fmt.Sprintf("[子任务状态回报] 任务 #%d `%s`（%s）已更新为 `%s`（汇报人：`%s`）。",
+				updated.TaskNumber, updated.ID, updated.Title, updated.Status, caller.Role.ID)
+			if summary := strings.TrimSpace(updated.ResultSummary); summary != "" {
+				closureContent += "\n结果摘要：\n" + summary
+			}
+			closureContent += closureReminder
+			_, inserted, enqErr := coord.store.EnqueueInbox(r.Context(), InboxMessage{
+				DedupKey:     fmt.Sprintf("project-closure:%s:%s:%s", caller.Project.ID, updated.ID, formatTime(updated.UpdatedAt)),
+				ProjectID:    caller.Project.ID,
+				TaskID:       "",
+				TargetRoleID: leader.ID,
+				FromActor:    "role:" + caller.Role.ID,
+				Content:      closureContent,
+			})
+			if enqErr == nil && inserted {
+				coord.Wake()
+			}
 		}
 	}
 	resp := map[string]any{"ok": true, "task": updated}
@@ -608,8 +643,12 @@ func handleDecisionAsk(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		return
 	}
 	coord.RecordDecisionAsked(caller.Auth.RunID)
-	if taskID == "" && decisionKind != "artifact_review" {
-		supersedePendingProjectDecisions(r.Context(), coord, caller.Project, dec.ID, caller.Role.GatewayID)
+	if decisionKind != "artifact_review" {
+		if taskID == "" {
+			supersedePendingProjectDecisions(r.Context(), coord, caller.Project, dec.ID, caller.Role.GatewayID)
+		} else if superseded, supErr := coord.store.SupersedePendingTaskDecisions(r.Context(), caller.Project.ID, taskID, decisionKind, dec.ID, "已被新的决策卡取代", "system:superseded"); supErr == nil {
+			enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, superseded)
+		}
 	}
 	coord.NotifyStatusCard(caller.Project.ID, true)
 	if coord.outbox != nil {

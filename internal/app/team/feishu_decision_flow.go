@@ -103,21 +103,18 @@ func (g *GroupIngress) markDecisionReplyHandledLocked(projectID, msgID string, n
 	g.resolvedReplyMsgs[projectID+"\x00"+msgID] = now
 }
 
-func decisionMentionsExpectedRole(ctx context.Context, store *Store, project Project, dec HumanDecision, mentionedOpenIDs []string) bool {
+func decisionMatchesGatewayMention(ctx context.Context, store *Store, gatewayID string, dec HumanDecision, mentionedOpenIDs []string) bool {
 	if len(mentionedOpenIDs) == 0 {
 		return true
 	}
-	expectedOpenID := ""
-	if store != nil && strings.TrimSpace(dec.RequestedByRoleID) != "" {
-		if role, err := store.GetRole(ctx, dec.RequestedByRoleID); err == nil {
-			expectedOpenID = strings.TrimSpace(role.BotOpenID)
-		}
+	if store == nil || strings.TrimSpace(gatewayID) == "" || strings.TrimSpace(dec.RequestedByRoleID) == "" {
+		return false
 	}
-	if expectedOpenID == "" && store != nil && strings.TrimSpace(project.LeaderRoleID) != "" {
-		if leader, err := store.GetRole(ctx, project.LeaderRoleID); err == nil {
-			expectedOpenID = strings.TrimSpace(leader.BotOpenID)
-		}
+	gwRole, err := store.GetRoleByGatewayID(ctx, gatewayID)
+	if err != nil || strings.TrimSpace(gwRole.ID) != strings.TrimSpace(dec.RequestedByRoleID) {
+		return false
 	}
+	expectedOpenID := strings.TrimSpace(gwRole.BotOpenID)
 	if expectedOpenID == "" {
 		return false
 	}
@@ -185,21 +182,25 @@ func (g *GroupIngress) tryResolveDecisionReply(ctx context.Context, project Proj
 	if err != nil || len(pending) == 0 {
 		return false
 	}
-	var target *HumanDecision
-	for i := len(pending) - 1; i >= 0; i-- {
-		if strings.TrimSpace(pending[i].DecisionKind) != "artifact_review" {
-			target = &pending[i]
-			break
-		}
-	}
-	if target == nil {
-		return false
-	}
 	var mentionedOpenIDs []string
 	if action.Inbound != nil {
 		mentionedOpenIDs = action.Inbound.MentionedOpenIDs
 	}
-	if !decisionMentionsExpectedRole(ctx, g.store, project, *target, mentionedOpenIDs) {
+	var target *HumanDecision
+	for i := len(pending) - 1; i >= 0; i-- {
+		if strings.TrimSpace(pending[i].DecisionKind) == "artifact_review" {
+			continue
+		}
+		if len(mentionedOpenIDs) > 0 && !decisionMatchesGatewayMention(ctx, g.store, action.GatewayID, pending[i], mentionedOpenIDs) {
+			continue
+		}
+		target = &pending[i]
+		break
+	}
+	if target == nil {
+		return false
+	}
+	if looksLikeClarificationQuestion(replyText, target.OptionsJSON) {
 		return false
 	}
 	return g.resolveDecisionFromMessage(ctx, project, action, *target, replyText, attachmentsJSON, now)

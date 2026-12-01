@@ -222,6 +222,9 @@ func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID 
 		`, t.OwnerRoleID, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
 			return err
 		}
+		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已被认领执行", t.TaskNumber), "system:canceled", now); err != nil {
+			return err
+		}
 		updated = t
 		return nil
 	})
@@ -261,6 +264,9 @@ func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, caller
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE tasks SET owner_role_id = '', assignee_reason = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
 		`, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			return err
+		}
+		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已取消指派/释放", t.TaskNumber), "system:canceled", now); err != nil {
 			return err
 		}
 		updated = t
@@ -324,6 +330,11 @@ func (s *Store) AssignTaskWithOptions(
 			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
 		`, t.OwnerRoleID, t.AssigneeReason, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
+		}
+		if t.Status != TaskWaitingHuman {
+			if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已重新派单", t.TaskNumber), "system:canceled", now); err != nil {
+				return err
+			}
 		}
 		content := strings.TrimSpace(opts.InboxContentOverride)
 		if content == "" {
@@ -496,6 +507,7 @@ type ListMessagesQuery struct {
 	AroundSeq int64
 	Limit     int
 	ChatOnly  bool
+	Latest    bool
 }
 
 func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMessage, error) {
@@ -540,6 +552,18 @@ func (s *Store) ListMessages(ctx context.Context, q ListMessagesQuery) ([]TeamMe
 	}
 	if q.ChatOnly {
 		sqlStr += ` AND kind != 'system'`
+	}
+	if q.Latest && q.AfterSeq == 0 {
+		sqlStr += ` ORDER BY seq DESC LIMIT ?`
+		args = append(args, q.Limit)
+		rev, err := queryList(ctx, s, scanMessageRow, sqlStr, args...)
+		if err != nil {
+			return nil, err
+		}
+		for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+			rev[i], rev[j] = rev[j], rev[i]
+		}
+		return rev, nil
 	}
 	sqlStr += ` ORDER BY seq ASC LIMIT ?`
 	args = append(args, q.Limit)

@@ -168,6 +168,7 @@ func BuildRoleStatusSnapshot(ctx context.Context, store *Store, projectID string
 			ProjectID: projectID,
 			Target:    fmt.Sprintf("#group:#%d", activeTask.TaskNumber),
 			Limit:     1,
+			Latest:    true,
 		}); mErr == nil && len(msgs) > 0 {
 			fmt.Fprintf(&b, "\n工作间最新动态（%s）：%s", msgs[0].SenderName, compactLine(msgs[0].Body, 120))
 		}

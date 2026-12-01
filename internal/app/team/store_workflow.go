@@ -133,14 +133,20 @@ func scanAgentRun(r rowScanner) (AgentRun, error) {
 }
 
 func (s *Store) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequest) (Task, []AgentRun, error) {
+	updated, runs, _, err := s.updateTaskSpecWithDecisions(ctx, req)
+	return updated, runs, err
+}
+
+func (s *Store) updateTaskSpecWithDecisions(ctx context.Context, req UpdateTaskSpecRequest) (Task, []AgentRun, []HumanDecision, error) {
 	req.TaskID = strings.TrimSpace(req.TaskID)
 	req.Description = strings.TrimSpace(req.Description)
 	if req.TaskID == "" || req.Description == "" {
-		return Task{}, nil, ErrInvalidArgument
+		return Task{}, nil, nil, ErrInvalidArgument
 	}
 	now := s.nowUTC()
 	var updated Task
 	var activeRuns []AgentRun
+	var canceledDecisions []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskTx(ctx, tx, req.TaskID)
 		if err != nil {
@@ -169,9 +175,8 @@ func (s *Store) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequest) (
 		`, string(InboxCanceled), t.ID, string(InboxPending)); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE human_decisions SET status = ? WHERE task_id = ? AND status = ?
-		`, string(DecisionCanceled), t.ID, string(DecisionPending)); err != nil {
+		canceledDecisions, err = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务需求已更新至 v%d，原决策已取消", t.SpecVersion), "system:canceled", now)
+		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
@@ -212,7 +217,7 @@ func (s *Store) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequest) (
 		updated = t
 		return nil
 	})
-	return updated, activeRuns, err
+	return updated, activeRuns, canceledDecisions, err
 }
 
 func (s *Store) PublishArtifact(ctx context.Context, art Artifact) (Artifact, error) {
@@ -475,17 +480,27 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 		`, string(d.Status), d.Decision, d.DecidedBy, formatTime(now), d.ID); err != nil {
 			return err
 		}
+		inboxTaskID := d.TaskID
 		if d.TaskID != "" {
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ?
-			`, string(TaskPending), formatTime(now), d.TaskID, string(TaskWaitingHuman)); err != nil {
-				return err
+			if taskRow, tErr := getTaskTx(ctx, tx, d.TaskID); tErr != nil || IsTerminalTaskStatus(taskRow.Status) {
+				inboxTaskID = ""
+			} else {
+				if taskRow.Status == TaskWaitingHuman {
+					if _, err := tx.ExecContext(ctx, `
+						UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ?
+					`, string(TaskPending), formatTime(now), d.TaskID, string(TaskWaitingHuman)); err != nil {
+						return err
+					}
+				}
+				if strings.TrimSpace(taskRow.OwnerRoleID) != strings.TrimSpace(d.RequestedByRoleID) {
+					inboxTaskID = ""
+				}
 			}
 		}
 		if _, _, err := insertInboxTx(ctx, tx, InboxMessage{
 			DedupKey:     "decision_resolved:" + d.ID,
 			ProjectID:    d.ProjectID,
-			TaskID:       d.TaskID,
+			TaskID:       inboxTaskID,
 			TargetRoleID: d.RequestedByRoleID,
 			FromActor:    d.DecidedBy,
 			Content:      fmt.Sprintf("[人类决策已确认] 问题：%s\n决定：%s", d.Question, d.Decision),
@@ -578,10 +593,11 @@ func (s *Store) RecoverOnStartup(ctx context.Context, now time.Time) (RecoveryRe
 
 		if res, err := tx.ExecContext(ctx, `
 			UPDATE inbox_messages SET status = ?
-			WHERE status = ? AND task_id != '' AND EXISTS (
-				SELECT 1 FROM tasks t WHERE t.id = inbox_messages.task_id AND t.status IN ('done', 'canceled', 'failed')
+			WHERE status IN (?, ?) AND task_id != '' AND (
+				NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = inbox_messages.task_id)
+				OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = inbox_messages.task_id AND t.status IN ('done', 'canceled', 'failed'))
 			)
-		`, string(InboxCanceled), string(InboxClaimed)); err != nil {
+		`, string(InboxCanceled), string(InboxClaimed), string(InboxPending)); err != nil {
 			return err
 		} else if n, err := res.RowsAffected(); err == nil {
 			rep.CanceledInbox = int(n)

@@ -456,6 +456,12 @@ func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status Task
 		`, string(t.Status), t.ResultSummary, formatTime(now), t.ID); err != nil {
 			return err
 		}
+		if status != TaskWaitingHuman {
+			reason := fmt.Sprintf("任务 #%d 状态已更新为 %s", t.TaskNumber, status)
+			if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, reason, "system:canceled", now); err != nil {
+				return err
+			}
+		}
 		if IsTerminalTaskStatus(t.Status) {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE inbox_messages SET status = ? WHERE task_id = ? AND status = ?
@@ -598,8 +604,25 @@ func (s *Store) MarkInboxDone(ctx context.Context, inboxID string) error {
 }
 
 func (s *Store) RequeueInbox(ctx context.Context, inboxID string) error {
+	inboxID = strings.TrimSpace(inboxID)
+	if inboxID == "" {
+		return nil
+	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ?, claimed_at = '' WHERE id = ?`, string(InboxPending), strings.TrimSpace(inboxID))
+		res, err := tx.ExecContext(ctx, `
+			UPDATE inbox_messages SET status = ?, claimed_at = ''
+			WHERE id = ? AND task_id != '' AND (
+				NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = inbox_messages.task_id)
+				OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = inbox_messages.task_id AND t.status IN ('done', 'canceled', 'failed'))
+			)
+		`, string(InboxCanceled), inboxID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ?, claimed_at = '' WHERE id = ?`, string(InboxPending), inboxID)
 		return err
 	})
 }

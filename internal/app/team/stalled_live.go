@@ -134,9 +134,15 @@ func (s *Store) CountPendingInboxForRole(ctx context.Context, projectID, roleID 
 	_ = s.WithTx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
 			SELECT COUNT(*)
-			FROM inbox_messages
-			WHERE project_id = ? AND target_role_id = ? AND status = ?
-		`, strings.TrimSpace(projectID), strings.TrimSpace(roleID), string(InboxPending)).Scan(&count)
+			FROM inbox_messages im
+			JOIN projects p ON p.id = im.project_id
+			JOIN project_members pm ON pm.project_id = im.project_id AND pm.role_id = im.target_role_id
+			LEFT JOIN tasks t ON t.id = im.task_id
+			WHERE im.project_id = ? AND im.target_role_id = ? AND im.status = ?
+			  AND p.status = ?
+			  AND pm.status = ?
+			  AND (im.task_id = '' OR (t.id IS NOT NULL AND t.status NOT IN ('waiting_human', 'done', 'canceled', 'failed')))
+		`, strings.TrimSpace(projectID), strings.TrimSpace(roleID), string(InboxPending), string(ProjectActive), string(MemberActive)).Scan(&count)
 	})
 	return count
 }

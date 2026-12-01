@@ -596,8 +596,12 @@ func BuildResolvedDecisionCardOperation(spec DecisionCardSpec, decisionText, dec
 	cardTitle := "✅ 已确认"
 	cardTheme := "success"
 	who := strings.TrimSpace(decidedBy)
-	if who == "system:superseded" {
-		cardTitle = "⚪ 已被新方案取代"
+	if who == "system:superseded" || who == "system:canceled" {
+		if who == "system:canceled" {
+			cardTitle = "⚪ 已取消"
+		} else {
+			cardTitle = "⚪ 已被新方案取代"
+		}
 		cardTheme = "info"
 		fmt.Fprintf(&b, "**状态**：%s", strings.TrimSpace(decisionText))
 	} else {

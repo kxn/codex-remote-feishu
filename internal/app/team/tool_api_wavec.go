@@ -109,11 +109,17 @@ func handleTaskUnassign(w http.ResponseWriter, r *http.Request, coord *Coordinat
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	updated, err := coord.store.UnassignTask(r.Context(), caller.Project.ID, firstNonEmptyTrimmed(req.Task, req.TaskID), caller.Role.ID, caller.Role.IsLeader)
+	taskRef := firstNonEmptyTrimmed(req.Task, req.TaskID)
+	var canceledDecisions []HumanDecision
+	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, taskRef); gErr == nil {
+		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已取消指派", existing.TaskNumber), "system:canceled")
+	}
+	updated, err := coord.store.UnassignTask(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, caller.Role.IsLeader)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
@@ -139,11 +145,17 @@ func handleTaskDelete(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	updated, err := coord.store.DeleteTask(r.Context(), caller.Project.ID, firstNonEmptyTrimmed(req.Task, req.TaskID), caller.Role.ID, req.Reason, caller.Role.IsLeader)
+	taskRef := firstNonEmptyTrimmed(req.Task, req.TaskID)
+	var canceledDecisions []HumanDecision
+	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, taskRef); gErr == nil {
+		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已撤消", existing.TaskNumber), "system:canceled")
+	}
+	updated, err := coord.store.DeleteTask(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, req.Reason, caller.Role.IsLeader)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
 	}
+	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
@@ -438,6 +450,15 @@ func handleReminderUpdate(w http.ResponseWriter, r *http.Request, coord *Coordin
 	upd := ReminderUpdateRequest{
 		Message: req.Message,
 		Target:  req.Target,
+	}
+	if req.Target != nil {
+		reTaskID := ""
+		if strings.HasPrefix(strings.TrimSpace(*req.Target), "#group:#") {
+			if t, tErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, strings.TrimSpace(*req.Target)); tErr == nil {
+				reTaskID = t.ID
+			}
+		}
+		upd.TaskID = &reTaskID
 	}
 	if req.In != nil && strings.TrimSpace(*req.In) != "" {
 		d, err := ParseReminderDuration(*req.In)
