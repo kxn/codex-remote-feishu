@@ -68,30 +68,35 @@ type CoordinatorConfig struct {
 }
 
 type activeRunHandle struct {
-	run              AgentRun
-	backend          agentproto.Backend
-	inboxID          string
-	token            string
-	teamHomeDir      string
-	tokenFilePath    string
-	taskIsolated     bool
-	sourceMsgID      string
-	chatID           string
-	gatewayID        string
-	pid              int
-	startedAt        time.Time
-	lastEventAt      time.Time
-	openTools        map[string]struct{}
-	phase            string
-	recovering       bool
-	stopped          bool
-	finalized        bool
-	stopFinalStatus  RunStatus
-	stopReason       string
-	stopRequeueInbox bool
-	cancel           context.CancelFunc
-	doneCh           chan struct{}
-	once             sync.Once
+	run                   AgentRun
+	backend               agentproto.Backend
+	isLeader              bool
+	inboxID               string
+	token                 string
+	teamHomeDir           string
+	tokenFilePath         string
+	taskIsolated          bool
+	mainWorkspaceRoot     string
+	mainDirtyBaseline     map[string]string
+	mainDirtyGuardEnabled bool
+	mainPollutionReported bool
+	sourceMsgID           string
+	chatID                string
+	gatewayID             string
+	pid                   int
+	startedAt             time.Time
+	lastEventAt           time.Time
+	openTools             map[string]struct{}
+	phase                 string
+	recovering            bool
+	stopped               bool
+	finalized             bool
+	stopFinalStatus       RunStatus
+	stopReason            string
+	stopRequeueInbox      bool
+	cancel                context.CancelFunc
+	doneCh                chan struct{}
+	once                  sync.Once
 }
 
 func (h *activeRunHandle) closeDone() {
@@ -481,6 +486,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		StartupMemory:           startupMemory,
 		WakeBriefing:            wakeBriefing,
 		WorkroomMessages:        workroomMsgs,
+		WorktreePath:            worktreePath,
+		GitBranch:               execCtx.gitBranch,
 	})
 	if err != nil {
 		_ = c.store.FinishRun(ctx, run.ID, RunFailed, "", err.Error())
@@ -525,23 +532,35 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		SourceMsgID: msg.SourceMsgID,
 	})
 
+	var (
+		mainDirtyBaseline     map[string]string
+		mainDirtyGuardEnabled bool
+	)
+	if !role.IsLeader && isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) {
+		mainDirtyBaseline, mainDirtyGuardEnabled = CaptureGitStatusSnapshot(ctx, project.WorkspaceRoot)
+	}
+
 	runCtx, runCancel := context.WithCancel(context.Background())
 	handle := &activeRunHandle{
-		run:           run,
-		backend:       backend,
-		inboxID:       msg.ID,
-		token:         token,
-		teamHomeDir:   teamHomeDir,
-		tokenFilePath: tokenFilePath,
-		taskIsolated:  execCtx.taskIsolated,
-		sourceMsgID:   msg.SourceMsgID,
-		chatID:        project.ChatID,
-		gatewayID:     role.GatewayID,
-		startedAt:     now,
-		lastEventAt:   now,
-		openTools:     map[string]struct{}{},
-		cancel:        runCancel,
-		doneCh:        make(chan struct{}),
+		run:                   run,
+		backend:               backend,
+		isLeader:              role.IsLeader,
+		inboxID:               msg.ID,
+		token:                 token,
+		teamHomeDir:           teamHomeDir,
+		tokenFilePath:         tokenFilePath,
+		taskIsolated:          execCtx.taskIsolated,
+		mainWorkspaceRoot:     strings.TrimSpace(project.WorkspaceRoot),
+		mainDirtyBaseline:     mainDirtyBaseline,
+		mainDirtyGuardEnabled: mainDirtyGuardEnabled,
+		sourceMsgID:           msg.SourceMsgID,
+		chatID:                project.ChatID,
+		gatewayID:             role.GatewayID,
+		startedAt:             now,
+		lastEventAt:           now,
+		openTools:             map[string]struct{}{},
+		cancel:                runCancel,
+		doneCh:                make(chan struct{}),
 	}
 	c.mu.Lock()
 	c.activeRuns[run.ID] = handle

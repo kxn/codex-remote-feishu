@@ -201,6 +201,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		c.handleRunGuardOutcome(ctx, run, guardOut)
 	}
 	if status == RunDone && !skipGuards {
+		c.auditMainWorkspacePollutionOnRunComplete(ctx, run, handle)
 		c.maybeNudgeLeaderFinalSummary(ctx, run, startedAt)
 	}
 

@@ -276,6 +276,11 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusNotFound, "not_found", "task not found in project")
 		return
 	}
+	blockMsg, mainPollutionWarn := coord.checkMainWorkspacePollutionOnTaskUpdate(r.Context(), caller, existing, req.Status)
+	if blockMsg != "" {
+		writeJSONError(w, http.StatusConflict, "main_workspace_polluted", blockMsg)
+		return
+	}
 	updated, canceledDecisions, err := coord.store.updateTaskStatusWithCanceledDecisions(r.Context(), existing.ID, req.Status, req.ResultSummary)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -305,6 +310,13 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	if updated.Status == TaskReview || updated.Status == TaskDone {
 		allTasks, _ = coord.store.ListTasks(r.Context(), caller.Project.ID)
 		gitReport = CollectTaskGitReport(r.Context(), caller.Project, updated, allTasks)
+		if mainPollutionWarn != "" {
+			if gitReport != "" {
+				gitReport += "\n" + mainPollutionWarn
+			} else {
+				gitReport = mainPollutionWarn
+			}
+		}
 	}
 	var (
 		allClosed         bool

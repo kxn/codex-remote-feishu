@@ -59,8 +59,8 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		fmt.Fprintf(&b, "- 本项目专属记忆与笔记目录 (`CODEX_REMOTE_TEAM_HOME`): `%s`（按项目隔离，不会跨群串场）\n", teamHomeDir)
 	}
 	fmt.Fprintf(&b, "- 当前项目: %s (`%s`)\n", project.Name, project.ID)
-	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" {
-		fmt.Fprintf(&b, "- 项目工作目录: `%s`\n", ws)
+	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" && role.IsLeader {
+		fmt.Fprintf(&b, "- 项目主工作目录: `%s`（仅用于最终验收合流；派单给执行角色时只写相对路径，勿贴主目录绝对路径以免诱导越界修改）\n", ws)
 	}
 
 	if sysPrompt := strings.TrimSpace(role.SystemPrompt); sysPrompt != "" {
@@ -83,8 +83,15 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("   - 影响范围有限的偏好取舍：按合理默认值推进并在汇报中说明供人纠偏；\n")
 	b.WriteString("   - 不可逆变更、高风险外部发送/删除、目标不清或方案存在重大分歧：立即停手并通过 `teamctl decision ask` 发交互卡片请人拍板。\n")
 	b.WriteString("5. **带证据交接（Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须给出真实依据（改了哪些文件/符号、关键命令与实际输出/测试结论、未测范围与潜在风险、清晰下一步），禁止空口声称“已完成”。\n")
+	if !role.IsLeader {
+		b.WriteString("6. **隔离工作区写边界**：所有代码、设计稿、测试与 `git commit` 操作必须在当前为你分配的隔离 worktree 内使用相对路径完成；严禁使用绝对路径读写或修改项目主工作目录（越界写入会被系统拦截打回）。\n")
+	}
 	if role.ReviewerIsolation || strings.EqualFold(strings.TrimSpace(role.Archetype), "verify-gate") {
-		b.WriteString("6. **分级验收尺度与打回护栏（verify-gate）**：区隔 **P0 必打回**（结构错乱/遮挡裁切/已锁定文案被删改/功能或测试报错）与 **P2 不阻断**（1–2px 微差仅记录备注直接放行，严禁为细枝末节死磕）。同一任务连续打回达 3 轮时系统会自动升级给总负责人仲裁。\n")
+		ruleNum := "6"
+		if !role.IsLeader {
+			ruleNum = "7"
+		}
+		b.WriteString(ruleNum + ". **分级验收尺度与打回护栏（verify-gate）**：区隔 **P0 必打回**（结构错乱/遮挡裁切/已锁定文案被删改/功能或测试报错）与 **P2 不阻断**（1–2px 微差仅记录备注直接放行，严禁为细枝末节死磕）。同一任务连续打回达 3 轮时系统会自动升级给总负责人仲裁。\n")
 	}
 
 	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
@@ -99,7 +106,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
 		b.WriteString("当团队花名册或后台候选池中有可用开发与验收同事时，你作为项目协调者默认按以下闭环自动协同（无需每次等待人类口头催促下一步）：\n")
 		b.WriteString("0. **按需全自动拉人组队（仅限当前群缺人时）**：接到正式研发/测试需求后，对照下方「当前群内成员」与「后台候选队员」：若缺所需专长角色（如需要改代码但没开发、需要做新界面但没前端、需要验收但没测试），**直接调用 `teamctl channel invite --role <角色名或ID>` 将对应机器人拉入本群并立即派单**（可多次传 `--role` 一次拉多人）。坚持最小化原则（纯问答/查资料不拉人，纯后端不拉前端）。若接口返回 `fallbackRequired: true`（例如缺少 `im:chat.members:write_only` 权限或群开了仅群主/管理员拉人或入群审批），直接在主群简短提示人类手动拉入。\n")
-		b.WriteString("1. **派活即交棒（按专长与并发波次，严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再对照花名册里的「专长」与「并发上限」派单——核心架构、跨模块重构、Git 分支合并与疑难排查交给强模型高级开发，多个文件边界清晰并附明确验收命令的独立小活可一次性派多张给高并发普通开发并行推进（每张任务会自动隔离工作目录与 Git 分支）。派完即**立刻结束本轮 turn**等系统唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
+		b.WriteString("1. **派活即交棒（按专长与并发波次，严禁原地死等撞 30 分钟超时）**：明确只是闲聊、简单问答或小型只读排查时可直接答复；一旦涉及正式研发/多步骤改造，先发早回执，再对照花名册里的「专长」与「并发上限」派单——核心架构、跨模块重构、Git 分支合并与疑难排查交给强模型高级开发，多个文件边界清晰并附明确验收命令的独立小活可一次性派多张给高并发普通开发并行推进（每张任务会自动隔离工作目录与 Git 分支；任务描述里引用项目文件请只写相对路径，勿贴主目录绝对路径）。派完即**立刻结束本轮 turn**等系统唤醒；**严禁 `sleep`/轮询干等，也严禁越位替开发写代码或往主群发过程截图**。\n")
 		b.WriteString("2. **新界面先锁基准 + 独立盲审 + 打回仲裁**：全新页面或重视觉改版优先先让 `designer`（或前端专长角色）出静态 Mock + 截图交人类拍板锁基准，再让 `operator` 严格按基准还原；存量页面小改则直派前端 `operator`。开发提交带证据的结果后转交 `verify-gate` 独立盲审（若绑了 Git 仓先核对附带的分支 diff 与合并冲突预警并安排合流）。若同一任务连续打回达 3 轮触发 `[连续打回仲裁]`，立即评估：换强模型接手 / 补清约束重修 / 微差直接放行 / 发 `decision ask` 附截图请人类拍板。\n")
 		b.WriteString("3. **主群最底压轴发总结卡片**：全部任务验收通过并置为 `done` 后，由你统一汇总核查证据，并使用结构化卡片在主群最底部对人收口交付（系统会确保关键成品图先发在卡片上方、总结卡片稳居聊天最底部不被顶飞）：\n")
 		b.WriteString("   `teamctl msg send --to #group --card --title \"✅ <一句话总标题>\" --subtitle \"<关键结论/验证状态>\" --theme success --mention-owner [--image <验收通过最终截图>] [--file <最终成品>]`\n")

@@ -15,6 +15,7 @@ func isTaskIsolatedRun(role Role, taskPtr *Task) bool {
 
 type preparedRunExec struct {
 	worktreePath   string
+	gitBranch      string
 	sessionID      string
 	isFreshSession bool
 	recycleReason  string
@@ -32,19 +33,24 @@ func (c *Coordinator) prepareRunExecutionContext(
 	isolated := isTaskIsolatedRun(role, taskPtr)
 	if isolated {
 		worktreePath := strings.TrimSpace(taskPtr.WorktreePath)
+		gitBranch := strings.TrimSpace(taskPtr.GitBranch)
 		if c.workspaces != nil {
 			wt, branch, err := c.workspaces.EnsureTaskWorkspace(ctx, project, *taskPtr)
 			if err != nil {
 				return preparedRunExec{}, err
 			}
 			worktreePath = wt
+			gitBranch = branch
 			_ = c.store.UpdateTaskWorkspace(ctx, taskPtr.ID, wt, branch)
+			taskPtr.WorktreePath = wt
+			taskPtr.GitBranch = branch
 		} else if worktreePath == "" {
 			worktreePath = member.WorktreePath
 		}
 		sessionID := strings.TrimSpace(taskPtr.NativeSessionID)
 		return preparedRunExec{
 			worktreePath:   worktreePath,
+			gitBranch:      gitBranch,
 			sessionID:      sessionID,
 			isFreshSession: sessionID == "",
 			taskIsolated:   true,
@@ -60,6 +66,19 @@ func (c *Coordinator) prepareRunExecutionContext(
 		worktreePath = wt
 		_ = c.store.UpdateMemberSessionAndWorktree(ctx, project.ID, role.ID, "", worktreePath)
 	}
+	memberBranch := ""
+	if isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) && isGitWorkTree(ctx, worktreePath) {
+		memberBranch = fmt.Sprintf("team/%s/%s", sanitizePathToken(project.ID, "project"), sanitizePathToken(role.ID, "role"))
+	}
+	var taskBranch string
+	if taskPtr != nil && strings.TrimSpace(taskPtr.ID) != "" {
+		if strings.TrimSpace(taskPtr.WorktreePath) == "" && !role.IsLeader && !role.ReviewerIsolation && memberBranch != "" && c.store != nil {
+			_ = c.store.UpdateTaskWorkspace(ctx, taskPtr.ID, worktreePath, memberBranch)
+			taskPtr.WorktreePath = worktreePath
+			taskPtr.GitBranch = memberBranch
+		}
+		taskBranch = strings.TrimSpace(taskPtr.GitBranch)
+	}
 	ctxTokens := c.guards.ContextTokens(project.ID, role.ID)
 	ctxPct := c.guards.ContextUtilization(project.ID, role.ID)
 	recycled, recycleReason := ShouldRecycleSessionWithUsage(member, ctxTokens, ctxPct, now, c.effectiveRecyclePolicy())
@@ -74,6 +93,7 @@ func (c *Coordinator) prepareRunExecutionContext(
 	}
 	return preparedRunExec{
 		worktreePath:   worktreePath,
+		gitBranch:      firstNonEmpty(taskBranch, memberBranch),
 		sessionID:      sessionID,
 		isFreshSession: sessionID == "",
 		recycleReason:  recycleReason,

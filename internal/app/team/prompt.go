@@ -16,6 +16,8 @@ type RunPromptOptions struct {
 	StartupMemory           string
 	WakeBriefing            string
 	WorkroomMessages        []TeamMessage
+	WorktreePath            string
+	GitBranch               string
 }
 
 func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Project, role Role, task *Task, msg InboxMessage, opts RunPromptOptions) (string, error) {
@@ -51,8 +53,25 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	fmt.Fprintf(&b, "- Project ID: `%s`\n", project.ID)
 	fmt.Fprintf(&b, "- 项目名称: %s\n", project.Name)
 	fmt.Fprintf(&b, "- 参与模式: %s\n", project.ParticipationMode)
-	if strings.TrimSpace(project.WorkspaceRoot) != "" {
-		fmt.Fprintf(&b, "- 主工作目录: `%s`\n", project.WorkspaceRoot)
+	isolated := isIsolatedFromMainWorkspace(project.WorkspaceRoot, opts.WorktreePath)
+	if role.IsLeader {
+		if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" {
+			fmt.Fprintf(&b, "- 主工作目录: `%s`\n", ws)
+		}
+		if isolated {
+			fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+			if branch := strings.TrimSpace(opts.GitBranch); branch != "" {
+				fmt.Fprintf(&b, "- 当前 Git 分支: `%s`\n", branch)
+			}
+		}
+	} else if isolated {
+		fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+		if branch := strings.TrimSpace(opts.GitBranch); branch != "" {
+			fmt.Fprintf(&b, "- 当前 Git 分支: `%s`\n", branch)
+		}
+		b.WriteString("- 工作目录铁律: 所有文件读写、单测与 `git commit` 必须在上述隔离 worktree 内使用相对路径完成；严禁使用绝对路径写入主仓库目录（越界修改主目录会被系统拦截打回）。\n")
+	} else if curDir := firstNonEmpty(opts.WorktreePath, project.WorkspaceRoot); curDir != "" {
+		fmt.Fprintf(&b, "- 当前工作目录: `%s`\n", curDir)
 	}
 
 	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {
@@ -78,6 +97,9 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 		fmt.Fprintf(&b, "- Task ID: `%s`\n", task.ID)
 		fmt.Fprintf(&b, "- 标题: %s\n", task.Title)
 		fmt.Fprintf(&b, "- 状态: `%s`\n", task.Status)
+		if branch := firstNonEmpty(task.GitBranch, opts.GitBranch); branch != "" {
+			fmt.Fprintf(&b, "- 任务分支: `%s`\n", branch)
+		}
 		if task.ThreadRootMsgID != "" {
 			fmt.Fprintf(&b, "- 所属话题 ID: `%s`\n", task.ThreadRootMsgID)
 		}
