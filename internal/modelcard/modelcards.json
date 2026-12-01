@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-30T13:04:52Z",
+  "updatedAt": "2026-12-01T20:35:56Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -814,54 +814,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "claude-sonnet-4-5",
-      "displayName": "Claude Sonnet 4.5 (latest)",
-      "family": "claude-sonnet",
-      "contextWindow": 200000,
-      "maxOutputTokens": 64000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "claude-sonnet-4-5-20250929",
-      "displayName": "Claude Sonnet 4.5",
-      "family": "claude-sonnet",
-      "contextWindow": 200000,
-      "maxOutputTokens": 64000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "claude-sonnet-4-5@20250929",
-      "displayName": "Claude Sonnet 4.5",
-      "family": "claude-sonnet",
-      "contextWindow": 200000,
-      "maxOutputTokens": 64000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "claude-sonnet-4-6@default",
       "displayName": "Claude Sonnet 4.6",
       "family": "claude-sonnet",
@@ -1030,21 +982,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "deepseek-r1",
-      "displayName": "DeepSeek R1",
-      "family": "deepseek-r",
-      "contextWindow": 131072,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "deepseek-r1-0528",
       "displayName": "siliconflow/deepseek-r1-0528",
       "family": "deepseek-r",
@@ -1060,128 +997,11 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "deepseek-r1-distill-llama-70b",
-      "displayName": "DeepSeek R1 Distill Llama 70B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-r1-distill-llama-8b",
-      "displayName": "DeepSeek R1 Distill Llama 8B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-r1-distill-qwen-1-5b",
-      "displayName": "DeepSeek R1 Distill Qwen 1.5B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-r1-distill-qwen-14b",
-      "displayName": "DeepSeek R1 Distill Qwen 14B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-r1-distill-qwen-32b",
-      "displayName": "DeepSeek R1 Distill Qwen 32B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-r1-distill-qwen-7b",
-      "displayName": "DeepSeek R1 Distill Qwen 7B",
-      "family": "deepseek-r",
-      "contextWindow": 32768,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-v3",
-      "displayName": "DeepSeek V3",
-      "family": "deepseek",
-      "contextWindow": 65536,
-      "maxOutputTokens": 8192,
-      "vision": false,
-      "reasoning": false
-    },
-    {
       "id": "deepseek-v3-0324",
       "displayName": "siliconflow/deepseek-v3-0324",
       "family": "deepseek",
       "contextWindow": 163840,
       "maxOutputTokens": 163840,
-      "vision": false,
-      "reasoning": false
-    },
-    {
-      "id": "deepseek-v3-1",
-      "displayName": "DeepSeek V3.1",
-      "family": "deepseek",
-      "contextWindow": 131072,
-      "maxOutputTokens": 65536,
-      "vision": false,
-      "reasoning": false
-    },
-    {
-      "id": "deepseek-v3-2-exp",
-      "displayName": "DeepSeek V3.2 Exp",
-      "family": "deepseek",
-      "contextWindow": 131072,
-      "maxOutputTokens": 65536,
       "vision": false,
       "reasoning": false
     },
@@ -1280,7 +1100,7 @@
       "displayName": "DeepSeek V4 Flash 0731",
       "family": "deepseek-flash",
       "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "maxOutputTokens": 393216,
       "vision": false,
       "reasoning": true,
       "reasoningEfforts": [
@@ -2254,21 +2074,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "glm-5-2",
-      "displayName": "GLM-5.2",
-      "family": "glm",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "glm-5-2-260617",
       "displayName": "GLM-5.2",
       "family": "glm",
@@ -2392,7 +2197,7 @@
       "id": "glm-5.3-flash",
       "displayName": "GLM-5.3-Flash",
       "family": "glm-flash",
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxOutputTokens": 131072,
       "vision": true,
       "reasoning": true,
@@ -3070,30 +2875,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "grok-4.1-fast-non-reasoning",
-      "displayName": "Grok 4.1 Fast",
-      "family": "grok",
-      "contextWindow": 128000,
-      "maxOutputTokens": 30000,
-      "vision": true,
-      "reasoning": false
-    },
-    {
-      "id": "grok-4.1-fast-reasoning",
-      "displayName": "Grok 4.1 Fast (Reasoning)",
-      "family": "grok",
-      "contextWindow": 128000,
-      "maxOutputTokens": 30000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "grok-4.20-0309-non-reasoning",
       "displayName": "Grok 4.20 (Non-Reasoning)",
       "family": "grok",
@@ -3217,26 +2998,11 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "kimi-k2-thinking",
-      "displayName": "Moonshot Kimi K2 Thinking",
-      "family": "kimi",
-      "contextWindow": 262144,
-      "maxOutputTokens": 16384,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "kimi-k2.5",
-      "displayName": "Moonshot Kimi K2.5",
+      "displayName": "Kimi K2.5",
       "family": "kimi",
       "contextWindow": 262144,
-      "maxOutputTokens": 32768,
+      "maxOutputTokens": 98304,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3248,7 +3014,7 @@
     },
     {
       "id": "kimi-k2.6",
-      "displayName": "Moonshot Kimi K2.6",
+      "displayName": "Kimi K2.6",
       "family": "kimi",
       "contextWindow": 262144,
       "maxOutputTokens": 16384,
@@ -3587,7 +3353,7 @@
       "displayName": "MiniMax-M2.5",
       "family": "minimax-m",
       "contextWindow": 204800,
-      "maxOutputTokens": 131072,
+      "maxOutputTokens": 32768,
       "vision": false,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3646,8 +3412,8 @@
       "id": "minimax-m3",
       "displayName": "MiniMax-M3",
       "family": "minimax-m",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 524288,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 512000,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3662,7 +3428,7 @@
       "displayName": "MiniMax-M3.1-Flash",
       "family": "minimax-m-flash",
       "contextWindow": 1000000,
-      "maxOutputTokens": 524288,
+      "maxOutputTokens": 512000,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3868,15 +3634,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "moonshot-kimi-k2-instruct",
-      "displayName": "Moonshot Kimi K2 Instruct",
-      "family": "kimi",
-      "contextWindow": 131072,
-      "maxOutputTokens": 8192,
-      "vision": false,
-      "reasoning": false
-    },
-    {
       "id": "muse-ember-1.0",
       "displayName": "Muse Ember",
       "family": "muse-ember",
@@ -4047,6 +3804,15 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "qwen-flash-character",
+      "displayName": "Qwen Flash Character",
+      "family": "qwen-flash",
+      "contextWindow": 32768,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": false
+    },
+    {
       "id": "qwen-long",
       "displayName": "Qwen Long",
       "family": "qwen-plus",
@@ -4056,19 +3822,28 @@
       "reasoning": false
     },
     {
-      "id": "qwen-math-turbo",
-      "displayName": "Qwen Math Turbo",
-      "family": "qwen-math-turbo",
-      "contextWindow": 4096,
-      "maxOutputTokens": 3072,
+      "id": "qwen-max",
+      "displayName": "Qwen Max",
+      "family": "qwen-max",
+      "contextWindow": 32768,
+      "maxOutputTokens": 8192,
       "vision": false,
       "reasoning": false
     },
     {
-      "id": "qwen-max",
-      "displayName": "Qwen Max",
-      "family": "qwen-max",
-      "contextWindow": 131072,
+      "id": "qwen-mt-flash",
+      "displayName": "Qwen-MT Flash",
+      "family": "Alibaba",
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192,
+      "vision": false,
+      "reasoning": false
+    },
+    {
+      "id": "qwen-mt-lite",
+      "displayName": "Qwen-MT Lite",
+      "family": "Alibaba",
+      "contextWindow": 16384,
       "maxOutputTokens": 8192,
       "vision": false,
       "reasoning": false
@@ -4101,8 +3876,8 @@
       "id": "qwen-plus-character",
       "displayName": "Qwen Plus Character",
       "family": "qwen-plus",
-      "contextWindow": 32768,
-      "maxOutputTokens": 4096,
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
       "vision": false,
       "reasoning": false
     },
@@ -4261,6 +4036,24 @@
         "high"
       ],
       "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen3.5-omni-flash",
+      "displayName": "Qwen3.5 Omni Flash",
+      "family": "qwen-omni-flash",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": false
+    },
+    {
+      "id": "qwen3.5-omni-plus",
+      "displayName": "Qwen3.5 Omni Plus",
+      "family": "qwen-omni",
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": false
     },
     {
       "id": "qwen3.5-plus",
@@ -4443,6 +4236,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "step-3.7-flash",
+      "displayName": "Step 3.7 Flash",
+      "family": "step-flash",
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "text-embedding-3-large",
       "displayName": "text-embedding-3-large",
       "family": "text-embedding",
@@ -4495,21 +4303,6 @@
       "maxOutputTokens": 32000,
       "vision": false,
       "reasoning": false
-    },
-    {
-      "id": "zai-glm-5-2",
-      "displayName": "GLM-5.2",
-      "family": "glm",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
     },
     {
       "id": "zai-glm-5-3",
