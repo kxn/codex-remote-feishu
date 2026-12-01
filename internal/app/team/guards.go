@@ -460,19 +460,39 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 				busyTask[r.TaskID] = true
 			}
 		}
+		members, _ := store.ListProjectMembers(ctx, proj.ID)
+		activeMember := map[string]bool{}
+		for _, m := range members {
+			if m.Status == MemberActive {
+				activeMember[strings.TrimSpace(m.RoleID)] = true
+			}
+		}
+		leaderID := strings.TrimSpace(proj.LeaderRoleID)
 		tasks, _ := store.ListTasks(ctx, proj.ID)
 		for _, t := range tasks {
-			if t.Status != TaskRunning || strings.TrimSpace(t.OwnerRoleID) == "" {
-				continue
-			}
-			if busyRole[t.OwnerRoleID] || busyTask[t.ID] {
+			ownerID := strings.TrimSpace(t.OwnerRoleID)
+			targetRoleID := ownerID
+			switch t.Status {
+			case TaskRunning, TaskReview:
+				if ownerID == "" || busyRole[ownerID] || busyTask[t.ID] {
+					continue
+				}
+			case TaskPending:
+				if busyTask[t.ID] || (ownerID != "" && activeMember[ownerID]) {
+					continue
+				}
+				if leaderID == "" || !activeMember[leaderID] || busyRole[leaderID] {
+					continue
+				}
+				targetRoleID = leaderID
+			default:
 				continue
 			}
 			if now.UTC().Sub(t.UpdatedAt.UTC()) < g.cfg.StallThreshold {
 				continue
 			}
 			g.mu.Lock()
-			st := g.roleStateLocked(proj.ID, t.OwnerRoleID)
+			st := g.roleStateLocked(proj.ID, targetRoleID)
 			for k, until := range st.MsgBackoffUntil {
 				if !until.After(now.UTC()) {
 					delete(st.MsgBackoffUntil, k)
@@ -497,7 +517,7 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 				EscalateMax bool
 			}{
 				ProjectID:   proj.ID,
-				RoleID:      t.OwnerRoleID,
+				RoleID:      targetRoleID,
 				Task:        t,
 				EscalateMax: streak >= g.cfg.MaxStallRestarts,
 			})

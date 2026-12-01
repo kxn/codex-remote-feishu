@@ -214,6 +214,32 @@ func (g *GroupIngress) handleBotRemoved(ctx context.Context, action control.Acti
 		Status:    MemberRemoved,
 	})
 	_ = g.coord.StopRoleRuns(ctx, proj.ID, role.ID, "bot_removed_from_group")
+	orphanedTasks, canceledDecisions, cleanupErr := g.store.CleanupRemovedRoleWork(ctx, proj.ID, role.ID, fmt.Sprintf("角色 %s 已移出群聊，原待确认决策已取消", role.Name))
+	if cleanupErr == nil {
+		enqueueCanceledDecisionCardPatches(ctx, g.store, g.coord.outbox, proj.ChatID, role.GatewayID, canceledDecisions)
+		for _, ot := range orphanedTasks {
+			enqueueTaskAnchorSync(ctx, g.coord, role.GatewayID, proj, ot)
+		}
+		if len(orphanedTasks) > 0 {
+			nums := make([]string, 0, len(orphanedTasks))
+			for _, ot := range orphanedTasks {
+				nums = append(nums, fmt.Sprintf("#%d", ot.TaskNumber))
+			}
+			notice := fmt.Sprintf("ℹ️ 角色 %s 已移出群聊，名下未完成任务（%s）已释放为待认领，请 Leader 或成员重新指派接手。", role.Name, strings.Join(nums, ", "))
+			if leader, ok := g.coord.resolveProjectLeader(ctx, proj.ID); ok && leader.ID != "" && leader.ID != role.ID {
+				_, _, _ = g.store.EnqueueInbox(ctx, InboxMessage{
+					DedupKey:     fmt.Sprintf("bot-removed:%s:%s:%d", proj.ID, role.ID, time.Now().UTC().UnixNano()),
+					ProjectID:    proj.ID,
+					TargetRoleID: leader.ID,
+					FromActor:    "system:member-removed",
+					Content:      notice,
+				})
+				g.coord.Wake()
+			} else {
+				g.coord.postGuardFeishuNotice(ctx, proj.ID, "", notice, false)
+			}
+		}
+	}
 }
 
 func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID string) (Project, Role, bool, error) {

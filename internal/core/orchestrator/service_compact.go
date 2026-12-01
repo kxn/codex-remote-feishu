@@ -216,13 +216,39 @@ func (s *Service) failCompactTurn(instanceID string, fallback string, problem *a
 	return events
 }
 
+func (s *Service) clearCompactTurnsForSurface(surfaceID string) {
+	if s == nil || s.turns == nil || len(s.turns.compactTurns) == 0 {
+		return
+	}
+	surfaceID = strings.TrimSpace(surfaceID)
+	if surfaceID == "" {
+		return
+	}
+	for instanceID, binding := range s.turns.compactTurns {
+		if binding != nil && strings.TrimSpace(binding.SurfaceSessionID) == surfaceID {
+			delete(s.turns.compactTurns, instanceID)
+		}
+	}
+}
+
 func (s *Service) restorePendingCompactDispatch(surfaceID, commandID, noticeCode string, err error) []eventcontract.Event {
-	surface := s.root.Surfaces[surfaceID]
-	if surface == nil || strings.TrimSpace(surface.AttachedInstanceID) == "" || strings.TrimSpace(commandID) == "" {
+	surfaceID = strings.TrimSpace(surfaceID)
+	commandID = strings.TrimSpace(commandID)
+	if s == nil || s.turns == nil || surfaceID == "" || commandID == "" {
 		return nil
 	}
-	binding := s.turns.compactTurns[surface.AttachedInstanceID]
-	if binding == nil || binding.SurfaceSessionID != surfaceID || binding.CommandID != commandID {
+	var (
+		targetInstanceID string
+		binding          *compactTurnBinding
+	)
+	for instID, cand := range s.turns.compactTurns {
+		if cand != nil && strings.TrimSpace(cand.SurfaceSessionID) == surfaceID && strings.TrimSpace(cand.CommandID) == commandID {
+			targetInstanceID = instID
+			binding = cand
+			break
+		}
+	}
+	if binding == nil {
 		return nil
 	}
 	problem := agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
@@ -235,7 +261,7 @@ func (s *Service) restorePendingCompactDispatch(surfaceID, commandID, noticeCode
 		CommandID:        commandID,
 		ThreadID:         binding.ThreadID,
 	})
-	return s.failCompactTurn(surface.AttachedInstanceID, "上下文压缩请求未成功发送到本地 Codex。", &problem, true)
+	return s.failCompactTurn(targetInstanceID, "上下文压缩请求未成功发送到本地 Codex。", &problem, true)
 }
 
 func (s *Service) restorePendingCompactCommand(instanceID, commandID string, problem agentproto.ErrorInfo) []eventcontract.Event {

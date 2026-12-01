@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
@@ -149,5 +150,46 @@ func TestHandleGitWorkspaceImportCancelCommandLockedSuppressesCancelledFollowup(
 	}
 	if events := <-done; len(events) != 0 {
 		t.Fatalf("expected cancelled git import to suppress followup events, got %#v", events)
+	}
+}
+
+func TestHandleGitWorkspaceImportGenericAndEmptyErrorsExitProcessing(t *testing.T) {
+	original := runGitWorkspaceImport
+	defer func() { runGitWorkspaceImport = original }()
+	runGitWorkspaceImport = func(context.Context, gitworkspace.ImportRequest) (gitworkspace.ImportResult, error) {
+		return gitworkspace.ImportResult{}, context.DeadlineExceeded
+	}
+
+	app := New(":0", ":0", &recordingGateway{}, agentproto.ServerIdentity{})
+	app.service.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-web",
+		DisplayName:   "web",
+		WorkspaceRoot: t.TempDir(),
+		WorkspaceKey:  "/tmp/ws",
+		ShortName:     "web",
+		Online:        true,
+		Threads:       map[string]*state.ThreadRecord{},
+	})
+	events := app.service.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionListInstances,
+		SurfaceSessionID: "surface-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+	})
+	pickerID := events[0].TargetPickerView.PickerID
+	picker := app.service.SurfaceUIRuntime("surface-1")
+	_ = picker
+
+	app.mu.Lock()
+	ev := app.handleGitWorkspaceImportCommandLocked(control.DaemonCommand{
+		Kind:             control.DaemonCommandGitWorkspaceImport,
+		SurfaceSessionID: "surface-1",
+		PickerID:         pickerID,
+		LocalPath:        t.TempDir(),
+		RepoURL:          "https://github.com/kxn/codex-remote-feishu.git",
+	})
+	app.mu.Unlock()
+	if !errors.Is(context.DeadlineExceeded, context.DeadlineExceeded) || len(ev) == 0 || ev[0].TargetPickerView == nil || ev[0].TargetPickerView.Stage != control.FeishuTargetPickerStageFailed {
+		t.Fatalf("expected generic error to fail target picker out of Processing, got %#v", ev)
 	}
 }

@@ -436,10 +436,16 @@ func getTaskTx(ctx context.Context, tx *sql.Tx, taskID string) (Task, error) {
 }
 
 func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status TaskStatus, summary string) (Task, error) {
+	updated, _, err := s.updateTaskStatusWithCanceledDecisions(ctx, taskID, status, summary)
+	return updated, err
+}
+
+func (s *Store) updateTaskStatusWithCanceledDecisions(ctx context.Context, taskID string, status TaskStatus, summary string) (Task, []HumanDecision, error) {
 	if !ValidTaskStatus(status) {
-		return Task{}, ErrInvalidArgument
+		return Task{}, nil, ErrInvalidArgument
 	}
 	var updated Task
+	var canceled []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskTx(ctx, tx, taskID)
 		if err != nil {
@@ -461,8 +467,10 @@ func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status Task
 		}
 		if status != TaskWaitingHuman {
 			reason := fmt.Sprintf("任务 #%d 状态已更新为 %s", t.TaskNumber, status)
-			if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, reason, "system:canceled", now); err != nil {
-				return err
+			var cancelErr error
+			canceled, cancelErr = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, reason, "system:canceled", now)
+			if cancelErr != nil {
+				return cancelErr
 			}
 		}
 		if IsTerminalTaskStatus(t.Status) {
@@ -475,7 +483,7 @@ func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status Task
 		updated = t
 		return nil
 	})
-	return updated, err
+	return updated, canceled, err
 }
 
 func (s *Store) EnqueueInbox(ctx context.Context, msg InboxMessage) (InboxMessage, bool, error) {

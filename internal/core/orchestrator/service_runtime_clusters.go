@@ -407,6 +407,17 @@ func (r *serviceTurnRuntime) instanceHasCompact(instanceID string) bool {
 	return r.compactTurns[instanceID] != nil
 }
 
+func (r *serviceTurnRuntime) interruptibleCompactTurn(surface *state.SurfaceConsoleRecord, fallbackThreadID string) (threadID, turnID string, ok bool) {
+	if r == nil || surface == nil || strings.TrimSpace(surface.AttachedInstanceID) == "" {
+		return "", "", false
+	}
+	binding := r.compactTurns[surface.AttachedInstanceID]
+	if binding == nil || binding.SurfaceSessionID != surface.SurfaceSessionID || strings.TrimSpace(binding.TurnID) == "" {
+		return "", "", false
+	}
+	return strings.TrimSpace(xutil.FirstNonEmpty(binding.ThreadID, fallbackThreadID)), strings.TrimSpace(binding.TurnID), true
+}
+
 func (r *serviceTurnRuntime) surfaceHasPendingCompact(surface *state.SurfaceConsoleRecord) bool {
 	if r == nil || surface == nil || strings.TrimSpace(surface.AttachedInstanceID) == "" {
 		return false

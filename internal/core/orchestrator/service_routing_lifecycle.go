@@ -21,6 +21,8 @@ func (s *Service) finalizeDetachedSurfaceWithOverlayCleanup(surface *state.Surfa
 	events := s.maybeSealPlanProposalForRouteChange(surface, "当前工作目标已断开，当前提案计划已失效。")
 	clearAutoContinueRuntime(surface)
 	s.clearRemoteOwnership(surface)
+	s.clearCompactTurnsForSurface(surface.SurfaceSessionID)
+	s.revokeGoalInterlockForSurface(surface.SurfaceSessionID)
 	s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{})
 	events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已断开", surfaceOverlayRouteCleanupOptions{
 		PreserveTargetPicker:  cleanup.PreserveTargetPicker,

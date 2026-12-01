@@ -59,9 +59,11 @@ type packagedInstallOptions struct {
 	CurrentTrack   ReleaseTrack
 	VersionsRoot   string
 	CurrentSlot    string
+	ServiceManager ServiceManager
 	OutputFormat   string
 	ResultFilePath string
 	GOOS           string
+	Force          bool
 }
 
 func RunPackagedInstall(args []string, _ io.Reader, stdout, _ io.Writer, version string) error {
@@ -84,6 +86,8 @@ func RunPackagedInstall(args []string, _ io.Reader, stdout, _ io.Writer, version
 	currentVersion := flagSet.String("current-version", version, "current binary version metadata")
 	versionsRoot := flagSet.String("versions-root", "", "version cache root metadata")
 	currentSlot := flagSet.String("current-slot", "", "current version slot metadata; defaults to -current-version when set")
+	serviceManagerFlag := flagSet.String("service-manager", "", "optional service manager override: detached, systemd_user, launchd_user, or task_scheduler_logon")
+	forceFlag := flagSet.Bool("force", false, "override active recent pending-upgrade guard during repair")
 	format := flagSet.String("format", "text", "output format: text or json")
 	jsonOutput := flagSet.Bool("json", false, "deprecated alias for -format json")
 	resultFile := flagSet.String("result-file", "", "optional machine-readable result file path for installer wrappers")
@@ -129,6 +133,14 @@ func RunPackagedInstall(args []string, _ io.Reader, stdout, _ io.Writer, version
 	if err != nil {
 		return err
 	}
+	var requestedManager ServiceManager
+	if strings.TrimSpace(*serviceManagerFlag) != "" {
+		parsedManager, parseErr := ParseServiceManager(*serviceManagerFlag, defaults.GOOS)
+		if parseErr != nil {
+			return parseErr
+		}
+		requestedManager = parsedManager
+	}
 	opts := packagedInstallOptions{
 		Selection:      selection,
 		StatePath:      resolvedStatePath,
@@ -139,9 +151,11 @@ func RunPackagedInstall(args []string, _ io.Reader, stdout, _ io.Writer, version
 		CurrentTrack:   ParseReleaseTrack(*currentTrack),
 		VersionsRoot:   strings.TrimSpace(*versionsRoot),
 		CurrentSlot:    requestedSlot,
+		ServiceManager: requestedManager,
 		OutputFormat:   outputFormat,
 		ResultFilePath: strings.TrimSpace(*resultFile),
 		GOOS:           defaults.GOOS,
+		Force:          *forceFlag,
 	}
 	if opts.InstallSource == "" {
 		opts.InstallSource = InstallSourceRelease
@@ -194,7 +208,10 @@ func runPackagedFirstInstall(ctx context.Context, opts packagedInstallOptions) (
 		}, err
 	}
 	stagedBinary := filepath.Join(versionsRoot, targetSlot, xutil.ExecutableName(runtime.GOOS))
-	serviceManager := packagedInstallFirstInstallServiceManager(opts.GOOS)
+	serviceManager := opts.ServiceManager
+	if serviceManager == "" {
+		serviceManager = packagedInstallFirstInstallServiceManager(opts.GOOS)
+	}
 	service := NewService()
 	state, err := service.Bootstrap(Options{
 		InstanceID:     opts.Selection.InstanceID,
@@ -258,18 +275,48 @@ func isActiveRecentPendingUpgrade(pending *PendingUpgrade, now time.Time) bool {
 }
 
 func runPackagedRepair(ctx context.Context, flagSet *flag.FlagSet, opts packagedInstallOptions) (PackagedInstallResult, error) {
-	state, err := loadServiceState(opts.StatePath)
-	if err != nil {
-		return PackagedInstallResult{Mode: string(packagedInstallModeRepair), StatePath: opts.StatePath, Error: err.Error()}, err
-	}
-	result := packagedInstallResultForState(packagedInstallModeRepair, state)
-	if isActiveRecentPendingUpgrade(state.PendingUpgrade, time.Now().UTC()) {
-		err := fmt.Errorf("an upgrade transaction is already in progress (%s); wait for it to finish before repairing", state.PendingUpgrade.Phase)
+	targetGOOS := xutil.FirstNonEmpty(strings.TrimSpace(opts.GOOS), serviceRuntimeGOOS)
+	state, loadErr := loadServiceState(opts.StatePath)
+	stateLoadedCleanly := loadErr == nil
+	if stateLoadedCleanly && !opts.Force && isActiveRecentPendingUpgrade(state.PendingUpgrade, time.Now().UTC()) {
+		result := packagedInstallResultForState(packagedInstallModeRepair, state)
+		err := fmt.Errorf("an upgrade transaction is already in progress (%s); wait for it to finish before repairing, or pass -force to override", state.PendingUpgrade.Phase)
 		result.Error = err.Error()
 		return result, err
 	}
-	if flagSet != nil {
+	if loadErr != nil {
+		baseDir, ok := baseDirFromInstallStatePath(opts.StatePath)
+		if !ok && opts.Selection != nil {
+			baseDir = opts.Selection.BaseDir
+		}
+		instanceID := inferInstanceID("", opts.StatePath)
+		if opts.Selection != nil && strings.TrimSpace(opts.Selection.InstanceID) != "" {
+			instanceID = opts.Selection.InstanceID
+		}
+		reconstructedManager := opts.ServiceManager
+		if reconstructedManager == "" {
+			reconstructedManager = packagedInstallFirstInstallServiceManager(targetGOOS)
+		}
+		state = InstallState{
+			InstanceID:     instanceID,
+			BaseDir:        baseDir,
+			ConfigPath:     defaultConfigPathForInstance(baseDir, instanceID),
+			StatePath:      opts.StatePath,
+			ServiceManager: reconstructedManager,
+		}
+		ApplyStateMetadata(&state, StateMetadataOptions{
+			InstanceID:     state.InstanceID,
+			StatePath:      state.StatePath,
+			BaseDir:        state.BaseDir,
+			ServiceManager: state.ServiceManager,
+		})
+	}
+	if opts.ServiceManager != "" {
+		state.ServiceManager = opts.ServiceManager
+	}
+	if flagSet != nil && stateLoadedCleanly && strings.TrimSpace(state.CurrentBinaryPath) != "" {
 		if flagWasProvided(flagSet, "install-bin-dir") {
+			result := packagedInstallResultForState(packagedInstallModeRepair, state)
 			err := fmt.Errorf("-install-bin-dir cannot be used for existing installs; packaged repair keeps the current live binary path")
 			result.Error = err.Error()
 			return result, err
@@ -278,15 +325,27 @@ func runPackagedRepair(ctx context.Context, flagSet *flag.FlagSet, opts packaged
 
 	liveBinaryPath := strings.TrimSpace(state.CurrentBinaryPath)
 	if liveBinaryPath == "" {
-		err := fmt.Errorf("current binary path is missing from install state")
-		result.Error = err.Error()
-		return result, err
+		var fallbackBinDir string
+		if opts.Selection != nil {
+			fallbackBinDir = resolveTargetInstallBinDir(*opts.Selection, "")
+		} else {
+			fallbackBinDir = defaultInstallBinDirForInstance(targetGOOS, state.BaseDir, state.InstanceID)
+		}
+		if fallbackBinDir == "" {
+			result := packagedInstallResultForState(packagedInstallModeRepair, state)
+			err := fmt.Errorf("current binary path is missing from install state")
+			result.Error = err.Error()
+			return result, err
+		}
+		liveBinaryPath = filepath.Join(fallbackBinDir, xutil.ExecutableName(targetGOOS))
+		state.CurrentBinaryPath = liveBinaryPath
 	}
+	result := packagedInstallResultForState(packagedInstallModeRepair, state)
 	state.CurrentBinaryPath = liveBinaryPath
 	state.VersionsRoot = xutil.FirstNonEmpty(strings.TrimSpace(opts.VersionsRoot), strings.TrimSpace(state.VersionsRoot), defaultVersionsRootForStatePath(state.StatePath))
 
 	// Migrate version-scoped legacy live binary to canonical instance bin dir.
-	if canonicalDir, needsMigration := canonicalInstallBinDirForMigration(opts.GOOS, state); needsMigration {
+	if canonicalDir, needsMigration := canonicalInstallBinDirForMigration(targetGOOS, state); needsMigration {
 		liveBinaryPath = filepath.Join(canonicalDir, filepath.Base(liveBinaryPath))
 		state.CurrentBinaryPath = liveBinaryPath
 	}
@@ -298,14 +357,16 @@ func runPackagedRepair(ctx context.Context, flagSet *flag.FlagSet, opts packaged
 	}
 	stagedBinary := filepath.Join(state.VersionsRoot, targetSlot, xutil.ExecutableName(runtime.GOOS))
 
-	if err := stopInstallStateProcess(ctx, state, RuntimePathsForState(state), stopInstallStateOptions{
-		StopGrace:    packagedInstallStopGrace,
-		PollInterval: packagedInstallPollInterval,
-	}, defaultRuntimeControlHooks()); err != nil {
-		result.Error = err.Error()
-		return result, err
+	if stateLoadedCleanly && strings.TrimSpace(state.ConfigPath) != "" {
+		if stopErr := stopInstallStateProcess(ctx, state, RuntimePathsForState(state), stopInstallStateOptions{
+			StopGrace:    packagedInstallStopGrace,
+			PollInterval: packagedInstallPollInterval,
+		}, defaultRuntimeControlHooks()); stopErr != nil {
+			result.Error = stopErr.Error()
+			return result, stopErr
+		}
 	}
-	if err := copyPackagedRepairLiveBinary(ctx, opts.GOOS, stagedBinary, liveBinaryPath, packagedInstallStopGrace, packagedInstallPollInterval, packagedInstallCopyFileFunc); err != nil {
+	if err := copyPackagedRepairLiveBinary(ctx, targetGOOS, stagedBinary, liveBinaryPath, packagedInstallStopGrace, packagedInstallPollInterval, packagedInstallCopyFileFunc); err != nil {
 		result.Error = err.Error()
 		return result, err
 	}
@@ -337,6 +398,25 @@ func runPackagedRepair(ctx context.Context, flagSet *flag.FlagSet, opts packaged
 	if err := WriteState(state.StatePath, state); err != nil {
 		result.Error = err.Error()
 		return result, err
+	}
+	if driver, ok := managedServiceDriverForManager(effectiveServiceManager(state)); ok {
+		wasConfigured, wasEnabled, _, _ := driver.AutostartProbe(ctx, state)
+		updated, installErr := driver.Install(ctx, state)
+		if installErr != nil {
+			result.Error = installErr.Error()
+			return result, installErr
+		}
+		state = updated
+		if driver.EnableBeforeEnsureReady && (!stateLoadedCleanly || !wasConfigured || wasEnabled) {
+			if enableErr := driver.Enable(ctx, state); enableErr != nil {
+				result.Error = enableErr.Error()
+				return result, enableErr
+			}
+		}
+		if writeErr := WriteState(state.StatePath, state); writeErr != nil {
+			result.Error = writeErr.Error()
+			return result, writeErr
+		}
 	}
 	if state.InstallSource == InstallSourceRelease {
 		_ = updateCurrentReleaseLink(state.VersionsRoot, state.CurrentSlot)

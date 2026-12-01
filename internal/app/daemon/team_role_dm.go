@@ -253,25 +253,52 @@ func (c *RoleDMController) effectiveWorkDir(roleHome string, rec roleDMSessionRe
 	return c.resolveStateDir()
 }
 
-func (c *RoleDMController) bumpSessionGen(roleID, sessionKey string) {
+func (c *RoleDMController) cancelAndResetSession(ctx context.Context, roleID, sessionKey string) (stoppedActive bool, clearedQueued int) {
 	qKey := roleDMQueueKey(roleID, sessionKey)
+	var active *roleDMActiveRun
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	q := c.chats[qKey]
 	if q == nil {
 		q = &roleDMChatQueue{}
 		c.chats[qKey] = q
 	}
 	q.sessionGen++
+	clearedQueued = len(q.pending)
+	q.pending = nil
+	active = q.active
+	c.mu.Unlock()
+	if active != nil {
+		stoppedActive = true
+		if active.cancel != nil {
+			active.cancel()
+		}
+		if active.instanceID != "" {
+			_ = c.carrier.Interrupt(ctx, active.instanceID, active.sessionID, "")
+		}
+	}
+	return stoppedActive, clearedQueued
+}
+
+func formatRoleDMCancelSuffix(stoppedActive bool, clearedQueued int) string {
+	switch {
+	case stoppedActive && clearedQueued > 0:
+		return fmt.Sprintf("（已中止上一轮执行并取消 %d 条排队消息）", clearedQueued)
+	case stoppedActive:
+		return "（已中止上一轮执行）"
+	case clearedQueued > 0:
+		return fmt.Sprintf("（已取消 %d 条排队消息）", clearedQueued)
+	default:
+		return ""
+	}
 }
 
 func (c *RoleDMController) handleNewThreadCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action) {
-	c.bumpSessionGen(role.ID, sessionKey)
+	stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
 	c.updateSessionRecord(role.ID, sessionKey, func(rec *roleDMSessionRecord) {
 		rec.NativeSessionID = ""
 	})
 	c.carrier.ReleaseWarmRole(roleDMProjectKey(sessionKey), role.ID)
-	body := fmt.Sprintf("已为「%s」开启全新私聊会话（已保留角色专属 Skill、工具与记忆）。", role.Name)
+	body := fmt.Sprintf("已为「%s」开启全新私聊会话（已保留角色专属 Skill、工具与记忆）。%s", role.Name, formatRoleDMCancelSuffix(stoppedActive, clearedQueued))
 	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("✨ %s · 新对话已就绪", role.Name), body, "success")
 }
 
@@ -318,14 +345,14 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 	}
 
 	if strings.EqualFold(arg, "reset") || strings.EqualFold(arg, "default") {
-		c.bumpSessionGen(role.ID, sessionKey)
+		stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
 		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 			r.WorkDir = ""
 			r.NativeSessionID = ""
 		})
 		c.carrier.ReleaseWarmRole(roleDMProjectKey(sessionKey), role.ID)
 		defWD := filepath.Join(roleHome, "workspace")
-		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切回默认工作区", role.Name), fmt.Sprintf("工作目录已重置为：`%s`\n已同步开启新会话。", defWD), "success")
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切回默认工作区", role.Name), fmt.Sprintf("工作目录已重置为：`%s`\n已同步开启新会话。%s", defWD, formatRoleDMCancelSuffix(stoppedActive, clearedQueued)), "success")
 		return
 	}
 
@@ -344,13 +371,13 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 		return
 	}
 
-	c.bumpSessionGen(role.ID, sessionKey)
+	stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
 	c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 		r.WorkDir = target
 		r.NativeSessionID = ""
 	})
 	c.carrier.ReleaseWarmRole(roleDMProjectKey(sessionKey), role.ID)
-	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切换工作目录", role.Name), fmt.Sprintf("当前工作目录：`%s`\n已开启新会话以加载新目录上下文。", target), "success")
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切换工作目录", role.Name), fmt.Sprintf("当前工作目录：`%s`\n已开启新会话以加载新目录上下文。%s", target, formatRoleDMCancelSuffix(stoppedActive, clearedQueued)), "success")
 }
 
 func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action) {

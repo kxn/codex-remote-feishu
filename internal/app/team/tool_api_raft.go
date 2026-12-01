@@ -734,8 +734,7 @@ func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_claim", workroomTarget, true, req, minBaseline) {
 		return
 	}
-	canceledDecisions, _ := coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已被认领", existing.TaskNumber), "system:canceled")
-	updated, err := coord.store.ClaimTask(r.Context(), caller.Project.ID, req.Task, caller.Role.ID)
+	updated, canceledDecisions, err := coord.store.claimTaskWithCanceledDecisions(r.Context(), caller.Project.ID, req.Task, caller.Role.ID)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
@@ -759,11 +758,7 @@ func handleTaskUnclaim(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	var canceledDecisions []HumanDecision
-	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, req.Task); gErr == nil {
-		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已释放认领", existing.TaskNumber), "system:canceled")
-	}
-	updated, err := coord.store.UnclaimTask(r.Context(), caller.Project.ID, req.Task, caller.Role.ID, caller.Role.IsLeader)
+	updated, canceledDecisions, err := coord.store.releaseTaskOwnerWithCanceledDecisions(r.Context(), caller.Project.ID, req.Task, caller.Role.ID, caller.Role.IsLeader, true, "unclaim")
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
@@ -810,8 +805,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_assign", workroomTarget, true, req, minBaseline) {
 		return
 	}
-	canceledDecisions, _ := coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已重新派单", existing.TaskNumber), "system:canceled")
-	updated, inbox, escalatedToLeader, err := executeTaskAssignWithArbitration(r.Context(), coord, caller, existing, req)
+	updated, inbox, escalatedToLeader, canceledDecisions, err := executeTaskAssignWithArbitrationAndDecisions(r.Context(), coord, caller, existing, req)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return

@@ -18,6 +18,16 @@ const gitWorkspaceImportCommandTimeout = 10 * time.Minute
 
 var runGitWorkspaceImport = gitworkspace.Import
 
+func (a *App) failGitWorkspaceImportCommandLocked(command control.DaemonCommand, importErr *workspaceimport.ImportError, fallbackCode, fallbackText string) []eventcontract.Event {
+	if events := a.service.FailTargetPickerGitImport(command.SurfaceSessionID, command.PickerID, importErr); len(events) != 0 {
+		return events
+	}
+	if fallbackCode != "" || fallbackText != "" {
+		return gitWorkspaceImportNotice(command.SurfaceSessionID, fallbackCode, fallbackText)
+	}
+	return gitWorkspaceImportNotice(command.SurfaceSessionID, string(importErr.Code), workspaceimport.ErrorText(importErr))
+}
+
 func (a *App) handleGitWorkspaceImportCommandLocked(command control.DaemonCommand) []eventcontract.Event {
 	request := gitworkspace.ImportRequest{
 		RepoURL:       strings.TrimSpace(command.RepoURL),
@@ -26,10 +36,19 @@ func (a *App) handleGitWorkspaceImportCommandLocked(command control.DaemonComman
 		DirectoryName: strings.TrimSpace(command.DirectoryName),
 	}
 	if request.RepoURL == "" {
-		return gitWorkspaceImportNotice(command.SurfaceSessionID, "git_import_invalid_url", "Git 仓库地址无效，请重新开始导入流程。")
+		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
+			Code:    workspaceimport.ImportErrorInvalidURL,
+			Message: "Git 仓库地址无效，请重新开始导入流程。",
+			RepoURL: request.RepoURL,
+		}, "git_import_invalid_url", "Git 仓库地址无效，请重新开始导入流程。")
 	}
 	if request.ParentDir == "" {
-		return gitWorkspaceImportNotice(command.SurfaceSessionID, "git_import_clone_failed", "目标父目录无效，请重新选择本地落地位置。")
+		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
+			Code:      workspaceimport.ImportErrorCloneFailed,
+			Message:   "目标父目录无效，请重新选择本地落地位置。",
+			RepoURL:   request.RepoURL,
+			ParentDir: request.ParentDir,
+		}, "git_import_clone_failed", "目标父目录无效，请重新选择本地落地位置。")
 	}
 
 	importCtx, cancel := context.WithTimeout(context.Background(), gitWorkspaceImportCommandTimeout)
@@ -56,13 +75,16 @@ func (a *App) handleGitWorkspaceImportCommandLocked(command control.DaemonComman
 				importErr.Err,
 				importErr.Stderr,
 			)
-			if events := a.service.FailTargetPickerGitImport(command.SurfaceSessionID, command.PickerID, importErr); len(events) != 0 {
-				return events
-			}
-			return gitWorkspaceImportNotice(command.SurfaceSessionID, string(importErr.Code), workspaceimport.ErrorText(importErr))
+			return a.failGitWorkspaceImportCommandLocked(command, importErr, "", "")
 		}
 		log.Printf("git import failed: surface=%s picker=%s repo=%s parent=%s err=%v", command.SurfaceSessionID, command.PickerID, request.RepoURL, request.ParentDir, err)
-		return gitWorkspaceImportNotice(command.SurfaceSessionID, "git_import_clone_failed", "Git 仓库导入失败，请稍后重试。")
+		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
+			Code:      workspaceimport.ImportErrorCloneFailed,
+			Message:   "Git 仓库导入失败，请稍后重试。",
+			RepoURL:   request.RepoURL,
+			ParentDir: request.ParentDir,
+			Err:       err,
+		}, "git_import_clone_failed", "Git 仓库导入失败，请稍后重试。")
 	}
 
 	events := a.service.CompleteTargetPickerGitImport(command.SurfaceSessionID, command.PickerID, result.WorkspacePath)

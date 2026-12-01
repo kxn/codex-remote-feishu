@@ -182,7 +182,7 @@ Section "Install"
     StrCpy $ExitCode "0"
   ${Else}
     DetailPrint "Running packaged installer bridge..."
-    nsExec::ExecToLog '"$PayloadBinary" packaged-install -binary "$PayloadBinary" -install-source release -current-version "${APP_VERSION}" -current-track "${RELEASE_TRACK}" -format text -result-file "$ResultFile"'
+    nsExec::ExecToLog '"$PayloadBinary" packaged-install -force -binary "$PayloadBinary" -install-source release -current-version "${APP_VERSION}" -current-track "${RELEASE_TRACK}" -format text -result-file "$ResultFile"'
     Pop $ExitCode
   ${EndIf}
 
@@ -197,6 +197,18 @@ Section "Install"
 
 derive_result:
   Call DeriveResultState
+
+  ${If} $TestCaptureFile == ""
+  ${AndIf} $OKValue == "true"
+    SetOutPath "$LOCALAPPDATA\codex-remote"
+    WriteUninstaller "$LOCALAPPDATA\codex-remote\Uninstall.exe"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "DisplayName" "Codex Remote Feishu"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "DisplayVersion" "${APP_VERSION}"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "Publisher" "Codex Remote"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "UninstallString" '"$LOCALAPPDATA\codex-remote\Uninstall.exe"'
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "NoModify" 1
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu" "NoRepair" 1
+  ${EndIf}
 
   ${If} $TestCaptureFile != ""
     Call WriteTestCapture
@@ -469,3 +481,11 @@ Function WriteTestCapture
   FileWriteUTF16LE $0 "logPath=$LogPath$\r$\n"
   FileClose $0
 FunctionEnd
+
+Section "Uninstall"
+  IfFileExists "$LOCALAPPDATA\codex-remote\bin\codex-remote.exe" 0 +2
+    nsExec::ExecToLog '"$LOCALAPPDATA\codex-remote\bin\codex-remote.exe" service uninstall-user'
+  Delete "$LOCALAPPDATA\codex-remote\Uninstall.exe"
+  RMDir "$LOCALAPPDATA\codex-remote"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRemoteFeishu"
+SectionEnd

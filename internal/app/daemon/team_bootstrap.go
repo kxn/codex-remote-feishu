@@ -92,6 +92,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
 		SendTimeout: 25 * time.Second,
 		OnSent:      team.NewTeamOutboxSentHook(store),
+		OnFailed:    team.NewTeamOutboxFailedHook(store),
 	})
 
 	var docDeliverer team.DocDeliverer

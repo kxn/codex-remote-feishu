@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 	"os"
 	"path/filepath"
@@ -565,5 +567,174 @@ func assertPackagedInstallResultFileContains(t *testing.T, path string, wantFrag
 		if !strings.Contains(got, fragment) {
 			t.Fatalf("result file %q missing %q in:\n%s", path, fragment, got)
 		}
+	}
+}
+
+func TestPackagedInstallRescueCorruptStateRecentPendingUpgradeAndManagedUnit(t *testing.T) {
+	t.Setenv(repoRootEnvVar, t.TempDir())
+	baseDir := t.TempDir()
+	stubServiceUserHome(t, baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
+	sourceBinary := seedBinary(t, filepath.Join(baseDir, "pkg", xutil.ExecutableName(runtime.GOOS)), "rescued-binary")
+
+	originalGOOS := serviceRuntimeGOOS
+	originalHome := serviceUserHomeDir
+	originalRunner := systemctlUserRunner
+	serviceRuntimeGOOS = "linux"
+	serviceUserHomeDir = func() (string, error) { return baseDir, nil }
+	var systemctlCalls []string
+	unitEnabledOutput := "enabled\n"
+	systemctlUserRunner = func(_ context.Context, args ...string) (string, error) {
+		joined := strings.Join(args, " ")
+		systemctlCalls = append(systemctlCalls, joined)
+		if len(args) > 0 {
+			switch args[0] {
+			case "show":
+				return "ActiveState=inactive\n", nil
+			case "is-enabled":
+				return unitEnabledOutput, nil
+			}
+		}
+		return "", nil
+	}
+	defer func() {
+		serviceRuntimeGOOS = originalGOOS
+		serviceUserHomeDir = originalHome
+		systemctlUserRunner = originalRunner
+	}()
+
+	originalValidator := sourceBinaryValidator
+	sourceBinaryValidator = func(string) error { return nil }
+	defer func() { sourceBinaryValidator = originalValidator }()
+
+	originalEnsureReady := packagedInstallEnsureReadyFunc
+	packagedInstallEnsureReadyFunc = func(_ context.Context, _ string, _ string) (DaemonReadyStatus, error) {
+		return DaemonReadyStatus{AdminURL: "http://localhost:9501/admin/", LogPath: filepath.Join(baseDir, "logs", "daemon.log")}, nil
+	}
+	defer func() { packagedInstallEnsureReadyFunc = originalEnsureReady }()
+
+	// 1. Corrupt install-state.json still probes as repairable and succeeds via RunPackagedInstall.
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, []byte("{corrupt json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var probeOut bytes.Buffer
+	if err := RunPackagedInstallProbe([]string{"-base-dir", baseDir, "-state-path", statePath, "-format", "json"}, bytes.NewBuffer(nil), &probeOut, &bytes.Buffer{}, "v2.0.0"); err != nil {
+		t.Fatalf("RunPackagedInstallProbe(corrupt): %v", err)
+	}
+	var probeRes PackagedInstallProbeResult
+	if err := json.Unmarshal(probeOut.Bytes(), &probeRes); err != nil || !probeRes.OK || probeRes.Mode != string(packagedInstallModeRepair) {
+		t.Fatalf("expected OK repair probe on corrupt state, got %+v err=%v", probeRes, err)
+	}
+
+	var repairOut bytes.Buffer
+	if err := RunPackagedInstall([]string{
+		"-base-dir", baseDir,
+		"-state-path", statePath,
+		"-binary", sourceBinary,
+		"-current-version", "v2.0.0",
+		"-format", "json",
+	}, bytes.NewBuffer(nil), &repairOut, &bytes.Buffer{}, "v2.0.0"); err != nil {
+		t.Fatalf("RunPackagedInstall(corrupt): %v", err)
+	}
+	var repairRes PackagedInstallResult
+	if err := json.Unmarshal(repairOut.Bytes(), &repairRes); err != nil || !repairRes.OK {
+		t.Fatalf("expected repair success from corrupt state, got %+v err=%v", repairRes, err)
+	}
+	unitPath := systemdUserUnitPathForInstance(baseDir, defaultInstanceID)
+	if _, err := os.Stat(unitPath); err != nil {
+		t.Fatalf("expected managed systemd unit rebuilt during repair: %v", err)
+	}
+
+	// 2. Delete unit on disk and set a <5m active PendingUpgrade; default repair rejects, while -force rescues & rebuilds unit immediately.
+	if err := os.Remove(unitPath); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent := time.Now().UTC().Add(-30 * time.Second)
+	loaded.PendingUpgrade = &PendingUpgrade{
+		Phase:       PendingUpgradePhaseSwitching,
+		RequestedAt: &recent,
+	}
+	loaded.CurrentBinaryPath = ""
+	if err := WriteState(statePath, loaded); err != nil {
+		t.Fatal(err)
+	}
+
+	repairOut.Reset()
+	err = RunPackagedInstall([]string{
+		"-base-dir", baseDir,
+		"-state-path", statePath,
+		"-binary", sourceBinary,
+		"-current-version", "v2.0.1",
+		"-format", "json",
+	}, bytes.NewBuffer(nil), &repairOut, &bytes.Buffer{}, "v2.0.1")
+	if err == nil || !strings.Contains(err.Error(), "already in progress") {
+		t.Fatalf("expected recent PendingUpgrade without -force to reject, got %v", err)
+	}
+
+	repairOut.Reset()
+	if err := RunPackagedInstall([]string{
+		"-force",
+		"-base-dir", baseDir,
+		"-state-path", statePath,
+		"-binary", sourceBinary,
+		"-current-version", "v2.0.1",
+		"-format", "json",
+	}, bytes.NewBuffer(nil), &repairOut, &bytes.Buffer{}, "v2.0.1"); err != nil {
+		t.Fatalf("RunPackagedInstall(-force recent pending + missing binary/unit): %v", err)
+	}
+	if _, err := os.Stat(unitPath); err != nil {
+		t.Fatalf("expected deleted managed unit recreated: %v", err)
+	}
+
+	// 3. fallbackDaemonStatus preserves LogPath.
+	st := fallbackDaemonStatus(relayruntime.Paths{DaemonLogFile: "/tmp/daemon.log"}, config.AppConfig{})
+	if st.LogPath != "/tmp/daemon.log" {
+		t.Fatalf("fallbackDaemonStatus LogPath = %q, want /tmp/daemon.log", st.LogPath)
+	}
+
+	// 4. Preserve disabled autostart (#808-D) when unit exists on disk and was explicitly disabled.
+	unitEnabledOutput = "disabled\n"
+	systemctlCalls = nil
+	repairOut.Reset()
+	if err := RunPackagedInstall([]string{
+		"-base-dir", baseDir,
+		"-state-path", statePath,
+		"-binary", sourceBinary,
+		"-current-version", "v2.0.2",
+		"-format", "json",
+	}, bytes.NewBuffer(nil), &repairOut, &bytes.Buffer{}, "v2.0.2"); err != nil {
+		t.Fatalf("RunPackagedInstall(disabled unit): %v", err)
+	}
+	for _, call := range systemctlCalls {
+		if strings.HasPrefix(call, "enable ") {
+			t.Fatalf("expected disabled autostart not to be re-enabled during repair, calls=%v", systemctlCalls)
+		}
+	}
+
+	// 5. importLocalBinaryForUpgrade self-copy (sourceBinary == targetBinary) is a safe no-op.
+	reloaded, err := LoadState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetSelfBinary := filepath.Join(reloaded.VersionsRoot, "v2.0.2", xutil.ExecutableName(runtime.GOOS))
+	if _, err := os.Stat(targetSelfBinary); err != nil {
+		t.Fatalf("expected staged binary at %q: %v", targetSelfBinary, err)
+	}
+	gotSlot, err := importLocalBinaryForUpgrade(reloaded, targetSelfBinary, "v2.0.2")
+	if err != nil {
+		t.Fatalf("importLocalBinaryForUpgrade(self-copy): %v", err)
+	}
+	if gotSlot != "v2.0.2" {
+		t.Fatalf("gotSlot = %q, want v2.0.2", gotSlot)
+	}
+	if _, err := os.Stat(targetSelfBinary); err != nil {
+		t.Fatalf("expected staged self-copy binary preserved at %q: %v", targetSelfBinary, err)
 	}
 }

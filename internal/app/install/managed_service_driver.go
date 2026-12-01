@@ -59,6 +59,7 @@ func managedServiceDriverForManager(manager ServiceManager) (managedServiceDrive
 			ServiceName:             launchdLabelForInstance,
 			ServiceUnitPath:         launchdUserPlistPathForInstance,
 			AutostartProbe:          probeLaunchdAutostart,
+			EnableBeforeEnsureReady: true,
 			InstallBeforeUpgradeRun: true,
 		}, true
 	case ServiceManagerTaskSchedulerLogon:

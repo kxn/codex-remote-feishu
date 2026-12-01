@@ -272,4 +272,8 @@ output = (
 pathlib.Path(sys.argv[2]).write_text(output)
 PY
 
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "${output_app}"
+fi
+
 printf 'built macOS installer app: %s\n' "${output_app}"

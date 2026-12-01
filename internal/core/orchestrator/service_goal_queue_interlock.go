@@ -35,6 +35,8 @@ type GoalInterlockLease struct {
 	ProbeCommandID       string             `json:"probeCommandId,omitempty"`
 	GetCommandID         string             `json:"getCommandId,omitempty"`
 	ExternalMutationSeen bool               `json:"externalMutationSeen,omitempty"`
+	QuiesceStartedAt     time.Time          `json:"quiesceStartedAt,omitempty"`
+	QuiesceNoticeSent    bool               `json:"quiesceNoticeSent,omitempty"`
 	UpdatedAt            time.Time          `json:"updatedAt,omitempty"`
 }
 
@@ -104,13 +106,31 @@ func (s *Service) ReconcileGoalInterlocks() []eventcontract.Event {
 			thread := inst.Threads[lease.ThreadID]
 			if thread != nil && thread.ThreadGoal != nil && thread.ThreadGoal.Status == "paused" {
 				lease.Phase = GoalInterlockQuiescing
+				if lease.QuiesceStartedAt.IsZero() {
+					lease.QuiesceStartedAt = s.now()
+				}
 				events = append(events, s.probeGoalThreadIdle(lease)...)
 				continue
 			}
 			if s.threadHasActiveGoal(lease.InstanceID, lease.ThreadID) {
 				events = append(events, s.resendGoalPause(lease)...)
+			} else {
+				s.clearGoalInterlockLease(lease.InstanceID, lease.ThreadID)
+				events = append(events, s.pumpGoalInterlockWaiter(lease)...)
 			}
 		case GoalInterlockQuiescing:
+			if lease.QuiesceStartedAt.IsZero() {
+				lease.QuiesceStartedAt = s.now()
+			}
+			if !lease.QuiesceNoticeSent && s.now().Sub(lease.QuiesceStartedAt) >= 60*time.Second {
+				lease.QuiesceNoticeSent = true
+				events = append(events, goalInterlockDiagnosticNotice(
+					lease.TriggerSurfaceID,
+					"goal_quiescing_slow",
+					"等待本地任务空闲",
+					"当前本地会话仍在执行或未返回空闲状态，队列已暂缓派发；可等待其完成或使用 /detach 取消等待。",
+				)...)
+			}
 			events = append(events, s.probeGoalThreadIdle(lease)...)
 		case GoalInterlockResumePending:
 			events = append(events, s.resendGoalGet(lease)...)
@@ -421,12 +441,15 @@ func (s *Service) applyGoalInterlockCommandResult(key string, event agentproto.E
 	case GoalInterlockPausePending:
 		if event.ThreadGoal != nil && event.ThreadGoal.Status == "paused" {
 			lease.Phase = GoalInterlockQuiescing
+			if lease.QuiesceStartedAt.IsZero() {
+				lease.QuiesceStartedAt = s.now()
+			}
 			lease.PausedUpdatedAt = event.ThreadGoal.UpdatedAt
 			return s.probeGoalThreadIdle(lease)
 		}
 		// Goal 未停在 paused（如已被外部 complete/blocked）：无需互锁，直接放行。
 		s.clearGoalInterlockLease(lease.InstanceID, lease.ThreadID)
-		return nil
+		return s.pumpGoalInterlockWaiter(lease)
 	case GoalInterlockResumePending:
 		if event.ThreadGoal != nil && event.ThreadGoal.Status == "active" {
 			s.clearGoalInterlockLease(lease.InstanceID, lease.ThreadID)
@@ -447,6 +470,9 @@ func (s *Service) probeGoalThreadIdle(lease *GoalInterlockLease) []eventcontract
 	}
 	lease.ProbeCommandID = commandID
 	lease.Phase = GoalInterlockQuiescing
+	if lease.QuiesceStartedAt.IsZero() {
+		lease.QuiesceStartedAt = s.now()
+	}
 	if s.goalProbeByCommand == nil {
 		s.goalProbeByCommand = map[string]string{}
 	}

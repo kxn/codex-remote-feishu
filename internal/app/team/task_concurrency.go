@@ -121,8 +121,19 @@ func executeTaskAssignWithArbitration(
 	existing Task,
 	req taskAssignPayload,
 ) (Task, *InboxMessage, bool, error) {
+	updated, inbox, escalated, _, err := executeTaskAssignWithArbitrationAndDecisions(ctx, coord, caller, existing, req)
+	return updated, inbox, escalated, err
+}
+
+func executeTaskAssignWithArbitrationAndDecisions(
+	ctx context.Context,
+	coord *Coordinator,
+	caller callerContext,
+	existing Task,
+	req taskAssignPayload,
+) (Task, *InboxMessage, bool, []HumanDecision, error) {
 	if coord == nil || coord.store == nil {
-		return Task{}, nil, false, ErrInvalidArgument
+		return Task{}, nil, false, nil, ErrInvalidArgument
 	}
 	opts := AssignTaskOptions{}
 	targetRoleID := strings.TrimSpace(req.ToRoleID)
@@ -137,15 +148,15 @@ func executeTaskAssignWithArbitration(
 		opts.ArbitrationCallerLabel = firstNonEmptyTrimmed(caller.Role.Name, caller.Role.ID)
 	}
 
-	updated, inbox, err := coord.store.AssignTaskWithOptions(ctx, caller.Project.ID, req.Task, targetRoleID, reason, caller.Role.ID, opts)
+	updated, inbox, canceledDecisions, err := coord.store.assignTaskWithOptionsAndCanceledDecisions(ctx, caller.Project.ID, req.Task, targetRoleID, reason, caller.Role.ID, opts)
 	if err != nil {
-		return updated, inbox, false, err
+		return updated, inbox, false, nil, err
 	}
 	escalated := opts.IncrementReject &&
 		opts.ArbitrationLeaderRoleID != "" &&
 		updated.OwnerRoleID == opts.ArbitrationLeaderRoleID &&
 		targetRoleID != opts.ArbitrationLeaderRoleID
-	return updated, inbox, escalated, nil
+	return updated, inbox, escalated, canceledDecisions, nil
 }
 
 func formatConcurrentMemberStatusLines(

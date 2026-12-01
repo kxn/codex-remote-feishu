@@ -18,6 +18,16 @@ const gitWorkspaceWorktreeCommandTimeout = 10 * time.Minute
 
 var runGitWorkspaceWorktreeCreate = gitworkspace.CreateWorktree
 
+func (a *App) failGitWorkspaceWorktreeCreateCommandLocked(command control.DaemonCommand, createErr *gitmeta.WorktreeCreateError, fallbackCode, fallbackText string) []eventcontract.Event {
+	if events := a.service.FailTargetPickerWorktreeCreate(command.SurfaceSessionID, command.PickerID, createErr); len(events) != 0 {
+		return events
+	}
+	if fallbackCode != "" || fallbackText != "" {
+		return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, fallbackCode, fallbackText)
+	}
+	return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, string(createErr.Code), gitmeta.WorktreeCreateErrorText(createErr))
+}
+
 func (a *App) handleGitWorkspaceWorktreeCreateCommandLocked(command control.DaemonCommand) []eventcontract.Event {
 	request := gitworkspace.WorktreeRequest{
 		BaseWorkspacePath: strings.TrimSpace(command.WorkspaceKey),
@@ -25,10 +35,17 @@ func (a *App) handleGitWorkspaceWorktreeCreateCommandLocked(command control.Daem
 		DirectoryName:     strings.TrimSpace(command.DirectoryName),
 	}
 	if request.BaseWorkspacePath == "" {
-		return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, "worktree_create_invalid_base_workspace", "基准工作区无效，请重新开始创建流程。")
+		return a.failGitWorkspaceWorktreeCreateCommandLocked(command, &gitmeta.WorktreeCreateError{
+			Code:    gitmeta.WorktreeCreateErrorInvalidBaseWorkspace,
+			Message: "基准工作区无效，请重新开始创建流程。",
+		}, "worktree_create_invalid_base_workspace", "基准工作区无效，请重新开始创建流程。")
 	}
 	if request.BranchName == "" {
-		return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, "worktree_create_invalid_branch_name", "新分支名无效，请重新开始创建流程。")
+		return a.failGitWorkspaceWorktreeCreateCommandLocked(command, &gitmeta.WorktreeCreateError{
+			Code:              gitmeta.WorktreeCreateErrorInvalidBranchName,
+			Message:           "新分支名无效，请重新开始创建流程。",
+			BaseWorkspacePath: request.BaseWorkspacePath,
+		}, "worktree_create_invalid_branch_name", "新分支名无效，请重新开始创建流程。")
 	}
 
 	createCtx, cancel := context.WithTimeout(context.Background(), gitWorkspaceWorktreeCommandTimeout)
@@ -56,13 +73,16 @@ func (a *App) handleGitWorkspaceWorktreeCreateCommandLocked(command control.Daem
 				createErr.Err,
 				createErr.Stderr,
 			)
-			if events := a.service.FailTargetPickerWorktreeCreate(command.SurfaceSessionID, command.PickerID, createErr); len(events) != 0 {
-				return events
-			}
-			return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, string(createErr.Code), gitmeta.WorktreeCreateErrorText(createErr))
+			return a.failGitWorkspaceWorktreeCreateCommandLocked(command, createErr, "", "")
 		}
 		log.Printf("git worktree create failed: surface=%s picker=%s base=%s branch=%s err=%v", command.SurfaceSessionID, command.PickerID, request.BaseWorkspacePath, request.BranchName, err)
-		return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, "worktree_create_failed", "worktree 创建失败，请稍后重试。")
+		return a.failGitWorkspaceWorktreeCreateCommandLocked(command, &gitmeta.WorktreeCreateError{
+			Code:              gitmeta.WorktreeCreateErrorCreateFailed,
+			Message:           "worktree 创建失败，请稍后重试。",
+			BaseWorkspacePath: request.BaseWorkspacePath,
+			BranchName:        request.BranchName,
+			Err:               err,
+		}, "worktree_create_failed", "worktree 创建失败，请稍后重试。")
 	}
 
 	events := a.service.CompleteTargetPickerWorktreeCreate(command.SurfaceSessionID, command.PickerID, result.WorkspacePath)

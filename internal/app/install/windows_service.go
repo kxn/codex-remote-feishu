@@ -154,10 +154,11 @@ func taskSchedulerTaskNameForInstance(instanceID string) string {
 }
 
 func taskSchedulerXMLPathForInstance(baseDir, instanceID string) string {
-	baseDir = filepath.Clean(strings.TrimSpace(baseDir))
-	if baseDir == "" {
+	trimmed := strings.TrimSpace(baseDir)
+	if trimmed == "" {
 		return ""
 	}
+	baseDir = filepath.Clean(trimmed)
 	layout := installLayoutForInstance(baseDir, instanceID)
 	return filepath.Join(layout.StateDir, "task-scheduler-logon.xml")
 }
@@ -214,7 +215,7 @@ func renderTaskSchedulerLogonXML(state InstallState) (string, error) {
 		`    <StartWhenAvailable>true</StartWhenAvailable>`,
 		`    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>`,
 		`    <Enabled>true</Enabled>`,
-		`    <Hidden>false</Hidden>`,
+		`    <Hidden>true</Hidden>`,
 		`    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
 		`  </Settings>`,
 		`  <Actions Context="Author">`,

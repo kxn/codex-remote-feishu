@@ -93,6 +93,7 @@ func TestRenderTaskSchedulerLogonXMLContainsLogonTriggerAndDaemonArgs(t *testing
 		`<LogonTrigger>`,
 		`<LogonType>InteractiveToken</LogonType>`,
 		`<RunLevel>LeastPrivilege</RunLevel>`,
+		`<Hidden>true</Hidden>`,
 		`<Command>` + xmlEscape(normalizeServicePathValue(binaryPath)) + `</Command>`,
 		`<WorkingDirectory>` + xmlEscape(normalizeServicePathValue(baseDir)) + `</WorkingDirectory>`,
 		`<Arguments>daemon `,
@@ -659,6 +660,16 @@ func TestDecodeTaskSchedulerOutputHandlesLocalizedEncodings(t *testing.T) {
 		if !isTaskSchedulerNotRunningErr(fmt.Errorf("%s", errMsg)) {
 			t.Fatalf("isTaskSchedulerNotRunningErr(%q) = false, want true", errMsg)
 		}
+	}
+}
+
+func TestWindowsTaskPathAndLocalUpgradeRejectEmptyInputs(t *testing.T) {
+	withWindowsGOOS(t)
+	if got := taskSchedulerXMLPathForInstance("", "stable"); got != "" {
+		t.Fatalf("taskSchedulerXMLPathForInstance(\"\", \"stable\") = %q, want empty", got)
+	}
+	if _, err := importLocalBinaryForUpgrade(InstallState{}, "", ""); err == nil {
+		t.Fatal("expected importLocalBinaryForUpgrade with empty path to fail")
 	}
 }
 

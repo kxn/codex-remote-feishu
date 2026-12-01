@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var ErrConflict = errors.New("conflict")
@@ -21,15 +22,25 @@ func (s *Store) UnassignTask(ctx context.Context, projectID, taskRef, callerRole
 	return s.releaseTaskOwner(ctx, projectID, taskRef, callerRoleID, allowOverride, false, "unassign")
 }
 
+func (s *Store) unassignTaskWithCanceledDecisions(ctx context.Context, projectID, taskRef, callerRoleID string, allowOverride bool) (Task, []HumanDecision, error) {
+	return s.releaseTaskOwnerWithCanceledDecisions(ctx, projectID, taskRef, callerRoleID, allowOverride, false, "unassign")
+}
+
 func (s *Store) DeleteTask(ctx context.Context, projectID, taskRef, callerRoleID, reason string, allowOverride bool) (Task, error) {
+	updated, _, err := s.deleteTaskWithCanceledDecisions(ctx, projectID, taskRef, callerRoleID, reason, allowOverride)
+	return updated, err
+}
+
+func (s *Store) deleteTaskWithCanceledDecisions(ctx context.Context, projectID, taskRef, callerRoleID, reason string, allowOverride bool) (Task, []HumanDecision, error) {
 	projectID = strings.TrimSpace(projectID)
 	callerRoleID = strings.TrimSpace(callerRoleID)
 	reason = strings.TrimSpace(reason)
 	if projectID == "" || callerRoleID == "" {
-		return Task{}, ErrInvalidArgument
+		return Task{}, nil, ErrInvalidArgument
 	}
 	now := s.nowUTC()
 	var updated Task
+	var canceled []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
 		if err != nil {
@@ -65,13 +76,96 @@ func (s *Store) DeleteTask(ctx context.Context, projectID, taskRef, callerRoleID
 		`, string(InboxCanceled), t.ID, string(InboxPending)); err != nil {
 			return err
 		}
-		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已撤消", t.TaskNumber), "system:canceled", now); err != nil {
-			return err
+		var cancelErr error
+		canceled, cancelErr = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已撤消", t.TaskNumber), "system:canceled", now)
+		if cancelErr != nil {
+			return cancelErr
 		}
 		updated = t
 		return nil
 	})
-	return updated, err
+	return updated, canceled, err
+}
+
+// CleanupRemovedRoleWork cancels unclaimable pending inbox items and releases non-terminal
+// tasks owned by a removed or deleted role so they can be picked up or reassigned.
+func (s *Store) CleanupRemovedRoleWork(ctx context.Context, projectID, roleID, reason string) ([]Task, []HumanDecision, error) {
+	projectID = strings.TrimSpace(projectID)
+	roleID = strings.TrimSpace(roleID)
+	if s == nil || roleID == "" {
+		return nil, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var orphaned []Task
+	var canceled []HumanDecision
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var txErr error
+		orphaned, canceled, txErr = cleanupRemovedRoleWorkTx(ctx, tx, projectID, roleID, reason, s.nowUTC())
+		return txErr
+	})
+	return orphaned, canceled, err
+}
+
+func cleanupRemovedRoleWorkTx(ctx context.Context, tx *sql.Tx, projectID, roleID, reason string, now time.Time) ([]Task, []HumanDecision, error) {
+	roleID = strings.TrimSpace(roleID)
+	projectID = strings.TrimSpace(projectID)
+	if tx == nil || roleID == "" {
+		return nil, nil, nil
+	}
+	if projectID != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE inbox_messages SET status = ? WHERE project_id = ? AND target_role_id = ? AND status = ?
+		`, string(InboxCanceled), projectID, roleID, string(InboxPending)); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE inbox_messages SET status = ? WHERE target_role_id = ? AND status = ?
+		`, string(InboxCanceled), roleID, string(InboxPending)); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	taskQuery := `
+		SELECT ` + taskSelectColumns + `
+		FROM tasks
+		WHERE owner_role_id = ? AND status NOT IN ('done', 'canceled', 'failed')
+	`
+	taskArgs := []any{roleID}
+	if projectID != "" {
+		taskQuery += ` AND project_id = ?`
+		taskArgs = append(taskArgs, projectID)
+	}
+	taskQuery += ` ORDER BY rowid ASC`
+	tasks, err := queryListTx(ctx, tx, scanTaskRow, taskQuery, taskArgs...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var canceled []HumanDecision
+	for i := range tasks {
+		t := &tasks[i]
+		t.OwnerRoleID = ""
+		t.AssigneeReason = ""
+		t.NativeSessionID = ""
+		if t.Status == TaskRunning || t.Status == TaskWaitingHuman {
+			t.Status = TaskPending
+		}
+		t.Revision++
+		t.UpdatedAt = now
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET owner_role_id = '', assignee_reason = '', native_session_id = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			return nil, nil, err
+		}
+		decCanceled, cErr := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, reason, "system:canceled", now)
+		if cErr != nil {
+			return nil, nil, cErr
+		}
+		canceled = append(canceled, decCanceled...)
+	}
+	return tasks, canceled, nil
 }
 
 func (s *Store) GetTaskHistory(ctx context.Context, projectID, taskRef string, limit int) (TaskHistoryReport, error) {

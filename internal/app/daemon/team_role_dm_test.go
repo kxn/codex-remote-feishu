@@ -479,3 +479,53 @@ func TestRoleDMFinalCardRewritesLocalDocsAndSafetyMarkdown(t *testing.T) {
 		t.Fatalf("expected unresolved link neutralized in Role DM card, got %q", ops[0].CardBody)
 	}
 }
+
+func TestRoleDMNewAndWorkspaceCancelActiveAndClearPending(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-cancel"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	role := team.Role{ID: "role-cancel", Name: "工程师", GatewayID: "gw-cancel", DirectChatEnabled: true}
+	_, _ = tr.Store.UpsertRole(context.Background(), role)
+	sessionKey := "oc_chat"
+	qKey := roleDMQueueKey(role.ID, sessionKey)
+
+	cancelledCount := 0
+	tr.RoleDM.mu.Lock()
+	tr.RoleDM.chats[qKey] = &roleDMChatQueue{
+		pending: []roleDMQueuedItem{{content: "queued-1"}},
+		active: &roleDMActiveRun{
+			cancel: func() { cancelledCount++ },
+		},
+	}
+	tr.RoleDM.mu.Unlock()
+
+	tr.RoleDM.handleNewThreadCommand(context.Background(), role, sessionKey, "oc_chat", "ou_u1", control.Action{MessageID: "m1"})
+	tr.RoleDM.mu.Lock()
+	q := tr.RoleDM.chats[qKey]
+	pendingAfterNew := len(q.pending)
+	q.pending = []roleDMQueuedItem{{content: "queued-2"}}
+	q.active = &roleDMActiveRun{cancel: func() { cancelledCount++ }}
+	tr.RoleDM.mu.Unlock()
+
+	if cancelledCount != 1 || pendingAfterNew != 0 {
+		t.Fatalf("expected /new to cancel active and clear pending, got cancelled=%d pending=%d", cancelledCount, pendingAfterNew)
+	}
+
+	targetDir := t.TempDir()
+	tr.RoleDM.handleWorkspaceCommand(context.Background(), role, sessionKey, "oc_chat", "ou_u1", control.Action{MessageID: "m2"}, targetDir)
+	tr.RoleDM.mu.Lock()
+	pendingAfterWS := len(tr.RoleDM.chats[qKey].pending)
+	tr.RoleDM.mu.Unlock()
+	if cancelledCount != 2 || pendingAfterWS != 0 {
+		t.Fatalf("expected /workspace to cancel active and clear pending, got cancelled=%d pending=%d", cancelledCount, pendingAfterWS)
+	}
+}

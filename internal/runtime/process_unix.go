@@ -43,11 +43,7 @@ func terminateVerifiedProcess(target ProcessTarget, grace time.Duration) error {
 	if grace <= 0 {
 		grace = 5 * time.Second
 	}
-	process, err := os.FindProcess(target.PID)
-	if err != nil {
-		return err
-	}
-	if err := process.Signal(syscall.SIGTERM); err != nil && !processSignalDone(err) {
+	if err := signalUnixTarget(target.PID, syscall.SIGTERM); err != nil && !processSignalDone(err) {
 		return err
 	}
 	deadline := time.Now().Add(grace)
@@ -74,7 +70,7 @@ func terminateVerifiedProcess(target ProcessTarget, grace time.Duration) error {
 	if err := verifyUnixProcessStartTime(target); err != nil {
 		return err
 	}
-	if err := process.Signal(syscall.SIGKILL); err != nil && !processSignalDone(err) {
+	if err := signalUnixTarget(target.PID, syscall.SIGKILL); err != nil && !processSignalDone(err) {
 		return err
 	}
 	killDeadline := time.Now().Add(2 * time.Second)
@@ -123,17 +119,13 @@ func terminateProcess(pid int, grace time.Duration) error {
 	if grace <= 0 {
 		grace = 5 * time.Second
 	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
 	if reaped, err := reapExitedChild(pid); err != nil {
 		return err
 	} else if reaped {
 		return nil
 	}
 	if processAlive(pid) {
-		if err := process.Signal(syscall.SIGTERM); err != nil && !processSignalDone(err) {
+		if err := signalUnixTarget(pid, syscall.SIGTERM); err != nil && !processSignalDone(err) {
 			return err
 		}
 		deadline := time.Now().Add(grace)
@@ -157,7 +149,7 @@ func terminateProcess(pid int, grace time.Duration) error {
 	if !processAlive(pid) {
 		return nil
 	}
-	if err := process.Signal(syscall.SIGKILL); err != nil && !processSignalDone(err) {
+	if err := signalUnixTarget(pid, syscall.SIGKILL); err != nil && !processSignalDone(err) {
 		return err
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -191,6 +183,18 @@ func reapExitedChild(pid int) (bool, error) {
 		return false, err
 	}
 	return waited == pid, nil
+}
+
+func signalUnixTarget(pid int, sig syscall.Signal) error {
+	if pid <= 0 {
+		return nil
+	}
+	if pgid, err := syscall.Getpgid(pid); err == nil && pgid == pid && pgid != syscall.Getpgrp() {
+		if killErr := syscall.Kill(-pgid, sig); killErr == nil || !errors.Is(killErr, syscall.ESRCH) {
+			return killErr
+		}
+	}
+	return syscall.Kill(pid, sig)
 }
 
 func processSignalDone(err error) bool {

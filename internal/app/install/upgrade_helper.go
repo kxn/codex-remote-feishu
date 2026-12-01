@@ -58,6 +58,7 @@ func RunUpgradeHelperWithStatePath(ctx context.Context, statePath string) error 
 	if err != nil {
 		return err
 	}
+	applyMissingRuntimeEnv(stateValue)
 	if stateValue.PendingUpgrade == nil {
 		return errors.New("pending upgrade is missing")
 	}
@@ -382,16 +383,36 @@ func reloadRestoredServiceUnit(ctx context.Context, stateValue InstallState) err
 		}
 	case ServiceManagerTaskSchedulerLogon:
 		if serviceRuntimeGOOS == "windows" {
-			xmlPath := strings.TrimSpace(stateValue.ServiceUnitPath)
-			if xmlPath != "" {
-				if info, err := os.Stat(xmlPath); err == nil && !info.IsDir() {
-					_, err := taskSchedulerRunner(ctx, "/Create", "/TN", taskSchedulerTaskNameForInstance(stateValue.InstanceID), "/XML", xmlPath, "/F")
-					return err
+			if script, sErr := buildTaskSchedulerRegisterScript(stateValue); sErr == nil {
+				if _, psErr := taskSchedulerPowerShellRunner(ctx, script); psErr == nil {
+					return nil
+				} else {
+					xmlPath := strings.TrimSpace(stateValue.ServiceUnitPath)
+					if xmlPath != "" {
+						if info, err := os.Stat(xmlPath); err == nil && !info.IsDir() {
+							if _, schErr := taskSchedulerRunner(ctx, "/Create", "/TN", taskSchedulerTaskNameForInstance(stateValue.InstanceID), "/XML", xmlPath, "/F"); schErr == nil {
+								return nil
+							}
+						}
+					}
+					return psErr
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func applyMissingRuntimeEnv(stateValue InstallState) {
+	for _, entry := range RuntimeEnvForState(stateValue) {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			continue
+		}
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			_ = os.Setenv(key, val)
+		}
+	}
 }
 
 func loadUpgradeHelperConfig(stateValue InstallState) (config.LoadedAppConfig, error) {

@@ -57,6 +57,7 @@ func (s *Service) transitionSurfaceRouteCore(surface *state.SurfaceConsoleRecord
 	}
 
 	currentAttachedInstanceID := strings.TrimSpace(surface.AttachedInstanceID)
+	prevSelectedThreadID := strings.TrimSpace(surface.SelectedThreadID)
 	sameAttachment := next.AttachedInstanceID != "" && currentAttachedInstanceID != "" && currentAttachedInstanceID == next.AttachedInstanceID
 	currentWorkspaceKey := s.surfaceCurrentWorkspaceKeyRaw(surface)
 	sameWorkspaceClaim := sameAttachment && surfaceUsesWorkspaceClaimsRaw(surface) && currentWorkspaceKey != "" && currentWorkspaceKey == next.WorkspaceKey
@@ -97,6 +98,15 @@ func (s *Service) transitionSurfaceRouteCore(surface *state.SurfaceConsoleRecord
 	}
 	if next.SelectedThreadID != "" {
 		s.bindThreadClaim(surface, next.AttachedInstanceID, next.SelectedThreadID)
+	}
+	if prevSelectedThreadID != "" &&
+		(currentAttachedInstanceID != strings.TrimSpace(surface.AttachedInstanceID) || prevSelectedThreadID != strings.TrimSpace(surface.SelectedThreadID)) &&
+		strings.TrimSpace(surface.ActiveQueueItemID) == "" &&
+		len(surface.QueuedQueueItemIDs) == 0 {
+		if lease := s.goalInterlockLease(currentAttachedInstanceID, prevSelectedThreadID); lease != nil &&
+			strings.TrimSpace(lease.TriggerSurfaceID) == strings.TrimSpace(surface.SurfaceSessionID) {
+			s.clearGoalInterlockLease(currentAttachedInstanceID, prevSelectedThreadID)
+		}
 	}
 	return true
 }

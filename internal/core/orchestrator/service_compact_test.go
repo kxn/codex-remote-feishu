@@ -516,6 +516,42 @@ func TestCompactTurnCompletedWithoutCompactionItemFallsBackToTerminalOwnerCard(t
 	}
 }
 
+func TestCompactFinalizeDetachedSurfaceClearsBindingAndStopHandlesCompact(t *testing.T) {
+	now := time.Date(2026, 4, 14, 18, 30, 0, 0, time.UTC)
+	svc := newCompactServiceFixture(&now)
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+
+	// 1. Pre-start compact returns stop_not_interruptible instead of stop_no_active_turn.
+	_ = svc.ApplySurfaceAction(control.Action{Kind: control.ActionCompact, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1"})
+	stopPending := svc.ApplySurfaceAction(control.Action{Kind: control.ActionStop, SurfaceSessionID: "surface-1"})
+	if len(stopPending) != 1 || stopPending[0].Notice == nil || stopPending[0].Notice.Code != "stop_not_interruptible" {
+		t.Fatalf("expected stop_not_interruptible for pending compact, got %#v", stopPending)
+	}
+
+	// 2. Running compact can be interrupted via /stop.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thread-1",
+		TurnID:    "turn-compact-run",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: "surface-1"},
+	})
+	stopRunning := svc.ApplySurfaceAction(control.Action{Kind: control.ActionStop, SurfaceSessionID: "surface-1"})
+	if len(stopRunning) < 2 || stopRunning[0].Command == nil || stopRunning[0].Command.Kind != agentproto.CommandTurnInterrupt {
+		t.Fatalf("expected CommandTurnInterrupt for running compact, got %#v", stopRunning)
+	}
+
+	// 3. Forced detach timeout cleans up compactTurns so re-attaching can run /compact again.
+	_ = svc.ApplySurfaceAction(control.Action{Kind: control.ActionDetach, SurfaceSessionID: "surface-1"})
+	svc.Tick(now.Add(2 * time.Minute))
+	if svc.turns.compactTurns["inst-1"] != nil {
+		t.Fatalf("expected finalizeDetachedSurface to clear compactTurns, got %#v", svc.turns.compactTurns["inst-1"])
+	}
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+	retry := svc.ApplySurfaceAction(control.Action{Kind: control.ActionCompact, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1"})
+	requireCompactStartEvents(t, retry)
+}
+
 func requireCompactStartEvents(t *testing.T, events []eventcontract.Event) (*control.FeishuPageView, *agentproto.Command) {
 	t.Helper()
 	if len(events) != 2 {

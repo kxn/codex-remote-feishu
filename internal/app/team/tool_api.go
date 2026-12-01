@@ -276,11 +276,7 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusNotFound, "not_found", "task not found in project")
 		return
 	}
-	var canceledDecisions []HumanDecision
-	if req.Status != TaskWaitingHuman {
-		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 状态已更新为 %s", existing.TaskNumber, req.Status), "system:canceled")
-	}
-	updated, err := coord.store.UpdateTaskStatus(r.Context(), existing.ID, req.Status, req.ResultSummary)
+	updated, canceledDecisions, err := coord.store.updateTaskStatusWithCanceledDecisions(r.Context(), existing.ID, req.Status, req.ResultSummary)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

@@ -138,6 +138,15 @@ curl_with_localhost_bypass() {
       ;;
   esac
 
+  local gh_token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [[ -n "${gh_token}" ]]; then
+    case "${url}" in
+      https://api.github.com/*|https://github.com/*)
+        curl_args+=(-H "Authorization: Bearer ${gh_token}")
+        ;;
+    esac
+  fi
+
   # Show progress bar in terminals, stay silent otherwise (piped install).
   if [[ -t 2 ]]; then
     curl_args+=(--progress-bar)
@@ -250,11 +259,11 @@ resolve_latest_version() {
 
   local latest_url
   latest_url="$(curl_with_localhost_bypass "https://github.com/${REPO}/releases/latest" -I -o /dev/null -w '%{url_effective}')"
-  if [[ -z "${latest_url}" ]]; then
-    echo "Failed to resolve latest release URL." >&2
-    exit 1
+  if [[ "${latest_url}" == */releases/tag/* ]]; then
+    printf '%s\n' "${latest_url##*/}"
+    return
   fi
-  printf '%s\n' "${latest_url##*/}"
+  resolve_latest_version_from_release_api "${track}"
 }
 
 goos="$(detect_goos)"
@@ -361,13 +370,35 @@ if [[ ! -x "${binary_path}" ]]; then
   exit 1
 fi
 
-exec "${binary_path}" install \
+has_service_manager_flag=0
+for arg in ${install_args[@]+"${install_args[@]}"}; do
+  case "${arg}" in
+    -service-manager|--service-manager|-service-manager=*|--service-manager=*)
+      has_service_manager_flag=1
+      break
+      ;;
+  esac
+done
+
+service_manager_args=()
+if [[ "${has_service_manager_flag}" == "0" ]]; then
+  passwd_home=""
+  if command -v getent >/dev/null 2>&1; then
+    passwd_home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+  fi
+  if [[ -n "${passwd_home}" && "${HOME:-}" != "${passwd_home}" ]]; then
+    service_manager_args=(-service-manager detached)
+  elif [[ "${goos}" == "linux" ]] && ! (command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1); then
+    service_manager_args=(-service-manager detached)
+  fi
+fi
+
+exec "${binary_path}" packaged-install \
   -binary "${binary_path}" \
   -install-source release \
   -current-track "${TRACK}" \
   -current-version "${VERSION}" \
   -versions-root "${INSTALL_ROOT}" \
   -current-slot "${VERSION}" \
-  -bootstrap-only \
-  -start-daemon \
+  ${service_manager_args[@]+"${service_manager_args[@]}"} \
   ${install_args[@]+"${install_args[@]}"}

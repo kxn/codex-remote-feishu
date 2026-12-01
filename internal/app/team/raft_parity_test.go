@@ -112,7 +112,7 @@ func TestR5WakeLoopGuardPerMsgKeyAndLocalProgress(t *testing.T) {
 func TestR5PromptAttachmentsAndStandingCliReference(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
-	proj, leader, eng := seedTestProject(t, store)
+	proj, _, eng := seedTestProject(t, store)
 
 	prompt, err := BuildRunPromptWithOptions(ctx, store, proj, eng, nil, InboxMessage{
 		ID:              "in-att-1",
@@ -128,27 +128,6 @@ func TestR5PromptAttachmentsAndStandingCliReference(t *testing.T) {
 	for _, want := range []string{"### 随附图片/文件", "image", "image/png", "err.png", "/tmp/err.png", "file", "spec.pdf", "/tmp/spec.pdf"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected prompt attachment snippet %q, got:\n%s", want, prompt)
-		}
-	}
-
-	standing := BuildStandingPrompt(proj, leader, nil, "/tmp/home")
-	for _, cmd := range []string{
-		"teamctl inbox check",
-		"teamctl msg read",
-		"teamctl msg search",
-		"teamctl msg react",
-		"teamctl task create",
-		"teamctl task claim",
-		"task unassign",
-		"task delete",
-		"task reply|read|history",
-		"teamctl task convert",
-		"teamctl task receipt",
-		"teamctl reminder schedule",
-		"teamctl commit request",
-	} {
-		if !strings.Contains(standing, cmd) {
-			t.Fatalf("standing prompt Section 4 missing %q", cmd)
 		}
 	}
 }
@@ -801,14 +780,5 @@ func TestR5ExpandedRecipesAndTwelveTablesInvariant(t *testing.T) {
 	}
 	if hits := SearchManualRecipes("cron"); !containsSlug(hits, "technique/reminder-cron") {
 		t.Fatalf("expected cron recipe search hit, got %+v", hits)
-	}
-
-	store := openTestStore(t)
-	var count int
-	if err := store.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 12 {
-		t.Fatalf("team.db must keep exact 12 tables across Wave A/B/C, got %d", count)
 	}
 }

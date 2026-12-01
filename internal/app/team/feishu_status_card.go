@@ -822,12 +822,13 @@ func (g *GroupIngress) handleStatusControlAction(ctx context.Context, action con
 	case "pause":
 		// Mark paused synchronously so ReplaceCurrentCard immediately flips button
 		// state within Feishu's 3s callback budget, then drain active runs async.
-		_ = g.store.UpdateProjectStatus(ctx, project.ID, ProjectPaused)
-		go func(pid string) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = g.coord.PauseProject(bgCtx, pid)
-		}(project.ID)
+		if epoch, pErr := g.coord.BeginPauseProject(ctx, project.ID); pErr == nil {
+			go func(pid string, ep uint64) {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_ = g.coord.DrainPausedProject(bgCtx, pid, ep)
+			}(project.ID, epoch)
+		}
 	case "resume":
 		_ = g.coord.ResumeProject(ctx, project.ID)
 	case "refresh":

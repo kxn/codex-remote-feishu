@@ -189,11 +189,15 @@ func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliver
 	if minBaselineSeq > baseline {
 		baseline = minBaselineSeq
 	}
+	limit := 100
+	if baseline == 0 {
+		limit = 20
+	}
 	msgs, err := store.ListMessages(ctx, ListMessagesQuery{
 		ProjectID: projectID,
 		Target:    target,
 		AfterSeq:  baseline,
-		Limit:     100,
+		Limit:     limit,
 		Latest:    baseline == 0,
 		ChatOnly:  chatOnly,
 	})

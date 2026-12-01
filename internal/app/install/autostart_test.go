@@ -566,3 +566,81 @@ func TestDetectAutostartTaskSchedulerIgnoresStaleState(t *testing.T) {
 		t.Fatalf("CurrentManager = %q, want %q (state must not revive a removed task)", status.CurrentManager, ServiceManagerDetached)
 	}
 }
+
+func TestDisableAutostartWorksWhenStateMissingOrDetached(t *testing.T) {
+	baseDir := t.TempDir()
+	stubServiceUserHome(t, baseDir)
+	statePath := defaultInstallStatePathForInstance(baseDir, defaultInstanceID)
+	unitPath := systemdUserUnitPathForInstance(baseDir, defaultInstanceID)
+	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unitPath, []byte("[Unit]\nDescription=test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalGOOS := serviceRuntimeGOOS
+	originalHome := serviceUserHomeDir
+	originalRunner := systemctlUserRunner
+	serviceRuntimeGOOS = "linux"
+	serviceUserHomeDir = func() (string, error) { return baseDir, nil }
+	defer func() {
+		serviceRuntimeGOOS = originalGOOS
+		serviceUserHomeDir = originalHome
+		systemctlUserRunner = originalRunner
+	}()
+
+	enabled := true
+	var calls []string
+	systemctlUserRunner = func(_ context.Context, args ...string) (string, error) {
+		calls = append(calls, strings.Join(args, " "))
+		if len(args) > 0 && args[0] == "is-enabled" {
+			if enabled {
+				return "enabled", nil
+			}
+			return "disabled", nil
+		}
+		if len(args) > 0 && args[0] == "disable" {
+			enabled = false
+		}
+		return "", nil
+	}
+
+	// Case 1: install-state.json completely absent.
+	status, err := DisableAutostart(statePath)
+	if err != nil {
+		t.Fatalf("DisableAutostart(missing state): %v", err)
+	}
+	if status.Enabled || status.Status != "disabled" {
+		t.Fatalf("expected disabled status with missing state, got %#v", status)
+	}
+	if !strings.Contains(strings.Join(calls, ";"), "disable codex-remote.service") {
+		t.Fatalf("expected disable command when state missing, calls=%v", calls)
+	}
+
+	// Case 2: stale install-state.json claiming detached while systemd unit is enabled.
+	if err := os.WriteFile(unitPath, []byte("[Unit]\nDescription=test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	enabled = true
+	calls = nil
+	stale := InstallState{
+		InstanceID:     defaultInstanceID,
+		BaseDir:        baseDir,
+		StatePath:      statePath,
+		ServiceManager: ServiceManagerDetached,
+	}
+	if err := WriteState(statePath, stale); err != nil {
+		t.Fatal(err)
+	}
+	status2, err := DisableAutostart(statePath)
+	if err != nil {
+		t.Fatalf("DisableAutostart(detached stale state): %v", err)
+	}
+	if status2.Enabled || status2.Status != "disabled" {
+		t.Fatalf("expected disabled status with stale detached state, got %#v", status2)
+	}
+	if !strings.Contains(strings.Join(calls, ";"), "disable codex-remote.service") {
+		t.Fatalf("expected disable command even with stale state, calls=%v", calls)
+	}
+}

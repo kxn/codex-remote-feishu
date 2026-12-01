@@ -855,21 +855,19 @@ func (s *Service) stopSurface(surface *state.SurfaceConsoleRecord) []eventcontra
 			Text:     "已停止等待中的自动继续。",
 			ThemeKey: "system",
 		}
+	} else if s.progress.surfaceHasPendingCompact(surface) {
+		notice = control.Notice{
+			Code:     "stop_not_interruptible",
+			Title:    "当前还不能停止",
+			Text:     "当前上下文压缩请求正在派发，尚未进入可中断状态。",
+			ThemeKey: "system",
+		}
 	} else if surface.ActiveQueueItemID != "" {
-		if s.progress.surfaceHasPendingCompact(surface) {
-			notice = control.Notice{
-				Code:     "stop_not_interruptible",
-				Title:    "当前还不能停止",
-				Text:     "当前上下文压缩请求正在派发，尚未进入可中断状态。",
-				ThemeKey: "system",
-			}
-		} else {
-			notice = control.Notice{
-				Code:     "stop_not_interruptible",
-				Title:    "当前还不能停止",
-				Text:     "当前请求正在派发，尚未进入可中断状态。",
-				ThemeKey: "system",
-			}
+		notice = control.Notice{
+			Code:     "stop_not_interruptible",
+			Title:    "当前还不能停止",
+			Text:     "当前请求正在派发，尚未进入可中断状态。",
+			ThemeKey: "system",
 		}
 	}
 

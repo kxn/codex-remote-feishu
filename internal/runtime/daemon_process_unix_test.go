@@ -211,3 +211,42 @@ func helperRunDetachedEnv(t *testing.T) {
 		t.Fatalf("StartDetachedDaemon: %v", err)
 	}
 }
+
+func TestTerminateProcessKillsDetachedSessionGroup(t *testing.T) {
+	tempDir := t.TempDir()
+	childPIDFile := filepath.Join(tempDir, "grandchild.pid")
+	script := filepath.Join(tempDir, "group.sh")
+	body := "#!/bin/sh\nsleep 30 &\necho $! > \"$GC_PID_FILE\"\nwait\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pid, err := StartDetachedCommand(DetachedCommandOptions{
+		BinaryPath: script,
+		Env:        append(os.Environ(), "GC_PID_FILE="+childPIDFile),
+		WorkDir:    tempDir,
+	})
+	if err != nil {
+		t.Fatalf("StartDetachedCommand: %v", err)
+	}
+	var gcPID int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, rErr := os.ReadFile(childPIDFile); rErr == nil {
+			if _, sErr := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &gcPID); sErr == nil && gcPID > 0 {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if gcPID <= 0 {
+		_ = terminateProcess(pid, time.Second)
+		t.Fatal("grandchild pid was not recorded")
+	}
+	if err := terminateProcess(pid, time.Second); err != nil {
+		t.Fatalf("terminateProcess: %v", err)
+	}
+	if processAlive(gcPID) {
+		_ = signalUnixTarget(gcPID, 9)
+		t.Fatalf("expected process group termination to kill grandchild %d too", gcPID)
+	}
+}

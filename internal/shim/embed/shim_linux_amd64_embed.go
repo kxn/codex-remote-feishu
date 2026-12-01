@@ -11,8 +11,8 @@ var embeddedShim_linux_amd64 []byte
 
 func init() {
 	register(Asset{
-		SourceDigest: "9fa46a54bc08812358213bca0cad61fd71577fe5d3faad8d86060239d57185dc",
-		SHA256:       "7dd195fe56db88aff75eb67383611d8ed442e28ea5f873a751bb83382b9f0446",
+		SourceDigest: "883879c84c8b64367e0a6ef003fdd8056856b04fb55a1fe176d3f48572668112",
+		SHA256:       "739dd605ca4a479b194aed30ea4eacb114290a661aa13149dabe122322f261de",
 		Zstd:         embeddedShim_linux_amd64,
 	})
 }

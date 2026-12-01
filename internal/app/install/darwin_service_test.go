@@ -779,3 +779,46 @@ func TestLaunchdUserStopAndWaitWaitsForFullUnload(t *testing.T) {
 		t.Fatalf("StopAndWait returned while the service was still SIGTERMed; print calls=%d", printCalls)
 	}
 }
+
+func TestLaunchdPlistAbandonProcessGroupAndNonGUIWarning(t *testing.T) {
+	defer withDarwinGOOS(t)()
+	baseDir := t.TempDir()
+	stubServiceUserHome(t, baseDir)
+	binaryPath := seedBinary(t, filepath.Join(baseDir, "bin", "codex-remote"), "binary")
+	state := InstallState{
+		InstanceID:        "stable",
+		BaseDir:           baseDir,
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		ConfigPath:        defaultConfigPathForInstance(baseDir, defaultInstanceID),
+		CurrentBinaryPath: binaryPath,
+		ServiceManager:    ServiceManagerLaunchdUser,
+	}
+	ApplyStateMetadata(&state, StateMetadataOptions{
+		InstanceID:     state.InstanceID,
+		StatePath:      state.StatePath,
+		BaseDir:        state.BaseDir,
+		ServiceManager: ServiceManagerLaunchdUser,
+	})
+	plist, err := renderLaunchdUserPlist(state)
+	if err != nil {
+		t.Fatalf("renderLaunchdUserPlist: %v", err)
+	}
+	if !strings.Contains(plist, "<key>AbandonProcessGroup</key>") || !strings.Contains(plist, "<true/>") {
+		t.Fatalf("plist missing AbandonProcessGroup:\n%s", plist)
+	}
+	driver, ok := managedServiceDriverForManager(ServiceManagerLaunchdUser)
+	if !ok || !driver.EnableBeforeEnsureReady {
+		t.Fatalf("expected launchd_user driver EnableBeforeEnsureReady=true, got %+v", driver)
+	}
+
+	defer withMockLaunchctl(t, func(_ context.Context, args ...string) (string, error) {
+		return "Could not find domain for", errors.New("exit status 113: Could not find domain for")
+	})()
+	enabled, warning, detectErr := detectLaunchdUserEnabled(context.Background(), state)
+	if detectErr != nil {
+		t.Fatalf("expected non-GUI domain error to degrade cleanly, got err=%v", detectErr)
+	}
+	if enabled || warning == "" {
+		t.Fatalf("expected disabled + warning on non-GUI SSH session, got enabled=%v warning=%q", enabled, warning)
+	}
+}

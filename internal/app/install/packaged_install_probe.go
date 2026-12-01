@@ -140,9 +140,20 @@ func runPackagedInstallProbe(opts packagedInstallProbeOptions) (PackagedInstallP
 
 	state, err := loadServiceState(opts.StatePath)
 	if err != nil {
-		result.Mode = string(packagedInstallModeRepair)
-		result.Error = err.Error()
-		return result, err
+		repairManager := packagedInstallFirstInstallServiceManager(opts.GOOS)
+		suggestedBinDir := strings.TrimSpace(opts.SuggestedInstallBinDir)
+		return PackagedInstallProbeResult{
+			OK:                      true,
+			Mode:                    string(packagedInstallModeRepair),
+			StatePath:               opts.StatePath,
+			ConfigPath:              result.ConfigPath,
+			InstallerVersion:        opts.InstallerVersion,
+			CurrentInstallBinDir:    suggestedBinDir,
+			SuggestedInstallBinDir:  suggestedBinDir,
+			InstallLocationEditable: false,
+			ServiceManager:          string(repairManager),
+			StartupMode:             string(packagedInstallStartupModeForManager(repairManager)),
+		}, nil
 	}
 	result = packagedInstallProbeResultForState(state, opts)
 	return result, nil

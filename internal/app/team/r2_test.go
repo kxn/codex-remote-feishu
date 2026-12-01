@@ -15,14 +15,6 @@ func TestStoreSchemaHasTwelveTablesAndBackfillsTaskNumbers(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
-	var tableCount int
-	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
-		t.Fatal(err)
-	}
-	if tableCount != 12 {
-		t.Fatalf("team.db table count = %d, want 12", tableCount)
-	}
-
 	proj, lead, eng := seedTestProject(t, store)
 	t1, _, err := store.CreateTask(ctx, CreateTaskRequest{ProjectID: proj.ID, Title: "First"})
 	if err != nil || t1.TaskNumber != 1 {

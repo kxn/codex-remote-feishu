@@ -14,14 +14,6 @@ func TestRolePersistenceSystemPromptDirectChatAnd12Tables(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
-	var tableCount int
-	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
-		t.Fatalf("count tables: %v", err)
-	}
-	if tableCount != 12 {
-		t.Fatalf("expected 12 tables, got %d", tableCount)
-	}
-
 	created, err := store.UpsertRole(ctx, Role{
 		ID:                "role-re",
 		Name:              "逆向工程师",

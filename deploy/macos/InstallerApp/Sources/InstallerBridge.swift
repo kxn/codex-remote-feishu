@@ -3,6 +3,19 @@ import Cocoa
 final class InstallerBridge {
     private let fileManager = FileManager.default
     private var extractedPayloadURLs: [String: URL] = [:]
+    private var extractionRoots: [URL] = []
+
+    deinit {
+        cleanupTemporaryExtractions()
+    }
+
+    func cleanupTemporaryExtractions() {
+        for root in extractionRoots {
+            try? fileManager.removeItem(at: root)
+        }
+        extractionRoots.removeAll()
+        extractedPayloadURLs.removeAll()
+    }
 
     func loadMetadata() throws -> InstallerMetadata {
         let version = try bundleInfoString("CodexRemoteInstallerVersion")
@@ -59,7 +72,7 @@ final class InstallerBridge {
                 "-result-file", resultFileURL.path,
             ]
             if request.probe.mode == "repair", let statePath = request.probe.statePath, !statePath.isEmpty {
-                arguments += ["-state-path", statePath]
+                arguments += ["-force", "-state-path", statePath]
             } else if !request.installBinDir.isEmpty {
                 arguments += ["-install-bin-dir", request.installBinDir]
             }
@@ -206,6 +219,7 @@ final class InstallerBridge {
         let extractionRoot = fileManager.temporaryDirectory
             .appendingPathComponent("codex-remote-installer-\(resourceName)-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: extractionRoot, withIntermediateDirectories: true)
+        extractionRoots.append(extractionRoot)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")

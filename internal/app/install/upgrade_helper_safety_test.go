@@ -487,6 +487,42 @@ func TestPruneUpgradeArtifactsKeepsRecentAndActive(t *testing.T) {
 	}
 }
 
+func TestReloadRestoredServiceUnitWindowsUsesPowerShellAndMergeEnvVarsDeduplicates(t *testing.T) {
+	mergedUnix := MergeEnvVars([]string{"PATH=/usr/bin", "FOO=1"}, []string{"FOO=2", "BAR=3"}, false)
+	if strings.Join(mergedUnix, ";") != "PATH=/usr/bin;FOO=2;BAR=3" {
+		t.Fatalf("unexpected Unix MergeEnvVars: %v", mergedUnix)
+	}
+	mergedWin := MergeEnvVars([]string{"Path=C:\\bin", "XDG_STATE_HOME=old"}, []string{"PATH=C:\\new", "xdg_state_home=new"}, true)
+	if len(mergedWin) != 2 || mergedWin[0] != "PATH=C:\\new" || mergedWin[1] != "xdg_state_home=new" {
+		t.Fatalf("unexpected Windows case-insensitive MergeEnvVars: %v", mergedWin)
+	}
+
+	withWindowsGOOS(t)
+	baseDir := t.TempDir()
+	xmlPath := filepath.Join(baseDir, "task-scheduler-logon.xml")
+	if err := os.WriteFile(xmlPath, []byte("<Task/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	psCalled := false
+	withMockTaskSchedulerPowerShell(t, func(_ context.Context, script string) (string, error) {
+		psCalled = strings.Contains(script, "Register-ScheduledTask")
+		return "", nil
+	})
+	withMockTaskScheduler(t, func(_ context.Context, args ...string) (string, error) {
+		t.Fatalf("schtasks should not run when PowerShell succeeds: %v", args)
+		return "", nil
+	})
+	err := reloadRestoredServiceUnit(context.Background(), InstallState{
+		InstanceID:      "stable",
+		BaseDir:         baseDir,
+		ServiceManager:  ServiceManagerTaskSchedulerLogon,
+		ServiceUnitPath: xmlPath,
+	})
+	if err != nil || !psCalled {
+		t.Fatalf("expected PowerShell rollback reload to succeed: psCalled=%v err=%v", psCalled, err)
+	}
+}
+
 func netHostPortForTest(hostPort string) (string, int, bool, error) {
 	host, portRaw, ok := strings.Cut(hostPort, ":")
 	if !ok {

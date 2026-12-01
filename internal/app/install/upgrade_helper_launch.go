@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -63,7 +64,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 			UnitName:   unitName,
 			BinaryPath: helperBinary,
 			Args:       args,
-			Env:        append([]string(nil), opts.Env...),
+			Env:        MergeEnvVars(nil, opts.Env, false),
 			WorkDir:    workDir,
 			LogPath:    logPath,
 		})
@@ -81,6 +82,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 			TaskName:   unitName,
 			BinaryPath: helperBinary,
 			Args:       args,
+			Env:        MergeEnvVars(nil, opts.Env, true),
 			WorkDir:    workDir,
 		}); err != nil {
 			return UpgradeHelperLaunchResult{}, err
@@ -91,7 +93,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 	_, err := upgradeHelperStartDetachedCommandFunc(relayruntime.DetachedCommandOptions{
 		BinaryPath: helperBinary,
 		Args:       args,
-		Env:        append([]string(nil), opts.Env...),
+		Env:        MergeEnvVars(nil, opts.Env, serviceRuntimeGOOS == "windows"),
 		WorkDir:    workDir,
 		StdoutPath: logPath,
 		StderrPath: logPath,
@@ -123,11 +125,7 @@ func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTrans
 			"--property", "StandardError=append:"+logPath,
 		)
 	}
-	for _, entry := range opts.Env {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
+	for _, entry := range MergeEnvVars(nil, opts.Env, false) {
 		args = append(args, "--setenv="+entry)
 	}
 	args = append(args, normalizeUpgradeHelperLaunchPath(opts.BinaryPath))
@@ -143,6 +141,44 @@ func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTrans
 		return trimmed, fmt.Errorf("%w: %s", err, trimmed)
 	}
 	return trimmed, nil
+}
+
+// BuildUpgradeHelperEnv merges the current process environment with state-derived
+// XDG runtime overrides without duplicating keys.
+func BuildUpgradeHelperEnv(stateValue InstallState) []string {
+	return MergeEnvVars(os.Environ(), RuntimeEnvForState(stateValue), serviceRuntimeGOOS == "windows")
+}
+
+// MergeEnvVars combines base and override KEY=VALUE slices while preserving order
+// and deduplicating keys (case-insensitively on Windows).
+func MergeEnvVars(base, overrides []string, caseInsensitive bool) []string {
+	result := make([]string, 0, len(base)+len(overrides))
+	indexByKey := make(map[string]int, len(base)+len(overrides))
+	addList := func(entries []string) {
+		for _, raw := range entries {
+			entry := strings.TrimSpace(raw)
+			if entry == "" {
+				continue
+			}
+			key, _, hasEq := strings.Cut(entry, "=")
+			if !hasEq || strings.TrimSpace(key) == "" {
+				continue
+			}
+			normKey := strings.TrimSpace(key)
+			if caseInsensitive {
+				normKey = strings.ToLower(normKey)
+			}
+			if idx, ok := indexByKey[normKey]; ok {
+				result[idx] = entry
+				continue
+			}
+			indexByKey[normKey] = len(result)
+			result = append(result, entry)
+		}
+	}
+	addList(base)
+	addList(overrides)
+	return result
 }
 
 // NextUpgradeHelperUnitName returns a pre-assigned transient service/task name

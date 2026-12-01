@@ -134,21 +134,22 @@ func ensureDaemonReady(ctx context.Context, state InstallState, version string) 
 	}
 	if err := manager.EnsureReady(ctx); err != nil {
 		if _, ok := managedServiceDriverForManager(serviceManager); ok {
-			return fallbackDaemonStatus(loaded.Config), err
+			return fallbackDaemonStatus(paths, loaded.Config), err
 		}
 		return DaemonReadyStatus{LogPath: paths.DaemonLogFile}, err
 	}
 	if _, ok := managedServiceDriverForManager(serviceManager); ok {
-		return fallbackDaemonStatus(loaded.Config), nil
+		return fallbackDaemonStatus(paths, loaded.Config), nil
 	}
 	return discoverDaemonStatus(paths, loaded.Config), nil
 }
 
-func fallbackDaemonStatus(cfg config.AppConfig) DaemonReadyStatus {
+func fallbackDaemonStatus(paths relayruntime.Paths, cfg config.AppConfig) DaemonReadyStatus {
 	return DaemonReadyStatus{
 		AdminURL:      fallbackAdminURL(cfg),
 		SetupURL:      fallbackSetupURL(cfg),
 		SetupRequired: configuredRuntimeAppCount(cfg) == 0,
+		LogPath:       paths.DaemonLogFile,
 	}
 }
 

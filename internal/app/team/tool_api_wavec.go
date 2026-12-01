@@ -110,11 +110,7 @@ func handleTaskUnassign(w http.ResponseWriter, r *http.Request, coord *Coordinat
 		return
 	}
 	taskRef := firstNonEmptyTrimmed(req.Task, req.TaskID)
-	var canceledDecisions []HumanDecision
-	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, taskRef); gErr == nil {
-		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已取消指派", existing.TaskNumber), "system:canceled")
-	}
-	updated, err := coord.store.UnassignTask(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, caller.Role.IsLeader)
+	updated, canceledDecisions, err := coord.store.unassignTaskWithCanceledDecisions(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, caller.Role.IsLeader)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return
@@ -147,11 +143,7 @@ func handleTaskDelete(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		return
 	}
 	taskRef := firstNonEmptyTrimmed(req.Task, req.TaskID)
-	var canceledDecisions []HumanDecision
-	if existing, gErr := coord.store.GetTaskByRef(r.Context(), caller.Project.ID, taskRef); gErr == nil {
-		canceledDecisions, _ = coord.store.CancelPendingTaskDecisions(r.Context(), existing.ID, fmt.Sprintf("任务 #%d 已撤消", existing.TaskNumber), "system:canceled")
-	}
-	updated, err := coord.store.DeleteTask(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, req.Reason, caller.Role.IsLeader)
+	updated, canceledDecisions, err := coord.store.deleteTaskWithCanceledDecisions(r.Context(), caller.Project.ID, taskRef, caller.Role.ID, req.Reason, caller.Role.IsLeader)
 	if err != nil {
 		writeTaskMutationErr(w, err)
 		return

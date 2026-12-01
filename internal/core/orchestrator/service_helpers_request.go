@@ -866,7 +866,7 @@ func pendingRequestNoticeText(request *state.RequestPromptRecord) string {
 	case control.RequestSemanticToolCallback:
 		return "当前有工具回调正在自动上报 unsupported 结果。请" + waitingText + "，或使用 /stop 结束当前 turn。"
 	default:
-		return "当前有待处理请求。这个请求类型暂时不能在飞书端直接处理，请先回到本地处理或等待后续支持。"
+		return "当前有待处理请求。这个请求类型暂时不能在飞书端直接处理，请先回到本地处理，或使用 /stop 取消、/detach 断开当前会话。"
 	}
 }
 

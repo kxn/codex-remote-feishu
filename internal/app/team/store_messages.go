@@ -191,13 +191,19 @@ func (s *Store) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, *I
 }
 
 func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID string) (Task, error) {
+	updated, _, err := s.claimTaskWithCanceledDecisions(ctx, projectID, taskRef, callerRoleID)
+	return updated, err
+}
+
+func (s *Store) claimTaskWithCanceledDecisions(ctx context.Context, projectID, taskRef, callerRoleID string) (Task, []HumanDecision, error) {
 	projectID = strings.TrimSpace(projectID)
 	callerRoleID = strings.TrimSpace(callerRoleID)
 	if projectID == "" || callerRoleID == "" {
-		return Task{}, ErrInvalidArgument
+		return Task{}, nil, ErrInvalidArgument
 	}
 	now := s.nowUTC()
 	var updated Task
+	var canceled []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
 		if err != nil {
@@ -233,27 +239,36 @@ func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID 
 				return err
 			}
 		}
-		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已被认领执行", t.TaskNumber), "system:canceled", now); err != nil {
-			return err
+		var cancelErr error
+		canceled, cancelErr = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已被认领执行", t.TaskNumber), "system:canceled", now)
+		if cancelErr != nil {
+			return cancelErr
 		}
 		updated = t
 		return nil
 	})
-	return updated, err
+	return updated, canceled, err
 }
 
 func (s *Store) UnclaimTask(ctx context.Context, projectID, taskRef, callerRoleID string, allowLeaderOverride bool) (Task, error) {
-	return s.releaseTaskOwner(ctx, projectID, taskRef, callerRoleID, allowLeaderOverride, true, "unclaim")
+	updated, _, err := s.releaseTaskOwnerWithCanceledDecisions(ctx, projectID, taskRef, callerRoleID, allowLeaderOverride, true, "unclaim")
+	return updated, err
 }
 
 func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, callerRoleID string, allowOverride, forcePending bool, action string) (Task, error) {
+	updated, _, err := s.releaseTaskOwnerWithCanceledDecisions(ctx, projectID, taskRef, callerRoleID, allowOverride, forcePending, action)
+	return updated, err
+}
+
+func (s *Store) releaseTaskOwnerWithCanceledDecisions(ctx context.Context, projectID, taskRef, callerRoleID string, allowOverride, forcePending bool, action string) (Task, []HumanDecision, error) {
 	projectID = strings.TrimSpace(projectID)
 	callerRoleID = strings.TrimSpace(callerRoleID)
 	if projectID == "" || callerRoleID == "" {
-		return Task{}, ErrInvalidArgument
+		return Task{}, nil, ErrInvalidArgument
 	}
 	now := s.nowUTC()
 	var updated Task
+	var canceled []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
 		if err != nil {
@@ -286,13 +301,15 @@ func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, caller
 				return err
 			}
 		}
-		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已取消指派/释放", t.TaskNumber), "system:canceled", now); err != nil {
-			return err
+		var cancelErr error
+		canceled, cancelErr = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已取消指派/释放", t.TaskNumber), "system:canceled", now)
+		if cancelErr != nil {
+			return cancelErr
 		}
 		updated = t
 		return nil
 	})
-	return updated, err
+	return updated, canceled, err
 }
 
 type AssignTaskOptions struct {
@@ -313,15 +330,25 @@ func (s *Store) AssignTaskWithOptions(
 	projectID, taskRef, toRoleID, reason, fromRoleID string,
 	opts AssignTaskOptions,
 ) (Task, *InboxMessage, error) {
+	updated, inbox, _, err := s.assignTaskWithOptionsAndCanceledDecisions(ctx, projectID, taskRef, toRoleID, reason, fromRoleID, opts)
+	return updated, inbox, err
+}
+
+func (s *Store) assignTaskWithOptionsAndCanceledDecisions(
+	ctx context.Context,
+	projectID, taskRef, toRoleID, reason, fromRoleID string,
+	opts AssignTaskOptions,
+) (Task, *InboxMessage, []HumanDecision, error) {
 	projectID = strings.TrimSpace(projectID)
 	toRoleID = strings.TrimSpace(toRoleID)
 	reason = strings.TrimSpace(reason)
 	if projectID == "" || toRoleID == "" {
-		return Task{}, nil, ErrInvalidArgument
+		return Task{}, nil, nil, ErrInvalidArgument
 	}
 	now := s.nowUTC()
 	var updated Task
 	var inbox *InboxMessage
+	var canceled []HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskByRefTx(ctx, tx, projectID, taskRef)
 		if err != nil {
@@ -383,8 +410,10 @@ func (s *Store) AssignTaskWithOptions(
 			}
 		}
 		if t.Status != TaskWaitingHuman {
-			if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已重新派单", t.TaskNumber), "system:canceled", now); err != nil {
-				return err
+			var cancelErr error
+			canceled, cancelErr = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已重新派单", t.TaskNumber), "system:canceled", now)
+			if cancelErr != nil {
+				return cancelErr
 			}
 		}
 		content := strings.TrimSpace(opts.InboxContentOverride)
@@ -414,7 +443,7 @@ func (s *Store) AssignTaskWithOptions(
 		updated = t
 		return nil
 	})
-	return updated, inbox, err
+	return updated, inbox, canceled, err
 }
 
 func (s *Store) UpdateTaskWorkroomCardMsgID(ctx context.Context, taskID, cardMsgID string) error {

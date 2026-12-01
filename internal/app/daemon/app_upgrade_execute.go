@@ -191,7 +191,7 @@ func (a *App) runPendingUpgradeStart(request upgradeStartRequest) {
 		StatePath:    stateValue.StatePath,
 		LogPath:      logPath,
 		UnitName:     helperUnitName,
-		Env:          append(append([]string{}, os.Environ()...), install.RuntimeEnvForState(stateValue)...),
+		Env:          install.BuildUpgradeHelperEnv(stateValue),
 		DirectExec:   true,
 	}); err != nil {
 		a.finishUpgradeStartFailure(request, fmt.Errorf("启动 upgrade helper 失败：%w", err))

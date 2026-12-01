@@ -161,14 +161,27 @@ func DisableAutostart(statePath string) (AutostartStatus, error) {
 	if !current.Supported || !current.Configured || !current.Enabled {
 		return current, nil
 	}
-	state, err := loadServiceState(statePath)
+	driver, ok := managedServiceDriverForManager(current.Manager)
+	if !ok {
+		return current, nil
+	}
+	trimmedStatePath := strings.TrimSpace(statePath)
+	baseDir, err := resolveAutostartBaseDir(trimmedStatePath, "")
 	if err != nil {
 		return AutostartStatus{}, err
 	}
-	if err := ensureManagedServiceConfigured(state); err != nil {
-		return current, nil
+	instanceID := inferInstanceID("", trimmedStatePath)
+	targetState := InstallState{
+		InstanceID:      instanceID,
+		BaseDir:         baseDir,
+		ServiceManager:  current.Manager,
+		ServiceUnitPath: current.ServiceUnitPath,
 	}
-	if err := disableManagedService(context.Background(), state); err != nil {
+	if loaded, loadErr := loadAutostartStateIfPresent(trimmedStatePath); loadErr == nil && loaded != nil {
+		targetState.ConfigPath = loaded.ConfigPath
+		targetState.CurrentBinaryPath = loaded.CurrentBinaryPath
+	}
+	if err := driver.Disable(context.Background(), targetState); err != nil {
 		return AutostartStatus{}, err
 	}
 	return DetectAutostart(statePath)

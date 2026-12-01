@@ -26,6 +26,7 @@ type OutboxConfig struct {
 	SendTimeout  time.Duration
 	Now          func() time.Time
 	OnSent       func(ctx context.Context, item OutboxItem, externalMsgID string)
+	OnFailed     func(ctx context.Context, item OutboxItem, errMsg string)
 }
 
 type OutboxWorker struct {
@@ -148,11 +149,15 @@ func (w *OutboxWorker) DrainOnce(ctx context.Context) (int, error) {
 		if errMsg == "" {
 			errMsg = "outbox send failed"
 		}
-		if _, err := w.store.ScheduleOutboxRetryOrFail(
+		updated, err := w.store.ScheduleOutboxRetryOrFail(
 			commitCtx, item.ID, errMsg, retryable, doneAt, w.cfg.MaxAttempts, w.cfg.BaseBackoff,
-		); err != nil {
+		)
+		if err != nil {
 			cancelCommit()
 			return processed, err
+		}
+		if updated.Status == OutboxFailed && w.cfg.OnFailed != nil {
+			w.cfg.OnFailed(commitCtx, updated, errMsg)
 		}
 		cancelCommit()
 		processed++

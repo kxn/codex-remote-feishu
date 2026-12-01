@@ -7,6 +7,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
 func goalInterlockTestSetup(t *testing.T) (*Service, string, string) {
@@ -527,5 +528,48 @@ func TestGoalInterlockReconcileClearsStaleCommandIDs(t *testing.T) {
 	}
 	if _, exists := svc.goalInterlockByCommand["stale-pause"]; exists {
 		t.Fatal("restored stale pause command id must be removed on resend")
+	}
+}
+
+func TestGoalInterlockFinalizeDetachedAndStalePausePendingRecovery(t *testing.T) {
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	inst := threadLifecycleInstance()
+	inst.Threads = goalActiveThread()
+	svc.UpsertInstance(inst)
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: "surface-1", Text: "first", MessageID: "m1"})
+	if svc.goalInterlockLease("inst-1", "thread-1") == nil {
+		t.Fatal("expected active goal interlock lease")
+	}
+
+	// Simulate abandon timeout calling finalizeDetachedSurface.
+	if surface := svc.root.Surfaces["surface-1"]; surface != nil {
+		svc.finalizeDetachedSurface(surface)
+	}
+	if svc.goalInterlockLease("inst-1", "thread-1") != nil {
+		t.Fatal("expected finalizeDetachedSurface to revoke goal interlock lease")
+	}
+
+	// ReconcileGoalInterlocks clears stale PausePending when goal disappeared and pumps waiter.
+	inst2 := threadLifecycleInstance()
+	inst2.Threads = map[string]*state.ThreadRecord{
+		"thread-1": {ThreadID: "thread-1", Name: "t1", CWD: "/data/dl/repo", Loaded: true},
+	}
+	svc2 := newServiceForTest(&now)
+	svc2.UpsertInstance(inst2)
+	svc2.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-2", ChatID: "chat-2", ActorUserID: "user-2", InstanceID: "inst-1"})
+	svc2.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-2", ThreadID: "thread-1"})
+	svc2.RestoreGoalInterlockLeases([]GoalInterlockLease{{
+		InstanceID:       "inst-1",
+		ThreadID:         "thread-1",
+		Phase:            GoalInterlockPausePending,
+		TriggerSurfaceID: "surface-2",
+		UpdatedAt:        now,
+	}})
+	_ = svc2.ReconcileGoalInterlocks()
+	if svc2.goalInterlockLease("inst-1", "thread-1") != nil {
+		t.Fatal("expected ReconcileGoalInterlocks to clear stale PausePending lease when goal is gone")
 	}
 }

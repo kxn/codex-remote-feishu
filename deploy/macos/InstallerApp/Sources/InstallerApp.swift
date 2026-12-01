@@ -35,6 +35,12 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let vc = window?.contentViewController as? InstallerViewController {
+            vc.cleanupTemporaryResources()
+        }
+    }
 }
 
 final class InstallerViewController: NSViewController {
@@ -350,7 +356,7 @@ final class InstallerViewController: NSViewController {
             browseButton.isHidden = true
             locationHintLabel.isHidden = true
             progressIndicator.stopAnimation(nil)
-            logScrollView.isHidden = true
+            logScrollView.isHidden = (model.kind != .failure)
             primaryButton.isEnabled = true
             primaryButton.title = model.primaryAction.title
             secondaryButton.title = "关闭"
@@ -450,6 +456,10 @@ final class InstallerViewController: NSViewController {
         let attributed = NSAttributedString(string: text)
         logTextView.textStorage?.append(attributed)
         logTextView.scrollToEndOfDocument(nil)
+    }
+
+    func cleanupTemporaryResources() {
+        bridge.cleanupTemporaryExtractions()
     }
 
     private func clearLog() {

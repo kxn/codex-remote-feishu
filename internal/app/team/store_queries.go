@@ -292,6 +292,9 @@ func (s *Store) DeleteRole(ctx context.Context, roleID string) error {
 		if activeRuns > 0 {
 			return fmt.Errorf("%w: role has active runs", ErrInvalidArgument)
 		}
+		if _, _, err := cleanupRemovedRoleWorkTx(ctx, tx, "", roleID, "角色已删除，原待确认决策已取消", s.nowUTC()); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM project_members WHERE role_id = ?`, roleID); err != nil {
 			return err
 		}

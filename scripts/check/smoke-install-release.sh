@@ -203,6 +203,14 @@ print(s.getsockname()[1])
 s.close()
 PY
 )"
+tool_port="$(python3 - <<'PY'
+import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()
+PY
+)"
 
 mkdir -p "${home_dir}/.config/codex-remote"
 cat > "${home_dir}/.config/codex-remote/config.json" <<EOF
@@ -218,10 +226,13 @@ cat > "${home_dir}/.config/codex-remote/config.json" <<EOF
     "listenPort": ${admin_port},
     "autoOpenBrowser": false
   },
+  "tool": {
+    "listenHost": "127.0.0.1",
+    "listenPort": ${tool_port}
+  },
   "wrapper": {
     "codexRealBinary": "codex",
-    "nameMode": "workspace_basename",
-    "integrationMode": "none"
+    "nameMode": "workspace_basename"
   },
   "feishu": {
     "useSystemProxy": false,
@@ -342,7 +353,7 @@ state_path = Path(home) / ".local" / "share" / "codex-remote" / "install-state.j
 config_payload = json.loads(config_path.read_text())
 state_payload = json.loads(state_path.read_text())
 
-assert config_payload["wrapper"]["integrationMode"] == "none", config_payload
+assert "integrationMode" not in config_payload.get("wrapper", {}), config_payload
 assert state_payload.get("integrations", []) == [], state_payload
 assert state_payload["currentBinaryPath"].endswith("/codex-remote"), state_payload
 PY

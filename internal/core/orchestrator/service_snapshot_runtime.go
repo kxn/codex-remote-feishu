@@ -389,7 +389,11 @@ func (s *Service) restorePendingRequestDispatch(surface *state.SurfaceConsoleRec
 		return nil
 	}
 	if normalizeRequestType(request.RequestType) == "tool_callback" {
-		markRequestAwaitingBackendConsume(request)
+		if noticeCode == "command_rejected" {
+			markRequestAwaitingBackendConsume(request)
+		} else {
+			markRequestVisibleEditing(request)
+		}
 		bumpRequestCardRevision(request)
 		noticeText := "自动上报 unsupported 结果失败，当前 turn 可能仍在等待 callback。可使用 `/stop` 结束本轮，或等待本地 Codex 恢复后重试。"
 		return []eventcontract.Event{

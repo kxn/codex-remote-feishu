@@ -497,6 +497,13 @@ func (s *Service) interruptibleSurfaceTurn(surface *state.SurfaceConsoleRecord) 
 		return "", "", false
 	}
 	inst := s.root.Instances[surface.AttachedInstanceID]
+	activeThreadID := ""
+	if inst != nil {
+		activeThreadID = inst.ActiveThreadID
+	}
+	if threadID, turnID, ok := s.turns.interruptibleCompactTurn(surface, activeThreadID); ok {
+		return threadID, turnID, true
+	}
 	if binding := s.activeRemoteBindingForSurface(surface); binding != nil {
 		turnID = strings.TrimSpace(binding.TurnID)
 		if turnID != "" {

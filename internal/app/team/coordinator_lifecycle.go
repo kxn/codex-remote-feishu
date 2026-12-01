@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -113,7 +114,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 			requeueInbox = handle.stopRequeueInbox
 			releaseWarm = true
 			skipGuards = true
-			if status == RunCanceled {
+			if status == RunCanceled || strings.HasPrefix(reason, "stalled_with_work") {
 				skipCrashBreaker = true
 			}
 			recordStartFailure = false
@@ -217,7 +218,7 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
 		Status:             RunFailed,
 		Reason:             reason,
-		RequeueInbox:       false,
+		RequeueInbox:       true,
 		ReleaseWarm:        true,
 		SkipGuards:         true,
 		RecordStartFailure: true,
@@ -320,4 +321,71 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 		SkipCrashBreaker: finalStatus == RunCanceled,
 		SkipGuards:       true,
 	})
+}
+
+func (c *Coordinator) buildProjectRoster(ctx context.Context, projectID string) []RosterMemberInfo {
+	if c == nil || c.store == nil {
+		return nil
+	}
+	members, err := c.store.ListProjectMembers(ctx, projectID)
+	if err != nil || len(members) == 0 {
+		return nil
+	}
+	activeRuns, _ := c.store.ListActiveRuns(ctx, projectID)
+	busyCounts := make(map[string]int, len(activeRuns))
+	for _, r := range activeRuns {
+		busyCounts[r.RoleID]++
+	}
+	out := make([]RosterMemberInfo, 0, len(members))
+	for _, m := range members {
+		if m.Status == MemberRemoved {
+			continue
+		}
+		role, rErr := c.store.GetRole(ctx, m.RoleID)
+		if rErr != nil {
+			continue
+		}
+		cnt := busyCounts[m.RoleID]
+		out = append(out, RosterMemberInfo{
+			Role:           role,
+			MemberStatus:   m.Status,
+			ActiveBusy:     cnt > 0,
+			ActiveRunCount: cnt,
+		})
+	}
+	return out
+}
+
+func (c *Coordinator) collectWakeWorkroomMessages(ctx context.Context, projectID string, role Role, taskPtr *Task) []TeamMessage {
+	if c == nil || c.store == nil || taskPtr == nil || taskPtr.TaskNumber <= 0 || role.ReviewerIsolation {
+		return nil
+	}
+	workroomTarget := fmt.Sprintf("#group:#%d", taskPtr.TaskNumber)
+	msgs, err := c.store.ListMessages(ctx, ListMessagesQuery{
+		ProjectID: projectID,
+		Target:    workroomTarget,
+		Limit:     10,
+		Latest:    true,
+	})
+	if err != nil || len(msgs) == 0 {
+		return nil
+	}
+	return msgs
+}
+
+func (c *Coordinator) recordWakeSourceSeen(ctx context.Context, projectID, roleID string, msg InboxMessage, workroomMsgs []TeamMessage) {
+	if c == nil || c.store == nil || c.ledger == nil {
+		return
+	}
+	if msg.SourceMsgID != "" {
+		if m, err := c.store.GetMessageByRef(ctx, projectID, msg.SourceMsgID); err == nil {
+			c.ledger.RecordSeen(projectID, roleID, m.Target, m.Seq)
+			_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, m.Target, m.Seq, m.ShortID)
+		}
+	}
+	if len(workroomMsgs) > 0 {
+		last := workroomMsgs[len(workroomMsgs)-1]
+		c.ledger.RecordSeen(projectID, roleID, last.Target, last.Seq)
+		_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, last.Target, last.Seq, last.ShortID)
+	}
 }

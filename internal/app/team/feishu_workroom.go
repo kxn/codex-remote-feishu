@@ -134,6 +134,48 @@ func NewTeamOutboxSentHook(store *Store) func(context.Context, OutboxItem, strin
 	}
 }
 
+// NewTeamOutboxFailedHook surfaces permanent delivery failures for blocking human
+// decision cards by falling back to a plain-text group prompt so waiting tasks do not stall silently.
+func NewTeamOutboxFailedHook(store *Store) func(context.Context, OutboxItem, string) {
+	return func(ctx context.Context, item OutboxItem, errMsg string) {
+		if store == nil || item.MsgKind != OutboxKindCard || strings.TrimSpace(item.ChatID) == "" || strings.TrimSpace(item.GatewayID) == "" {
+			return
+		}
+		var payload outboxCardPayload
+		if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
+			return
+		}
+		decID := strings.TrimSpace(payload.DecisionID)
+		if decID == "" {
+			return
+		}
+		dec, err := store.GetDecision(ctx, decID)
+		if err != nil || dec.Status != DecisionPending || dec.DecisionKind == "artifact_review" {
+			return
+		}
+		var body strings.Builder
+		fmt.Fprintf(&body, "⚠️ 决策卡片投递失败（%s），请直接在群里文字回复决定：\n", firstNonEmptyTrimmed(errMsg, "发送失败"))
+		if q := strings.TrimSpace(dec.Question); q != "" {
+			fmt.Fprintf(&body, "问题：%s", q)
+		}
+		if len(payload.Options) > 0 {
+			fmt.Fprintf(&body, "\n可选项：%s", strings.Join(payload.Options, " / "))
+		}
+		fallbackPayload, _ := json.Marshal(map[string]any{
+			"text":   body.String(),
+			"taskId": dec.TaskID,
+			"roleId": payload.RoleID,
+		})
+		_, _ = store.EnqueueOutbox(ctx, OutboxItem{
+			GatewayID:   item.GatewayID,
+			ChatID:      item.ChatID,
+			ThreadID:    item.ThreadID,
+			MsgKind:     OutboxKindText,
+			PayloadJSON: string(fallbackPayload),
+		})
+	}
+}
+
 func enqueueTaskAnchorSync(ctx context.Context, coord *Coordinator, fallbackGatewayID string, project Project, task Task) {
 	if coord == nil || coord.store == nil || strings.TrimSpace(project.ChatID) == "" || task.TaskNumber <= 0 {
 		return

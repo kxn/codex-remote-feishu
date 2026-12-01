@@ -482,7 +482,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		seq := c.stallSeq
 		c.mu.Unlock()
 		if act.EscalateMax {
-			notice := fmt.Sprintf("⚠️ 任务 #%d（%s）长时间处于 running 状态且自动恢复已达上限（%d 次），请 Leader 或人类介入检查。", act.Task.TaskNumber, act.Task.Title, c.guards.cfg.MaxStallRestarts)
+			notice := fmt.Sprintf("⚠️ 任务 #%d（%s）长时间处于 %s 状态且自动恢复已达上限（%d 次），请 Leader 或人类介入检查。", act.Task.TaskNumber, act.Task.Title, act.Task.Status, c.guards.cfg.MaxStallRestarts)
 			c.postGuardFeishuNotice(ctx, act.ProjectID, act.RoleID, notice, true)
 			if leader, ok := c.resolveProjectLeader(ctx, act.ProjectID); ok && leader.ID != "" && leader.ID != act.RoleID {
 				_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
@@ -505,17 +505,31 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 		if c.store.CountPendingInboxForRole(ctx, act.ProjectID, act.RoleID) > 0 {
 			continue
 		}
+		wakeText := fmt.Sprintf(
+			"系统检测到你负责的任务 #%d（%s）长时间未更新且当前无活跃运行实例。请检查进度，并通过 `teamctl task update` 或 `teamctl msg send` 汇报状态、产出或阻塞原因。",
+			act.Task.TaskNumber,
+			act.Task.Title,
+		)
+		if act.Task.Status == TaskReview {
+			wakeText = fmt.Sprintf(
+				"系统检测到任务 #%d（%s）长时间停留在 review 状态且当前无活跃运行实例。请尽快完成验收并通过 `teamctl task update` / `teamctl task assign` 推进流转。",
+				act.Task.TaskNumber,
+				act.Task.Title,
+			)
+		} else if act.Task.Status == TaskPending {
+			wakeText = fmt.Sprintf(
+				"系统检测到任务 #%d（%s）长时间处于无有效负责人或待认领（pending）状态。请 Leader 尽快通过 `teamctl task assign` 重新派单或推进处理。",
+				act.Task.TaskNumber,
+				act.Task.Title,
+			)
+		}
 		_, _, err := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("stall-wake:%s:%d", act.Task.ID, seq),
 			ProjectID:    act.ProjectID,
 			TaskID:       act.Task.ID,
 			TargetRoleID: act.RoleID,
 			FromActor:    "system:stall-guard",
-			Content: fmt.Sprintf(
-				"系统检测到你负责的任务 #%d（%s）长时间未更新且当前无活跃运行实例。请检查进度，并通过 `teamctl task update` 或 `teamctl msg send` 汇报状态、产出或阻塞原因。",
-				act.Task.TaskNumber,
-				act.Task.Title,
-			),
+			Content:      wakeText,
 		})
 		if err == nil {
 			c.Wake()

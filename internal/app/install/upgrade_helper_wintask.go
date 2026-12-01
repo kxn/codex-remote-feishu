@@ -13,6 +13,7 @@ type windowsTaskTransientCommandOptions struct {
 	TaskName   string
 	BinaryPath string
 	Args       []string
+	Env        []string
 	WorkDir    string
 }
 

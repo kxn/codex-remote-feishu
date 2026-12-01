@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 	"unsafe"
 
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
@@ -186,31 +185,4 @@ func enrichWindowsJSRuntimeCommandLines(procs []HostProcess) {
 		procs[i].CmdLine = strings.TrimSpace(info.CommandLine)
 		procs[i].Args = splitWindowsCommandLine(info.CommandLine)
 	}
-}
-
-func splitWindowsCommandLine(raw string) []string {
-	var args []string
-	var cur strings.Builder
-	inQuote := false
-	hasToken := false
-	for _, r := range strings.TrimSpace(raw) {
-		switch {
-		case r == '"':
-			inQuote = !inQuote
-			hasToken = true
-		case !inQuote && unicode.IsSpace(r):
-			if hasToken {
-				args = append(args, cur.String())
-				cur.Reset()
-				hasToken = false
-			}
-		default:
-			cur.WriteRune(r)
-			hasToken = true
-		}
-	}
-	if hasToken {
-		args = append(args, cur.String())
-	}
-	return args
 }

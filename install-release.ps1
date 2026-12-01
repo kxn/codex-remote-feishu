@@ -11,6 +11,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 function Show-Usage {
   @'
@@ -426,18 +429,16 @@ try {
     throw "Downloaded package did not contain an executable codex-remote binary."
   }
 
-  & $binaryPath install `
+  & $binaryPath packaged-install `
     -binary $binaryPath `
     -install-source release `
     -current-track $Track `
     -current-version $Version `
     -versions-root $InstallRoot `
     -current-slot $Version `
-    -bootstrap-only `
-    -start-daemon `
     @InstallArgs
   if ($LASTEXITCODE -ne 0) {
-    throw "codex-remote install failed with exit code $LASTEXITCODE."
+    throw "codex-remote packaged-install failed with exit code $LASTEXITCODE."
   }
 } finally {
   if (Test-Path -LiteralPath $tmpDir) {

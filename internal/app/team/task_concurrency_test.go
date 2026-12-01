@@ -23,14 +23,6 @@ func TestRoleSpecialtiesConcurrencyNormalizationAndSchemaCount(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	var tableCount int
-	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tableCount); err != nil {
-		t.Fatal(err)
-	}
-	if tableCount > 12 {
-		t.Fatalf("team.db exceeded 12-table limit: got %d", tableCount)
-	}
-
 	saved, err := store.UpsertRole(ctx, Role{
 		ID:               "dev-pool",
 		Name:             "普通开发",

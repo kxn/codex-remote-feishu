@@ -61,6 +61,18 @@ func isLaunchdMissingErr(err error) bool {
 		strings.Contains(text, "service is not loaded")
 }
 
+func isLaunchdNonGUISessionErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(strings.TrimSpace(err.Error()))
+	return strings.Contains(text, "could not find domain") ||
+		strings.Contains(text, "domain does not support") ||
+		strings.Contains(text, "bad request") ||
+		strings.Contains(text, "not privileged") ||
+		strings.Contains(text, "operation not permitted")
+}
+
 func launchdUserServiceState(state InstallState) (InstallState, error) {
 	if err := ensureDarwinLaunchdUserSupport(); err != nil {
 		return InstallState{}, err
@@ -146,6 +158,8 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 		`        <key>SuccessfulExit</key>`,
 		`        <false/>`,
 		`    </dict>`,
+		`    <key>AbandonProcessGroup</key>`,
+		`    <true/>`,
 		`    <key>StandardOutPath</key>`,
 		`    <string>`+xmlEscape(logPath)+`</string>`,
 		`    <key>StandardErrorPath</key>`,
@@ -246,6 +260,9 @@ func detectLaunchdUserEnabled(ctx context.Context, state InstallState) (bool, st
 	}
 	output, err := launchctlUserRunner(ctx, "print-disabled", launchdUserGUITarget())
 	if err != nil {
+		if isLaunchdNonGUISessionErr(err) {
+			return false, "当前非 macOS 图形登录会话，无法查询 launchd GUI 自启动状态。", nil
+		}
 		return false, output, err
 	}
 	enabled, ok := parseLaunchdPrintDisabled(output, launchdLabelForInstance(state.InstanceID))

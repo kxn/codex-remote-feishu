@@ -123,7 +123,7 @@ func RunLocalBinaryUpgradeWithStatePath(opts LocalBinaryUpgradeOptions) (string,
 		StatePath:    statePath,
 		LogPath:      logPath,
 		UnitName:     helperUnitName,
-		Env:          append(append([]string{}, os.Environ()...), RuntimeEnvForState(stateValue)...),
+		Env:          BuildUpgradeHelperEnv(stateValue),
 		DirectExec:   true,
 	}); err != nil {
 		stateValue.PendingUpgrade = nil
@@ -135,10 +135,11 @@ func RunLocalBinaryUpgradeWithStatePath(opts LocalBinaryUpgradeOptions) (string,
 }
 
 func importLocalBinaryForUpgrade(stateValue InstallState, sourceBinary, requestedSlot string) (string, error) {
-	sourceBinary = filepath.Clean(strings.TrimSpace(sourceBinary))
-	if sourceBinary == "" {
+	trimmed := strings.TrimSpace(sourceBinary)
+	if trimmed == "" {
 		return "", fmt.Errorf("upgrade source binary is required")
 	}
+	sourceBinary = filepath.Clean(trimmed)
 	info, err := os.Stat(sourceBinary)
 	if err != nil {
 		return "", err
@@ -153,6 +154,9 @@ func importLocalBinaryForUpgrade(stateValue InstallState, sourceBinary, requeste
 	}
 	targetDir := filepath.Join(strings.TrimSpace(stateValue.VersionsRoot), slot)
 	targetBinary := filepath.Join(targetDir, xutil.ExecutableName(runtime.GOOS))
+	if samePath(sourceBinary, targetBinary) {
+		return slot, nil
+	}
 	if err := os.MkdirAll(strings.TrimSpace(stateValue.VersionsRoot), 0o755); err != nil {
 		return "", err
 	}

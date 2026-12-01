@@ -125,6 +125,7 @@ type Coordinator struct {
 	mu             sync.Mutex
 	activeRuns     map[string]*activeRunHandle
 	projectMus     map[string]*sync.Mutex
+	controlEpoch   map[string]uint64
 	wg             sync.WaitGroup
 	wakeCh         chan struct{}
 	lastStallCheck time.Time
@@ -184,6 +185,7 @@ func NewCoordinator(
 		cfg:          cfg,
 		activeRuns:   map[string]*activeRunHandle{},
 		projectMus:   map[string]*sync.Mutex{},
+		controlEpoch: map[string]uint64{},
 		wakeCh:       make(chan struct{}, 1),
 	}
 	coord.statusCard = newStatusCardController(coord, cfg.StatusCardClient, cfg.SurfaceClient, cfg.StatusCard)
@@ -299,7 +301,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		filter.SkipRolePairs = append(filter.SkipRolePairs, c.crashBreaker.BlockedPairs(c.cfg.Now().UTC())...)
 	}
 	dispatched := 0
-	for i := 0; i < 16; i++ {
+	for scans := 0; dispatched < 16 && scans < 256; scans++ {
 		now := c.cfg.Now().UTC()
 		msg, err := c.store.ClaimNextInboxFiltered(ctx, now, filter)
 		if err != nil {
@@ -482,7 +484,12 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	})
 	if err != nil {
 		_ = c.store.FinishRun(ctx, run.ID, RunFailed, "", err.Error())
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		_ = c.store.RequeueInbox(ctx, msg.ID)
+		if c.crashBreaker != nil {
+			if tripped, tripReason := c.crashBreaker.RecordStartFailure(project.ID, role.ID, "build_prompt_failed: "+err.Error(), c.cfg.Now().UTC()); tripped {
+				c.postCrashBreakerNotice(ctx, project.ID, role.ID, tripReason)
+			}
+		}
 		return err
 	}
 	token := c.tokens.Issue(RunAuth{
@@ -705,22 +712,67 @@ func (c *Coordinator) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequ
 	return updated, nil
 }
 
-func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error {
+func (c *Coordinator) nextProjectControlEpoch(projectID string) uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.controlEpoch == nil {
+		c.controlEpoch = map[string]uint64{}
+	}
+	c.controlEpoch[projectID]++
+	return c.controlEpoch[projectID]
+}
+
+func (c *Coordinator) isProjectControlEpochCurrent(projectID string, epoch uint64) bool {
+	if c == nil || epoch == 0 {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.controlEpoch[projectID] == epoch
+}
+
+func (c *Coordinator) BeginPauseProject(ctx context.Context, projectID string) (uint64, error) {
+	if c == nil || c.store == nil {
+		return 0, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	epoch := c.nextProjectControlEpoch(projectID)
+	if err := c.store.UpdateProjectStatus(ctx, projectID, ProjectPaused); err != nil {
+		return epoch, err
+	}
+	return epoch, nil
+}
+
+func (c *Coordinator) DrainPausedProject(ctx context.Context, projectID string, epoch uint64) error {
+	if c == nil || c.store == nil {
+		return nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	pmu := c.projectMu(projectID)
 	pmu.Lock()
 	defer pmu.Unlock()
-	if err := c.store.UpdateProjectStatus(ctx, projectID, ProjectPaused); err != nil {
-		return err
+	if !c.isProjectControlEpochCurrent(projectID, epoch) {
+		return nil
 	}
 	runs, err := c.store.ListActiveRuns(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	for _, run := range runs {
+		if !c.isProjectControlEpochCurrent(projectID, epoch) {
+			return nil
+		}
 		c.stopRun(ctx, run, RunCanceled, "project_paused", true)
+	}
+	if !c.isProjectControlEpochCurrent(projectID, epoch) {
+		return nil
 	}
 	if members, mErr := c.store.ListProjectMembers(ctx, projectID); mErr == nil {
 		for _, m := range members {
@@ -731,10 +783,22 @@ func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error 
 	return nil
 }
 
+func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	epoch, err := c.BeginPauseProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	return c.DrainPausedProject(ctx, projectID, epoch)
+}
+
 func (c *Coordinator) ResumeProject(ctx context.Context, projectID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	c.nextProjectControlEpoch(projectID)
 	pmu := c.projectMu(projectID)
 	pmu.Lock()
 	defer pmu.Unlock()
@@ -751,8 +815,7 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	canceledDecisions, _ := c.store.CancelPendingTaskDecisions(ctx, taskID, "任务已取消", "system:canceled")
-	canceledTask, err := c.store.UpdateTaskStatus(ctx, taskID, TaskCanceled, "canceled")
+	canceledTask, canceledDecisions, err := c.store.updateTaskStatusWithCanceledDecisions(ctx, taskID, TaskCanceled, "canceled")
 	if err != nil {
 		return err
 	}
@@ -874,71 +937,4 @@ func (c *Coordinator) removeActiveRun(runID string) *activeRunHandle {
 	h := c.activeRuns[runID]
 	delete(c.activeRuns, runID)
 	return h
-}
-
-func (c *Coordinator) buildProjectRoster(ctx context.Context, projectID string) []RosterMemberInfo {
-	if c == nil || c.store == nil {
-		return nil
-	}
-	members, err := c.store.ListProjectMembers(ctx, projectID)
-	if err != nil || len(members) == 0 {
-		return nil
-	}
-	activeRuns, _ := c.store.ListActiveRuns(ctx, projectID)
-	busyCounts := make(map[string]int, len(activeRuns))
-	for _, r := range activeRuns {
-		busyCounts[r.RoleID]++
-	}
-	out := make([]RosterMemberInfo, 0, len(members))
-	for _, m := range members {
-		if m.Status == MemberRemoved {
-			continue
-		}
-		role, rErr := c.store.GetRole(ctx, m.RoleID)
-		if rErr != nil {
-			continue
-		}
-		cnt := busyCounts[m.RoleID]
-		out = append(out, RosterMemberInfo{
-			Role:           role,
-			MemberStatus:   m.Status,
-			ActiveBusy:     cnt > 0,
-			ActiveRunCount: cnt,
-		})
-	}
-	return out
-}
-
-func (c *Coordinator) collectWakeWorkroomMessages(ctx context.Context, projectID string, role Role, taskPtr *Task) []TeamMessage {
-	if c == nil || c.store == nil || taskPtr == nil || taskPtr.TaskNumber <= 0 || role.ReviewerIsolation {
-		return nil
-	}
-	workroomTarget := fmt.Sprintf("#group:#%d", taskPtr.TaskNumber)
-	msgs, err := c.store.ListMessages(ctx, ListMessagesQuery{
-		ProjectID: projectID,
-		Target:    workroomTarget,
-		Limit:     10,
-		Latest:    true,
-	})
-	if err != nil || len(msgs) == 0 {
-		return nil
-	}
-	return msgs
-}
-
-func (c *Coordinator) recordWakeSourceSeen(ctx context.Context, projectID, roleID string, msg InboxMessage, workroomMsgs []TeamMessage) {
-	if c == nil || c.store == nil || c.ledger == nil {
-		return
-	}
-	if msg.SourceMsgID != "" {
-		if m, err := c.store.GetMessageByRef(ctx, projectID, msg.SourceMsgID); err == nil {
-			c.ledger.RecordSeen(projectID, roleID, m.Target, m.Seq)
-			_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, m.Target, m.Seq, m.ShortID)
-		}
-	}
-	if len(workroomMsgs) > 0 {
-		last := workroomMsgs[len(workroomMsgs)-1]
-		c.ledger.RecordSeen(projectID, roleID, last.Target, last.Seq)
-		_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, last.Target, last.Seq, last.ShortID)
-	}
 }

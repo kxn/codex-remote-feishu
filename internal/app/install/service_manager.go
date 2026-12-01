@@ -71,7 +71,12 @@ func effectiveServiceManager(state InstallState) ServiceManager {
 }
 
 func installLayoutForInstance(baseDir, instanceID string) installLayout {
-	baseDir = filepath.Clean(strings.TrimSpace(baseDir))
+	trimmed := strings.TrimSpace(baseDir)
+	if trimmed != "" {
+		baseDir = filepath.Clean(trimmed)
+	} else {
+		baseDir = ""
+	}
 	paths := instancePathsForBaseDir(baseDir, instanceID)
 	configDir := filepath.Join(paths.ConfigHome, productName)
 	stateDir := filepath.Join(paths.DataHome, productName)
