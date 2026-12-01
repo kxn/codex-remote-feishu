@@ -677,6 +677,41 @@ func (s *Store) RequeueInbox(ctx context.Context, inboxID string) error {
 	})
 }
 
+func (s *Store) CancelPendingProjectInbox(ctx context.Context, projectID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return 0, nil
+	}
+	var affected int64
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ? WHERE project_id = ? AND status = ?`, string(InboxCanceled), projectID, string(InboxPending))
+		if err != nil {
+			return err
+		}
+		affected, _ = res.RowsAffected()
+		return nil
+	})
+	return affected, err
+}
+
+func (s *Store) CancelPendingTaskInbox(ctx context.Context, projectID, taskID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	taskID = strings.TrimSpace(taskID)
+	if projectID == "" || taskID == "" {
+		return 0, nil
+	}
+	var affected int64
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND status = ?`, string(InboxCanceled), projectID, taskID, string(InboxPending))
+		if err != nil {
+			return err
+		}
+		affected, _ = res.RowsAffected()
+		return nil
+	})
+	return affected, err
+}
+
 func (s *Store) GetInboxMessage(ctx context.Context, inboxID string) (InboxMessage, error) {
 	return queryOne(ctx, s, scanInboxMessage, `
 		SELECT id, dedup_key, project_id, task_id, target_role_id, from_actor,

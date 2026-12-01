@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type teamCarrierSlot struct {
 	backend             agentproto.Backend
 	modelProfile        string
 	worktreePath        string
+	worktreeInfo        os.FileInfo
 	sessionID           string
 	turnID              string
 	standingPrompt      string
@@ -173,6 +175,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		backend:           backend,
 		modelProfile:      req.ModelProfile,
 		worktreePath:      req.WorktreePath,
+		worktreeInfo:      statOptionalDir(req.WorktreePath),
 		sessionID:         strings.TrimSpace(req.SessionID),
 		standingPrompt:    req.StandingPrompt,
 		roleHomeDir:       strings.TrimSpace(req.RoleHomeDir),

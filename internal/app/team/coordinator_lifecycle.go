@@ -76,6 +76,63 @@ func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, 
 	return nil
 }
 
+// StopTaskRuns cancels pending inbox messages queued for taskID and stops any active runs bound to taskID
+// (excluding excludeRunID when an in-flight turn is itself canceling or deleting a task).
+func (c *Coordinator) StopTaskRuns(ctx context.Context, projectID, taskID, excludeRunID, reason string) error {
+	if c == nil || c.store == nil || strings.TrimSpace(taskID) == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	projectID = strings.TrimSpace(projectID)
+	taskID = strings.TrimSpace(taskID)
+	excludeRunID = strings.TrimSpace(excludeRunID)
+	if strings.TrimSpace(reason) == "" {
+		reason = "task_canceled"
+	}
+	_, _ = c.store.CancelPendingTaskInbox(ctx, projectID, taskID)
+	runs, err := c.store.ListActiveRuns(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if run.TaskID == taskID && (excludeRunID == "" || run.ID != excludeRunID) {
+			c.stopRun(ctx, run, RunCanceled, reason, false)
+		}
+	}
+	_, _ = c.store.CancelPendingTaskInbox(ctx, projectID, taskID)
+	return nil
+}
+
+func (c *Coordinator) recordCancelSystemNotice(ctx context.Context, proj Project, task *Task, canceledCount int) {
+	if c == nil || c.store == nil || strings.TrimSpace(proj.ID) == "" {
+		return
+	}
+	body := fmt.Sprintf("人类已执行 `/stop`，停止当前项目全部活跃执行并取消 %d 个未终结任务；请勿自动重建已停止任务，等待人类新指令。", canceledCount)
+	taskID := ""
+	if task != nil {
+		taskID = task.ID
+		if task.TaskNumber > 0 {
+			body = fmt.Sprintf("人类已执行 `/stop` 停止并取消任务 #%d（%s），请勿自动重建，等待人类新指令。", task.TaskNumber, task.Title)
+		} else {
+			body = fmt.Sprintf("人类已执行 `/stop` 停止并取消任务（%s），请勿自动重建，等待人类新指令。", task.Title)
+		}
+	}
+	_, _, _ = c.store.AppendMessage(ctx, TeamMessage{
+		ProjectID: proj.ID, Target: "#group",
+		SenderType: "system", SenderID: "system:stop", SenderName: "系统",
+		Kind: "system", Body: body, TaskID: taskID,
+	})
+	if task != nil && task.TaskNumber > 0 {
+		_, _, _ = c.store.AppendMessage(ctx, TeamMessage{
+			ProjectID: proj.ID, Target: fmt.Sprintf("#group:#%d", task.TaskNumber),
+			SenderType: "system", SenderID: "system:stop", SenderName: "系统",
+			Kind: "system", Body: body, TaskID: task.ID,
+		})
+	}
+}
+
 func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handle *activeRunHandle, opts runFinalizeOptions) {
 	if c == nil || c.store == nil || strings.TrimSpace(run.ID) == "" {
 		return

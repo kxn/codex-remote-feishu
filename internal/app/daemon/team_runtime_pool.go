@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -135,7 +136,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.roleHomeDir == strings.TrimSpace(req.RoleHomeDir) &&
 		slot.backend == backend &&
 		state.NormalizeBackendProfileID(backend, slot.modelProfile) == state.NormalizeBackendProfileID(backend, req.ModelProfile) &&
-		slot.worktreePath == req.WorktreePath &&
+		sameWorktreeDir(slot.worktreePath, slot.worktreeInfo, req.WorktreePath) &&
 		slot.standingPrompt == req.StandingPrompt &&
 		(backend != agentproto.BackendAntigravity || slot.promptInjectionMode == wantPromptMode) &&
 		(reqSession == "" || slot.sessionID == reqSession) &&
@@ -168,6 +169,32 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 
 	go r.cleanupFinishedCarrier(carrierID, connID, pid)
 	return 0, false
+}
+
+func statOptionalDir(path string) os.FileInfo {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return info
+}
+
+func sameWorktreeDir(slotPath string, slotInfo os.FileInfo, reqPath string) bool {
+	if slotPath != reqPath {
+		return false
+	}
+	if strings.TrimSpace(reqPath) == "" || slotInfo == nil {
+		return true
+	}
+	curInfo, err := os.Stat(reqPath)
+	if err != nil || !curInfo.IsDir() {
+		return false
+	}
+	return os.SameFile(slotInfo, curInfo)
 }
 
 func (r *TeamCarrierRuntime) parkSlotLocked(slot *teamCarrierSlot, ttl time.Duration) *teamCarrierSlot {

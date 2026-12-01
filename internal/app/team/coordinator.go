@@ -127,14 +127,15 @@ type Coordinator struct {
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
-	mu             sync.Mutex
-	activeRuns     map[string]*activeRunHandle
-	projectMus     map[string]*sync.Mutex
-	controlEpoch   map[string]uint64
-	wg             sync.WaitGroup
-	wakeCh         chan struct{}
-	lastStallCheck time.Time
-	stallSeq       int64
+	mu                sync.Mutex
+	activeRuns        map[string]*activeRunHandle
+	projectMus        map[string]*sync.Mutex
+	controlEpoch      map[string]uint64
+	wg                sync.WaitGroup
+	wakeCh            chan struct{}
+	lastStallCheck    time.Time
+	stallSeq          int64
+	workspaceNoticeAt map[string]time.Time
 }
 
 func NewCoordinator(
@@ -395,6 +396,10 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 			_ = c.store.RequeueInbox(ctx, msg.ID)
 		} else {
 			_ = c.store.MarkInboxDone(ctx, msg.ID)
+			if errors.Is(err, ErrWorkspaceUnavailable) {
+				c.postWorkspaceUnavailableNotice(ctx, project, role.ID, err)
+				c.NotifyStatusCard(project.ID, true)
+			}
 		}
 		return err
 	}
@@ -825,6 +830,7 @@ func (c *Coordinator) ResumeProject(ctx context.Context, projectID string) error
 		return err
 	}
 	c.ClearProjectParks(ctx, projectID)
+	c.ClearWorkspaceUnavailableNotice(projectID)
 	c.NotifyStatusCard(projectID, true)
 	c.Wake()
 	return nil
@@ -840,15 +846,10 @@ func (c *Coordinator) CancelTask(ctx context.Context, taskID string) error {
 	}
 	if proj, pErr := c.store.GetProject(ctx, canceledTask.ProjectID); pErr == nil {
 		enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
+		c.recordCancelSystemNotice(ctx, proj, &canceledTask, 1)
 	}
-	runs, err := c.store.ListActiveRuns(ctx, "")
-	if err != nil {
+	if err := c.StopTaskRuns(ctx, canceledTask.ProjectID, taskID, "", "task_canceled"); err != nil {
 		return err
-	}
-	for _, run := range runs {
-		if run.TaskID == taskID {
-			c.stopRun(ctx, run, RunCanceled, "task_canceled", false)
-		}
 	}
 	c.NotifyStatusCard(canceledTask.ProjectID, true)
 	return nil
@@ -900,6 +901,7 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 		return 0, err
 	}
 	proj, _ := c.store.GetProject(ctx, projectID)
+	_, _ = c.store.CancelPendingProjectInbox(ctx, projectID)
 	canceled := 0
 	for _, task := range tasks {
 		if IsTerminalTaskStatus(task.Status) {
@@ -920,6 +922,8 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 			c.stopRun(ctx, run, RunCanceled, "stopped_by_user", false)
 		}
 	}
+	_, _ = c.store.CancelPendingProjectInbox(ctx, projectID)
+	c.recordCancelSystemNotice(ctx, proj, nil, canceled)
 	c.NotifyStatusCard(projectID, true)
 	return canceled, nil
 }

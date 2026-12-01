@@ -287,6 +287,10 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		return
 	}
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
+	if updated.Status == TaskCanceled {
+		_ = coord.StopTaskRuns(r.Context(), caller.Project.ID, updated.ID, caller.Auth.RunID, "task_canceled")
+		coord.NotifyStatusCard(caller.Project.ID, true)
+	}
 	var workroomTarget string
 	var unseen *FreshnessResult
 	if updated.TaskNumber > 0 {

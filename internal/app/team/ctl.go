@@ -289,7 +289,7 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 			previewText = piped
 		}
 	}
-	contextText := strings.TrimSpace(*ctxFlag)
+	contextText := normalizeCLIMultilineFlag(strings.TrimSpace(*ctxFlag))
 	if ctxFilePath := strings.TrimSpace(*ctxFile); ctxFilePath != "" {
 		data, rErr := os.ReadFile(ctxFilePath)
 		if rErr != nil {
@@ -305,6 +305,38 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 		"question":      *question,
 		"options":       []string(options),
 	}, stdout)
+}
+
+// normalizeCLIMultilineFlag expands literal `\n` sequences passed on a single CLI
+// flag line while keeping raw multiline text, backtick code spans, escaped `\\n`,
+// and Windows drive paths like `C:\new` intact.
+func normalizeCLIMultilineFlag(raw string) string {
+	if raw == "" || strings.Contains(raw, "\n") {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	inCode := false
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '`' {
+			inCode = !inCode
+			b.WriteByte(raw[i])
+			continue
+		}
+		if !inCode && i+1 < len(raw) && raw[i] == '\\' && raw[i+1] == 'n' {
+			prev := byte(0)
+			if i > 0 {
+				prev = raw[i-1]
+			}
+			if prev != '\\' && prev != ':' {
+				b.WriteByte('\n')
+				i++
+				continue
+			}
+		}
+		b.WriteByte(raw[i])
+	}
+	return b.String()
 }
 
 func runMemoryPut(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {

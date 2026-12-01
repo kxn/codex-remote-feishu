@@ -554,6 +554,7 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("绑定工作区失败：%v", err))
 			return
 		}
+		g.coord.ClearWorkspaceUnavailableNotice(project.ID)
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新项目工作区为：`%s`", cleanPath))
 
 	case "update":
@@ -607,8 +608,11 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 	case "ask":
 		g.handleSideAskCommand(ctx, project, leader, action, arg)
 
-	case "status", "ping", "help":
+	case "status", "ping":
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatStatusText(ctx, project, leader))
+
+	case "help":
+		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatHelpText(project, leader))
 	}
 }
 
@@ -642,6 +646,26 @@ func (g *GroupIngress) formatStatusText(ctx context.Context, project Project, le
 	fmt.Fprintf(&b, "运行中：%d | 未完成任务：%d | 待确认决策：%d\n", len(runs), openTasks, blockingDecisions)
 	fmt.Fprintf(&b, "常用命令：`/status`、`/tasks`、`/ask [角色] <问题>`、`/pause`、`/resume`、`/stop [#N|task_id]`、`/workspace <路径>`、`/update <#N|task_id> <新要求>`")
 	return b.String()
+}
+
+func (g *GroupIngress) formatHelpText(project Project, leader Role) string {
+	leaderLabel := "负责人"
+	if strings.TrimSpace(leader.Name) != "" {
+		leaderLabel = strings.TrimSpace(leader.Name)
+	}
+	return fmt.Sprintf(
+		"群协作命令帮助（项目：%s）：\n"+
+			"- `/status`：查看当前工作区、运行中成员数、未完成任务与待拍板数\n"+
+			"- `/tasks`：查看项目任务看板详情（含任务号 `#N` 与当前负责人）\n"+
+			"- `/ask [角色] <问题>`：旁路提问团队或指定角色（不打断主线执行）\n"+
+			"- `/workspace [绝对路径]`：查看或切换绑定的代码目录/Git 仓库\n"+
+			"- `/update <#N|task_id> <新要求>`：调整指定任务需求并重新派发\n"+
+			"- `/pause` / `/resume`：暂停全部调度（暂存新消息）或恢复执行\n"+
+			"- `/stop [#N|task_id]`：停止并取消全部活跃任务或指定任务 `#N`\n"+
+			"提示：直接 `@%s` 或发需求消息即可驱动协作。",
+		firstNonEmptyTrimmed(project.Name, project.ID),
+		leaderLabel,
+	)
 }
 
 func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Action) {

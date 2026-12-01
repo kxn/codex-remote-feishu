@@ -646,14 +646,20 @@ func TestR5WakeCrashLoopBreaker(t *testing.T) {
 		return false
 	})
 
+	launchesBeforeBlocked := len(rt.launches)
 	_, _, _ = store.EnqueueInbox(ctx, InboxMessage{DedupKey: "cb:blocked", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "should wait"})
-	n, _ := coord.DispatchOnce(ctx)
-	if n != 0 {
-		t.Fatalf("expected 0 dispatches while crash breaker active, got %d", n)
+	_, _ = coord.DispatchOnce(ctx)
+	for _, req := range rt.launches[launchesBeforeBlocked:] {
+		if req.RoleID == eng.ID {
+			t.Fatalf("expected blocked role eng not to be dispatched while crash breaker active: %+v", req)
+		}
+	}
+	if pending := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); pending != 1 {
+		t.Fatalf("expected eng inbox to remain pending while blocked, got %d", pending)
 	}
 	// Reset via /resume / ClearProjectParks unblocks immediately.
 	coord.ClearProjectParks(ctx, proj.ID)
-	n, _ = coord.DispatchOnce(ctx)
+	n, _ := coord.DispatchOnce(ctx)
 	if n != 1 {
 		t.Fatalf("expected dispatch to resume after ClearProjectParks, got %d", n)
 	}

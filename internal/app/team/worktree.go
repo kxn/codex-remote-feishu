@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,11 +56,16 @@ func (m *WorkspaceManager) StateDir() string {
 	return m.stateDir
 }
 
+var ErrWorkspaceUnavailable = errors.New("workspace unavailable")
+
 func resolveWorkspaceRoot(ctx context.Context, root string) (cleanRoot string, isGit bool, err error) {
 	root = filepath.Clean(strings.TrimSpace(root))
 	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return "", false, fmt.Errorf("project workspace %q is not an accessible directory: %w", root, err)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: project workspace %q is not an accessible directory: %v", ErrWorkspaceUnavailable, root, err)
+	}
+	if !info.IsDir() {
+		return "", false, fmt.Errorf("%w: project workspace %q is not a directory", ErrWorkspaceUnavailable, root)
 	}
 	return root, isGitWorkTree(ctx, root), nil
 }
@@ -105,7 +111,7 @@ func (m *WorkspaceManager) ensureIsolatedGitWorktree(ctx context.Context, root, 
 	}
 	_, _, _ = runGit(ctx, root, "worktree", "prune")
 	if _, stderr, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
-		return "", fmt.Errorf("git repository %q needs an initial commit before creating worktrees: %s (%w)", root, stderr, err)
+		return "", fmt.Errorf("%w: git repository %q needs an initial commit before creating worktrees: %s (%v)", ErrWorkspaceUnavailable, root, stderr, err)
 	}
 	_, _, branchErr := runGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	if branchErr == nil {

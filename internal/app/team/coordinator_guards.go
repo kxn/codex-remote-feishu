@@ -472,6 +472,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 	c.lastStallCheck = now
 	c.mu.Unlock()
 
+	c.refreshActiveProjectStatusCards()
 	c.checkLiveStalledRuns(ctx, now)
 	c.checkIdleMemoryCleanup(ctx, now)
 
@@ -650,6 +651,58 @@ func firstNonEmpty(a, b string) string {
 	return strings.TrimSpace(b)
 }
 
+const workspaceUnavailableNoticeCooldown = 30 * time.Second
+
+func (c *Coordinator) ClearWorkspaceUnavailableNotice(projectID string) {
+	projectID = strings.TrimSpace(projectID)
+	if c == nil || projectID == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.workspaceNoticeAt, projectID)
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) postWorkspaceUnavailableNotice(ctx context.Context, project Project, roleID string, cause error) {
+	if c == nil || strings.TrimSpace(project.ID) == "" || cause == nil {
+		return
+	}
+	now := c.cfg.Now().UTC()
+	c.mu.Lock()
+	if c.workspaceNoticeAt == nil {
+		c.workspaceNoticeAt = map[string]time.Time{}
+	}
+	if last, ok := c.workspaceNoticeAt[project.ID]; ok && now.Sub(last) < workspaceUnavailableNoticeCooldown {
+		c.mu.Unlock()
+		return
+	}
+	c.workspaceNoticeAt[project.ID] = now
+	c.mu.Unlock()
+	notice := fmt.Sprintf("⚠️ 项目绑定的工作目录已不可用（%v），当前消息无法派发。请恢复该目录，或发送 `/workspace <新目录路径>` 重新绑定后重试。", cause)
+	c.postGuardFeishuNotice(ctx, project.ID, roleID, notice, true)
+}
+
+func (c *Coordinator) refreshActiveProjectStatusCards() {
+	if c == nil || c.statusCard == nil {
+		return
+	}
+	c.mu.Lock()
+	if len(c.activeRuns) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	seen := make(map[string]struct{}, len(c.activeRuns))
+	for _, h := range c.activeRuns {
+		if h != nil && strings.TrimSpace(h.run.ProjectID) != "" {
+			seen[strings.TrimSpace(h.run.ProjectID)] = struct{}{}
+		}
+	}
+	c.mu.Unlock()
+	for projectID := range seen {
+		c.NotifyStatusCard(projectID, false)
+	}
+}
+
 func (c *Coordinator) postCrashBreakerNotice(ctx context.Context, projectID, roleID, reason string) {
 	if c == nil {
 		return
@@ -662,6 +715,28 @@ func (c *Coordinator) postCrashBreakerNotice(ctx context.Context, projectID, rol
 	}
 	notice := fmt.Sprintf("⛔ 角色 %s 连续启动失败或短时异常退出（%s），已触发熔断停止自动重试；排查修复后请发送 `/resume` 或 `@%s` 恢复。", roleName, reason, roleName)
 	c.postGuardFeishuNotice(ctx, projectID, roleID, notice, true)
+	if leader, ok := c.resolveProjectLeader(ctx, projectID); ok && leader.ID != "" && leader.ID != roleID && c.store != nil {
+		now := c.cfg.Now().UTC()
+		if c.crashBreaker != nil {
+			if blocked, _ := c.crashBreaker.IsBlockedAt(projectID, leader.ID, now); blocked {
+				return
+			}
+		}
+		c.mu.Lock()
+		c.stallSeq++
+		seq := c.stallSeq
+		c.mu.Unlock()
+		_, _, err := c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("crash-breaker:%s:%s:%d", projectID, roleID, seq),
+			ProjectID:    projectID,
+			TargetRoleID: leader.ID,
+			FromActor:    "system:crash-breaker",
+			Content:      notice + "\n请评估是否改派其他可用角色、调整任务或向人类说明阻塞原因。",
+		})
+		if err == nil {
+			c.Wake()
+		}
+	}
 }
 
 func (c *Coordinator) checkDueReminders(ctx context.Context) {

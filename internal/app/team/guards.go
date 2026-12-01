@@ -469,12 +469,19 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 		}
 		leaderID := strings.TrimSpace(proj.LeaderRoleID)
 		tasks, _ := store.ListTasks(ctx, proj.ID)
+		hasOpenChild := map[string]bool{}
+		for _, child := range tasks {
+			parentID := strings.TrimSpace(child.ParentTaskID)
+			if parentID != "" && !IsTerminalTaskStatus(child.Status) {
+				hasOpenChild[parentID] = true
+			}
+		}
 		for _, t := range tasks {
 			ownerID := strings.TrimSpace(t.OwnerRoleID)
 			targetRoleID := ownerID
 			switch t.Status {
 			case TaskRunning, TaskReview:
-				if ownerID == "" || busyRole[ownerID] || busyTask[t.ID] {
+				if ownerID == "" || busyRole[ownerID] || busyTask[t.ID] || hasOpenChild[t.ID] {
 					continue
 				}
 			case TaskPending:

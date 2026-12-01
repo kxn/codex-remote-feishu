@@ -63,7 +63,7 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 		return fmt.Errorf("open daemon log file: %w", err)
 	}
 	defer logFile.Close()
-	log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+	log.SetOutput(daemonLogWriter(os.Stderr, logFile))
 
 	controller := feishu.NewMultiGatewayController()
 	var gateway feishu.Gateway = controller
@@ -425,4 +425,22 @@ func logStartupState(startup startupAccessPlan, services config.ServicesConfig, 
 	}
 	log.Printf("startup state: %s; configured_feishu_apps=%d admin=%s", phase, startup.ConfiguredAppCount, startup.AdminURL)
 	log.Printf("web admin: %s", startup.AdminURL)
+}
+
+func daemonLogWriter(stderrFile, logFile *os.File) io.Writer {
+	if logFile == nil {
+		if stderrFile != nil {
+			return stderrFile
+		}
+		return io.Discard
+	}
+	if stderrFile == nil {
+		return logFile
+	}
+	stderrInfo, err1 := stderrFile.Stat()
+	logInfo, err2 := logFile.Stat()
+	if err1 == nil && err2 == nil && os.SameFile(stderrInfo, logInfo) {
+		return logFile
+	}
+	return io.MultiWriter(stderrFile, logFile)
 }

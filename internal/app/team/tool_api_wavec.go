@@ -149,6 +149,8 @@ func handleTaskDelete(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		return
 	}
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
+	_ = coord.StopTaskRuns(r.Context(), caller.Project.ID, updated.ID, caller.Auth.RunID, "task_canceled")
+	coord.NotifyStatusCard(caller.Project.ID, true)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
