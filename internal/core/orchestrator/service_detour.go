@@ -17,11 +17,12 @@ const (
 	detourForkLabel  = "临时会话 · 分支"
 	detourBlankLabel = "临时会话 · 空白"
 
-	detourAmbiguousTriggerText   = "我不知道应该选哪一个"
-	detourForkRequiresThreadText = "当前没有可分支的会话，请先 /use 选择一个会话。"
-	detourForkUnsupportedAgyText = "Antigravity ACP 不支持 `session/fork` 分支，不能保留原会话上下文发起临时分支；请使用 `[耸肩摊手]` 开启独立空白临时会话。"
-	detourEmptyPromptText        = "请在 detour 标记之外补充消息内容。"
-	detourReturnNoticeText       = "临时会话已结束，已切回原会话。"
+	detourAmbiguousTriggerText        = "我不知道应该选哪一个"
+	detourForkRequiresThreadText      = "当前没有可分支的会话，请先 /use 选择一个会话。"
+	detourForkUnsupportedAgyText      = "Antigravity ACP 不支持 `session/fork` 分支，不能保留原会话上下文发起临时分支；请使用 `[耸肩摊手]` 开启独立空白临时会话。"
+	detourForkUnsupportedDeepSeekText = "DeepSeek Harness ACP 不支持 `session/fork` 分支，不能保留原会话上下文发起临时分支；请使用 `[耸肩摊手]` 开启独立空白临时会话。"
+	detourEmptyPromptText             = "请在 detour 标记之外补充消息内容。"
+	detourReturnNoticeText            = "临时会话已结束，已切回原会话。"
 )
 
 type detourDirective struct {
@@ -52,8 +53,11 @@ func (s *Service) resolveDetourDirective(surface *state.SurfaceConsoleRecord, in
 		if inst != nil {
 			backend = state.EffectiveInstanceBackend(inst)
 		}
-		if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+		switch agentproto.NormalizeBackend(backend) {
+		case agentproto.BackendAntigravity:
 			return detourDirective{}, detourForkUnsupportedAgyText
+		case agentproto.BackendDeepSeek:
+			return detourDirective{}, detourForkUnsupportedDeepSeekText
 		}
 		sourceThreadID := s.currentDetourSourceThread(surface, inst)
 		if sourceThreadID == "" {

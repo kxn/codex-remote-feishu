@@ -68,6 +68,14 @@ type Config struct {
 	AntigravityPromptInjectionMode string
 	AntigravityAppendPrompt        string
 	AntigravityRuleDir             string
+	DeepSeekProfileID              string
+	DeepSeekRuntimeAccessMode      string
+	DeepSeekModel                  string
+	DeepSeekEffort                 string
+	DeepSeekAppendPrompt           string
+	DeepSeekTeamMode               bool
+	DeepSeekHomeDir                string
+	DeepSeekLaunchJSON             string
 	ResumeThreadID                 string
 	Source                         string
 	Managed                        bool
@@ -182,6 +190,14 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 		AntigravityPromptInjectionMode: config.EffectiveAntigravityPromptInjectionMode(os.Environ(), configuredAntigravityPromptMode),
 		AntigravityAppendPrompt:        strings.TrimSpace(os.Getenv(config.AntigravityAppendSystemPromptEnv)),
 		AntigravityRuleDir:             strings.TrimSpace(os.Getenv(config.AntigravityRuleDirEnv)),
+		DeepSeekProfileID:              state.NormalizeDeepSeekProfileID(os.Getenv(config.DeepSeekRuntimeProfileIDEnv)),
+		DeepSeekRuntimeAccessMode:      state.NormalizeDeepSeekRuntimeAccessMode(os.Getenv(config.DeepSeekRuntimeAccessModeEnv)),
+		DeepSeekModel:                  strings.TrimSpace(os.Getenv(config.DeepSeekModelEnv)),
+		DeepSeekEffort:                 state.NormalizeDeepSeekReasoningEffort(os.Getenv(config.DeepSeekEffortEnv)),
+		DeepSeekAppendPrompt:           strings.TrimSpace(os.Getenv(config.DeepSeekAppendSystemPromptEnv)),
+		DeepSeekTeamMode:               parseBoolEnv(config.DeepSeekTeamModeEnv),
+		DeepSeekHomeDir:                strings.TrimSpace(os.Getenv(config.DeepSeekConfiguredHomeDirEnv)),
+		DeepSeekLaunchJSON:             strings.TrimSpace(os.Getenv(config.DeepSeekLaunchJSONEnv)),
 		ResumeThreadID:                 strings.TrimSpace(os.Getenv(config.ResumeThreadIDEnv)),
 		Source:                         source,
 		Managed:                        managed,
@@ -558,6 +574,9 @@ func (a *App) relayHello() agentproto.Hello {
 		instance.OpenCodeRuntimeAccessMode = state.NormalizeOpenCodeRuntimeAccessMode(a.config.OpenCodeRuntimeAccessMode)
 	case agentproto.BackendAntigravity:
 		instance.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(a.config.AntigravityRuntimeAccessMode)
+	case agentproto.BackendDeepSeek:
+		instance.DeepSeekProfileID = state.NormalizeDeepSeekProfileID(a.config.DeepSeekProfileID)
+		instance.DeepSeekRuntimeAccessMode = state.NormalizeDeepSeekRuntimeAccessMode(a.config.DeepSeekRuntimeAccessMode)
 	default:
 		instance.CodexProfileID = strings.TrimSpace(a.config.CodexProfileID)
 	}

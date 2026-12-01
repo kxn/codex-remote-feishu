@@ -35,6 +35,24 @@ func (t *Translator) translatePromptSend(command agentproto.Command) (Result, er
 		return Result{OutboundToChild: [][]byte{frame}}, nil
 	}
 	if t.currentSessionID != threadID {
+		if t.isDeepSeek() && t.openSessions[threadID] {
+			t.currentSessionID = threadID
+			session := t.sessions[threadID]
+			focusEvent := agentproto.Event{
+				CommandID:   command.CommandID,
+				Kind:        agentproto.EventThreadFocused,
+				ThreadID:    threadID,
+				CWD:         t.canonicalCWD(session.CWD, command.Target.CWD, t.workspaceRoot),
+				FocusSource: t.dialectFocusSource(),
+				Initiator:   commandInitiator(command),
+			}
+			promptResult, err := t.startPromptForSession(threadID, command)
+			if err != nil {
+				return Result{}, err
+			}
+			promptResult.Events = append([]agentproto.Event{focusEvent}, promptResult.Events...)
+			return promptResult, nil
+		}
 		requestID := t.NextRequest("session-resume")
 		t.pendingRPC[requestID] = pendingRPC{Kind: "session/resume", RequestID: requestID, Command: command}
 		params := map[string]any{
@@ -82,7 +100,7 @@ func opencodeACPEffortForReasoningOverride(value string) (string, bool, error) {
 }
 
 func (t *Translator) translatePromptFork(command agentproto.Command) (Result, error) {
-	if t.isAntigravity() || (t.serverCaps.Initialized && !t.serverCaps.Fork) {
+	if t.isAntigravity() || t.isDeepSeek() || (t.serverCaps.Initialized && !t.serverCaps.Fork) {
 		return Result{}, agentproto.ErrorInfo{
 			Code:             t.dialectErrorCode("fork_not_supported"),
 			Layer:            "wrapper",
@@ -119,12 +137,27 @@ func (t *Translator) translatePromptFork(command agentproto.Command) (Result, er
 
 func (t *Translator) translateTurnInterrupt(command agentproto.Command) (Result, error) {
 	sessionID := xutil.FirstNonEmpty(command.Target.ThreadID, t.currentSessionID)
+	for reqID, pending := range t.pendingRPC {
+		if pending.Cancelled {
+			continue
+		}
+		if pending.Kind != "session/new" && pending.Kind != "session/resume" && pending.Kind != "session/set_config_option" {
+			continue
+		}
+		matches := (sessionID != "" && (pending.SessionID == sessionID || pending.Command.Target.ThreadID == sessionID)) ||
+			(sessionID == "" && pending.Kind == "session/new" && (command.Target.ThreadID == "" || pending.Command.Target.ThreadID == command.Target.ThreadID))
+		if matches {
+			pending.Cancelled = true
+			t.pendingRPC[reqID] = pending
+		}
+	}
 	if sessionID == "" {
 		return Result{}, nil
 	}
 	if turn := t.activeTurns[sessionID]; turn != nil {
 		turn.Completed = true
 	}
+	outbound := t.cancelPendingPermissionsForSession(sessionID)
 	frame, err := marshalLine(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "session/cancel",
@@ -135,7 +168,8 @@ func (t *Translator) translateTurnInterrupt(command agentproto.Command) (Result,
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{OutboundToChild: [][]byte{frame}}, nil
+	outbound = append(outbound, frame)
+	return Result{OutboundToChild: outbound}, nil
 }
 
 func (t *Translator) translateRequestRespond(command agentproto.Command) (Result, error) {
@@ -158,9 +192,35 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 			RequestID:        requestID,
 		}
 	}
-	optionID := resolvePermissionOptionID(command.Request.Response)
+	delete(t.pendingPermissions, requestID)
+	if isPermissionCancelResponse(command.Request.Response) {
+		frame, err := marshalLine(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      pending.NativeID,
+			"result": map[string]any{
+				"outcome": map[string]any{
+					"outcome": "cancelled",
+				},
+			},
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{
+			Events: []agentproto.Event{{
+				Kind:      agentproto.EventRequestResolved,
+				CommandID: command.CommandID,
+				ThreadID:  pending.ThreadID,
+				TurnID:    pending.TurnID,
+				RequestID: requestID,
+				Status:    "resolved",
+			}},
+			OutboundToChild: [][]byte{frame},
+		}, nil
+	}
+	optionID := resolvePermissionOptionIDWithOptions(command.Request.Response, pending.Options)
 	if optionID == "" {
-		optionID = "reject"
+		optionID = deepseekPermissionFallbackOptionID(pending.Options, false)
 	}
 	switch permissionApprovalGrant(optionID, pending.Options) {
 	case "once":
@@ -168,7 +228,6 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 	case "always":
 		t.writeApprovals[pending.ThreadID] = writeApproval{Always: true}
 	}
-	delete(t.pendingPermissions, requestID)
 	frame, err := marshalLine(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      pending.NativeID,
@@ -217,6 +276,9 @@ func (t *Translator) translateThreadHistoryRead(command agentproto.Command) (Res
 	if sessionID == "" {
 		return Result{}, fmt.Errorf("thread.history.read requires thread id")
 	}
+	if t.isDeepSeek() || (t.serverCaps.Initialized && !t.serverCaps.LoadSession) {
+		return t.translateUnsupportedThreadHistoryRead(command), nil
+	}
 	t.historyHydrations[sessionID] = newHistoryHydration(t.dialectPrefix(), command, t.commandCWD(command))
 	requestID := t.NextRequest("session-load")
 	t.pendingRPC[requestID] = pendingRPC{Kind: "session/load", Command: command}
@@ -244,8 +306,20 @@ func (t *Translator) translateModelList(command agentproto.Command) (Result, err
 		event.ModelCatalog.IncludeHidden = command.ModelList.IncludeHidden
 		return Result{Events: []agentproto.Event{event}}, nil
 	}
-	if t.isAntigravity() {
+	if t.cachesModelCatalog() {
 		if t.lastModelCatalog == nil {
+			if t.isDeepSeek() {
+				return Result{Events: []agentproto.Event{{
+					Kind:      agentproto.EventModelCatalogUpdated,
+					CommandID: command.CommandID,
+					ModelCatalog: &agentproto.ModelCatalogSnapshot{
+						IncludeHidden: command.ModelList.IncludeHidden,
+						Unsupported:   true,
+						ErrorMessage:  "DeepSeek Harness 尚未建立会话，发送首条消息或恢复会话后会自动加载模型列表。",
+						RefreshedAt:   time.Now().UTC(),
+					},
+				}}}, nil
+			}
 			return Result{}, nil
 		}
 		cached := agentproto.CloneModelCatalogSnapshot(t.lastModelCatalog)
@@ -280,18 +354,19 @@ func modelCatalogEventForConfigOptions(dialect Dialect, session sessionState, co
 		if strings.TrimSpace(option.Value) == "" {
 			continue
 		}
+		isCurrentModel := strings.EqualFold(option.Value, session.CurrentModel)
 		var reasoningEfforts []agentproto.ReasoningEffortOption
 		if hasPerModelEffortMap {
 			if perModel := session.ModelSupportedEfforts[option.Value]; len(perModel) > 0 {
 				reasoningEfforts = acpReasoningEffortCatalogOptions(dialect, perModel)
 			}
-		} else {
+		} else if normalizeDialect(dialect) != DialectDeepSeek || isCurrentModel {
 			reasoningEfforts = fallbackEfforts
 		}
 		defaultEffort := ""
-		if strings.EqualFold(option.Value, session.CurrentModel) {
+		if isCurrentModel {
 			defaultEffort = session.CurrentEffort
-		} else if !hasPerModelEffortMap {
+		} else if !hasPerModelEffortMap && normalizeDialect(dialect) != DialectDeepSeek {
 			defaultEffort = session.CurrentEffort
 		} else if len(reasoningEfforts) > 0 {
 			defaultEffort = defaultEffortForOptions(reasoningEfforts)
@@ -302,7 +377,7 @@ func modelCatalogEventForConfigOptions(dialect Dialect, session sessionState, co
 			DisplayName:               xutil.FirstNonEmpty(option.Name, option.Value),
 			SupportedReasoningEfforts: reasoningEfforts,
 			DefaultReasoningEffort:    defaultEffort,
-			IsDefault:                 strings.EqualFold(option.Value, session.CurrentModel),
+			IsDefault:                 isCurrentModel,
 		})
 	}
 	if len(snapshot.Entries) == 0 {

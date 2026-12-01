@@ -56,6 +56,28 @@ var headlessPreflightSpecs = map[agentproto.Backend]headlessPreflightSpec{
 		RestartNoticeTitle:   "正在切换执行权限",
 		RestartNoticeText:    "当前 Antigravity 实例正在按下一条消息需要的执行权限重新准备；完成后会自动继续发送。",
 	},
+	agentproto.BackendDeepSeek: {
+		Backend:              agentproto.BackendDeepSeek,
+		MatchesContract:      deepSeekLaunchContractMatches,
+		MissingWorkspaceCode: "deepseek_access_restart_workspace_missing",
+		MissingWorkspaceText: "当前无法确定 DeepSeek Harness headless 的工作区，暂时不能自动切换执行权限。",
+		RestartNoticeCode:    "deepseek_runtime_restarting",
+		RestartNoticeTitle:   "正在切换执行权限",
+		RestartNoticeText:    "当前 DeepSeek Harness 实例正在按下一条消息需要的执行权限重新准备；完成后会自动继续发送。",
+	},
+}
+
+func deepSeekLaunchContractMatches(current, desired state.HeadlessLaunchContract) bool {
+	current = state.NormalizeHeadlessLaunchContract(current)
+	desired = state.NormalizeHeadlessLaunchContract(desired)
+	if current.Backend != agentproto.BackendDeepSeek || desired.Backend != agentproto.BackendDeepSeek {
+		return false
+	}
+	if state.NormalizeDeepSeekProfileID(current.DeepSeekProfileID) != state.NormalizeDeepSeekProfileID(desired.DeepSeekProfileID) {
+		return false
+	}
+	desiredAccess := state.NormalizeDeepSeekRuntimeAccessMode(desired.DeepSeekRuntimeAccessMode)
+	return state.NormalizeDeepSeekRuntimeAccessMode(current.DeepSeekRuntimeAccessMode) == desiredAccess
 }
 
 func openCodeLaunchContractMatches(current, desired state.HeadlessLaunchContract) bool {
@@ -143,6 +165,8 @@ func headlessLaunchRecordFromContract(
 		OpenCodeAdmissionRef:         state.NormalizeOpenCodeAdmissionRef(contract.OpenCodeAdmissionRef),
 		OpenCodeRuntimeAccessMode:    contract.OpenCodeRuntimeAccessMode,
 		AntigravityRuntimeAccessMode: contract.AntigravityRuntimeAccessMode,
+		DeepSeekProfileID:            contract.DeepSeekProfileID,
+		DeepSeekRuntimeAccessMode:    contract.DeepSeekRuntimeAccessMode,
 		RequestedAt:                  requestedAt,
 		ExpiresAt:                    expiresAt,
 		Status:                       state.HeadlessLaunchStarting,

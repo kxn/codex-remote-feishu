@@ -45,6 +45,10 @@ type runtimeRequirementsResponse struct {
 	ResolvedOpenCodeBinary    string                    `json:"resolvedOpenCodeBinary,omitempty"`
 	AntigravityBinary         string                    `json:"antigravityBinary,omitempty"`
 	ResolvedAntigravityBinary string                    `json:"resolvedAntigravityBinary,omitempty"`
+	DeepSeekBinary            string                    `json:"deepSeekBinary,omitempty"`
+	ResolvedDeepSeekBinary    string                    `json:"resolvedDeepSeekBinary,omitempty"`
+	DeepSeekNodeVersion       string                    `json:"deepSeekNodeVersion,omitempty"`
+	DeepSeekNodeSupported     bool                      `json:"deepSeekNodeSupported"`
 	LookupMode                string                    `json:"lookupMode,omitempty"`
 	Backends                  []backendRuntimeInfo      `json:"backends,omitempty"`
 	Checks                    []runtimeRequirementCheck `json:"checks"`
@@ -127,6 +131,7 @@ func (a *App) refreshRuntimeEnvironmentState() {
 		a.service.SetAntigravityAvailability(resolveAntigravityAvailability(baseEnv, loaded.Config.Antigravity.BinaryPath))
 		a.syncClaudeProfilesCatalogLocked(loaded.Config)
 		a.syncOpenCodeProfilesCatalogLocked(loaded.Config)
+		a.syncDeepSeekProfilesCatalogLocked(loaded.Config)
 	}
 	a.mu.Unlock()
 }
@@ -211,6 +216,8 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		loaded.Config.OpenCode.BinaryPath = nextPath
 	case agentproto.BackendAntigravity:
 		loaded.Config.Antigravity.BinaryPath = nextPath
+	case agentproto.BackendDeepSeek:
+		loaded.Config.DeepSeek.BinaryPath = nextPath
 	}
 
 	if err := config.WriteAppConfig(loaded.Path, loaded.Config); err != nil {
@@ -287,6 +294,8 @@ func resolveConfiguredBackendForValidation(backend agentproto.Backend, env []str
 		return config.ResolveOpenCodeBinaryDetailed(env, candidate)
 	case agentproto.BackendAntigravity:
 		return config.ResolveAntigravityBinaryDetailed(env, candidate)
+	case agentproto.BackendDeepSeek:
+		return config.ResolveDeepSeekBinaryDetailed(env, candidate)
 	default:
 		return config.ResolvedBackendBinary{}, fmt.Errorf("unsupported backend %s", backend)
 	}
@@ -331,17 +340,22 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	openCodeDetailed, openCodeResolveErr := resolveOpenCodeForRequirements(baseEnv, openCodeBinary)
 	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
 	antigravityDetailed, antigravityResolveErr := resolveAntigravityForRequirements(baseEnv, antigravityBinary)
+	deepSeekBinary := strings.TrimSpace(loaded.Config.DeepSeek.BinaryPath)
+	deepSeekDetailed, deepSeekResolveErr := resolveDeepSeekForRequirements(baseEnv, deepSeekBinary)
+	deepSeekNodeVersion, deepSeekNodeSupported, deepSeekNodeErr := probeDeepSeekNodeForRuntime(baseEnv)
 
 	resolvedClaudeBinary := claudeDetailed.Path
 	resolvedOpenCodeBinary := openCodeDetailed.Path
 	resolvedAntigravityBinary := antigravityDetailed.Path
+	resolvedDeepSeekBinary := deepSeekDetailed.Path
 
-	checks := make([]runtimeRequirementCheck, 0, 7)
+	checks := make([]runtimeRequirementCheck, 0, 9)
 	launcherReady := true
 	codexReady := false
 	claudeReady := false
 	openCodeReady := false
 	antigravityReady := false
+	deepSeekReady := false
 	hasWarn := false
 
 	if strings.TrimSpace(currentBinary) == "" {
@@ -414,11 +428,33 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Summary: "wrapper 会启动独立的真实 codex，不会回指当前 codex-remote。",
 		})
 	}
-	var claudeCheck, openCodeCheck, antigravityCheck runtimeRequirementCheck
+	var claudeCheck, openCodeCheck, antigravityCheck, deepSeekBinaryCheck runtimeRequirementCheck
+	var deepSeekBinaryReady bool
 	claudeCheck, claudeReady = checkBackendBinaryRequirement("claude_binary", "Claude 可执行文件", "Claude", resolvedClaudeBinary, claudeResolveErr)
 	openCodeCheck, openCodeReady = checkBackendBinaryRequirement("opencode_binary", "OpenCode 可执行文件", "OpenCode", resolvedOpenCodeBinary, openCodeResolveErr)
 	antigravityCheck, antigravityReady = checkBackendBinaryRequirement("antigravity_binary", "Antigravity 可执行文件", "Antigravity (agy)", resolvedAntigravityBinary, antigravityResolveErr)
-	checks = append(checks, claudeCheck, openCodeCheck, antigravityCheck)
+	deepSeekBinaryCheck, deepSeekBinaryReady = checkBackendBinaryRequirement("deepseek_binary", "DeepSeek Harness 可执行文件", "DeepSeek Harness (dsh)", resolvedDeepSeekBinary, deepSeekResolveErr)
+	checks = append(checks, claudeCheck, openCodeCheck, antigravityCheck, deepSeekBinaryCheck)
+	if deepSeekBinaryReady {
+		if deepSeekNodeSupported {
+			deepSeekReady = true
+			checks = append(checks, runtimeRequirementCheck{
+				ID:      "deepseek_node_version",
+				Title:   "DeepSeek Harness Node.js 版本",
+				Status:  runtimeRequirementStatusPass,
+				Summary: fmt.Sprintf("当前 Node.js 版本满足 DeepSeek Harness 运行要求（>= %s）。", config.DeepSeekMinimumNodeRequirement),
+				Detail:  deepSeekNodeVersion,
+			})
+		} else {
+			checks = append(checks, runtimeRequirementCheck{
+				ID:      "deepseek_node_version",
+				Title:   "DeepSeek Harness Node.js 版本",
+				Status:  runtimeRequirementStatusFail,
+				Summary: xutil.FirstNonEmpty(deepSeekNodeErr, fmt.Sprintf("DeepSeek Harness 需要 Node.js >= %s。", config.DeepSeekMinimumNodeRequirement)),
+				Detail:  deepSeekNodeVersion,
+			})
+		}
+	}
 
 	switch lookupMode {
 	case "absolute":
@@ -488,8 +524,22 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Resolved:       antigravityDetailed,
 			ResolveErr:     antigravityResolveErr,
 		},
+		{
+			Backend:        string(agentproto.BackendDeepSeek),
+			DisplayName:    "DeepSeek Harness",
+			EnvOverrideKey: config.DeepSeekConfiguredBinaryEnv,
+			ConfiguredPath: deepSeekBinary,
+			Resolved:       deepSeekDetailed,
+			ResolveErr:     deepSeekResolveErr,
+		},
 	}
 	backends := buildBackendRuntimeInfos(baseEnv, specs, includeBackendVersions)
+	for i := range backends {
+		if backends[i].Backend == string(agentproto.BackendDeepSeek) && backends[i].Available && !deepSeekNodeSupported {
+			backends[i].Available = false
+			backends[i].Error = xutil.FirstNonEmpty(deepSeekNodeErr, fmt.Sprintf("DeepSeek Harness 需要 Node.js >= %s。", config.DeepSeekMinimumNodeRequirement))
+		}
+	}
 	for _, info := range backends {
 		if !info.Available || (strings.TrimSpace(info.StaleConfiguredPath) == "" && strings.TrimSpace(info.Warning) == "") {
 			continue
@@ -504,13 +554,13 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		})
 	}
 
-	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady)
+	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady || deepSeekReady)
 	summary := "当前机器已满足基础运行条件，可以继续后面的可选配置。"
 	switch {
 	case !launcherReady:
 		summary = "当前服务缺少可用启动器，请先修复后再继续。"
-	case !codexReady && !claudeReady && !openCodeReady && !antigravityReady:
-		summary = "当前机器还不满足基础运行条件，请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。"
+	case !codexReady && !claudeReady && !openCodeReady && !antigravityReady && !deepSeekReady:
+		summary = "当前机器还不满足基础运行条件，请先保证 Claude、Codex、OpenCode、Antigravity 或 DeepSeek Harness 至少一个可用。"
 	case hasWarn:
 		summary = "当前机器已满足基础运行条件，但仍有需要注意的配置风险。"
 	}
@@ -526,6 +576,10 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		ResolvedOpenCodeBinary:    resolvedOpenCodeBinary,
 		AntigravityBinary:         antigravityBinary,
 		ResolvedAntigravityBinary: resolvedAntigravityBinary,
+		DeepSeekBinary:            deepSeekBinary,
+		ResolvedDeepSeekBinary:    resolvedDeepSeekBinary,
+		DeepSeekNodeVersion:       deepSeekNodeVersion,
+		DeepSeekNodeSupported:     deepSeekNodeSupported,
 		LookupMode:                lookupMode,
 		Backends:                  backends,
 		Checks:                    checks,
@@ -599,6 +653,13 @@ func backendResolutionMode(baseEnv []string, spec backendRuntimeProbeSpec) (stri
 	}
 	if spec.Backend == string(agentproto.BackendAntigravity) {
 		for _, k := range []string{config.AntigravityConfiguredBinaryEnv, config.AntigravityBinaryEnv, config.AntigravityAltBinaryEnv} {
+			if strings.TrimSpace(lookupRuntimeEnv(baseEnv, k)) != "" {
+				return "env_override", k
+			}
+		}
+	}
+	if spec.Backend == string(agentproto.BackendDeepSeek) {
+		for _, k := range []string{config.DeepSeekConfiguredBinaryEnv, config.DeepSeekBinaryEnv, config.DeepSeekAltBinaryEnv} {
 			if strings.TrimSpace(lookupRuntimeEnv(baseEnv, k)) != "" {
 				return "env_override", k
 			}

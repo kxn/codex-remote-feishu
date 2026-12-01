@@ -20,6 +20,8 @@ func TestParseCommandTextRecognizesCanonicalSubcommands(t *testing.T) {
 		{text: "/upgrade opencode", wantMode: CommandOpenCode},
 		{text: "/upgrade agy", wantMode: CommandAntigravity},
 		{text: "/upgrade antigravity", wantMode: CommandAntigravity},
+		{text: "/upgrade dsh", wantMode: CommandDeepSeek},
+		{text: "/upgrade deepseek", wantMode: CommandDeepSeek},
 		{text: "/upgrade dev", wantMode: CommandDev},
 		{text: "/upgrade local", wantMode: CommandLocal},
 	}
@@ -103,7 +105,7 @@ func TestUsageHelpersRespectCapabilityPolicy(t *testing.T) {
 		AllowDevUpgrade:      true,
 		AllowLocalUpgrade:    true,
 	})
-	for _, want := range []string{"`/upgrade track [alpha|beta|production]`", "`/upgrade [codex|claude|opencode|agy]`", "`/upgrade dev`", "`/upgrade local`"} {
+	for _, want := range []string{"`/upgrade track [alpha|beta|production]`", "`/upgrade [codex|claude|opencode|agy|dsh]`", "`/upgrade dev`", "`/upgrade local`"} {
 		if !strings.Contains(syntax, want) {
 			t.Fatalf("syntax %q missing %q", syntax, want)
 		}
@@ -118,7 +120,7 @@ func TestUpgradeHelpCoversAllFourBackends(t *testing.T) {
 	summary := UsageSummary(policy)
 	syntax := UsageSyntax(policy)
 	joinedExamples := strings.Join(def.Examples, " ")
-	for _, sub := range []string{"codex", "claude", "opencode", "agy"} {
+	for _, sub := range []string{"codex", "claude", "opencode", "agy", "dsh"} {
 		if !strings.Contains(def.Description, sub) {
 			t.Fatalf("Description %q missing %q", def.Description, sub)
 		}

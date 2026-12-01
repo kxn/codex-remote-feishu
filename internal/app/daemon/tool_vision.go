@@ -119,6 +119,8 @@ func instanceProfileVisionSupported(cfg config.AppConfig, inst *state.InstanceRe
 		return openCodeProfileVisionSupported(cfg, inst.OpenCodeProfileID)
 	case agentproto.BackendAntigravity:
 		return true
+	case agentproto.BackendDeepSeek:
+		return deepSeekProfileVisionSupported(cfg, inst.DeepSeekProfileID)
 	default:
 		return false
 	}
@@ -162,6 +164,15 @@ func openCodeProfileVisionSupported(cfg config.AppConfig, profileID string) bool
 		}
 	}
 	return false
+}
+
+func deepSeekProfileVisionSupported(cfg config.AppConfig, profileID string) bool {
+	profileID = state.NormalizeDeepSeekProfileID(profileID)
+	if config.IsBuiltInDeepSeekProfileID(profileID) {
+		return false
+	}
+	profile, ok := config.ResolveDeepSeekProfile(cfg, profileID)
+	return ok && !profile.BuiltIn && profile.VisionSupported
 }
 
 func (a *App) describeImageTool(ctx context.Context, arguments map[string]any) (any, *toolError) {

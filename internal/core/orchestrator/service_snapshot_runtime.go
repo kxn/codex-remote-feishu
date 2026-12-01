@@ -122,6 +122,15 @@ func (s *Service) MaterializeSurfaceResumeWithOpenCodeProfile(surfaceID, gateway
 	s.MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID, contract, verbosity, planMode)
 }
 
+func (s *Service) MaterializeSurfaceResumeWithDeepSeekProfile(surfaceID, gatewayID, chatID, actorUserID string, mode state.ProductMode, backend agentproto.Backend, deepSeekProfileID string, verbosity state.SurfaceVerbosity, planMode state.PlanModeSetting) {
+	contract := state.NormalizeSurfaceBackendContract(state.SurfaceBackendContract{
+		ProductMode:       mode,
+		Backend:           backend,
+		DeepSeekProfileID: deepSeekProfileID,
+	})
+	s.MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID, contract, verbosity, planMode)
+}
+
 func (s *Service) MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID string, contract state.SurfaceBackendContract, verbosity state.SurfaceVerbosity, planMode state.PlanModeSetting) {
 	if strings.TrimSpace(surfaceID) == "" {
 		return

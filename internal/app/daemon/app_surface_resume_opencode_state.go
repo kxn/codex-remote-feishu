@@ -26,6 +26,15 @@ func shouldResetOpenCodeResumeTarget(previous, current surfaceresume.Entry) bool
 	return *previousRef != *currentRef
 }
 
+func shouldResetDeepSeekResumeTarget(previous, current surfaceresume.Entry) bool {
+	if state.NormalizeProductMode(state.ProductMode(previous.ProductMode)) != state.NormalizeProductMode(state.ProductMode(current.ProductMode)) ||
+		state.NormalizeHeadlessBackend(agentproto.Backend(previous.Backend)) != agentproto.BackendDeepSeek ||
+		state.NormalizeHeadlessBackend(agentproto.Backend(current.Backend)) != agentproto.BackendDeepSeek {
+		return false
+	}
+	return state.NormalizeDeepSeekProfileID(previous.DeepSeekProfileID) != state.NormalizeDeepSeekProfileID(current.DeepSeekProfileID)
+}
+
 func shouldPreserveOpenCodeAdmissionRef(previous, current surfaceresume.Entry, clearResumeTarget bool) bool {
 	if clearResumeTarget || previous.OpenCodeAdmissionRef == nil || strings.TrimSpace(current.ResumeThreadID) == "" ||
 		strings.TrimSpace(previous.ResumeThreadID) != strings.TrimSpace(current.ResumeThreadID) {
@@ -80,6 +89,7 @@ func (a *App) materializeSurfaceResumeEntryLocked(entry surfaceresume.Entry) {
 			entry.CodexProfileID,
 			entry.ClaudeProfileID,
 			entry.OpenCodeProfileID,
+			entry.DeepSeekProfileID,
 		),
 		entry.OpenCodeAdmissionRef,
 		state.SurfaceVerbosity(entry.Verbosity),

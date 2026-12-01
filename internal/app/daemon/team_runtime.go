@@ -306,6 +306,13 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		if model := strings.TrimSpace(req.ModelProfile); model != "" && !strings.EqualFold(model, "default") {
 			env = config.UpsertEnvValue(env, config.AntigravityModelEnv, model)
 		}
+	case agentproto.BackendDeepSeek:
+		preparedEnv, prepErr := prepareDeepSeekTeamLaunchEnv(r.app, env, req)
+		if prepErr != nil {
+			cleanupSlot()
+			return 0, prepErr
+		}
+		env = preparedEnv
 	}
 
 	if r.app.isBackendUpgradeActive(backend) {

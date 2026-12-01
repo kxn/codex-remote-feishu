@@ -88,7 +88,7 @@ func RunUpgrade(ctx context.Context, ins Inspection, targetVersion string, env [
 		target := strings.TrimPrefix(strings.TrimPrefix(xutil.FirstNonEmpty(strings.TrimSpace(targetVersion), strings.TrimSpace(ins.TargetVersion)), "v"), "V")
 		afterVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(post.CurrentVersion), "v"), "V")
 		if target != "" && target != "latest" && afterVer != target {
-			return result, fmt.Errorf("codex upgrade finished with version %s, want %s", post.CurrentVersion, target)
+			return result, fmt.Errorf("%s upgrade finished with version %s, want %s", ins.Backend, post.CurrentVersion, target)
 		}
 	}
 

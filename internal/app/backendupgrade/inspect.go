@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -195,6 +196,65 @@ func Inspect(ctx context.Context, opts InspectOptions) Inspection {
 		ins.HasUpdate = true
 		ins.CommandSummary = "agy update"
 		return ins
+
+	case BackendDeepSeek:
+		ins.ExtraMatchRoots = collectBackendExtraMatchRoots(backend, ins.ResolvedBinary, ins.RealBinary, ins.PackageRoot)
+		if ins.PackageRoot != "" || strings.Contains(strings.ToLower(filepath.ToSlash(ins.RealBinary)), "/@deepseek-ai/dsh/") {
+			ins.Strategy = StrategyNPMGlobal
+			ins.PackageName = "@deepseek-ai/dsh"
+			ins.NPMCommand = xutil.FirstNonEmpty(strings.TrimSpace(opts.NPMCommand), "npm")
+			if ins.ResolvedBinary != "" && strings.TrimSpace(opts.NPMCommand) == "" {
+				binDir := filepath.Dir(ins.ResolvedBinary)
+				candidates := []string{"npm"}
+				if runtime.GOOS == "windows" {
+					candidates = []string{"npm.cmd", "npm.exe", "npm"}
+				}
+				for _, name := range candidates {
+					siblingNPM := filepath.Join(binDir, name)
+					if _, statErr := os.Stat(siblingNPM); statErr == nil {
+						ins.NPMCommand = siblingNPM
+						break
+					}
+				}
+			}
+			if strings.TrimSpace(ins.CurrentVersion) == "" && versionErr != nil {
+				ins.Upgradeable = false
+				ins.Problem = fmt.Sprintf("读取 DeepSeek Harness 当前版本失败：%v", versionErr)
+				return ins
+			}
+			ins.Upgradeable = true
+			if opts.LookupLatest {
+				if latest, err := codexupgrade.LookupLatestVersion(ctx, codexupgrade.LatestVersionOptions{
+					PackageName: ins.PackageName,
+					Env:         env,
+				}); err == nil && strings.TrimSpace(latest) != "" {
+					ins.LatestVersion = strings.TrimSpace(latest)
+					ins.TargetVersion = ins.LatestVersion
+					ins.HasUpdate = isNewerSemver(ins.LatestVersion, ins.CurrentVersion)
+				} else if err != nil {
+					ins.Problem = fmt.Sprintf("查询 npm 最新版本失败：%v", err)
+				}
+			}
+			ins.CommandSummary = fmt.Sprintf("npm install -g %s@%s", ins.PackageName, xutil.FirstNonEmpty(ins.TargetVersion, "latest"))
+			return ins
+		}
+		if versionErr != nil {
+			ins.Upgradeable = false
+			ins.Problem = fmt.Sprintf("读取 DeepSeek Harness 当前版本失败：%v", versionErr)
+			return ins
+		}
+		if problem, summary, managed := detectPackageManagedBackendInstall(backend, ins.ResolvedBinary, ins.RealBinary); managed {
+			ins.Strategy = StrategyUnsupported
+			ins.Upgradeable = false
+			ins.Problem = problem
+			ins.CommandSummary = summary
+			return ins
+		}
+		ins.Strategy = StrategyUnsupported
+		ins.Upgradeable = false
+		ins.Problem = "当前 DeepSeek Harness (dsh) 未通过可识别的全局 npm 安装，请手动执行 `npm install -g @deepseek-ai/dsh@latest` 更新。"
+		ins.CommandSummary = "npm install -g @deepseek-ai/dsh@latest"
+		return ins
 	}
 	return ins
 }
@@ -209,6 +269,8 @@ func resolveBackendExecutable(backend Backend, env []string, configured string) 
 		return config.ResolveOpenCodeBinaryWithStaleFallback(env, configured)
 	case BackendAntigravity:
 		return config.ResolveAntigravityBinaryWithStaleFallback(env, configured)
+	case BackendDeepSeek:
+		return config.ResolveDeepSeekBinaryWithStaleFallback(env, configured)
 	default:
 		return config.ResolvedBackendBinary{}, fmt.Errorf("unsupported backend %s", backend)
 	}

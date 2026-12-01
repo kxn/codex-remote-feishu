@@ -67,6 +67,9 @@ func (a *App) visibleUpgradeRootBackendButtonsLocked() []upgradeRootBackendButto
 	if a.cachedUpgradeVisibleLocked(agentproto.BackendAntigravity) {
 		out = append(out, upgradeRootBackendButton{Label: "Antigravity 升级", CommandText: "/upgrade agy"})
 	}
+	if a.cachedUpgradeVisibleLocked(agentproto.BackendDeepSeek) {
+		out = append(out, upgradeRootBackendButton{Label: "DeepSeek 升级", CommandText: "/upgrade dsh"})
+	}
 	return out
 }
 

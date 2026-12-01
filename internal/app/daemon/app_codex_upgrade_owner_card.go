@@ -46,6 +46,8 @@ func ownerFlowCommandText(backend agentproto.Backend) string {
 		return "/upgrade opencode"
 	case agentproto.BackendAntigravity:
 		return "/upgrade agy"
+	case agentproto.BackendDeepSeek:
+		return "/upgrade dsh"
 	default:
 		return "/upgrade codex"
 	}

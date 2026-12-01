@@ -14,6 +14,7 @@ const (
 	BackendClaude      Backend = agentproto.BackendClaude
 	BackendOpenCode    Backend = agentproto.BackendOpenCode
 	BackendAntigravity Backend = agentproto.BackendAntigravity
+	BackendDeepSeek    Backend = agentproto.BackendDeepSeek
 )
 
 type UpgradeStrategy string
@@ -30,6 +31,9 @@ func NormalizeBackend(raw string) (Backend, bool) {
 	if trimmed == "agy" {
 		return BackendAntigravity, true
 	}
+	if trimmed == "dsh" {
+		return BackendDeepSeek, true
+	}
 	return agentproto.ParseBackend(agentproto.Backend(trimmed))
 }
 
@@ -43,6 +47,8 @@ func DisplayName(backend Backend) string {
 		return "OpenCode"
 	case BackendAntigravity:
 		return "Antigravity"
+	case BackendDeepSeek:
+		return "DeepSeek Harness"
 	default:
 		return string(backend)
 	}

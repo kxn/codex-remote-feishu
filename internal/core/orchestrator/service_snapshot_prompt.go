@@ -119,10 +119,14 @@ func modelConfigRecordEmpty(value state.ModelConfigRecord) bool {
 }
 
 func normalizeAccessModeForBackend(backend agentproto.Backend, value string) string {
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendAntigravity:
 		return state.NormalizeAntigravityRuntimeAccessMode(value)
+	case agentproto.BackendDeepSeek:
+		return state.NormalizeDeepSeekRuntimeAccessMode(value)
+	default:
+		return agentproto.NormalizeAccessMode(value)
 	}
-	return agentproto.NormalizeAccessMode(value)
 }
 
 func compactModelConfigForBackend(backend agentproto.Backend, value state.ModelConfigRecord) state.ModelConfigRecord {

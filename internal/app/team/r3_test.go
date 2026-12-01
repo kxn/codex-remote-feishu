@@ -90,6 +90,16 @@ func TestMemoryHomeStartupInjectionAndPromptCacheRule(t *testing.T) {
 		t.Fatalf("expected task list output from token file auth, got %q", outBuf.String())
 	}
 
+	// Verify TEAMCTL_AUTH_FILE works when TOKEN* env vars are stripped (DSH subprocess sandbox).
+	outBuf.Reset()
+	errBuf.Reset()
+	if err := RunCLIWithIO(ctx, []string{"task", "list"}, []string{
+		"TEAMCTL_AUTH_FILE=" + first.TokenFilePath,
+		"TEAMCTL_URL=" + srv.URL,
+	}, strings.NewReader(""), &outBuf, &errBuf); err != nil {
+		t.Fatalf("teamctl using TEAMCTL_AUTH_FILE failed: %v stderr=%s", err, errBuf.String())
+	}
+
 	// Finish turn 1 -> session becomes non-fresh -> turn 2 must NOT re-inject <memory-index>.
 	if err := coord.HandleCarrierTurnCompleted(ctx, first.RunID, "sess-cache-1", RunDone, "completed"); err != nil {
 		t.Fatal(err)

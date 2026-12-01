@@ -29,6 +29,9 @@ func applyTeamControlEnv(env []string, backend agentproto.Backend, req team.Carr
 		}
 		if strings.TrimSpace(req.TokenFilePath) != "" {
 			env = config.UpsertEnvValue(env, "TEAMCTL_TOKEN_FILE", strings.TrimSpace(req.TokenFilePath))
+			// DSH subprocess sandbox strips env vars matching /KEY|PASSWORD|SECRET|TOKEN/i;
+			// TEAMCTL_AUTH_FILE carries only the file path so teamctl still locates the token file.
+			env = config.UpsertEnvValue(env, "TEAMCTL_AUTH_FILE", strings.TrimSpace(req.TokenFilePath))
 		}
 		if strings.TrimSpace(req.TeamctlPath) != "" {
 			env = config.UpsertEnvValue(env, "CODEX_REMOTE_TEAMCTL_PATH", strings.TrimSpace(req.TeamctlPath))

@@ -10,6 +10,7 @@ import type {
   AntigravityModelsResponse,
   ClaudeProfileSummary,
   CodexProfileSummary,
+  DeepSeekProfileSummary,
   FeishuAppSummary,
   OpenCodeProfileSummary,
   TeamArchetypePreset,
@@ -33,6 +34,7 @@ type TeamSectionProps = {
   codexProfiles: CodexProfileSummary[];
   claudeProfiles: ClaudeProfileSummary[];
   openCodeProfiles: OpenCodeProfileSummary[];
+  deepSeekProfiles?: DeepSeekProfileSummary[];
 };
 
 type TeamSubTab = "roles" | "projects";
@@ -59,10 +61,17 @@ const backendOptions = [
   { value: "claude", label: "Claude Code" },
   { value: "opencode", label: "OpenCode" },
   { value: "antigravity", label: "Antigravity (agy)" },
+  { value: "deepseek", label: "DeepSeek Harness" },
 ] as const;
 
 export function TeamSection(props: TeamSectionProps) {
-  const { apps, codexProfiles, claudeProfiles, openCodeProfiles } = props;
+  const {
+    apps,
+    codexProfiles,
+    claudeProfiles,
+    openCodeProfiles,
+    deepSeekProfiles = [],
+  } = props;
   const [subTab, setSubTab] = useState<TeamSubTab>("roles");
   const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
   const [projects, setProjects] = useState<TeamProjectSummary[]>([]);
@@ -371,6 +380,7 @@ export function TeamSection(props: TeamSectionProps) {
     codexProfiles,
     claudeProfiles,
     openCodeProfiles,
+    deepSeekProfiles,
     antigravityModelsState.models,
     draft.modelProfile,
   );
@@ -850,6 +860,7 @@ function profilesForBackend(
   codexProfiles: CodexProfileSummary[],
   claudeProfiles: ClaudeProfileSummary[],
   openCodeProfiles: OpenCodeProfileSummary[],
+  deepSeekProfiles: DeepSeekProfileSummary[],
   antigravityModels: AntigravityModelOption[],
   currentModelProfile: string,
 ): Array<{ id: string; name: string }> {
@@ -858,6 +869,8 @@ function profilesForBackend(
       return claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
     case "opencode":
       return openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+    case "deepseek":
+      return deepSeekProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
     case "antigravity": {
       const items = antigravityModels.map((item) => ({
         id: item.id,
@@ -882,6 +895,8 @@ function backendLabel(backend: string): string {
       return "OpenCode";
     case "antigravity":
       return "Antigravity (agy)";
+    case "deepseek":
+      return "DeepSeek Harness";
     default:
       return "Codex";
   }

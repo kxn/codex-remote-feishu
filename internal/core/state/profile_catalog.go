@@ -25,6 +25,7 @@ const (
 	OAuthCodexProfileID  = "cp_oauth"
 
 	DefaultOpenCodeProfileID = "op_default"
+	DefaultDeepSeekProfileID = "default"
 )
 
 type CodexProfileRef struct {
@@ -59,6 +60,24 @@ type OpenCodeProfileSummary struct {
 	ProviderType    string `json:"providerType,omitempty"`
 	BaseURL         string `json:"baseURL,omitempty"`
 	Model           string `json:"model,omitempty"`
+	ContextWindow   int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
+	StatusCode      string `json:"statusCode,omitempty"`
+	Available       bool   `json:"available"`
+	BuiltIn         bool   `json:"builtIn,omitempty"`
+	Editable        bool   `json:"editable"`
+	Deletable       bool   `json:"deletable"`
+	HasAPIKey       bool   `json:"hasAPIKey,omitempty"`
+}
+
+type DeepSeekProfileSummary struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	ProviderType    string `json:"providerType,omitempty"`
+	BaseURL         string `json:"baseURL,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	VisionSupported bool   `json:"visionSupported,omitempty"`
 	ContextWindow   int    `json:"contextWindow,omitempty"`
 	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
 	StatusCode      string `json:"statusCode,omitempty"`

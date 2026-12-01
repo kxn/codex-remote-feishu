@@ -46,6 +46,7 @@ const (
 	upgradeCommandClaude      = upgradecontract.CommandClaude
 	upgradeCommandOpenCode    = upgradecontract.CommandOpenCode
 	upgradeCommandAntigravity = upgradecontract.CommandAntigravity
+	upgradeCommandDeepSeek    = upgradecontract.CommandDeepSeek
 	upgradeCommandDev         = upgradecontract.CommandDev
 	upgradeCommandLocal       = upgradecontract.CommandLocal
 )
@@ -108,6 +109,8 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendOpenCode)
 	case upgradeCommandAntigravity:
 		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendAntigravity)
+	case upgradeCommandDeepSeek:
+		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendDeepSeek)
 	case upgradeCommandDev:
 		if !install.CurrentBuildAllowsDevUpgrade() {
 			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_dev_unsupported", "当前构建不支持 `/upgrade dev`。如需 dev 构建升级，请使用 dev flavor 的源码构建。")}

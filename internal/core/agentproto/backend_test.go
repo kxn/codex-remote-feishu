@@ -48,6 +48,12 @@ func TestParseBackendDistinguishesEmptyLegacyDefaultFromUnknown(t *testing.T) {
 	if got, ok := ParseBackend(" agy "); got != BackendAntigravity || !ok {
 		t.Fatalf("ParseBackend(agy) = %q/%v, want antigravity/true", got, ok)
 	}
+	if got, ok := ParseBackend(" DEEPSEEK "); got != BackendDeepSeek || !ok {
+		t.Fatalf("ParseBackend(deepseek) = %q/%v, want deepseek/true", got, ok)
+	}
+	if got, ok := ParseBackend(" dsh "); got != BackendDeepSeek || !ok {
+		t.Fatalf("ParseBackend(dsh) = %q/%v, want deepseek/true", got, ok)
+	}
 	if got, ok := ParseBackend("mystery"); got != "" || ok {
 		t.Fatalf("ParseBackend(unknown) = %q/%v, want empty/false", got, ok)
 	}
@@ -66,6 +72,22 @@ func TestAntigravityBackendIdentityAndCapabilities(t *testing.T) {
 	}
 	if caps.ThreadShellCommand || caps.PromptPrediction || caps.VSCodeMode {
 		t.Fatalf("antigravity default capabilities should not overstate unsupported features: %#v", caps)
+	}
+}
+
+func TestDeepSeekBackendIdentityAndCapabilities(t *testing.T) {
+	if got := NormalizeBackend("dsh"); got != BackendDeepSeek {
+		t.Fatalf("NormalizeBackend(dsh) = %q, want %q", got, BackendDeepSeek)
+	}
+	if got := BackendDisplayName(BackendDeepSeek); got != "DeepSeek Harness" {
+		t.Fatalf("BackendDisplayName(deepseek) = %q", got)
+	}
+	caps := DefaultCapabilitiesForBackend(BackendDeepSeek)
+	if !caps.ThreadsRefresh || !caps.RequestRespond || !caps.SessionCatalog || !caps.ModelCatalog || !caps.ResumeByThreadID || !caps.RequiresCWDForResume {
+		t.Fatalf("deepseek required capabilities missing: %#v", caps)
+	}
+	if caps.TurnSteer || caps.ThreadShellCommand || caps.PromptPrediction || caps.VSCodeMode {
+		t.Fatalf("deepseek default capabilities should not overstate unsupported features: %#v", caps)
 	}
 }
 

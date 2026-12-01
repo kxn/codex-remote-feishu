@@ -65,6 +65,8 @@ func reviewExecutorMatchesBackend(executor state.ReviewExecutorKind, backend age
 		return executor == state.ReviewExecutorOpenCodeACPFork
 	case agentproto.BackendAntigravity:
 		return executor == state.ReviewExecutorAntigravityACPNew
+	case agentproto.BackendDeepSeek:
+		return executor == state.ReviewExecutorDeepSeekACPNew
 	default:
 		return false
 	}
@@ -434,7 +436,7 @@ func (s *Service) reviewSessionCloseEvents(surface *state.SurfaceConsoleRecord, 
 	if s == nil || surface == nil || session == nil {
 		return nil
 	}
-	if session.ExecutorKind != state.ReviewExecutorAntigravityACPNew {
+	if session.ExecutorKind != state.ReviewExecutorAntigravityACPNew && session.ExecutorKind != state.ReviewExecutorDeepSeekACPNew {
 		return nil
 	}
 	threadID := strings.TrimSpace(session.ReviewThreadID)

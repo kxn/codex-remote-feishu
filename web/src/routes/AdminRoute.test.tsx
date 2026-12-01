@@ -9,6 +9,8 @@ import {
   makeBootstrap,
   makeClaudeProfile,
   makeCodexProfile,
+  makeDeepSeekProfile,
+  makeDeepSeekSettings,
   makeImageStagingStatus,
   makeLogsStorageStatus,
   makeOpenCodeProfile,
@@ -41,6 +43,16 @@ function withClaudeProfiles(
     "/g/demo/api/admin/opencode/profiles": {
       body: {
         profiles: [makeOpenCodeProfile()],
+      },
+    },
+    "/api/admin/deepseek/profiles": {
+      body: {
+        profiles: [makeDeepSeekProfile()],
+      },
+    },
+    "/g/demo/api/admin/deepseek/profiles": {
+      body: {
+        profiles: [makeDeepSeekProfile()],
       },
     },
     ...routes,
@@ -1388,6 +1400,39 @@ describe("AdminRoute", () => {
     expect(JSON.parse(String(putCall?.init?.body))).toEqual({
       promptInjectionMode: "system_prompt_append",
     });
+  });
+
+  it("opens DeepSeek backend settings tab lazily and renders dsh environment status", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    const { calls } = installMockFetch(
+      makeSingleRobotAdminRoutes(makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" }), {
+        "/api/admin/deepseek/settings": {
+          body: makeDeepSeekSettings({
+            binaryAvailable: true,
+            nodeSupported: false,
+            nodeVersion: "22.14.0",
+            minimumNodeVersion: "24.9.0",
+          }),
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "对话后端");
+    expect(await screen.findByRole("heading", { name: "Claude" })).toBeInTheDocument();
+    expect(
+      calls.some((call) => call.path === "/api/admin/deepseek/settings"),
+    ).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "DeepSeek" }));
+    expect(
+      await screen.findByRole("heading", { name: "DeepSeek Harness (dsh)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("本机 dsh 可用")).toBeInTheDocument();
+    expect(
+      screen.getByText(/DeepSeek Harness 需要 Node\.js >= 24\.9\.0/),
+    ).toBeInTheDocument();
   });
 
   it("exports full-manifest scopes when self_manage is missing and hints when events require publishing first", async () => {

@@ -109,6 +109,10 @@ func (s *Service) enqueueQueueItemWithTarget(surface *state.SurfaceConsoleRecord
 			frozenOverride.AccessMode = agentproto.AccessModeConfirm
 		}
 	}
+	if dispatchPlan.Purpose == agentproto.PromptPurposeReview && s.surfaceBackend(surface) == agentproto.BackendDeepSeek {
+		frozenPlanMode = state.PlanModeSettingOn
+		frozenOverride.AccessMode = "plan"
+	}
 	codexAdmissionRef := s.freezeCodexAdmissionRefForPrompt(surface)
 	codexConnectionContract := s.freezeCodexConnectionContractForPrompt(surface)
 	codexThreadPolicy := s.freezeCodexThreadPolicyForPrompt(surface)

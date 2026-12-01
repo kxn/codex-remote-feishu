@@ -40,22 +40,26 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	codexProfileID := record.CodexProfileID
 	claudeProfileID := NormalizeDesiredClaudeProfileID(record.ClaudeProfileID)
 	openCodeProfileID := NormalizeDesiredOpenCodeProfileID(record.OpenCodeProfileID)
+	deepSeekProfileID := NormalizeDesiredDeepSeekProfileID(record.DeepSeekProfileID)
 	contract := NormalizeSurfaceBackendContract(SurfaceBackendContract{
 		ProductMode:       record.ProductMode,
 		Backend:           record.Backend,
 		CodexProfileID:    codexProfileID,
 		ClaudeProfileID:   claudeProfileID,
 		OpenCodeProfileID: openCodeProfileID,
+		DeepSeekProfileID: deepSeekProfileID,
 	})
 	record.ProductMode = contract.ProductMode
 	record.Backend = contract.Backend
 	record.CodexProfileID = codexProfileID
 	record.ClaudeProfileID = claudeProfileID
 	record.OpenCodeProfileID = openCodeProfileID
+	record.DeepSeekProfileID = deepSeekProfileID
 	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	record.OpenCodePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
 	record.AntigravityPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, record.AntigravityPromptOverride)
+	record.DeepSeekPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendDeepSeek, record.DeepSeekPromptOverride)
 	activeOverride := NormalizePromptOverrideForBackend(record.Backend, record.PromptOverride)
 	if BotBackendPromptOverride(record, record.Backend) == (ModelConfigRecord{}) && activeOverride != (ModelConfigRecord{}) {
 		SetBotBackendPromptOverride(&record, record.Backend, activeOverride)
@@ -94,6 +98,8 @@ func BotBackendPromptOverride(record BotCapabilitySettingsRecord, backend agentp
 		return NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
 	case agentproto.BackendAntigravity:
 		return NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, record.AntigravityPromptOverride)
+	case agentproto.BackendDeepSeek:
+		return NormalizePromptOverrideForBackend(agentproto.BackendDeepSeek, record.DeepSeekPromptOverride)
 	default:
 		return NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	}
@@ -112,6 +118,8 @@ func SetBotBackendPromptOverride(record *BotCapabilitySettingsRecord, backend ag
 		record.OpenCodePromptOverride = normalizedOverride
 	case agentproto.BackendAntigravity:
 		record.AntigravityPromptOverride = normalizedOverride
+	case agentproto.BackendDeepSeek:
+		record.DeepSeekPromptOverride = normalizedOverride
 	default:
 		record.CodexPromptOverride = normalizedOverride
 	}
@@ -131,7 +139,7 @@ func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {
 
 func DefaultEffectiveAccessModeForBackend(backend agentproto.Backend) string {
 	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendOpenCode, agentproto.BackendAntigravity:
+	case agentproto.BackendOpenCode, agentproto.BackendAntigravity, agentproto.BackendDeepSeek:
 		return ""
 	default:
 		return agentproto.AccessModeFullAccess
@@ -152,6 +160,12 @@ func NormalizePromptOverrideForBackend(backend agentproto.Backend, record ModelC
 			Model:           strings.TrimSpace(record.Model),
 			ReasoningEffort: NormalizeAntigravityReasoningEffort(record.ReasoningEffort),
 			AccessMode:      NormalizeAntigravityRuntimeAccessMode(rawAccessMode),
+		}
+	case agentproto.BackendDeepSeek:
+		return ModelConfigRecord{
+			Model:           strings.TrimSpace(record.Model),
+			ReasoningEffort: NormalizeDeepSeekReasoningEffort(record.ReasoningEffort),
+			AccessMode:      NormalizeDeepSeekRuntimeAccessMode(rawAccessMode),
 		}
 	case agentproto.BackendClaude:
 		record.ReasoningEffort = NormalizeClaudeReasoningEffort(record.ReasoningEffort)
@@ -190,6 +204,7 @@ func BotCapabilitySettingsContract(record BotCapabilitySettingsRecord) SurfaceBa
 		CodexProfileID:    normalized.CodexProfileID,
 		ClaudeProfileID:   normalized.ClaudeProfileID,
 		OpenCodeProfileID: normalized.OpenCodeProfileID,
+		DeepSeekProfileID: normalized.DeepSeekProfileID,
 	})
 }
 

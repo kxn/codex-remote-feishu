@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-11-27`
-> Summary: 新增飞书手机端 AI 团队可见性与默认协作升级设计文档索引（docs/inprogress/feishu-mobile-team-visibility-design.md）。
+> Updated: `2026-12-01`
+> Summary: 新增 DeepSeek Harness (`dsh --profile acp`) 后端接入设计文档索引（docs/inprogress/deepseek-acp-backend-design.md）。
 
 ## 1. 适用范围
 
@@ -189,6 +189,7 @@
 - [codex-app-server-state-machine-audit.md](./inprogress/codex-app-server-state-machine-audit.md)
 - [codex-claude-subagent-model-design.md](./inprogress/codex-claude-subagent-model-design.md)
 - [codex-claude-profile-instruction-design.md](./inprogress/codex-claude-profile-instruction-design.md)
+- [deepseek-acp-backend-design.md](./inprogress/deepseek-acp-backend-design.md) — DeepSeek Harness (`dsh --profile acp`) 多 Profile + 本机默认后端接入设计、真机探针事实与副作用防护。
 - [final-message-feidex-audit.md](./inprogress/final-message-feidex-audit.md)
 - [opencode-acp-backend-implementation-design.md](./inprogress/opencode-acp-backend-implementation-design.md)
 - [relay-daemon-autostart-design.md](./inprogress/relay-daemon-autostart-design.md)

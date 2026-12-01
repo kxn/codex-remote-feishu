@@ -80,6 +80,16 @@ func TestDetect(t *testing.T) {
 			want: Decision{Role: RoleWrapper, Args: []string{"antigravity-acp", "--verbose"}},
 		},
 		{
+			name: "deepseek acp enters wrapper",
+			args: []string{"deepseek-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"deepseek-acp", "--verbose"}},
+		},
+		{
+			name: "explicit wrapper deepseek acp enters wrapper",
+			args: []string{"wrapper", "deepseek-acp", "--verbose"},
+			want: Decision{Role: RoleWrapper, Args: []string{"deepseek-acp", "--verbose"}},
+		},
+		{
 			name: "daemon role",
 			args: []string{"daemon"},
 			want: Decision{Role: RoleDaemon},
@@ -155,12 +165,12 @@ func TestDetect(t *testing.T) {
 		{
 			name:    "wrapper resume rejected",
 			args:    []string{"wrapper", "resume", "--thread", "abc"},
-			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, or antigravity-acp mode",
+			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode",
 		},
 		{
 			name:    "explicit wrapper rejects codex root config before daemon",
 			args:    []string{"wrapper", "-c", "features.code_mode_host=true", "daemon"},
-			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, or antigravity-acp mode",
+			wantErr: "wrapper only supports app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode",
 		},
 		{
 			name: "wrapper opencode-acp accepted",
@@ -170,7 +180,7 @@ func TestDetect(t *testing.T) {
 		{
 			name:    "empty wrapper rejected",
 			args:    []string{"wrapper"},
-			wantErr: "wrapper requires app-server, claude-app-server, opencode-acp, or antigravity-acp arguments",
+			wantErr: "wrapper requires app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp arguments",
 		},
 	}
 

@@ -238,6 +238,7 @@ func (a *App) currentSurfaceResumeEntryLocked(surface *state.SurfaceConsoleRecor
 		ClaudeProfileID:      strings.TrimSpace(a.service.SurfaceClaudeProfileID(surface.SurfaceSessionID)),
 		OpenCodeProfileID:    strings.TrimSpace(a.service.SurfaceOpenCodeProfileID(surface.SurfaceSessionID)),
 		OpenCodeAdmissionRef: state.NormalizeOpenCodeAdmissionRef(surface.OpenCodeAdmissionRef),
+		DeepSeekProfileID:    strings.TrimSpace(a.service.SurfaceDeepSeekProfileID(surface.SurfaceSessionID)),
 		Verbosity:            string(state.NormalizeSurfaceVerbosity(surface.Verbosity)),
 		AccessMode:           strings.TrimSpace(surface.PromptOverride.AccessMode),
 		PlanMode:             string(state.NormalizePlanModeSetting(surface.PlanMode)),
@@ -258,7 +259,7 @@ func (a *App) currentSurfaceResumeEntryLocked(surface *state.SurfaceConsoleRecor
 			entry.ResumeHeadless = target.ResumeHeadless
 		} else if previous, ok := a.surfaceResumeRuntime.store.Get(entry.SurfaceSessionID); ok {
 			if previousSurfaceResumeTargetMatchesWorkspace(previous, effectiveWorkspaceKey) {
-				if shouldResetOpenCodeResumeTarget(previous, entry) {
+				if shouldResetOpenCodeResumeTarget(previous, entry) || shouldResetDeepSeekResumeTarget(previous, entry) {
 					entry.ResumeWorkspaceKey = state.ResolveHeadlessResumeWorkspaceKey(previous.ResumeWorkspaceKey, previous.ResumeThreadCWD)
 					entry.ResumeRouteMode = ""
 					if entry.ResumeWorkspaceKey != "" {
@@ -572,6 +573,7 @@ func sameSurfaceResumeRecoveryTarget(left, right surfaceresume.Entry) bool {
 		strings.TrimSpace(left.CodexProfileID) == strings.TrimSpace(right.CodexProfileID) &&
 		strings.TrimSpace(left.ClaudeProfileID) == strings.TrimSpace(right.ClaudeProfileID) &&
 		strings.TrimSpace(left.OpenCodeProfileID) == strings.TrimSpace(right.OpenCodeProfileID) &&
+		strings.TrimSpace(left.DeepSeekProfileID) == strings.TrimSpace(right.DeepSeekProfileID) &&
 		strings.TrimSpace(left.ResumeRouteMode) == strings.TrimSpace(right.ResumeRouteMode) &&
 		left.ResumeHeadless == right.ResumeHeadless
 	if !commonMatch {

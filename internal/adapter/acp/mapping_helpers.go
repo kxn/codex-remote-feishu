@@ -30,26 +30,45 @@ func permissionOptionStyle(option permissionOption) string {
 }
 
 func resolvePermissionOptionID(response map[string]any) string {
+	return resolvePermissionOptionIDWithOptions(response, nil)
+}
+
+func resolvePermissionOptionIDWithOptions(response map[string]any, options []permissionOption) string {
 	if id := strings.TrimSpace(xutil.LookupStringFromAny(response["optionId"])); id != "" {
 		return id
 	}
 	if decision := strings.TrimSpace(xutil.LookupStringFromAny(response["decision"])); decision != "" {
-		switch decision {
+		switch strings.ToLower(decision) {
 		case "accept", "approved", "allow", "once":
-			return "once"
+			return deepseekPermissionFallbackOptionID(options, true)
+		case "acceptforsession", "allow_always", "always":
+			for _, opt := range options {
+				kind := strings.ToLower(strings.TrimSpace(opt.Kind))
+				id := strings.ToLower(strings.TrimSpace(opt.ID))
+				if (strings.Contains(kind, "allow") && (strings.Contains(kind, "always") || strings.Contains(kind, "session"))) ||
+					strings.Contains(id, "always") || strings.Contains(id, "session") {
+					return opt.ID
+				}
+			}
+			return deepseekPermissionFallbackOptionID(options, true)
 		case "decline", "reject", "denied":
-			return "reject"
+			return deepseekPermissionFallbackOptionID(options, false)
 		default:
 			return decision
 		}
 	}
 	if approved, ok := response["approved"].(bool); ok {
-		if approved {
-			return "once"
-		}
-		return "reject"
+		return deepseekPermissionFallbackOptionID(options, approved)
 	}
 	return ""
+}
+
+func isPermissionCancelResponse(response map[string]any) bool {
+	if strings.TrimSpace(xutil.LookupStringFromAny(response["optionId"])) != "" {
+		return false
+	}
+	decision := strings.ToLower(strings.TrimSpace(xutil.LookupStringFromAny(response["decision"])))
+	return decision == "cancel" || decision == "cancelled"
 }
 
 func permissionApprovalGrant(optionID string, options []permissionOption) string {
@@ -85,7 +104,8 @@ func permissionApprovalGrant(optionID string, options []permissionOption) string
 }
 
 func toolItemKind(update map[string]any) string {
-	switch normalizeToolKind(xutil.LookupStringFromAny(update["kind"])) {
+	effKind, mcpServer, mcpTool := effectiveToolKind(update, nil)
+	switch effKind {
 	case "bash", "execute", "shell", "terminal":
 		return "command_execution"
 	case "edit", "write", "apply_patch", "patch":
@@ -99,6 +119,9 @@ func toolItemKind(update map[string]any) string {
 	case "mcp", "mcp_tool", "mcp_tool_call":
 		return "mcp_tool_call"
 	default:
+		if mcpServer != "" && mcpTool != "" {
+			return "mcp_tool_call"
+		}
 		if rawInput, _ := update["rawInput"].(map[string]any); rawInput != nil {
 			if xutil.LookupStringFromAny(rawInput["server"]) != "" && xutil.LookupStringFromAny(rawInput["tool"]) != "" {
 				return "mcp_tool_call"
@@ -119,18 +142,29 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 		metadata["kind"] = kind
 	}
 	effectiveKind := xutil.FirstNonEmpty(kind, xutil.MetadataString(metadata, "kind"))
+	if normalizeToolKind(effectiveKind) == "other" || effectiveKind == "" {
+		if title := strings.TrimSpace(xutil.LookupStringFromAny(update["title"])); title != "" {
+			metadata["title"] = title
+		}
+	}
+	effectiveTitle := xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["title"]), xutil.MetadataString(metadata, "title"))
 	rawInput := opencodeRawInput(update, metadata)
 	if rawInput != nil {
 		metadata["rawInput"] = xutil.CloneMap(rawInput)
 		metadata["arguments"] = xutil.CloneMap(rawInput)
 	}
-	itemKind := toolItemKind(map[string]any{"kind": effectiveKind, "rawInput": rawInput})
-	if itemKind == "" && effectiveKind == "" {
+	probeUpdate := map[string]any{"kind": effectiveKind, "title": effectiveTitle, "rawInput": rawInput}
+	itemKind := toolItemKind(probeUpdate)
+	if itemKind == "" && effectiveKind == "" && effectiveTitle == "" {
 		itemKind = toolItemKind(update)
 	}
+	effKind, mcpServer, mcpTool := effectiveToolKind(probeUpdate, metadata)
 	opencodeToolName := opencodeToolIdentity(update, metadata, effectiveKind, itemKind)
 	if opencodeToolName != "" {
 		metadata["opencodeToolName"] = opencodeToolName
+	} else if normalizeToolKind(effectiveKind) == "other" && isExplorationToolKind(effKind) {
+		metadata["opencodeToolName"] = effKind
+		opencodeToolName = effKind
 	}
 	toolName := opencodeToolDisplayName(update, effectiveKind, opencodeToolName, rawInput)
 	if toolName != "" {
@@ -141,7 +175,7 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 		if command := firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line"); command != "" {
 			metadata["command"] = command
 		}
-		if cwd := firstMapString(rawInput, "cwd"); cwd != "" {
+		if cwd := firstMapString(rawInput, "cwd", "workdir"); cwd != "" {
 			metadata["cwd"] = cwd
 		}
 	case "file_change":
@@ -158,15 +192,15 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 			metadata["subagentType"] = subagentType
 		}
 	case "mcp_tool_call":
-		if server := firstMapString(rawInput, "server", "serverName", "mcpServer"); server != "" {
+		if server := xutil.FirstNonEmpty(firstMapString(rawInput, "server", "serverName", "mcpServer"), mcpServer); server != "" {
 			metadata["server"] = server
 		}
-		if tool := firstMapString(rawInput, "tool", "toolName", "name"); tool != "" {
+		if tool := xutil.FirstNonEmpty(firstMapString(rawInput, "tool", "toolName", "name"), mcpTool); tool != "" {
 			metadata["tool"] = tool
 		}
 	case "dynamic_tool_call":
 		metadata["suppressFinalText"] = true
-		if isExplorationToolKind(xutil.FirstNonEmpty(opencodeToolName, effectiveKind)) {
+		if isExplorationToolKind(xutil.FirstNonEmpty(opencodeToolName, effKind, effectiveKind)) {
 			metadata["semanticKind"] = "exploration"
 		} else {
 			metadata["semanticKind"] = "generic_tool"
@@ -178,9 +212,10 @@ func opencodeToolMetadata(update map[string]any, previous map[string]any) map[st
 func opencodeToolCompletionMetadata(metadata map[string]any, update map[string]any) map[string]any {
 	out := opencodeToolMetadata(update, metadata)
 	effectiveKind := xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["kind"]), xutil.MetadataString(out, "kind"))
+	effectiveTitle := xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["title"]), xutil.MetadataString(out, "title"))
 	rawInput := opencodeRawInput(update, out)
-	itemKind := toolItemKind(map[string]any{"kind": effectiveKind, "rawInput": rawInput})
-	if itemKind == "" && effectiveKind == "" {
+	itemKind := toolItemKind(map[string]any{"kind": effectiveKind, "title": effectiveTitle, "rawInput": rawInput})
+	if itemKind == "" && effectiveKind == "" && effectiveTitle == "" {
 		itemKind = toolItemKind(update)
 	}
 	if rawOutput := xutil.CloneJSONValue(update["rawOutput"]); rawOutput != nil {
@@ -195,6 +230,15 @@ func opencodeToolCompletionMetadata(metadata map[string]any, update map[string]a
 			if itemKind == "mcp_tool_call" {
 				mergeOpenCodeMCPResultMetadata(out, output)
 			}
+		}
+	}
+	if contentText := strings.TrimSpace(historyContentText(update["content"])); contentText != "" {
+		if xutil.MetadataString(out, "output") == "" {
+			out["output"] = contentText
+		}
+		if strings.EqualFold(strings.TrimSpace(xutil.LookupStringFromAny(update["status"])), "failed") &&
+			xutil.MetadataString(out, "error") == "" && xutil.MetadataString(out, "errorMessage") == "" {
+			out["error"] = contentText
 		}
 	}
 	if errorMessage := firstMapString(update, "error", "errorMessage", "message"); errorMessage != "" {
@@ -291,11 +335,13 @@ func opencodeToolExploration(metadata map[string]any) *agentproto.ExplorationAct
 		return nil
 	}
 	kind := xutil.MetadataString(metadata, "kind")
+	title := xutil.MetadataString(metadata, "title")
 	rawInput := opencodeRawInput(nil, metadata)
-	if toolItemKind(map[string]any{"kind": kind, "rawInput": rawInput}) != "dynamic_tool_call" {
+	if toolItemKind(map[string]any{"kind": kind, "title": title, "rawInput": rawInput}) != "dynamic_tool_call" {
 		return nil
 	}
-	explorationKind := xutil.FirstNonEmpty(xutil.MetadataString(metadata, "opencodeToolName"), kind)
+	effKind, _, _ := effectiveToolKind(nil, metadata)
+	explorationKind := xutil.FirstNonEmpty(xutil.MetadataString(metadata, "opencodeToolName"), effKind, kind)
 	if !isExplorationToolKind(explorationKind) {
 		return nil
 	}
@@ -529,9 +575,10 @@ func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) stri
 	if strings.TrimSpace(backendLabel) == "" {
 		backendLabel = "OpenCode"
 	}
-	kind := normalizeToolKind(xutil.LookupStringFromAny(toolCall["kind"]))
+	kind, _, _ := effectiveToolKind(toolCall, nil)
 	rawInput := permissionRawInputMap(toolCall)
 	title := strings.TrimSpace(xutil.LookupStringFromAny(toolCall["title"]))
+	var body string
 	switch kind {
 	case "bash", "execute", "shell", "terminal":
 		command := firstMapString(rawInput, "cmd", "command", "CommandLine", "command_line")
@@ -545,25 +592,27 @@ func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) stri
 		if cwd := firstMapString(rawInput, "cwd"); cwd != "" {
 			lines = append(lines, "工作目录："+cwd)
 		}
-		return strings.Join(lines, "\n")
+		body = strings.Join(lines, "\n")
 	case "read":
 		path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")
 		if path == "" {
 			path = permissionLocationPath(toolCall)
 		}
 		if path != "" {
-			return backendLabel + " 请求读取文件：\n" + path
+			body = backendLabel + " 请求读取文件：\n" + path
+		} else {
+			body = backendLabel + " 请求读取文件。"
 		}
-		return backendLabel + " 请求读取文件。"
 	case "grep", "glob", "list", "ls", "search":
 		pattern := firstMapString(rawInput, "pattern", "glob", "query", "Pattern", "Query")
 		if pattern == "" {
 			pattern = title
 		}
 		if pattern != "" {
-			return backendLabel + " 请求搜索：\n" + pattern
+			body = backendLabel + " 请求搜索：\n" + pattern
+		} else {
+			body = backendLabel + " 请求搜索。"
 		}
-		return backendLabel + " 请求搜索。"
 	case "edit", "write", "apply_patch", "patch":
 		path := firstMapString(rawInput, "filePath", "file_path", "path", "Path", "AbsolutePath", "TargetFile")
 		if path == "" {
@@ -581,13 +630,14 @@ func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) stri
 			}
 			lines = append(lines, "", "改动内容：", diff)
 		}
-		return strings.Join(lines, "\n")
+		body = strings.Join(lines, "\n")
 	case "fetch", "web_fetch", "websearch", "web_search":
 		url := firstMapString(rawInput, "url", "uri")
 		if url != "" {
-			return backendLabel + " 请求访问网络：\n" + url
+			body = backendLabel + " 请求访问网络：\n" + url
+		} else {
+			body = backendLabel + " 请求访问网络。"
 		}
-		return backendLabel + " 请求访问网络。"
 	default:
 		toolName := xutil.FirstNonEmpty(
 			xutil.LookupStringFromAny(toolCall["tool"]),
@@ -600,14 +650,19 @@ func acpPermissionRequestBody(backendLabel string, toolCall map[string]any) stri
 			toolName = backendLabel + " tool"
 		}
 		if len(rawInput) != 0 {
-			return backendLabel + " 请求调用工具：" + toolName + "\n" + xutil.CompactJSON(rawInput)
+			body = backendLabel + " 请求调用工具：" + toolName + "\n" + xutil.CompactJSON(rawInput)
+		} else {
+			body = backendLabel + " 请求调用工具：" + toolName
 		}
-		return backendLabel + " 请求调用工具：" + toolName
 	}
+	if justification := firstMapString(rawInput, "justification"); justification != "" {
+		body += "\n原因：" + justification
+	}
+	return body
 }
 
 func opencodePermissionRequestMetadata(toolCall map[string]any, prompt *agentproto.RequestPrompt) map[string]any {
-	kind := normalizeToolKind(xutil.LookupStringFromAny(toolCall["kind"]))
+	kind, _, _ := effectiveToolKind(toolCall, nil)
 	rawInput := permissionRawInputMap(toolCall)
 	metadata := map[string]any{
 		"requestType":   "approval",
@@ -676,9 +731,13 @@ func (t *Translator) todoPlanEvent(turn *turnState, sessionID string, item *item
 func normalizeACPRPCError(dialect Dialect, errorPayload any, defaults agentproto.ErrorInfo) agentproto.ErrorInfo {
 	prefix := "opencode"
 	label := "OpenCode"
-	if normalizeDialect(dialect) == DialectAntigravity {
+	switch normalizeDialect(dialect) {
+	case DialectAntigravity:
 		prefix = "antigravity"
 		label = "Antigravity"
+	case DialectDeepSeek:
+		prefix = "deepseek"
+		label = "DeepSeek Harness"
 	}
 	payload, _ := errorPayload.(map[string]any)
 	message := strings.TrimSpace(xutil.LookupStringFromAny(payload["message"]))
@@ -693,8 +752,18 @@ func normalizeACPRPCError(dialect Dialect, errorPayload any, defaults agentproto
 		code = prefix + "_auth_required"
 		if normalizeDialect(dialect) == DialectAntigravity {
 			message = "Antigravity CLI 尚未登录（Authentication required）。请先在宿主机执行 `agy acp --login` 或交互运行 `agy` 完成登录后重试。"
+		} else if normalizeDialect(dialect) == DialectDeepSeek {
+			message = "DeepSeek Harness 尚未完成凭据鉴权（Authentication required）。请检查 Profile API Key 或在宿主机执行 `dsh` 完成登录后重试。"
 		}
-	case strings.Contains(lower, "session") && (strings.Contains(lower, "not found") || strings.Contains(lower, "missing")):
+	case normalizeDialect(dialect) == DialectDeepSeek &&
+		(strings.Contains(lower, "already owned") || strings.Contains(lower, "writer-held") || strings.Contains(lower, "session.lock")):
+		code = "deepseek_session_busy"
+		message = "该 DeepSeek 会话正被本机另一个 dsh 进程（例如 dsh --profile web）占用写锁，无法同时从此模式写入。请先在另一端停止/关闭该会话，或新建会话后重试。"
+	case normalizeDialect(dialect) == DialectDeepSeek &&
+		strings.Contains(lower, "image") && (strings.Contains(lower, "not support") || strings.Contains(lower, "unsupported") || strings.Contains(lower, "does not support") || strings.Contains(lower, "not advertised") || strings.Contains(lower, "does not declare")):
+		code = "deepseek_image_not_supported"
+		message = "当前 DeepSeek 模型未声明支持图片输入（请切换支持视觉的模型，或启用视觉辅助后再试）。"
+	case strings.Contains(lower, "unknown session") || (strings.Contains(lower, "session") && (strings.Contains(lower, "not found") || strings.Contains(lower, "missing") || strings.Contains(lower, "not resumable") || strings.Contains(lower, "already active"))):
 		code = prefix + "_session_not_found"
 	case strings.Contains(lower, "invalid model") || strings.Contains(lower, "unknown model") || strings.Contains(lower, "model") && strings.Contains(lower, "not found"):
 		code = prefix + "_invalid_model"

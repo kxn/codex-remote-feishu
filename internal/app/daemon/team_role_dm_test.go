@@ -309,7 +309,7 @@ func TestRoleDMCarrierExecutionPreservesRoleKitAndLongReplyAndStop(t *testing.T)
 	if gotPath := envLookup(launch1.opts.Env, "PATH"); !strings.HasPrefix(gotPath, filepath.Join(wantRoleHome, "bin")) {
 		t.Fatalf("expected PATH prefixed with role bin dir, got %q", gotPath)
 	}
-	for _, forbiddenEnv := range []string{"TEAMCTL_URL", "TEAMCTL_TOKEN", "TEAMCTL_TOKEN_FILE", "CODEX_REMOTE_TEAM_HOME"} {
+	for _, forbiddenEnv := range []string{"TEAMCTL_URL", "TEAMCTL_TOKEN", "TEAMCTL_TOKEN_FILE", "TEAMCTL_AUTH_FILE", "CODEX_REMOTE_TEAM_HOME"} {
 		if got := envLookup(launch1.opts.Env, forbiddenEnv); got != "" {
 			t.Fatalf("Role DM must NOT inject %s, got %q", forbiddenEnv, got)
 		}

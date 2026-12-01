@@ -72,6 +72,12 @@ export function installMockFetch(routes: Record<string, MockHandler>) {
             available: false,
             mode: "follow_shell",
           },
+          {
+            backend: "deepseek",
+            displayName: "DeepSeek Harness",
+            available: false,
+            mode: "follow_shell",
+          },
         ],
         checks: [
           {
@@ -121,6 +127,44 @@ export function installMockFetch(routes: Record<string, MockHandler>) {
           "Content-Type": "application/json",
         },
       });
+    }
+    if (!handler && url.pathname.endsWith("/api/admin/deepseek/profiles")) {
+      return new Response(
+        JSON.stringify({
+          profiles: [
+            {
+              id: "default",
+              name: "本机默认",
+              hasAPIKey: false,
+              available: true,
+              builtIn: true,
+              persisted: false,
+              readOnly: true,
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }
+    if (!handler && url.pathname.endsWith("/api/admin/deepseek/settings")) {
+      return new Response(
+        JSON.stringify({
+          settings: {},
+          resolvedBinary: "/usr/local/bin/dsh",
+          binaryAvailable: true,
+          nodeVersion: "24.9.0",
+          nodeSupported: true,
+          minimumNodeVersion: "24.9.0",
+          nativeConfigured: true,
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }
     if (!handler) {
       throw new Error(`Unhandled fetch for ${method} ${path}`);

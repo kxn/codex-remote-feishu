@@ -134,6 +134,9 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	if catalog, err := newDaemonPersistedThreadCatalog(loadedConfig.Config.Antigravity.StateDBPath, log.Printf); err != nil {
 		log.Printf("persisted thread catalog disabled: %v", err)
 	} else if catalog != nil {
+		if strings.TrimSpace(loadedConfig.Config.DeepSeek.HomeDir) != "" {
+			catalog.RefreshDeepSeek(loadedConfig.Config.DeepSeek.HomeDir, log.Printf)
+		}
 		app.SetPersistedThreadCatalog(catalog)
 	}
 	app.ConfigureAdmin(AdminRuntimeOptions{

@@ -102,6 +102,8 @@ func newBackendRuntime(cfg Config) backendRuntime {
 		}
 	case agentproto.BackendAntigravity:
 		return newAntigravityBackendRuntime(cfg)
+	case agentproto.BackendDeepSeek:
+		return newDeepSeekBackendRuntime(cfg)
 	default:
 		return &codexBackendRuntime{
 			translator:   codex.NewTranslator(cfg.InstanceID),

@@ -224,10 +224,10 @@ func TestRefreshUpgradeVisibilityCacheSingleFlight(t *testing.T) {
 	gateway := newLifecycleGateway()
 	app, _ := newUpgradeTestApp(t, gateway)
 
-	// Calling cachedUpgradeVisibleLocked across all 4 backends on cold cache must start at most 1 refresh.
+	// Calling cachedUpgradeVisibleLocked across all 5 backends on cold cache must start at most 1 refresh.
 	app.mu.Lock()
 	var triggered int
-	for _, b := range []agentproto.Backend{agentproto.BackendCodex, agentproto.BackendClaude, agentproto.BackendOpenCode, agentproto.BackendAntigravity} {
+	for _, b := range []agentproto.Backend{agentproto.BackendCodex, agentproto.BackendClaude, agentproto.BackendOpenCode, agentproto.BackendAntigravity, agentproto.BackendDeepSeek} {
 		if app.cachedUpgradeVisibleLocked(b) {
 			t.Fatalf("expected %s to be hidden with empty PATH", b)
 		}
@@ -247,7 +247,7 @@ func TestRefreshUpgradeVisibilityCacheSingleFlight(t *testing.T) {
 		refreshing := app.codexUpgradeRuntime.VisibilityCacheRefreshing
 		cacheLen := len(app.codexUpgradeRuntime.VisibilityCache)
 		app.mu.Unlock()
-		if !refreshing && cacheLen == 4 {
+		if !refreshing && cacheLen == 5 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -278,9 +278,9 @@ func TestRefreshUpgradeVisibilityCacheSingleFlight(t *testing.T) {
 		refreshing := app.codexUpgradeRuntime.VisibilityCacheRefreshing
 		cacheLen := len(app.codexUpgradeRuntime.VisibilityCache)
 		app.mu.Unlock()
-		if !refreshing && cacheLen == 4 {
-			if got := atomic.LoadInt32(&inspectCount); got != 4 {
-				t.Fatalf("expected 4 backend inspections, got %d", got)
+		if !refreshing && cacheLen == 5 {
+			if got := atomic.LoadInt32(&inspectCount); got != 5 {
+				t.Fatalf("expected 5 backend inspections, got %d", got)
 			}
 			return
 		}

@@ -286,6 +286,12 @@ func (a *App) lookupPersistedProfileToken(backend, profileID string) string {
 				return strings.TrimSpace(cur.APIKey)
 			}
 		}
+	case "deepseek":
+		records := config.NormalizeDeepSeekProfiles(loaded.Config.DeepSeek.Profiles)
+		idx := config.IndexOfDeepSeekProfile(records, profileID)
+		if idx >= 0 {
+			return strings.TrimSpace(records[idx].APIKey)
+		}
 	}
 	return ""
 }
@@ -303,6 +309,10 @@ func defaultDiscoveryBaseURL(backend, providerType string) string {
 	case "opencode":
 		if isGeminiProviderType(providerType) {
 			return "https://generativelanguage.googleapis.com"
+		}
+	case "deepseek":
+		if pt := config.NormalizeDeepSeekProviderType(providerType); pt == "" || pt == config.DeepSeekProviderDeepSeekOfficial {
+			return "https://api.deepseek.com"
 		}
 	}
 	return ""
@@ -338,7 +348,7 @@ func buildModelDiscoveryTargets(backend, providerType, rawBaseURL, token string)
 		}
 		return targets, nil
 
-	case backend == "claude":
+	case backend == "claude", backend == "deepseek" && config.NormalizeDeepSeekProviderType(providerType) == config.DeepSeekProviderAnthropicCompatible:
 		paths := []string{"/v1/models", "/models"}
 		if strings.HasSuffix(lowerPath, "/v1") {
 			paths = []string{"/models"}

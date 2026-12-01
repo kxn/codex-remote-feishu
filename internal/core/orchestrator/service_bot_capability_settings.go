@@ -140,6 +140,7 @@ func botCapabilitySettingsFromSurface(surface *state.SurfaceConsoleRecord) state
 		ClaudeProfileID:      surface.ClaudeProfileID,
 		OpenCodeProfileID:    surface.OpenCodeProfileID,
 		OpenCodeAdmissionRef: state.NormalizeOpenCodeAdmissionRef(surface.OpenCodeAdmissionRef),
+		DeepSeekProfileID:    surface.DeepSeekProfileID,
 		PromptOverride: state.ModelConfigRecord{
 			Model:           surface.PromptOverride.Model,
 			ReasoningEffort: surface.PromptOverride.ReasoningEffort,
@@ -164,6 +165,7 @@ func (s *Service) projectBotCapabilitySettingsToSurface(surface *state.SurfaceCo
 	surface.CodexProfileID = normalized.CodexProfileID
 	surface.ClaudeProfileID = normalized.ClaudeProfileID
 	surface.OpenCodeProfileID = normalized.OpenCodeProfileID
+	surface.DeepSeekProfileID = normalized.DeepSeekProfileID
 	if ref := state.NormalizeOpenCodeAdmissionRef(normalized.OpenCodeAdmissionRef); ref != nil {
 		surface.OpenCodeAdmissionRef = ref
 	} else if state.NormalizeOpenCodeProfileID(normalized.OpenCodeProfileID) != previousOpenCodeProfileID {

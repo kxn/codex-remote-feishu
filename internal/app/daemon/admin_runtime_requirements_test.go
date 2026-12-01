@@ -293,6 +293,9 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	t.Setenv(config.AntigravityConfiguredBinaryEnv, "")
 	t.Setenv(config.AntigravityBinaryEnv, "")
 	t.Setenv(config.AntigravityAltBinaryEnv, "")
+	t.Setenv(config.DeepSeekConfiguredBinaryEnv, "")
+	t.Setenv(config.DeepSeekBinaryEnv, "")
+	t.Setenv(config.DeepSeekAltBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
 		return "", fmt.Errorf("claude executable not found")
@@ -324,8 +327,8 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	if got := checkStatusByID(payload.Checks, "antigravity_binary"); got != runtimeRequirementStatusFail {
 		t.Fatalf("antigravity_binary status = %q, want fail", got)
 	}
-	if !strings.Contains(payload.Summary, "Claude、Codex、OpenCode 或 Antigravity") {
-		t.Fatalf("summary = %q, want Claude/Codex/OpenCode/Antigravity prerequisite hint", payload.Summary)
+	if !strings.Contains(payload.Summary, "Claude、Codex、OpenCode、Antigravity 或 DeepSeek Harness") {
+		t.Fatalf("summary = %q, want Claude/Codex/OpenCode/Antigravity/DeepSeek Harness prerequisite hint", payload.Summary)
 	}
 }
 

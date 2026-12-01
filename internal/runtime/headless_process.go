@@ -10,6 +10,7 @@ const (
 	HeadlessLaunchModeClaudeAppServer = "claude-app-server"
 	HeadlessLaunchModeOpenCodeACP     = "opencode-acp"
 	HeadlessLaunchModeAntigravityACP  = "antigravity-acp"
+	HeadlessLaunchModeDeepSeekACP     = "deepseek-acp"
 )
 
 type HeadlessLaunchOptions struct {
@@ -50,6 +51,8 @@ func normalizeHeadlessLaunchMode(mode string) string {
 		return HeadlessLaunchModeOpenCodeACP
 	case HeadlessLaunchModeAntigravityACP:
 		return HeadlessLaunchModeAntigravityACP
+	case HeadlessLaunchModeDeepSeekACP:
+		return HeadlessLaunchModeDeepSeekACP
 	default:
 		return HeadlessLaunchModeAppServer
 	}

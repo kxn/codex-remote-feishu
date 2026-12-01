@@ -72,6 +72,8 @@ func (a *App) loadConfiguredBackendBinary(backend agentproto.Backend) (string, e
 		return strings.TrimSpace(loaded.Config.OpenCode.BinaryPath), nil
 	case agentproto.BackendAntigravity:
 		return strings.TrimSpace(loaded.Config.Antigravity.BinaryPath), nil
+	case agentproto.BackendDeepSeek:
+		return strings.TrimSpace(loaded.Config.DeepSeek.BinaryPath), nil
 	default:
 		return "", fmt.Errorf("unsupported backend %s", backend)
 	}

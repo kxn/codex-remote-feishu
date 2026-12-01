@@ -60,10 +60,10 @@ func (s *Service) promptSettingCanRunDetached(surface *state.SurfaceConsoleRecor
 	switch kind {
 	case control.ActionModelCommand:
 		backend := s.surfaceBackend(surface)
-		return backend == agentproto.BackendCodex || backend == agentproto.BackendAntigravity
+		return backend == agentproto.BackendCodex || backend == agentproto.BackendAntigravity || backend == agentproto.BackendDeepSeek
 	case control.ActionReasoningCommand:
 		backend := s.surfaceBackend(surface)
-		return backend == agentproto.BackendCodex || backend == agentproto.BackendClaude || backend == agentproto.BackendAntigravity
+		return backend == agentproto.BackendCodex || backend == agentproto.BackendClaude || backend == agentproto.BackendAntigravity || backend == agentproto.BackendDeepSeek
 	case control.ActionAccessCommand:
 		return true
 	default:

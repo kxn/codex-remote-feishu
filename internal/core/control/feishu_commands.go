@@ -36,6 +36,7 @@ const (
 	FeishuCommandCodexProfile         = "codex_profile"
 	FeishuCommandClaudeProfile        = "claude_profile"
 	FeishuCommandOpenCodeProfile      = "opencode_profile"
+	FeishuCommandDeepSeekProfile      = "deepseek_profile"
 	FeishuCommandGoal                 = "goal"
 	FeishuCommandHelp                 = "help"
 	FeishuCommandMenu                 = "menu"
@@ -463,6 +464,7 @@ var feishuCommandSpecs = []feishuCommandSpec{
 	},
 	goalCommandSpec(),
 	openCodeProfileCommandSpec(),
+	deepSeekProfileCommandSpec(),
 	{
 		definition: FeishuCommandDefinition{
 			ID:               FeishuCommandWorkspace,
@@ -740,15 +742,16 @@ var feishuCommandSpecs = []feishuCommandSpec{
 			CanonicalMenuKey: "mode",
 			ArgumentKind:     FeishuCommandArgumentChoice,
 			ArgumentFormHint: "codex",
-			ArgumentFormNote: "输入 codex / claude / opencode / antigravity（别名 agy） / vscode；`normal` 仍兼容为 `codex`。",
+			ArgumentFormNote: "输入 codex / claude / opencode / antigravity（别名 agy） / deepseek（别名 dsh） / vscode；`normal` 仍兼容为 `codex`。",
 			ArgumentSubmit:   "切换",
-			Description:      "查看当前模式；bare `/mode` 会返回 codex / claude / opencode / antigravity / vscode 切换卡片。",
-			Examples:         []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode vscode", "/mode normal"},
+			Description:      "查看当前模式；bare `/mode` 会返回 codex / claude / opencode / antigravity / deepseek / vscode 切换卡片。",
+			Examples:         []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek", "/mode vscode", "/mode normal"},
 			Options: []FeishuCommandOption{
 				commandOption("/mode", "mode", "codex", "codex", "切换到 headless 的 Codex 模式。"),
 				commandOption("/mode", "mode", "claude", "claude", "切换到 headless 的 Claude 模式。"),
 				commandOption("/mode", "mode", "opencode", "opencode", "切换到 headless 的 OpenCode 模式。"),
 				commandOption("/mode", "mode", "antigravity", "antigravity", "切换到 headless 的 Antigravity 模式。"),
+				commandOption("/mode", "mode", "deepseek", "deepseek", "切换到 headless 的 DeepSeek Harness 模式。"),
 				commandOption("/mode", "mode", "vscode", "vscode", "切换到 vscode 模式。"),
 			},
 			ShowInHelp: true,

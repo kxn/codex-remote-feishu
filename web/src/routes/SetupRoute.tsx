@@ -1437,6 +1437,7 @@ function buildEnvironmentActionItems(
     "claude_binary",
     "opencode_binary",
     "antigravity_binary",
+    "deepseek_binary",
   ];
   const presentBackendCheckIds = backendCheckIds.filter((id) =>
     runtimeRequirements.checks.some((check) => check.id === id),
@@ -1448,7 +1449,7 @@ function buildEnvironmentActionItems(
     items.push({
       id: "available_backend",
       title: "对话后端",
-      summary: "请先保证 Claude、Codex、OpenCode 或 Antigravity 至少一个可用。",
+      summary: "请先保证 Claude、Codex、OpenCode、Antigravity 或 DeepSeek Harness 至少一个可用。",
     });
   }
 

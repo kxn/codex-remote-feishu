@@ -163,6 +163,11 @@ const (
 	ErrCodeAntigravityInvalidModel     = "antigravity_invalid_model"
 	ErrCodeAntigravityAuthRequired     = "antigravity_auth_required"
 
+	ErrCodeDeepSeekBinaryNotFound   = "deepseek_binary_not_found"
+	ErrCodeDeepSeekModelUnavailable = "deepseek_model_unavailable"
+	ErrCodeDeepSeekInvalidModel     = "deepseek_invalid_model"
+	ErrCodeDeepSeekAuthRequired     = "deepseek_auth_required"
+
 	ErrCodeOpenCodeBinaryNotFound = "opencode_binary_not_found"
 	ErrCodeOpenCodeInvalidModel   = "opencode_invalid_model"
 	ErrCodeOpenCodeAuthRequired   = "opencode_auth_required"
@@ -180,6 +185,10 @@ func IsFatalBootErrorCode(code string) bool {
 		ErrCodeAntigravityModelUnavailable,
 		ErrCodeAntigravityInvalidModel,
 		ErrCodeAntigravityAuthRequired,
+		ErrCodeDeepSeekBinaryNotFound,
+		ErrCodeDeepSeekModelUnavailable,
+		ErrCodeDeepSeekInvalidModel,
+		ErrCodeDeepSeekAuthRequired,
 		ErrCodeOpenCodeBinaryNotFound,
 		ErrCodeOpenCodeInvalidModel,
 		ErrCodeOpenCodeAuthRequired,
@@ -206,6 +215,7 @@ func IsFatalBootErrorText(errText string) bool {
 		"prepare claude team profile",
 		"prepare opencode team profile",
 		"prepare antigravity team",
+		"prepare deepseek team",
 		"claude binary not found",
 		"claude executable not found",
 		"codex binary not found",
@@ -213,10 +223,17 @@ func IsFatalBootErrorText(errText string) bool {
 		"opencode binary not found",
 		"opencode executable not found",
 		"antigravity (agy) executable not found",
+		"deepseek harness (dsh) executable not found",
+		"deepseek binary not found",
+		"deepseek executable not found",
 		ErrCodeAntigravityBinaryNotFound,
 		ErrCodeAntigravityModelUnavailable,
 		ErrCodeAntigravityInvalidModel,
 		ErrCodeAntigravityAuthRequired,
+		ErrCodeDeepSeekBinaryNotFound,
+		ErrCodeDeepSeekModelUnavailable,
+		ErrCodeDeepSeekInvalidModel,
+		ErrCodeDeepSeekAuthRequired,
 		ErrCodeOpenCodeBinaryNotFound,
 		ErrCodeOpenCodeInvalidModel,
 		ErrCodeOpenCodeAuthRequired,

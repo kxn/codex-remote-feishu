@@ -45,6 +45,8 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 				return state.NormalizeDesiredOpenCodeProfileID(record.OpenCodeProfileID)
 			case agentproto.BackendAntigravity:
 				return "default"
+			case agentproto.BackendDeepSeek:
+				return state.NormalizeDesiredDeepSeekProfileID(record.DeepSeekProfileID)
 			default:
 				return state.NormalizeDesiredCodexProfileID(record.CodexProfileID)
 			}
@@ -57,6 +59,8 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 		return s.surfaceOpenCodeProfileID(surface)
 	case agentproto.BackendAntigravity:
 		return "default"
+	case agentproto.BackendDeepSeek:
+		return s.surfaceDeepSeekProfileID(surface)
 	default:
 		return s.surfaceCodexProfileID(surface)
 	}
@@ -98,6 +102,27 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 		issue.ProfileName = "default"
 		issue.Reason = reason
 		return issue, false
+	case agentproto.BackendDeepSeek:
+		avail := s.root.DeepSeekAvailability
+		if avail.Checked && (!avail.BinaryResolved || !avail.NodeSupported) {
+			reason := "当前宿主机未检测到可用的 DeepSeek Harness (`dsh`) 可执行文件，或 Node.js 版本低于 24.9.0。"
+			if errText := strings.TrimSpace(avail.ErrorMessage); errText != "" {
+				reason = fmt.Sprintf("DeepSeek Harness (dsh) 当前不可用：%s", errText)
+			}
+			issue := profileIssueMetadataForBackend(agentproto.BackendDeepSeek)
+			issue.CommandID = control.FeishuCommandMode
+			issue.SlashCommand = "/mode"
+			issue.ProfileID = s.surfaceProfileIDForBackend(surface, agentproto.BackendDeepSeek)
+			issue.ProfileName = issue.ProfileID
+			issue.Reason = reason
+			return issue, false
+		}
+		if len(s.root.DeepSeekProfiles) == 0 {
+			return surfaceProfileDriftIssue{}, true
+		}
+		profileID := s.surfaceProfileIDForBackend(surface, agentproto.BackendDeepSeek)
+		profile, ok := s.resolveDeepSeekProfileSelection(profileID)
+		return validateResolvedCatalogProfile(agentproto.BackendDeepSeek, "DeepSeek Profile", profileID, ok, profile.ID, func() string { return deepSeekProfileDisplayName(profile) }, profile.Available, func() string { return deepSeekProfileUnavailableReasonText(profile) })
 	default:
 		if len(s.root.CodexProfiles) == 0 {
 			return surfaceProfileDriftIssue{}, true
@@ -166,6 +191,13 @@ func profileIssueMetadataForBackend(backend agentproto.Backend) surfaceProfileDr
 			SlashCommand: "/mode",
 			BackendLabel: "Antigravity",
 		}
+	case agentproto.BackendDeepSeek:
+		return surfaceProfileDriftIssue{
+			Backend:      agentproto.BackendDeepSeek,
+			CommandID:    control.FeishuCommandDeepSeekProfile,
+			SlashCommand: "/deepseekprofile",
+			BackendLabel: "DeepSeek Harness",
+		}
 	default:
 		return surfaceProfileDriftIssue{
 			Backend:      agentproto.BackendCodex,
@@ -184,6 +216,8 @@ func (s *Service) availableProfileOptionsForBackend(backend agentproto.Backend) 
 		return s.openCodeProfileCommandOptionsForSelection(false)
 	case agentproto.BackendAntigravity:
 		return nil
+	case agentproto.BackendDeepSeek:
+		return s.deepSeekProfileCommandOptionsForSelection(false)
 	default:
 		return s.codexProfileCommandOptions(false)
 	}

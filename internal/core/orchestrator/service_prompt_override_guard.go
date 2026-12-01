@@ -91,16 +91,20 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 			return compactPromptOverride(override), promptOverrideGuardResult{}
 		}
 	}
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+	if normalizedBackend := agentproto.NormalizeBackend(backend); normalizedBackend == agentproto.BackendAntigravity || normalizedBackend == agentproto.BackendDeepSeek {
 		if effort := strings.TrimSpace(override.ReasoningEffort); effort != "" {
-			normalized, ok := control.NormalizeReasoningEffortForBackend(agentproto.BackendAntigravity, effort)
+			normalized, ok := control.NormalizeReasoningEffortForBackend(normalizedBackend, effort)
 			if !ok {
+				supported := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+				if normalizedBackend == agentproto.BackendDeepSeek {
+					supported = []string{"off", "low", "medium", "high", "xhigh", "max"}
+				}
 				override.ReasoningEffort = ""
 				return compactPromptOverrideForBackend(backend, override), promptOverrideGuardResult{
-					Backend:          agentproto.BackendAntigravity,
+					Backend:          normalizedBackend,
 					DroppedReasoning: true,
 					ReasoningEffort:  effort,
-					SupportedEfforts: []string{"minimal", "low", "medium", "high", "xhigh", "max"},
+					SupportedEfforts: supported,
 				}
 			}
 			override.ReasoningEffort = normalized

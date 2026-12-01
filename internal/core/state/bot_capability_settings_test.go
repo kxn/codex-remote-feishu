@@ -447,8 +447,19 @@ func TestPhase2BackendDefaultsModelCatalogAndProfileIDNormalization(t *testing.T
 	if got := NormalizeOpenCodeProfileID("default"); got != DefaultOpenCodeProfileID {
 		t.Fatalf("NormalizeOpenCodeProfileID(default) = %q, want %q", got, DefaultOpenCodeProfileID)
 	}
-	if !IsDefaultBackendProfileID(agentproto.BackendOpenCode, "default") || !IsDefaultBackendProfileID(agentproto.BackendCodex, "default") || !IsDefaultBackendProfileID(agentproto.BackendAntigravity, "default") {
+	if !IsDefaultBackendProfileID(agentproto.BackendOpenCode, "default") || !IsDefaultBackendProfileID(agentproto.BackendCodex, "default") || !IsDefaultBackendProfileID(agentproto.BackendAntigravity, "default") || !IsDefaultBackendProfileID(agentproto.BackendDeepSeek, "default") {
 		t.Fatal("expected IsDefaultBackendProfileID to recognize default aliases across backends")
+	}
+	dsPlan := NormalizePromptOverrideForBackend(agentproto.BackendDeepSeek, ModelConfigRecord{
+		Model:           "deepseek-v4-flash",
+		ReasoningEffort: "HIGH",
+		AccessMode:      "PLAN",
+	})
+	if dsPlan.Model != "deepseek-v4-flash" || dsPlan.ReasoningEffort != "high" || dsPlan.AccessMode != "plan" {
+		t.Fatalf("unexpected normalized deepseek prompt override: %#v", dsPlan)
+	}
+	if !InstanceSupportsModelCatalog(&InstanceRecord{Backend: agentproto.BackendDeepSeek}) {
+		t.Fatal("expected DeepSeek instance to support ModelCatalog via EffectiveInstanceCapabilities")
 	}
 	if !IsTeamSurfaceID("team:proj-1") || !IsTeamSurfaceID("team-inst-1") || IsTeamSurfaceID("feishu:app:user:u1") {
 		t.Fatal("unexpected IsTeamSurfaceID classification")

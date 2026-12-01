@@ -67,6 +67,13 @@ func (s *Service) surfaceInstanceCompatibility(surface *state.SurfaceConsoleReco
 		desiredAccess := state.NormalizeAntigravityRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
 		result.Compatible = state.AntigravityLaunchUsesSkipPermissions(inst.AntigravityRuntimeAccessMode) ==
 			state.AntigravityLaunchUsesSkipPermissions(desiredAccess)
+	case agentproto.BackendDeepSeek:
+		result.Compatible = state.NormalizeDeepSeekProfileID(observed.DeepSeekProfileID) == state.EffectiveSurfaceDeepSeekProfileID(desired)
+		if !result.Compatible {
+			break
+		}
+		desiredAccess := state.NormalizeDeepSeekRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
+		result.Compatible = state.NormalizeDeepSeekRuntimeAccessMode(inst.DeepSeekRuntimeAccessMode) == desiredAccess
 	}
 	return result
 }

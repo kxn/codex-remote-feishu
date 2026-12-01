@@ -9,6 +9,7 @@ const (
 	BackendClaude      Backend = "claude"
 	BackendOpenCode    Backend = "opencode"
 	BackendAntigravity Backend = "antigravity"
+	BackendDeepSeek    Backend = "deepseek"
 )
 
 func NormalizeBackend(value Backend) Backend {
@@ -19,6 +20,8 @@ func NormalizeBackend(value Backend) Backend {
 		return BackendOpenCode
 	case string(BackendAntigravity), "agy":
 		return BackendAntigravity
+	case string(BackendDeepSeek), "dsh":
+		return BackendDeepSeek
 	default:
 		return BackendCodex
 	}
@@ -36,6 +39,8 @@ func ParseBackend(value Backend) (Backend, bool) {
 		return BackendOpenCode, true
 	case string(BackendAntigravity), "agy":
 		return BackendAntigravity, true
+	case string(BackendDeepSeek), "dsh":
+		return BackendDeepSeek, true
 	default:
 		return "", false
 	}
@@ -49,6 +54,8 @@ func BackendDisplayName(backend Backend) string {
 		return "OpenCode"
 	case BackendAntigravity:
 		return "Antigravity"
+	case BackendDeepSeek:
+		return "DeepSeek Harness"
 	default:
 		return "Codex"
 	}
@@ -77,6 +84,15 @@ func DefaultCapabilitiesForBackend(backend Backend) Capabilities {
 		return Capabilities{
 			ThreadsRefresh:       true,
 			TurnSteer:            true,
+			RequestRespond:       true,
+			SessionCatalog:       true,
+			ModelCatalog:         true,
+			ResumeByThreadID:     true,
+			RequiresCWDForResume: true,
+		}
+	case BackendDeepSeek:
+		return Capabilities{
+			ThreadsRefresh:       true,
 			RequestRespond:       true,
 			SessionCatalog:       true,
 			ModelCatalog:         true,

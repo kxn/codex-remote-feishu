@@ -25,9 +25,10 @@ func (s *Service) observeConfig(inst *state.InstanceRecord, threadID, cwd, scope
 	codexHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendCodex
 	opencodeHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode
 	antigravityHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity
+	deepSeekHeadless := !vscode && agentproto.NormalizeBackend(backend) == agentproto.BackendDeepSeek
 	switch scope {
 	case "cwd_default":
-		if codexHeadless || claudeHeadless || opencodeHeadless || antigravityHeadless {
+		if codexHeadless || claudeHeadless || opencodeHeadless || antigravityHeadless || deepSeekHeadless {
 			return
 		}
 		s.updateInstanceCWDDefaults(inst, cwdDefaultKey, func(current *state.ModelConfigRecord) {
@@ -85,7 +86,7 @@ func (s *Service) observeConfig(inst *state.InstanceRecord, threadID, cwd, scope
 				current.AccessMode = access
 			})
 		}
-		if access != "" && workspaceKey != "" && !vscode && !codexHeadless && !claudeHeadless && !opencodeHeadless {
+		if access != "" && workspaceKey != "" && !vscode && !codexHeadless && !claudeHeadless && !opencodeHeadless && !antigravityHeadless && !deepSeekHeadless {
 			s.updateWorkspaceDefaults(workspaceKey, state.ObservedInstanceBackendContract(inst), func(current *state.ModelConfigRecord) {
 				current.AccessMode = access
 			})

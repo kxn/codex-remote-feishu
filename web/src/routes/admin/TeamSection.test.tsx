@@ -6,6 +6,7 @@ import {
   makeApp,
   makeClaudeProfile,
   makeCodexProfile,
+  makeDeepSeekProfile,
   makeOpenCodeProfile,
 } from "../../test/fixtures";
 import { installMockFetch } from "../../test/http";
@@ -28,6 +29,10 @@ function makeTeamTestProps() {
     openCodeProfiles: [
       makeOpenCodeProfile(),
       makeOpenCodeProfile({ id: "oc-kimi", name: "Kimi K2", builtIn: false, persisted: true, readOnly: false }),
+    ],
+    deepSeekProfiles: [
+      makeDeepSeekProfile(),
+      makeDeepSeekProfile({ id: "ds-work", name: "DeepSeek Work", builtIn: false, persisted: true, readOnly: false }),
     ],
   };
 }
@@ -586,6 +591,43 @@ describe("TeamSection", () => {
     expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
       directChatEnabled: true,
       systemPrompt: "只读验证优先。",
+    });
+  });
+
+  it("supports selecting deepseek backend and deepseek profile for a team role", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: { roles: [], projects: [] },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          status: 201,
+          body: {
+            role: {
+              id: "role-ds",
+              ...body,
+            },
+          },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.type(screen.getByLabelText(/角色名称/), "DeepSeek 工程师");
+    await user.selectOptions(screen.getByLabelText("对话后端"), "deepseek");
+    await user.selectOptions(screen.getByLabelText("模型配置"), "ds-work");
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/team/roles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      backend: "deepseek",
+      modelProfile: "ds-work",
     });
   });
 });

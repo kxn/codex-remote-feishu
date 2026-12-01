@@ -188,7 +188,7 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 			true,
 		)...)
 	}
-	if backend == agentproto.BackendAntigravity {
+	if backend == agentproto.BackendAntigravity || backend == agentproto.BackendDeepSeek {
 		events := append(clearSuggestionEvents, noticeEvent)
 		return append(events, s.enqueueQueueItemWithTarget(
 			surface,
@@ -245,6 +245,8 @@ func reviewExecutorForBackend(backend agentproto.Backend) state.ReviewExecutorKi
 		return state.ReviewExecutorOpenCodeACPFork
 	case agentproto.BackendAntigravity:
 		return state.ReviewExecutorAntigravityACPNew
+	case agentproto.BackendDeepSeek:
+		return state.ReviewExecutorDeepSeekACPNew
 	default:
 		return ""
 	}

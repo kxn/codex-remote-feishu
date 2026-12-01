@@ -526,6 +526,10 @@ export interface RuntimeRequirementsDetectResponse {
   resolvedOpenCodeBinary?: string;
   antigravityBinary?: string;
   resolvedAntigravityBinary?: string;
+  deepSeekBinary?: string;
+  resolvedDeepSeekBinary?: string;
+  deepSeekNodeVersion?: string;
+  deepSeekNodeSupported?: boolean;
   lookupMode?: string;
   backends?: BackendRuntimeInfo[];
   checks: RuntimeRequirementCheck[];
@@ -699,6 +703,79 @@ export interface AntigravitySettingsResponse {
   binaryError?: string;
 }
 
+export interface DeepSeekSettings {
+  binaryPath?: string;
+  homeDir?: string;
+}
+
+export interface DeepSeekSettingsResponse {
+  settings: DeepSeekSettings;
+  resolvedHomeDir?: string;
+  resolvedBinary?: string;
+  binaryAvailable: boolean;
+  binaryError?: string;
+  nodeVersion?: string;
+  nodeSupported: boolean;
+  minimumNodeVersion: string;
+  nativeConfigured: boolean;
+}
+
+export interface DeepSeekProfileSummary {
+  id: string;
+  name?: string;
+  providerType?: string;
+  baseURL?: string;
+  hasAPIKey: boolean;
+  model?: string;
+  extraModels?: string[];
+  thinkingFormat?: string;
+  instruction?: string;
+  reasoningEffort?: string;
+  visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  available: boolean;
+  statusCode?: string;
+  builtIn?: boolean;
+  persisted: boolean;
+  readOnly?: boolean;
+}
+
+export interface DeepSeekProfilesResponse {
+  profiles: DeepSeekProfileSummary[];
+}
+
+export interface DeepSeekProfileResponse {
+  profile: DeepSeekProfileSummary;
+}
+
+export interface DeepSeekProfileReference {
+  kind: string;
+  name?: string;
+  reason?: string;
+}
+
+export interface DeepSeekProfileReferencesResponse {
+  profileID: string;
+  references: DeepSeekProfileReference[];
+}
+
+export interface DeepSeekProfileWriteRequest {
+  name?: string;
+  providerType?: string;
+  baseURL?: string;
+  apiKey?: string;
+  clearAPIKey?: boolean;
+  model?: string;
+  extraModels?: string[];
+  thinkingFormat?: string;
+  instruction?: string;
+  reasoningEffort?: string;
+  visionSupported?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
 export interface TeamArchetypePreset {
   id: string;
   name: string;
@@ -721,7 +798,7 @@ export interface TeamRoleSummary {
   responsibilities: string;
   systemPrompt?: string;
   directChatEnabled?: boolean;
-  backend: "codex" | "claude" | "opencode" | "antigravity" | string;
+  backend: "codex" | "claude" | "opencode" | "antigravity" | "deepseek" | string;
   modelProfile: string;
   gatewayId: string;
   botAppId?: string;
@@ -817,7 +894,7 @@ export interface ModelCardsRefreshResponse extends ModelCardsResponse {
 }
 
 export interface ModelDiscoverRequest {
-  backend: "claude" | "codex" | "opencode";
+  backend: "claude" | "codex" | "opencode" | "deepseek";
   providerType?: string;
   baseURL: string;
   token: string;
@@ -838,7 +915,7 @@ export interface ModelDiscoverResponse {
 }
 
 export interface BackendRuntimeInfo {
-  backend: "codex" | "claude" | "opencode" | "antigravity" | string;
+  backend: "codex" | "claude" | "opencode" | "antigravity" | "deepseek" | string;
   displayName: string;
   available: boolean;
   mode: "follow_shell" | "manual_config" | "env_override" | string;

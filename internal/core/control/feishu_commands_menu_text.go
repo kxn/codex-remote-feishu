@@ -29,7 +29,7 @@ func normalizeModelMenuArgument(value string) (string, bool) {
 func normalizeReasoningMenuArgument(value string) (string, bool) {
 	effort := strings.ToLower(strings.TrimSpace(value))
 	switch effort {
-	case "minimal", "low", "medium", "high", "xhigh", "max", "clear":
+	case "off", "minimal", "low", "medium", "high", "xhigh", "max", "clear":
 		return effort, true
 	default:
 		return "", false
@@ -54,6 +54,8 @@ func normalizeModeMenuArgument(value string) (string, bool) {
 		return mode, true
 	case "antigravity", "agy":
 		return "antigravity", true
+	case "deepseek", "dsh":
+		return "deepseek", true
 	default:
 		return "", false
 	}

@@ -54,6 +54,8 @@ type InstanceHello struct {
 	OpenCodeProfileID            string  `json:"openCodeProfileId,omitempty"`
 	OpenCodeRuntimeAccessMode    string  `json:"openCodeRuntimeAccessMode,omitempty"`
 	AntigravityRuntimeAccessMode string  `json:"antigravityRuntimeAccessMode,omitempty"`
+	DeepSeekProfileID            string  `json:"deepSeekProfileId,omitempty"`
+	DeepSeekRuntimeAccessMode    string  `json:"deepSeekRuntimeAccessMode,omitempty"`
 	Source                       string  `json:"source,omitempty"`
 	Managed                      bool    `json:"managed,omitempty"`
 	Version                      string  `json:"version,omitempty"`

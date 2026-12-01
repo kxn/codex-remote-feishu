@@ -97,6 +97,17 @@ func (s *Service) buildConfigCommandViewState(
 		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
 			view.Config.FormDefaultValue = s.surfaceOpenCodeProfileID(surface)
 		}
+	case control.FeishuCommandDeepSeekProfile:
+		view.Config.FormOptions = s.deepSeekProfileCommandOptions()
+		if strings.TrimSpace(view.Config.StatusText) == "" {
+			if lines := s.unavailableDeepSeekProfileLines(); len(lines) != 0 {
+				view.Config.StatusKind = "info"
+				view.Config.StatusText = strings.Join(lines, "\n")
+			}
+		}
+		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
+			view.Config.FormDefaultValue = s.surfaceDeepSeekProfileID(surface)
+		}
 	case control.FeishuCommandModel:
 		options, truncated := s.modelCatalogCommandOptions(surface, inst)
 		if len(options) != 0 {
@@ -193,6 +204,11 @@ func (s *Service) resolveConfigFlowValue(
 			return s.surfaceOpenCodeProfileID(surface)
 		}
 		return state.DefaultOpenCodeProfileID
+	case control.FeishuConfigFlowValueSurfaceDeepSeekProfile:
+		if surface != nil {
+			return s.surfaceDeepSeekProfileID(surface)
+		}
+		return state.DefaultDeepSeekProfileID
 	case control.FeishuConfigFlowValueSurfaceAutoWhip:
 		if surface != nil && surface.AutoWhip.Enabled {
 			return "on"

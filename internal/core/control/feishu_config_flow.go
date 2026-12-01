@@ -9,6 +9,7 @@ const (
 	FeishuConfigFlowValueSurfaceCodexProfile        FeishuConfigFlowValueKey = "surface_codex_profile"
 	FeishuConfigFlowValueSurfaceClaudeProfile       FeishuConfigFlowValueKey = "surface_claude_profile"
 	FeishuConfigFlowValueSurfaceOpenCodeProfile     FeishuConfigFlowValueKey = "surface_opencode_profile"
+	FeishuConfigFlowValueSurfaceDeepSeekProfile     FeishuConfigFlowValueKey = "surface_deepseek_profile"
 	FeishuConfigFlowValueSurfaceAutoWhip            FeishuConfigFlowValueKey = "surface_auto_whip"
 	FeishuConfigFlowValueSurfaceAutoContinue        FeishuConfigFlowValueKey = "surface_auto_continue"
 	FeishuConfigFlowValueSurfacePlanMode            FeishuConfigFlowValueKey = "surface_plan_mode"
@@ -126,6 +127,14 @@ var feishuConfigFlowDefinitions = []FeishuConfigFlowDefinition{
 		IntentKind:      FeishuUIIntentShowOpenCodeProfileCatalog,
 		PageBuilder:     openCodeProfilePageViewFromCommandConfigView,
 		CurrentValueKey: FeishuConfigFlowValueSurfaceOpenCodeProfile,
+	},
+	{
+		CommandID:       FeishuCommandDeepSeekProfile,
+		ActionKind:      ActionDeepSeekProfileCommand,
+		BareCommand:     "/deepseekprofile",
+		IntentKind:      FeishuUIIntentShowDeepSeekProfileCatalog,
+		PageBuilder:     deepSeekProfilePageViewFromCommandConfigView,
+		CurrentValueKey: FeishuConfigFlowValueSurfaceDeepSeekProfile,
 	},
 	{
 		CommandID:   FeishuCommandGoal,

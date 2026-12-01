@@ -338,6 +338,8 @@ func TestApplySurfaceActionBuildsConfigCatalogsFromRegistry(t *testing.T) {
 				svc.MaterializeSurfaceResumeWithCodexProfile("surface-1", "", "chat-1", "user-1", state.ProductModeNormal, agentproto.BackendCodex, "", "", "", "")
 			case control.FeishuCommandOpenCodeProfile:
 				svc.MaterializeSurfaceResumeWithOpenCodeProfile("surface-1", "", "chat-1", "user-1", state.ProductModeNormal, agentproto.BackendOpenCode, "", "", "")
+			case control.FeishuCommandDeepSeekProfile:
+				svc.MaterializeSurfaceResumeWithDeepSeekProfile("surface-1", "", "chat-1", "user-1", state.ProductModeNormal, agentproto.BackendDeepSeek, "", "", "")
 			}
 			events := svc.ApplySurfaceAction(control.Action{
 				Kind:             flow.ActionKind,

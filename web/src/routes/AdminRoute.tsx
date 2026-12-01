@@ -20,6 +20,9 @@ import type {
   ClaudeProfileSummary,
   CodexProfilesResponse,
   CodexProfileSummary,
+  DeepSeekProfilesResponse,
+  DeepSeekProfileSummary,
+  DeepSeekSettingsResponse,
   FeishuAppAutoConfigPlan,
   FeishuAppAutoConfigPlanResponse,
   FeishuAppAutoConfigPlanView,
@@ -67,6 +70,7 @@ import { runAdminStorageCleanup } from "./shared/adminStorage";
 import { AntigravitySettingsSection } from "./admin/AntigravitySettingsSection";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
+import { DeepSeekProfileSection } from "./admin/DeepSeekProfileSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
 import { RuntimeBackendsSection } from "./admin/RuntimeBackendsSection";
 import { TeamSection } from "./admin/TeamSection";
@@ -91,7 +95,13 @@ type NewRobotForm = {
 };
 
 type AdminAreaID = "overview" | "bots" | "team" | "backends" | "system";
-type BackendTabID = "claude" | "codex" | "opencode" | "antigravity" | "vision";
+type BackendTabID =
+  | "claude"
+  | "codex"
+  | "opencode"
+  | "antigravity"
+  | "deepseek"
+  | "vision";
 type OverviewTodoItem = {
   id: string;
   text: string;
@@ -132,6 +142,13 @@ export function AdminRoute() {
   const [claudeProfilesError, setClaudeProfilesError] = useState("");
   const [openCodeProfiles, setOpenCodeProfiles] = useState<OpenCodeProfileSummary[]>([]);
   const [openCodeProfilesError, setOpenCodeProfilesError] = useState("");
+  const [deepSeekProfiles, setDeepSeekProfiles] = useState<DeepSeekProfileSummary[]>([]);
+  const [deepSeekProfilesError, setDeepSeekProfilesError] = useState("");
+  const [deepSeekSettings, setDeepSeekSettings] =
+    useState<DeepSeekSettingsResponse | null>(null);
+  const [deepSeekSettingsLoading, setDeepSeekSettingsLoading] = useState(false);
+  const [deepSeekSettingsError, setDeepSeekSettingsError] = useState("");
+  const [deepSeekSettingsSaving, setDeepSeekSettingsSaving] = useState(false);
   const [modelCards, setModelCards] = useState<ModelCard[]>(defaultFallbackModelCards);
   const [modelCardsRefreshing, setModelCardsRefreshing] = useState(false);
   const [modelCardsNotice, setModelCardsNotice] = useState<DetailNotice | null>(null);
@@ -263,6 +280,7 @@ export function AdminRoute() {
       codexProfilesResult,
       claudeProfilesResult,
       openCodeProfilesResult,
+      deepSeekProfilesResult,
       autostartState,
       imageResult,
       logsResult,
@@ -272,6 +290,7 @@ export function AdminRoute() {
       safeRequest<CodexProfilesResponse>("/api/admin/codex/profiles"),
       safeRequest<ClaudeProfilesResponse>("/api/admin/claude/profiles"),
       safeRequest<OpenCodeProfilesResponse>("/api/admin/opencode/profiles"),
+      safeRequest<DeepSeekProfilesResponse>("/api/admin/deepseek/profiles"),
       loadAutostartState("/api/admin/autostart/detect"),
       safeRequest<ImageStagingStatusResponse>("/api/admin/storage/image-staging"),
       safeRequest<LogsStorageStatusResponse>("/api/admin/storage/logs"),
@@ -311,6 +330,8 @@ export function AdminRoute() {
     setClaudeProfilesError(claudeProfilesResult.error);
     setOpenCodeProfiles(openCodeProfilesResult.data?.profiles || []);
     setOpenCodeProfilesError(openCodeProfilesResult.error);
+    setDeepSeekProfiles(deepSeekProfilesResult.data?.profiles || []);
+    setDeepSeekProfilesError(deepSeekProfilesResult.error);
     setAutostart(autostartState.data);
     setAutostartError(autostartState.error);
     setImageStaging(imageResult.data);
@@ -1205,6 +1226,7 @@ export function AdminRoute() {
             apps={apps}
             claudeProfiles={claudeProfiles}
             codexProfiles={codexProfiles}
+            deepSeekProfiles={deepSeekProfiles}
             openCodeProfiles={openCodeProfiles}
           />
         );
@@ -1421,6 +1443,18 @@ export function AdminRoute() {
             Antigravity
           </button>
           <button
+            className={backendTab === "deepseek" ? "on" : ""}
+            type="button"
+            onClick={() => {
+              setBackendTab("deepseek");
+              if (!deepSeekSettings && !deepSeekSettingsLoading) {
+                void loadDeepSeekSettings();
+              }
+            }}
+          >
+            DeepSeek
+          </button>
+          <button
             className={backendTab === "vision" ? "on" : ""}
             type="button"
             onClick={() => {
@@ -1471,6 +1505,23 @@ export function AdminRoute() {
             settings={antigravitySettings}
             onReload={() => void loadAntigravitySettings()}
             onSave={(mode) => void saveAntigravitySettings(mode)}
+          />
+        ) : backendTab === "deepseek" ? (
+          <DeepSeekProfileSection
+            loadError={deepSeekProfilesError}
+            modelCards={modelCards}
+            profiles={deepSeekProfiles}
+            setProfiles={setDeepSeekProfiles}
+            settings={deepSeekSettings}
+            settingsError={deepSeekSettingsError}
+            settingsLoading={deepSeekSettingsLoading}
+            settingsSaving={deepSeekSettingsSaving}
+            onReload={async () => {
+              await loadAdminPage({ preferredRobotID: selectedRobotID });
+              await loadDeepSeekSettings();
+            }}
+            onReloadSettings={() => void loadDeepSeekSettings()}
+            onSaveSettings={(patch) => void saveDeepSeekSettings(patch)}
           />
         ) : (
           renderVisionAssistArea()
@@ -1551,6 +1602,40 @@ export function AdminRoute() {
       setAntigravitySettingsError(formatError(error));
     } finally {
       setAntigravitySettingsSaving(false);
+    }
+  }
+
+  async function loadDeepSeekSettings() {
+    setDeepSeekSettingsLoading(true);
+    try {
+      const data = await requestJSON<DeepSeekSettingsResponse>(
+        "/api/admin/deepseek/settings",
+        { method: "GET" },
+      );
+      setDeepSeekSettings(data);
+      setDeepSeekSettingsError("");
+    } catch (error) {
+      setDeepSeekSettingsError(formatError(error));
+    } finally {
+      setDeepSeekSettingsLoading(false);
+    }
+  }
+
+  async function saveDeepSeekSettings(patch: { homeDir?: string }) {
+    setDeepSeekSettingsSaving(true);
+    try {
+      const saved = await sendJSON<DeepSeekSettingsResponse>(
+        "/api/admin/deepseek/settings",
+        "PUT",
+        patch,
+      );
+      setDeepSeekSettings(saved);
+      setDeepSeekSettingsError("");
+      setDetailNotice({ tone: "good", message: "DeepSeek Harness 设置已保存。" });
+    } catch (error) {
+      setDeepSeekSettingsError(formatError(error));
+    } finally {
+      setDeepSeekSettingsSaving(false);
     }
   }
 
@@ -1686,7 +1771,16 @@ export function AdminRoute() {
     return (
       <>
         <h1 className="area-title">系统</h1>
-        <RuntimeBackendsSection />
+        <RuntimeBackendsSection
+          onBackendUpdated={(backend) => {
+            if (backend === "deepseek" || backend === "all") {
+              setDeepSeekSettings(null);
+              if (deepSeekSettings || backendTab === "deepseek") {
+                void loadDeepSeekSettings();
+              }
+            }
+          }}
+        />
         <section className="card">
           <h3>自动运行</h3>
           <div className="status-line">

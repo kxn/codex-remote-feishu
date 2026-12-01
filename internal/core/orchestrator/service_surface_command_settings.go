@@ -53,6 +53,11 @@ func parseSurfaceModeSelection(value string) (surfaceModeSelection, bool) {
 			ProductMode: state.ProductModeNormal,
 			Backend:     agentproto.BackendAntigravity,
 		}, true
+	case string(agentproto.BackendDeepSeek), "dsh":
+		return surfaceModeSelection{
+			ProductMode: state.ProductModeNormal,
+			Backend:     agentproto.BackendDeepSeek,
+		}, true
 	default:
 		if state.IsVSCodeProductModeToken(value) {
 			return surfaceModeSelection{
@@ -189,7 +194,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|vscode（`agy`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek|vscode（`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -197,7 +202,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if !ok {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|vscode（`agy`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek|vscode（`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -272,6 +277,16 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 			record.Backend = agentproto.BackendAntigravity
 		}, func(local *state.SurfaceConsoleRecord) {
 			s.setSurfaceDesiredContract(local, state.HeadlessAntigravitySurfaceBackendContract())
+		})
+	case target.Backend == agentproto.BackendDeepSeek:
+		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
+			record.ProductMode = state.ProductModeNormal
+			record.Backend = agentproto.BackendDeepSeek
+			if candidate := xutil.FirstNonEmpty(strings.TrimSpace(record.DeepSeekProfileID), strings.TrimSpace(surface.DeepSeekProfileID)); candidate != "" {
+				record.DeepSeekProfileID = state.NormalizeDesiredDeepSeekProfileID(candidate)
+			}
+		}, func(local *state.SurfaceConsoleRecord) {
+			s.setSurfaceDesiredContract(local, state.HeadlessDeepSeekSurfaceBackendContract(local.DeepSeekProfileID))
 		})
 	default:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
@@ -839,6 +854,9 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 	}
 	if s.surfaceBackend(surface) == agentproto.BackendAntigravity {
 		return s.handleAntigravityAccessCommand(surface, action, parts)
+	}
+	if s.surfaceBackend(surface) == agentproto.BackendDeepSeek {
+		return s.handleDeepSeekAccessCommand(surface, action, parts)
 	}
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{

@@ -266,6 +266,27 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 			env = config.UpsertEnvValue(env, config.ClaudeRuntimeSettingsJSONEnv, raw)
 		}
 	}
+	if backend == agentproto.BackendDeepSeek {
+		env, err = a.applyDeepSeekHeadlessLaunchEnv(env, command)
+		if err != nil {
+			code := "deepseek_profile_prepare_failed"
+			retryable := true
+			if errors.Is(err, errDeepSeekProfileNotFound) {
+				code = "deepseek_profile_not_found"
+				retryable = false
+			}
+			return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{
+				Code:             code,
+				Layer:            "daemon",
+				Stage:            "headless_start",
+				Operation:        "start_headless",
+				Message:          "DeepSeek Harness Profile 准备失败。",
+				SurfaceSessionID: command.SurfaceSessionID,
+				ThreadID:         command.ThreadID,
+				Retryable:        retryable,
+			}), now)
+		}
+	}
 	if strings.TrimSpace(command.ThreadCWD) == "" {
 		env = append(env, "CODEX_REMOTE_INSTANCE_DISPLAY_NAME=headless")
 	}
@@ -426,6 +447,8 @@ func headlessLaunchModeForBackend(backend agentproto.Backend) string {
 		return relayruntime.HeadlessLaunchModeOpenCodeACP
 	case agentproto.BackendAntigravity:
 		return relayruntime.HeadlessLaunchModeAntigravityACP
+	case agentproto.BackendDeepSeek:
+		return relayruntime.HeadlessLaunchModeDeepSeekACP
 	default:
 		return relayruntime.HeadlessLaunchModeAppServer
 	}

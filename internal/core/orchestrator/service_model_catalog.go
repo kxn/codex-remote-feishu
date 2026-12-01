@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -246,7 +247,7 @@ func (s *Service) validateReasoningEffortForPromptModel(inst *state.InstanceReco
 		}
 		return validation
 	}
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+	if normalizedBackend := agentproto.NormalizeBackend(backend); normalizedBackend == agentproto.BackendAntigravity || normalizedBackend == agentproto.BackendDeepSeek {
 		normalized, ok := control.NormalizeReasoningEffortForBackend(backend, effort)
 		if !ok {
 			return modelReasoningValidation{
@@ -326,7 +327,36 @@ func modelCatalogEntryForModel(inst *state.InstanceRecord, model string) (agentp
 			return agentproto.CloneModelCatalogEntry(entry), true
 		}
 	}
+	for _, entry := range inst.ModelCatalog.Entries {
+		for _, candidate := range []string{strings.TrimSpace(entry.ID), strings.TrimSpace(entry.Model)} {
+			if deepSeekTupleMatchesModelQuery(candidate, model) {
+				entry.Model = strings.TrimSpace(entry.Model)
+				entry.ID = strings.TrimSpace(entry.ID)
+				return agentproto.CloneModelCatalogEntry(entry), true
+			}
+		}
+	}
 	return agentproto.ModelCatalogEntry{}, false
+}
+
+func deepSeekTupleMatchesModelQuery(tupleRaw, query string) bool {
+	trimmed := strings.TrimSpace(tupleRaw)
+	if !strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	var tuple []string
+	if err := json.Unmarshal([]byte(trimmed), &tuple); err != nil || len(tuple) != 2 {
+		return false
+	}
+	provider := strings.TrimSpace(tuple[0])
+	modelName := strings.TrimSpace(tuple[1])
+	if modelName == "" {
+		return false
+	}
+	if strings.EqualFold(modelName, query) {
+		return true
+	}
+	return provider != "" && strings.EqualFold(provider+"/"+modelName, query)
 }
 
 func modelReasoningSupportedEfforts(entry agentproto.ModelCatalogEntry) []string {

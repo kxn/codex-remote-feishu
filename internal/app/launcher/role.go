@@ -64,13 +64,13 @@ func DetectWithArgv0(argv0 string, args []string) (Decision, error) {
 		return Decision{Role: RoleTeamctl, Args: args[1:]}, nil
 	case "wrapper":
 		if len(args) < 2 {
-			return Decision{}, usageError("wrapper requires app-server, claude-app-server, opencode-acp, or antigravity-acp arguments")
+			return Decision{}, usageError("wrapper requires app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp arguments")
 		}
 		if _, ok := appserverargs.Find(args[1:]); !ok {
-			return Decision{}, usageError("wrapper only supports app-server, claude-app-server, opencode-acp, or antigravity-acp mode")
+			return Decision{}, usageError("wrapper only supports app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode")
 		}
 		return Decision{Role: RoleWrapper, Args: args[1:]}, nil
-	case "app-server", "claude-app-server", "opencode-acp", "antigravity-acp":
+	case "app-server", "claude-app-server", "opencode-acp", "antigravity-acp", "deepseek-acp":
 		return Decision{Role: RoleWrapper, Args: args}, nil
 	default:
 		if _, ok := appserverargs.Find(args); ok {

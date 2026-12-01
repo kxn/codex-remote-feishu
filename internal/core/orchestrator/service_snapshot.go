@@ -37,6 +37,8 @@ func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Sn
 			CodexProfileID:        pending.CodexProfileID,
 			ClaudeProfileID:       pending.ClaudeProfileID,
 			ClaudeReasoningEffort: pending.ClaudeReasoningEffort,
+			OpenCodeProfileID:     pending.OpenCodeProfileID,
+			DeepSeekProfileID:     pending.DeepSeekProfileID,
 			Status:                string(pending.Status),
 			PID:                   pending.PID,
 			ExpiresAt:             pending.ExpiresAt,

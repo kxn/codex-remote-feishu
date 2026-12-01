@@ -78,6 +78,7 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportVisible(FeishuCommandMenu),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 	),
 	"claude": newFeishuCommandDisplayProfile("claude", false,
 		commandSupportVisible(FeishuCommandStop),
@@ -118,10 +119,12 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, claudeDefaultRejectNote),
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, claudeDefaultRejectNote),
 	),
 	"opencode":    newOpenCodeFeishuCommandDisplayProfile(),
 	"antigravity": newAntigravityFeishuCommandDisplayProfile(),
+	"deepseek":    newDeepSeekFeishuCommandDisplayProfile(),
 	"vscode": newFeishuCommandDisplayProfile("vscode", true,
 		commandSupportVisible(FeishuCommandStop),
 		commandSupportVisible(FeishuCommandCompact),
@@ -152,6 +155,7 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportVisible(FeishuCommandMenu),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 	),
 }
 
@@ -162,7 +166,58 @@ const (
 	opencodeSteerRejectNote      = "OpenCode ACP 当前暂不支持把补充输入并入当前执行。"
 	antigravityApproxNote        = "Antigravity 会话切换沿用现有产品壳，基于只读 SQLite 目录与 ACP resume 协议恢复会话。"
 	antigravityDefaultRejectNote = "当前 Antigravity 模式暂不支持这个命令。"
+	deepSeekApproxNote           = "DeepSeek Harness 会话切换基于离线只读会话目录与 ACP resume 协议恢复会话。"
+	deepSeekDefaultRejectNote    = "当前 DeepSeek Harness 模式暂不支持这个命令。"
+	deepSeekSteerRejectNote      = "DeepSeek Harness ACP 当前暂不支持把补充输入并入当前执行。"
+	deepSeekPlanRejectNote       = "DeepSeek Harness ACP 当前暂不支持动态切换 Plan 模式，只读代码审阅请使用 /review。"
 )
+
+func newDeepSeekFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
+	profile := newFeishuCommandDisplayProfile("deepseek", false,
+		commandSupportVisible(FeishuCommandStop),
+		commandSupportHiddenReject(FeishuCommandCompact, FeishuCommandSupportReject, deepSeekDefaultRejectNote),
+		commandSupportHiddenReject(FeishuCommandSteerAll, FeishuCommandSupportReject, deepSeekSteerRejectNote),
+		commandSupportVisibleAs(FeishuCommandNew, FeishuCommandSupportApproximation, deepSeekApproxNote),
+		commandSupportVisible(FeishuCommandStatus),
+		commandSupportVisible(FeishuCommandModel),
+		commandSupportVisible(FeishuCommandReasoning),
+		commandSupportVisible(FeishuCommandAccess),
+		commandSupportHiddenReject(FeishuCommandPlan, FeishuCommandSupportReject, deepSeekPlanRejectNote),
+		commandSupportVisible(FeishuCommandVerbose),
+		commandSupportVisible(FeishuCommandDeepSeekProfile),
+		commandSupportVisible(FeishuCommandWorkspace),
+		commandSupportVisibleAs(FeishuCommandWorkspaceList, FeishuCommandSupportApproximation, deepSeekApproxNote),
+		commandSupportVisible(FeishuCommandWorkspaceNew),
+		commandSupportVisible(FeishuCommandWorkspaceNewDir),
+		commandSupportVisible(FeishuCommandWorkspaceNewGit),
+		commandSupportVisible(FeishuCommandWorkspaceNewWorktree),
+		commandSupportVisible(FeishuCommandWorkspaceDetach),
+		commandSupportVisible(FeishuCommandPrimary),
+		commandSupportVisible(FeishuCommandCoworkers),
+		commandSupportHiddenReject(FeishuCommandHistory, FeishuCommandSupportReject, "DeepSeek Harness ACP 暂不支持读取会话历史详情。"),
+		commandSupportVisibleAs(FeishuCommandReview, FeishuCommandSupportApproximation, "DeepSeek Harness `/review` 使用独立只读 ACP 会话执行审阅。"),
+		commandSupportVisible(FeishuCommandSendFile),
+		commandSupportVisible(FeishuCommandMode),
+		commandSupportVisible(FeishuCommandAdmin),
+		commandSupportHiddenAllowed(FeishuCommandAdminSubcommand),
+		commandSupportVisible(FeishuCommandUpgrade),
+		commandSupportVisible(FeishuCommandDebug),
+		commandSupportVisible(FeishuCommandHelp),
+		commandSupportVisible(FeishuCommandMenu),
+		commandSupportHiddenAllowed(FeishuCommandList),
+		commandSupportHiddenAllowed(FeishuCommandUse),
+		commandSupportHiddenAllowed(FeishuCommandDetach),
+		commandSupportHiddenAllowed(FeishuCommandUseAll),
+		commandSupportHiddenReject(FeishuCommandAutoWhip, FeishuCommandSupportReject, deepSeekDefaultRejectNote),
+		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, deepSeekDefaultRejectNote),
+		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
+		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
+		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, deepSeekDefaultRejectNote),
+	)
+	profile.DefaultRejectNote = deepSeekDefaultRejectNote
+	return profile
+}
 
 func newAntigravityFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 	profile := newFeishuCommandDisplayProfile("antigravity", false,
@@ -204,6 +259,7 @@ func newAntigravityFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, antigravityDefaultRejectNote),
 	)
 	profile.DefaultRejectNote = antigravityDefaultRejectNote
@@ -250,6 +306,7 @@ func newOpenCodeFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, opencodeDefaultRejectNote),
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
+		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, opencodeDefaultRejectNote),
 	)
 	profile.DefaultRejectNote = opencodeDefaultRejectNote
@@ -420,6 +477,7 @@ var BotCapabilitySettingsCommandIDs = []string{
 	FeishuCommandCodexProfile,
 	FeishuCommandClaudeProfile,
 	FeishuCommandOpenCodeProfile,
+	FeishuCommandDeepSeekProfile,
 	FeishuCommandModel,
 	FeishuCommandReasoning,
 }
@@ -432,6 +490,7 @@ func IsBotCapabilitySettingsAction(kind ActionKind) bool {
 		ActionCodexProfileCommand,
 		ActionClaudeProfileCommand,
 		ActionOpenCodeProfileCommand,
+		ActionDeepSeekProfileCommand,
 		ActionModelCommand,
 		ActionReasoningCommand:
 		return true

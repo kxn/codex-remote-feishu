@@ -161,8 +161,12 @@ func (s *Service) activeReplySteerTarget(surface *state.SurfaceConsoleRecord, re
 }
 
 func (s *Service) turnSteerUnsupportedNotice(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) []eventcontract.Event {
-	if state.EffectiveInstanceBackend(inst) == agentproto.BackendOpenCode {
+	switch state.EffectiveInstanceBackend(inst) {
+	case agentproto.BackendOpenCode:
 		return notice(surface, "opencode_steer_not_supported", opencodeSteerUnsupportedNoticeText)
+	case agentproto.BackendDeepSeek:
+		return notice(surface, "deepseek_steer_not_supported", "DeepSeek Harness ACP 当前暂不支持把补充输入并入正在运行的轮次。")
+	default:
+		return notice(surface, "turn_steer_not_supported", "当前实例暂不支持把补充输入并入正在运行的轮次。")
 	}
-	return notice(surface, "turn_steer_not_supported", "当前实例暂不支持把补充输入并入正在运行的轮次。")
 }

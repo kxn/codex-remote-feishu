@@ -47,6 +47,7 @@ type AppConfig struct {
 	Claude         ClaudeSettings         `json:"claude,omitempty"`
 	OpenCode       OpenCodeSettings       `json:"openCode,omitempty"`
 	Antigravity    AntigravitySettings    `json:"antigravity,omitempty"`
+	DeepSeek       DeepSeekSettings       `json:"deepseek,omitempty"`
 	Feishu         FeishuSettings         `json:"feishu"`
 	VisionAssist   VisionAssistSettings   `json:"visionAssist,omitempty"`
 	Debug          DebugSettings          `json:"debug"`
@@ -291,6 +292,9 @@ func readConfigFile(path string) (AppConfig, error) {
 	if err := ValidateOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles); err != nil {
 		return AppConfig{}, fmt.Errorf("validate opencode profile catalog %s: %w", path, err)
 	}
+	if err := ValidateDeepSeekProfiles(cfg.DeepSeek.Profiles); err != nil {
+		return AppConfig{}, fmt.Errorf("validate deepseek profile catalog %s: %w", path, err)
+	}
 	return cfg.normalized(), nil
 }
 
@@ -437,6 +441,9 @@ func (cfg AppConfig) normalized() AppConfig {
 	cfg.Antigravity.BinaryPath = strings.TrimSpace(cfg.Antigravity.BinaryPath)
 	cfg.Antigravity.StateDBPath = strings.TrimSpace(cfg.Antigravity.StateDBPath)
 	cfg.Antigravity.PromptInjectionMode = NormalizeAntigravityPromptInjectionMode(cfg.Antigravity.PromptInjectionMode)
+	cfg.DeepSeek.BinaryPath = strings.TrimSpace(cfg.DeepSeek.BinaryPath)
+	cfg.DeepSeek.HomeDir = strings.TrimSpace(cfg.DeepSeek.HomeDir)
+	cfg.DeepSeek.Profiles = NormalizeDeepSeekProfiles(cfg.DeepSeek.Profiles)
 
 	if cfg.Debug.Pprof != nil {
 		normalized := cfg.Debug.Pprof.normalized()

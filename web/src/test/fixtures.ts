@@ -3,6 +3,8 @@ import type {
   BootstrapState,
   ClaudeProfileSummary,
   CodexProfileSummary,
+  DeepSeekProfileSummary,
+  DeepSeekSettingsResponse,
   FeishuAppAutoConfigPlan,
   FeishuAppAutoConfigPlanResponse,
   FeishuAppSummary,
@@ -183,6 +185,36 @@ export function makeOpenCodeProfile(
     builtIn: true,
     persisted: false,
     readOnly: true,
+    ...overrides,
+  };
+}
+
+export function makeDeepSeekProfile(
+  overrides: Partial<DeepSeekProfileSummary> = {},
+): DeepSeekProfileSummary {
+  return {
+    id: "default",
+    name: "本机默认",
+    hasAPIKey: false,
+    available: true,
+    builtIn: true,
+    persisted: false,
+    readOnly: true,
+    ...overrides,
+  };
+}
+
+export function makeDeepSeekSettings(
+  overrides: Partial<DeepSeekSettingsResponse> = {},
+): DeepSeekSettingsResponse {
+  return {
+    settings: {},
+    resolvedBinary: "/usr/local/bin/dsh",
+    binaryAvailable: true,
+    nodeVersion: "24.9.0",
+    nodeSupported: true,
+    minimumNodeVersion: "24.9.0",
+    nativeConfigured: true,
     ...overrides,
   };
 }

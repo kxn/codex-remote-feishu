@@ -182,7 +182,9 @@ type Root struct {
 	CodexProfiles                   map[string]CodexProfileSummary
 	ClaudeProfiles                  map[string]ClaudeProfileRecord
 	OpenCodeProfiles                map[string]OpenCodeProfileSummary
+	DeepSeekProfiles                map[string]DeepSeekProfileSummary
 	AntigravityAvailability         AntigravityAvailability
+	DeepSeekAvailability            DeepSeekAvailability
 	ClaudeWorkspaceProfileSnapshots map[string]ClaudeWorkspaceProfileSnapshotRecord
 }
 
@@ -190,6 +192,15 @@ type AntigravityAvailability struct {
 	Checked        bool
 	BinaryResolved bool
 	BinaryPath     string
+	ErrorMessage   string
+}
+
+type DeepSeekAvailability struct {
+	Checked        bool
+	BinaryResolved bool
+	BinaryPath     string
+	NodeVersion    string
+	NodeSupported  bool
 	ErrorMessage   string
 }
 
@@ -213,11 +224,13 @@ type BotCapabilitySettingsRecord struct {
 	ClaudeProfileID           string
 	OpenCodeProfileID         string
 	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
+	DeepSeekProfileID         string
 	PromptOverride            ModelConfigRecord
 	CodexPromptOverride       ModelConfigRecord
 	ClaudePromptOverride      ModelConfigRecord
 	OpenCodePromptOverride    ModelConfigRecord
 	AntigravityPromptOverride ModelConfigRecord
+	DeepSeekPromptOverride    ModelConfigRecord
 	PlanMode                  PlanModeSetting
 	PlanModeOverrideSet       bool
 	UpdatedBy                 string
@@ -249,6 +262,8 @@ type InstanceRecord struct {
 	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
 	AntigravityRuntimeAccessMode string
+	DeepSeekProfileID            string
+	DeepSeekRuntimeAccessMode    string
 	Source                       string
 	Capabilities                 agentproto.Capabilities
 	CapabilitiesDeclared         bool
@@ -341,6 +356,7 @@ type SurfaceConsoleRecord struct {
 	ClaudeProfileID         string
 	OpenCodeProfileID       string
 	OpenCodeAdmissionRef    *OpenCodeAdmissionRef
+	DeepSeekProfileID       string
 	Verbosity               SurfaceVerbosity
 	PlanMode                PlanModeSetting
 	PlanModeOverrideSet     bool
@@ -447,6 +463,7 @@ const (
 	ReviewExecutorClaudeForkSession ReviewExecutorKind = "claude_fork_session"
 	ReviewExecutorOpenCodeACPFork   ReviewExecutorKind = "opencode_acp_fork"
 	ReviewExecutorAntigravityACPNew ReviewExecutorKind = "antigravity_acp_new"
+	ReviewExecutorDeepSeekACPNew    ReviewExecutorKind = "deepseek_acp_new"
 )
 
 // PendingTextInputRecord holds a user text message that could not be processed
@@ -673,6 +690,8 @@ type HeadlessLaunchRecord struct {
 	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
 	AntigravityRuntimeAccessMode string
+	DeepSeekProfileID            string
+	DeepSeekRuntimeAccessMode    string
 	ThreadName                   string
 	ThreadPreview                string
 	RequestedAt                  time.Time
@@ -872,6 +891,7 @@ func NewRoot() *Root {
 		CodexProfiles:                   map[string]CodexProfileSummary{},
 		ClaudeProfiles:                  map[string]ClaudeProfileRecord{},
 		OpenCodeProfiles:                map[string]OpenCodeProfileSummary{},
+		DeepSeekProfiles:                map[string]DeepSeekProfileSummary{},
 		ClaudeWorkspaceProfileSnapshots: map[string]ClaudeWorkspaceProfileSnapshotRecord{},
 	}
 }

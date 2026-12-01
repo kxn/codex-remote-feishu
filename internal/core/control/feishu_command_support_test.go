@@ -101,3 +101,13 @@ func TestResolveFeishuActionSupportUsesResolvedFamily(t *testing.T) {
 func containsNormalized(haystack, needle string) bool {
 	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
 }
+
+func TestResolveFeishuCommandSupportDeepSeekHistoryAndReasoningOff(t *testing.T) {
+	hist, ok := ResolveFeishuCommandSupport(CatalogContext{Backend: agentproto.BackendDeepSeek}, FeishuCommandHistory)
+	if !ok || hist.Visible || hist.DispatchAllowed || hist.Kind != FeishuCommandSupportReject {
+		t.Fatalf("expected DeepSeek /history hidden+rejected, got %#v ok=%v", hist, ok)
+	}
+	if arg, ok := normalizeReasoningMenuArgument("off"); !ok || arg != "off" {
+		t.Fatalf("expected normalizeReasoningMenuArgument(off) = off/true, got %q/%v", arg, ok)
+	}
+}

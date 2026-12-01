@@ -86,6 +86,8 @@ func (s *Service) prepareSurfaceForExecutionReattachWithOverlayCleanup(surface *
 		preservedRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, surface.PromptOverride)
 	case agentproto.BackendAntigravity:
 		preservedRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, surface.PromptOverride)
+	case agentproto.BackendDeepSeek:
+		preservedRuntimeOverride = state.NormalizePromptOverrideForBackend(agentproto.BackendDeepSeek, surface.PromptOverride)
 	}
 	events := s.discardDrafts(surface)
 	if strings.TrimSpace(surface.AttachedInstanceID) != "" {

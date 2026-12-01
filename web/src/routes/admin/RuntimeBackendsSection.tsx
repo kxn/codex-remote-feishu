@@ -12,6 +12,7 @@ const DEFAULT_BACKENDS: Array<{ backend: string; displayName: string }> = [
   { backend: "claude", displayName: "Claude Code" },
   { backend: "opencode", displayName: "OpenCode" },
   { backend: "antigravity", displayName: "Antigravity (agy)" },
+  { backend: "deepseek", displayName: "DeepSeek Harness" },
 ];
 
 function readableSectionError(error: unknown, fallback: string): string {
@@ -58,7 +59,11 @@ function stageLabel(stage?: string): string {
   }
 }
 
-export function RuntimeBackendsSection() {
+export function RuntimeBackendsSection({
+  onBackendUpdated,
+}: {
+  onBackendUpdated?: (backend: string) => void;
+} = {}) {
   const [detectData, setDetectData] = useState<RuntimeRequirementsDetectResponse | null>(null);
   const [detectLoading, setDetectLoading] = useState(true);
   const [detectError, setDetectError] = useState("");
@@ -106,6 +111,7 @@ export function RuntimeBackendsSection() {
       const hasActive = Boolean(status.active);
       if (hadActiveRef.current && !hasActive) {
         void loadDetect(true);
+        onBackendUpdated?.(status.last?.backend || "all");
       }
       hadActiveRef.current = hasActive;
       setUpgradeStatus(status);
@@ -142,6 +148,7 @@ export function RuntimeBackendsSection() {
         { binaryPath },
       );
       setDetectData(updated);
+      onBackendUpdated?.(backend);
       setEditingBackend(null);
       setActionNotice({
         tone: "good",

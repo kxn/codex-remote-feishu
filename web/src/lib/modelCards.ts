@@ -156,7 +156,7 @@ export interface ModelCapabilitySyncPatch {
 }
 
 export function computeModelCardCapabilitySync(
-  backend: "claude" | "codex" | "opencode",
+  backend: "claude" | "codex" | "opencode" | "deepseek",
   cards: ModelCard[],
   nextModel: string,
   prevModel: string,
@@ -257,7 +257,7 @@ export function formatMatchedCardHint(
 }
 
 export function buildAdvancedSummary(params: {
-  backend: "claude" | "codex" | "opencode";
+  backend: "claude" | "codex" | "opencode" | "deepseek";
   primaryModel: string;
   modelCards: ModelCard[];
   reasoningEffort: string;

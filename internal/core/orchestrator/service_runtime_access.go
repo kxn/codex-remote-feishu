@@ -43,6 +43,23 @@ var (
 		UnchangedRunningText: " 已通过 ACP 会话模式动态生效，无需重启当前工作区。",
 	}
 
+	deepSeekRuntimeAccessCommandSpec = runtimeAccessCommandSpec{
+		Backend:         agentproto.BackendDeepSeek,
+		UsageText:       "用法：`/access` 查看当前配置；`/access full`；`/access confirm`；`/access clear`。",
+		NormalizeTarget: state.NormalizeDeepSeekRuntimeAccessMode,
+		InvalidTarget: func(target string) bool {
+			return target == "" || target == "plan"
+		},
+		InvalidTargetText: "DeepSeek Harness 执行权限建议使用 `full` 或 `confirm`；只读代码审阅请使用 `/review`。",
+		MatchesContract:   deepSeekLaunchContractMatches,
+		UpdatedText:       "已更新 DeepSeek Harness 执行权限模式。",
+		UpdatedNoticeCode: "deepseek_access_updated",
+		ResetText:         "已恢复 DeepSeek Harness 默认执行权限。",
+		ResetNoticeCode:   "deepseek_access_reset",
+		RestartingText:    " 正在重新准备当前工作区。",
+		BusyText:          " 当前已在执行、排队或交互中的消息不受影响；下一条消息会在派发前按新权限准备 DeepSeek Harness。",
+	}
+
 	openCodeRuntimeAccessCommandSpec = runtimeAccessCommandSpec{
 		Backend:         agentproto.BackendOpenCode,
 		UsageText:       "用法：`/access` 查看当前配置；`/access full`；`/access confirm`；`/access clear`。",
@@ -70,6 +87,12 @@ func (s *Service) handleAntigravityAccessCommand(surface *state.SurfaceConsoleRe
 func (s *Service) handleOpenCodeAccessCommand(surface *state.SurfaceConsoleRecord, action control.Action, parts []string) []eventcontract.Event {
 	spec := openCodeRuntimeAccessCommandSpec
 	spec.ApplyAccessMode = s.applyOpenCodeRuntimeAccessMode
+	return s.handleRuntimeAccessCommand(surface, action, parts, spec)
+}
+
+func (s *Service) handleDeepSeekAccessCommand(surface *state.SurfaceConsoleRecord, action control.Action, parts []string) []eventcontract.Event {
+	spec := deepSeekRuntimeAccessCommandSpec
+	spec.ApplyAccessMode = s.applyDeepSeekRuntimeAccessMode
 	return s.handleRuntimeAccessCommand(surface, action, parts, spec)
 }
 
@@ -163,6 +186,13 @@ func (s *Service) applyAntigravityRuntimeAccessMode(surface *state.SurfaceConsol
 
 func (s *Service) applyOpenCodeRuntimeAccessMode(surface *state.SurfaceConsoleRecord, target string) {
 	target = state.NormalizeOpenCodeRuntimeAccessMode(target)
+	s.applySurfaceAccessModeChange(surface, func(override *state.ModelConfigRecord) {
+		override.AccessMode = target
+	})
+}
+
+func (s *Service) applyDeepSeekRuntimeAccessMode(surface *state.SurfaceConsoleRecord, target string) {
+	target = state.NormalizeDeepSeekRuntimeAccessMode(target)
 	s.applySurfaceAccessModeChange(surface, func(override *state.ModelConfigRecord) {
 		override.AccessMode = target
 	})

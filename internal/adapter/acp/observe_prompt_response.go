@@ -42,6 +42,8 @@ func (t *Translator) observePromptResponse(pending pendingRPC, payload map[strin
 		errMessage := "OpenCode 返回了空响应，请检查模型端点和协议配置。"
 		if t.isAntigravity() {
 			errMessage = "Antigravity 返回了空响应，请检查登录态和模型配置。"
+		} else if t.isDeepSeek() {
+			errMessage = "DeepSeek Harness 返回了空响应，请检查账号凭据和模型配置。"
 		}
 		problem := agentproto.ErrorInfo{
 			Severity:         agentproto.ErrorSeverityError,
@@ -64,17 +66,18 @@ func (t *Translator) observePromptResponse(pending pendingRPC, payload map[strin
 	}
 	result.Events = append(result.Events, completed)
 	turn.Completed = true
-	t.dropUnstartedTurnItems(turn)
+	result.OutboundToChild = append(result.OutboundToChild, t.cancelPendingPermissionsForSession(turn.ThreadID)...)
+	t.dropTurnItems(turn)
 	delete(t.activeTurns, turn.ThreadID)
 	return result
 }
 
-func (t *Translator) dropUnstartedTurnItems(turn *turnState) {
+func (t *Translator) dropTurnItems(turn *turnState) {
 	if turn == nil {
 		return
 	}
 	for key, item := range t.messageItems {
-		if item == nil || item.Started || item.ThreadID != turn.ThreadID || item.TurnID != turn.TurnID {
+		if item == nil || item.ThreadID != turn.ThreadID || item.TurnID != turn.TurnID {
 			continue
 		}
 		delete(t.messageItems, key)
@@ -104,6 +107,9 @@ func (t *Translator) completeOpenTextItems(turn *turnState) []agentproto.Event {
 		right := textItemCompletionPriority(pending[j].item.Kind)
 		if left != right {
 			return left < right
+		}
+		if pending[i].item.Order != pending[j].item.Order {
+			return pending[i].item.Order < pending[j].item.Order
 		}
 		return pending[i].key < pending[j].key
 	})

@@ -202,16 +202,18 @@ func usageText() string {
   codex-remote claude-app-server [claude app-server args...]
   codex-remote opencode-acp [opencode acp args...]
   codex-remote antigravity-acp [antigravity acp args...]
+  codex-remote deepseek-acp [deepseek acp args...]
   codex-remote wrapper app-server [codex app-server args...]
   codex-remote wrapper claude-app-server [claude app-server args...]
   codex-remote wrapper opencode-acp [opencode acp args...]
   codex-remote wrapper antigravity-acp [antigravity acp args...]
+  codex-remote wrapper deepseek-acp [deepseek acp args...]
   codex-remote version
   codex-remote help
 
 Notes:
   - no arguments defaults to service mode
-  - wrapper role supports Codex, Claude, OpenCode, and Antigravity modes
+  - wrapper role supports Codex, Claude, OpenCode, Antigravity, and DeepSeek Harness modes
   - unknown top-level commands do not fall through to wrapper
 `
 }

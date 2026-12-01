@@ -44,6 +44,7 @@ type Translator struct {
 	mcpServers          []MCPServer
 	promptInjectionMode string
 	appendSystemPrompt  string
+	initialProvider     string
 	initialModel        string
 	initialEffort       string
 	initialMode         string
@@ -53,6 +54,7 @@ type Translator struct {
 	lastModelCatalog    *agentproto.ModelCatalogSnapshot
 
 	currentSessionID string
+	openSessions     map[string]bool
 	sessions         map[string]sessionState
 	activeTurns      map[string]*turnState
 	messageItems     map[string]*itemState
@@ -62,6 +64,7 @@ type Translator struct {
 	pendingPermissions map[string]pendingPermission
 	writeApprovals     map[string]writeApproval
 	historyHydrations  map[string]*historyHydrationState
+	nextItemSeq        int
 }
 
 type sessionState struct {
@@ -114,13 +117,15 @@ type pendingRPC struct {
 	SessionID      string
 	Turn           *turnState
 	IsSteer        bool
+	Cancelled      bool
 	ConfigSequence []configOptionSet
 	ConfigIndex    int
 }
 
 type configOptionSet struct {
-	ID    string
-	Value string
+	ID          string
+	Value       string
+	FromInitial bool
 }
 
 type pendingPermission struct {
@@ -161,6 +166,8 @@ type itemState struct {
 	Kind      string
 	ThreadID  string
 	TurnID    string
+	Order     int
+	IsTodo    bool
 	Started   bool
 	Completed bool
 	Text      strings.Builder
@@ -195,10 +202,12 @@ func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorO
 		workspaceRoot:       pathcanon.Native(workspaceRoot),
 		promptInjectionMode: normalizeTranslatorPromptInjectionMode(opts.PromptInjectionMode),
 		appendSystemPrompt:  strings.TrimSpace(opts.AppendSystemPrompt),
+		initialProvider:     strings.TrimSpace(opts.InitialProvider),
 		initialModel:        strings.TrimSpace(opts.InitialModel),
 		initialEffort:       strings.TrimSpace(opts.InitialEffort),
 		initialMode:         strings.TrimSpace(opts.InitialMode),
 		initialModelApplied: map[string]bool{},
+		openSessions:        map[string]bool{},
 		sessions:            map[string]sessionState{},
 		activeTurns:         map[string]*turnState{},
 		messageItems:        map[string]*itemState{},
@@ -210,6 +219,42 @@ func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorO
 	}
 	translator.InitNextID(1)
 	return translator
+}
+
+// SetInitialSelection configures default provider/model/reasoning-effort overrides
+// compiled from a runtime profile when explicit env overrides were not supplied.
+func (t *Translator) SetInitialSelection(provider, model, effort string) {
+	if t == nil {
+		return
+	}
+	if strings.TrimSpace(provider) != "" && strings.TrimSpace(t.initialProvider) == "" {
+		t.initialProvider = strings.TrimSpace(provider)
+	}
+	if strings.TrimSpace(model) != "" && strings.TrimSpace(t.initialModel) == "" {
+		t.initialModel = strings.TrimSpace(model)
+	}
+	if strings.TrimSpace(effort) != "" && strings.TrimSpace(t.initialEffort) == "" {
+		t.initialEffort = strings.TrimSpace(effort)
+	}
+}
+
+// ResetForChildRestart clears per-process ACP session and turn state when the
+// underlying ACP child process restarts so subsequent commands re-open sessions.
+func (t *Translator) ResetForChildRestart() {
+	if t == nil {
+		return
+	}
+	t.serverCaps = serverCapabilities{}
+	t.currentSessionID = ""
+	t.openSessions = map[string]bool{}
+	t.sessions = map[string]sessionState{}
+	t.activeTurns = map[string]*turnState{}
+	t.messageItems = map[string]*itemState{}
+	t.pendingRPC = map[string]pendingRPC{}
+	t.pendingPermissions = map[string]pendingPermission{}
+	t.writeApprovals = map[string]writeApproval{}
+	t.historyHydrations = map[string]*historyHydrationState{}
+	t.initialModelApplied = map[string]bool{}
 }
 
 func (t *Translator) BuildInitializeFrame() ([]byte, error) {
@@ -620,7 +665,7 @@ func parseConfigOptionsForDialect(dialect Dialect, options []map[string]any) con
 		case "model":
 			state.ModelConfigID = xutil.FirstNonEmpty(rawID, "model")
 			state.CurrentModel = xutil.LookupStringFromAny(option["currentValue"])
-			state.ModelOptions = parseModelOptions(option["options"])
+			state.ModelOptions = parseModelOptionsForDialect(dialect, option["options"])
 		case "mode":
 			state.ModeConfigID = xutil.FirstNonEmpty(rawID, "mode")
 			state.CurrentMode = xutil.LookupStringFromAny(option["currentValue"])
@@ -687,6 +732,11 @@ func normalizeOpenCodeReasoningEffort(value string) string {
 func normalizeACPReasoningEffort(dialect Dialect, value string) string {
 	effort := strings.ToLower(strings.TrimSpace(value))
 	switch effort {
+	case "off":
+		if normalizeDialect(dialect) == DialectDeepSeek {
+			return effort
+		}
+		return ""
 	case "minimal":
 		if normalizeDialect(dialect) == DialectAntigravity {
 			return effort

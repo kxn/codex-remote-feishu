@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/core/threadcatalogcontract"
+	"github.com/kxn/codex-remote-feishu/internal/deepseekstate"
 	"github.com/kxn/codex-remote-feishu/internal/opencodestate"
 )
 
@@ -19,6 +20,27 @@ type daemonPersistedThreadCatalog struct {
 	claude      *claudestate.SessionCatalog
 	opencode    *opencodestate.SQLiteThreadCatalog
 	antigravity *antigravitystate.SQLiteThreadCatalog
+	deepseek    *deepseekstate.ThreadCatalog
+}
+
+func (c *daemonPersistedThreadCatalog) RefreshDeepSeek(configuredHomeDir string, logf func(string, ...any)) {
+	if c == nil {
+		return
+	}
+	catalog := deepseekstate.NewDefaultThreadCatalog(configuredHomeDir, deepseekstate.CatalogOptions{Logf: logf})
+	c.mu.Lock()
+	c.deepseek = catalog
+	c.mu.Unlock()
+}
+
+func (c *daemonPersistedThreadCatalog) deepSeekCatalog() *deepseekstate.ThreadCatalog {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	catalog := c.deepseek
+	c.mu.RUnlock()
+	return catalog
 }
 
 func (c *daemonPersistedThreadCatalog) RefreshAntigravity(antigravityStateDBPath string, logf func(string, ...any)) error {
@@ -78,6 +100,19 @@ func (a *App) refreshAntigravityPersistedCatalog(stateDBPath string, logf func(s
 	}
 }
 
+func (a *App) refreshDeepSeekPersistedCatalog(configuredHomeDir string, logf func(string, ...any)) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	catalog := a.persistedCatalog
+	a.mu.Unlock()
+	if catalog == nil {
+		return
+	}
+	catalog.RefreshDeepSeek(configuredHomeDir, logf)
+}
+
 func newDaemonPersistedThreadCatalog(antigravityStateDBPath string, logf func(string, ...any)) (*daemonPersistedThreadCatalog, error) {
 	codexCatalog, err := codexstate.NewDefaultSQLiteThreadCatalog(codexstate.SQLiteThreadCatalogOptions{Logf: logf})
 	if err != nil {
@@ -96,6 +131,7 @@ func newDaemonPersistedThreadCatalog(antigravityStateDBPath string, logf func(st
 		claude:      claudestate.NewSessionCatalog(claudestate.SessionCatalogOptions{Logf: logf}),
 		opencode:    opencodeCatalog,
 		antigravity: antigravityCatalog,
+		deepseek:    deepseekstate.NewDefaultThreadCatalog("", deepseekstate.CatalogOptions{Logf: logf}),
 	}, nil
 }
 
@@ -136,6 +172,11 @@ func (c *daemonPersistedThreadCatalog) catalogForBackend(backend agentproto.Back
 	case agentproto.BackendAntigravity:
 		if antigravity := c.antigravityCatalog(); antigravity != nil {
 			return antigravity
+		}
+		return nil
+	case agentproto.BackendDeepSeek:
+		if ds := c.deepSeekCatalog(); ds != nil {
+			return ds
 		}
 		return nil
 	default:

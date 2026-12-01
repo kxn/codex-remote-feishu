@@ -35,3 +35,13 @@ func NormalizeAntigravityReasoningEffort(value string) string {
 		return ""
 	}
 }
+
+func NormalizeDeepSeekReasoningEffort(value string) string {
+	effort := NormalizeReasoningEffort(value)
+	switch effort {
+	case "off", "low", "medium", "high", "xhigh", "max":
+		return effort
+	default:
+		return ""
+	}
+}

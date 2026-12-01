@@ -22,6 +22,7 @@ func defaultWarmIdleTTLMap() map[agentproto.Backend]time.Duration {
 		agentproto.BackendClaude:      4 * time.Minute,
 		agentproto.BackendOpenCode:    2 * time.Minute,
 		agentproto.BackendAntigravity: 3 * time.Minute,
+		agentproto.BackendDeepSeek:    3 * time.Minute,
 	}
 }
 

@@ -89,6 +89,27 @@ func TestInspectCodexDetectsNPMGlobalStrategyAndPackageRoot(t *testing.T) {
 	if ins.PackageRoot != pkgRoot || ins.CurrentVersion != "0.169.1" {
 		t.Fatalf("unexpected codex npm inspect result: %#v", ins)
 	}
+
+	// Also verify DeepSeek Harness npm global detection
+	dshPkgRoot := filepath.Join(root, "node", "lib", "node_modules", "@deepseek-ai", "dsh")
+	dshPkgBin := filepath.Join(dshPkgRoot, "lib", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(dshPkgBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dshPkgRoot, "package.json"), []byte(`{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.5","bin":{"dsh":"lib/bin.js"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeCLIScript(t, dshPkgBin, "0.2.2-rc.5")
+	if err := os.Symlink(dshPkgBin, filepath.Join(prefixBin, "dsh")); err != nil {
+		t.Fatal(err)
+	}
+	dshIns := Inspect(context.Background(), InspectOptions{Backend: BackendDeepSeek, Env: env})
+	if dshIns.Strategy != StrategyNPMGlobal || !dshIns.Upgradeable || dshIns.PackageName != "@deepseek-ai/dsh" {
+		t.Fatalf("expected npm_global upgradeable for dsh, got %#v", dshIns)
+	}
+	if dshIns.CurrentVersion != "0.2.2-rc.5" || !strings.Contains(dshIns.CommandSummary, "@deepseek-ai/dsh") {
+		t.Fatalf("unexpected dsh inspect result: %#v", dshIns)
+	}
 }
 
 func writeFakeCLIScript(t *testing.T, path, versionLine string) {

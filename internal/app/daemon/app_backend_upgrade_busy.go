@@ -295,6 +295,9 @@ func fastZeroSubprocessUpgradeVisible(backend agentproto.Backend, configured str
 	case agentproto.BackendAntigravity:
 		_, err := config.ResolveAntigravityBinaryWithStaleFallback(baseEnv, configured)
 		return err == nil
+	case agentproto.BackendDeepSeek:
+		_, err := config.ResolveDeepSeekBinaryWithStaleFallback(baseEnv, configured)
+		return err == nil
 	default:
 		return false
 	}
@@ -318,6 +321,7 @@ func (a *App) refreshUpgradeVisibilityCache() {
 		agentproto.BackendClaude,
 		agentproto.BackendOpenCode,
 		agentproto.BackendAntigravity,
+		agentproto.BackendDeepSeek,
 	}
 	results := make(map[agentproto.Backend]codexupgraderuntime.VisibilityCacheEntry, len(backends))
 	now := time.Now().UTC()

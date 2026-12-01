@@ -2,6 +2,7 @@ package acp
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -18,6 +19,7 @@ type Dialect string
 const (
 	DialectOpenCode    Dialect = "opencode"
 	DialectAntigravity Dialect = "antigravity"
+	DialectDeepSeek    Dialect = "deepseek"
 )
 
 const antigravityReadOnlyReviewSystemPrompt = "STRICT READ-ONLY CODE REVIEW MODE: Inspect the repository and the provided changes only. Do not modify, create, or delete files, and do not run mutating shell commands or external side-effect tools. Report findings ordered by severity with file paths and line references, then summarize remaining test gaps."
@@ -27,6 +29,7 @@ type TranslatorOptions struct {
 	Dialect             Dialect
 	PromptInjectionMode string
 	AppendSystemPrompt  string
+	InitialProvider     string
 	InitialModel        string
 	InitialEffort       string
 	InitialMode         string
@@ -54,6 +57,8 @@ func normalizeDialect(d Dialect) Dialect {
 	switch strings.ToLower(strings.TrimSpace(string(d))) {
 	case string(DialectAntigravity), "agy":
 		return DialectAntigravity
+	case string(DialectDeepSeek), "dsh":
+		return DialectDeepSeek
 	default:
 		return DialectOpenCode
 	}
@@ -63,25 +68,45 @@ func (t *Translator) isAntigravity() bool {
 	return t != nil && normalizeDialect(t.dialect) == DialectAntigravity
 }
 
+func (t *Translator) isDeepSeek() bool {
+	return t != nil && normalizeDialect(t.dialect) == DialectDeepSeek
+}
+
+func (t *Translator) cachesModelCatalog() bool {
+	return t.isAntigravity() || t.isDeepSeek()
+}
+
 func (t *Translator) dialectLabel() string {
-	if t.isAntigravity() {
+	switch {
+	case t.isAntigravity():
 		return "Antigravity"
+	case t.isDeepSeek():
+		return "DeepSeek Harness"
+	default:
+		return "OpenCode"
 	}
-	return "OpenCode"
 }
 
 func (t *Translator) dialectPrefix() string {
-	if t.isAntigravity() {
+	switch {
+	case t.isAntigravity():
 		return "antigravity"
+	case t.isDeepSeek():
+		return "deepseek"
+	default:
+		return "opencode"
 	}
-	return "opencode"
 }
 
 func (t *Translator) dialectFocusSource() string {
-	if t.isAntigravity() {
+	switch {
+	case t.isAntigravity():
 		return "antigravity_acp"
+	case t.isDeepSeek():
+		return "deepseek_acp"
+	default:
+		return "opencode_acp"
 	}
-	return "opencode_acp"
 }
 
 func (t *Translator) dialectErrorCode(suffix string) string {
@@ -102,7 +127,9 @@ func (t *Translator) observeInitializeResponse(payload map[string]any) {
 		}
 		if sessCaps, _ := mapAny(caps, "sessionCapabilities", "session_capabilities"); sessCaps != nil {
 			_, sc.Resume = sessCaps["resume"]
-			_, sc.LoadSession = sessCaps["load"]
+			if _, ok := sessCaps["load"]; ok {
+				sc.LoadSession = true
+			}
 			_, sc.List = sessCaps["list"]
 			_, sc.Close = sessCaps["close"]
 			_, sc.Fork = sessCaps["fork"]
@@ -173,7 +200,8 @@ func (t *Translator) applySessionMetaParams(params map[string]any, purpose agent
 }
 
 func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload map[string]any) sessionState {
-	state := parseConfigOptionsForDialect(t.dialect, xutil.MapsFromAny(payload["configOptions"]))
+	rawConfigOptions := xutil.MapsFromAny(payload["configOptions"])
+	state := parseConfigOptionsForDialect(t.dialect, rawConfigOptions)
 	if len(state.ModelOptions) != 0 || state.ModelConfigID != "" {
 		existing.ModelConfigID = state.ModelConfigID
 		existing.ModelOptions = state.ModelOptions
@@ -183,6 +211,10 @@ func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload
 		existing.EffortConfigID = state.EffortConfigID
 		existing.EffortOptions = state.EffortOptions
 		existing.CurrentEffort = state.CurrentEffort
+	} else if t.isDeepSeek() && len(rawConfigOptions) > 0 {
+		existing.EffortConfigID = ""
+		existing.EffortOptions = nil
+		existing.CurrentEffort = ""
 	}
 	if len(state.ModeOptions) != 0 || state.ModeConfigID != "" {
 		existing.ModeConfigID = state.ModeConfigID
@@ -339,6 +371,8 @@ func splitCombinedModelID(dialect Dialect, combinedID string, baseModels []model
 
 func effortDisplayName(effort string) string {
 	switch effort {
+	case "off":
+		return "Off"
 	case "minimal":
 		return "Minimal"
 	case "low":
@@ -357,6 +391,9 @@ func effortDisplayName(effort string) string {
 }
 
 func (t *Translator) buildPromptConfigSequence(session sessionState, command agentproto.Command) ([]configOptionSet, error) {
+	if t.isDeepSeek() {
+		return t.buildDeepSeekPromptConfigSequence(session, command)
+	}
 	if !t.isAntigravity() {
 		return promptConfigSequence(command)
 	}
@@ -518,11 +555,11 @@ func antigravityACPModeForAccess(accessMode string) (string, bool) {
 func (t *Translator) translateTurnSteer(command agentproto.Command) (Result, error) {
 	if !t.isAntigravity() {
 		return Result{}, agentproto.ErrorInfo{
-			Code:             "opencode_steer_not_supported",
+			Code:             t.dialectErrorCode("steer_not_supported"),
 			Layer:            "wrapper",
 			Stage:            "translate_command",
 			Operation:        string(command.Kind),
-			Message:          "OpenCode runtime 当前不支持把补充输入并入 active turn。",
+			Message:          fmt.Sprintf("%s runtime 当前不支持把补充输入并入 active turn。", t.dialectLabel()),
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
 			ThreadID:         command.Target.ThreadID,
@@ -586,11 +623,11 @@ func (t *Translator) translateTurnSteer(command agentproto.Command) (Result, err
 func (t *Translator) translateThreadCompactStart(command agentproto.Command) (Result, error) {
 	if !t.isAntigravity() {
 		return Result{}, agentproto.ErrorInfo{
-			Code:             "opencode_command_not_supported_yet",
+			Code:             t.dialectErrorCode("command_not_supported_yet"),
 			Layer:            "wrapper",
 			Stage:            "translate_command",
 			Operation:        string(command.Kind),
-			Message:          "当前 OpenCode runtime 尚未支持该命令。",
+			Message:          fmt.Sprintf("当前 %s runtime 尚未支持该命令。", t.dialectLabel()),
 			SurfaceSessionID: command.Origin.Surface,
 			CommandID:        command.CommandID,
 			ThreadID:         command.Target.ThreadID,
@@ -632,23 +669,40 @@ func (t *Translator) translateSessionClose(command agentproto.Command) (Result, 
 		delete(t.pendingRPC, requestID)
 		return Result{}, err
 	}
+	outbound := append(t.cancelPendingPermissionsForSession(sessionID), frame)
+	delete(t.openSessions, sessionID)
 	delete(t.sessions, sessionID)
 	delete(t.activeTurns, sessionID)
+	delete(t.writeApprovals, sessionID)
 	if t.currentSessionID == sessionID {
 		t.currentSessionID = ""
 	}
-	return Result{OutboundToChild: [][]byte{frame}}, nil
+	return Result{OutboundToChild: outbound}, nil
+}
+
+func evalSymlinksOrNative(path string) string {
+	cleaned := pathcanon.Native(path)
+	if cleaned == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && strings.TrimSpace(resolved) != "" {
+		return pathcanon.Native(resolved)
+	}
+	return cleaned
 }
 
 func (t *Translator) filterSessionListCWDAllowed(cwd string) bool {
-	if !t.isAntigravity() || strings.TrimSpace(t.workspaceRoot) == "" {
+	if (!t.isAntigravity() && !t.isDeepSeek()) || strings.TrimSpace(t.workspaceRoot) == "" {
 		return true
 	}
 	cleanCWD := pathcanon.Native(cwd)
 	if cleanCWD == "" {
 		return false
 	}
-	return pathcompare.SameCleanPlatformPath(cleanCWD, t.workspaceRoot)
+	if pathcompare.SameCleanPlatformPath(cleanCWD, t.workspaceRoot) {
+		return true
+	}
+	return pathcompare.SameCleanPlatformPath(evalSymlinksOrNative(cleanCWD), evalSymlinksOrNative(t.workspaceRoot))
 }
 
 func (t *Translator) projectUsageUpdateEvent(sessionID string, update map[string]any) []agentproto.Event {
@@ -658,7 +712,7 @@ func (t *Translator) projectUsageUpdateEvent(sessionID string, update map[string
 		return nil
 	}
 	t.Debugf("%s usage_update session=%s used=%d size=%d payload=%s", t.dialectPrefix(), sessionID, used, size, xutil.CompactJSON(update))
-	if !t.isAntigravity() {
+	if !t.cachesModelCatalog() {
 		return nil
 	}
 	usage := t.threadUsage[sessionID]
@@ -684,7 +738,7 @@ func applyConfigOptionSetToSession(dialect Dialect, session sessionState, set co
 	switch {
 	case strings.EqualFold(set.ID, session.ModelConfigID) || strings.EqualFold(set.ID, "model"):
 		session.CurrentModel = set.Value
-	case strings.EqualFold(set.ID, session.EffortConfigID) || strings.EqualFold(set.ID, "thought_level") || strings.EqualFold(set.ID, "thinking_level") || strings.EqualFold(set.ID, "effort"):
+	case isEffortConfigID(set.ID, session.EffortConfigID):
 		session.CurrentEffort = normalizeACPReasoningEffort(dialect, set.Value)
 	case strings.EqualFold(set.ID, session.ModeConfigID) || strings.EqualFold(set.ID, "mode"):
 		session.CurrentMode = set.Value
@@ -698,7 +752,7 @@ func configOptionKind(option map[string]any) string {
 	switch category {
 	case "model", "mode", "thought_level":
 		return category
-	case "thinking_level", "effort", "reasoning":
+	case "thinking_level", "effort", "reasoning", "reasoning_effort":
 		return "thought_level"
 	}
 	switch id {
@@ -706,7 +760,7 @@ func configOptionKind(option map[string]any) string {
 		return "model"
 	case "mode":
 		return "mode"
-	case "effort", "thought_level", "thinking_level":
+	case "effort", "thought_level", "thinking_level", "reasoning_effort":
 		return "thought_level"
 	default:
 		return id

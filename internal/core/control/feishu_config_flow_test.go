@@ -19,6 +19,7 @@ func TestFeishuConfigFlowRegistryRoundTrip(t *testing.T) {
 		{commandID: FeishuCommandCodexProfile, actionKind: ActionCodexProfileCommand, bareCommand: "/codexprofile", intentKind: FeishuUIIntentShowCodexProfileCatalog},
 		{commandID: FeishuCommandClaudeProfile, actionKind: ActionClaudeProfileCommand, bareCommand: "/claudeprofile", intentKind: FeishuUIIntentShowClaudeProfileCatalog},
 		{commandID: FeishuCommandOpenCodeProfile, actionKind: ActionOpenCodeProfileCommand, bareCommand: "/opencodeprofile", intentKind: FeishuUIIntentShowOpenCodeProfileCatalog},
+		{commandID: FeishuCommandDeepSeekProfile, actionKind: ActionDeepSeekProfileCommand, bareCommand: "/deepseekprofile", intentKind: FeishuUIIntentShowDeepSeekProfileCatalog},
 		{commandID: FeishuCommandGoal, actionKind: ActionGoalCommand, bareCommand: "/goal", intentKind: FeishuUIIntentShowGoalCatalog},
 		{commandID: FeishuCommandAutoWhip, actionKind: ActionAutoWhipCommand, bareCommand: "/autowhip", intentKind: FeishuUIIntentShowAutoWhipCatalog},
 		{commandID: FeishuCommandAutoContinue, actionKind: ActionAutoContinueCommand, bareCommand: "/autocontinue", intentKind: FeishuUIIntentShowAutoContinueCatalog},
@@ -120,12 +121,26 @@ func TestBuildFeishuCommandConfigPageViewResolvesFromCatalogFamily(t *testing.T)
 func TestBuildFeishuModeConfigPageIncludesOpenCodeAndAntigravityOptions(t *testing.T) {
 	page := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{CommandID: FeishuCommandMode})
 	got := commandTextsForFirstButtonRow(page)
-	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode vscode"}
+	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek", "/mode vscode"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("mode options = %#v, want %#v", got, want)
 	}
 	if action, ok := ParseFeishuMenuActionWithoutCatalog("mode_agy"); !ok || action.Text != "/mode antigravity" {
 		t.Fatalf("ParseFeishuMenuActionWithoutCatalog(mode_agy) = %#v/%v", action, ok)
+	}
+	if action, ok := ParseFeishuMenuActionWithoutCatalog("mode_dsh"); !ok || action.Text != "/mode deepseek" {
+		t.Fatalf("ParseFeishuMenuActionWithoutCatalog(mode_dsh) = %#v/%v", action, ok)
+	}
+	dshPage := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{
+		CommandID:      FeishuCommandReasoning,
+		CatalogBackend: agentproto.BackendDeepSeek,
+	})
+	wantDshReasoning := []string{"/reasoning off", "/reasoning low", "/reasoning medium", "/reasoning high", "/reasoning xhigh", "/reasoning max", "/reasoning clear"}
+	if got := commandTextsForFirstButtonRow(dshPage); !reflect.DeepEqual(got, wantDshReasoning) {
+		t.Fatalf("deepseek reasoning options = %#v, want %#v", got, wantDshReasoning)
+	}
+	if !IsBotCapabilitySettingsAction(ActionDeepSeekProfileCommand) {
+		t.Fatal("expected IsBotCapabilitySettingsAction(ActionDeepSeekProfileCommand) == true")
 	}
 }
 

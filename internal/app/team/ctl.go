@@ -450,6 +450,9 @@ func readOptionalStdinText(stdin io.Reader) string {
 func readTokenFromFileEnv(env []string) string {
 	path := strings.TrimSpace(lookupTeamCTLEnv(env, "TEAMCTL_TOKEN_FILE"))
 	if path == "" {
+		path = strings.TrimSpace(lookupTeamCTLEnv(env, "TEAMCTL_AUTH_FILE"))
+	}
+	if path == "" {
 		return ""
 	}
 	raw, err := os.ReadFile(path)

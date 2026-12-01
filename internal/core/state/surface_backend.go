@@ -12,6 +12,7 @@ type SurfaceBackendContract struct {
 	CodexProfileID    string
 	ClaudeProfileID   string
 	OpenCodeProfileID string
+	DeepSeekProfileID string
 }
 
 type InstanceBackendContract struct {
@@ -19,6 +20,7 @@ type InstanceBackendContract struct {
 	CodexProfileID    string
 	ClaudeProfileID   string
 	OpenCodeProfileID string
+	DeepSeekProfileID string
 }
 
 type HeadlessLaunchContract struct {
@@ -33,6 +35,8 @@ type HeadlessLaunchContract struct {
 	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
 	AntigravityRuntimeAccessMode string
+	DeepSeekProfileID            string
+	DeepSeekRuntimeAccessMode    string
 }
 
 func VSCodeSurfaceBackendContract() SurfaceBackendContract {
@@ -73,11 +77,23 @@ func HeadlessAntigravitySurfaceBackendContract() SurfaceBackendContract {
 	}
 }
 
-func PersistedSurfaceBackendContract(mode ProductMode, backend agentproto.Backend, codexProfileID, claudeProfileID, openCodeProfileID string) SurfaceBackendContract {
+func HeadlessDeepSeekSurfaceBackendContract(profileID string) SurfaceBackendContract {
+	return SurfaceBackendContract{
+		ProductMode:       ProductModeNormal,
+		Backend:           agentproto.BackendDeepSeek,
+		DeepSeekProfileID: NormalizeDesiredDeepSeekProfileID(profileID),
+	}
+}
+
+func PersistedSurfaceBackendContract(mode ProductMode, backend agentproto.Backend, codexProfileID, claudeProfileID, openCodeProfileID string, extraProfileIDs ...string) SurfaceBackendContract {
 	mode = NormalizeProductMode(mode)
 	codexProfileID = strings.TrimSpace(codexProfileID)
 	claudeProfileID = strings.TrimSpace(claudeProfileID)
 	openCodeProfileID = strings.TrimSpace(openCodeProfileID)
+	deepSeekProfileID := ""
+	if len(extraProfileIDs) > 0 {
+		deepSeekProfileID = strings.TrimSpace(extraProfileIDs[0])
+	}
 	normalizedBackend := agentproto.NormalizeBackend(backend)
 	if IsHeadlessProductMode(mode) &&
 		claudeProfileID != "" &&
@@ -91,6 +107,7 @@ func PersistedSurfaceBackendContract(mode ProductMode, backend agentproto.Backen
 		CodexProfileID:    codexProfileID,
 		ClaudeProfileID:   claudeProfileID,
 		OpenCodeProfileID: openCodeProfileID,
+		DeepSeekProfileID: deepSeekProfileID,
 	})
 }
 
@@ -118,6 +135,13 @@ func OpenCodeInstanceBackendContract(profileID string) InstanceBackendContract {
 func AntigravityInstanceBackendContract() InstanceBackendContract {
 	return InstanceBackendContract{
 		Backend: agentproto.BackendAntigravity,
+	}
+}
+
+func DeepSeekInstanceBackendContract(profileID string) InstanceBackendContract {
+	return InstanceBackendContract{
+		Backend:           agentproto.BackendDeepSeek,
+		DeepSeekProfileID: NormalizeDeepSeekProfileID(profileID),
 	}
 }
 
@@ -159,6 +183,18 @@ func HeadlessAntigravityLaunchContract(runtimeAccessMode ...string) HeadlessLaun
 	}
 }
 
+func HeadlessDeepSeekLaunchContract(profileID string, runtimeAccessMode ...string) HeadlessLaunchContract {
+	accessMode := ""
+	if len(runtimeAccessMode) != 0 {
+		accessMode = NormalizeDeepSeekRuntimeAccessMode(runtimeAccessMode[0])
+	}
+	return HeadlessLaunchContract{
+		Backend:                   agentproto.BackendDeepSeek,
+		DeepSeekProfileID:         NormalizeDeepSeekProfileID(profileID),
+		DeepSeekRuntimeAccessMode: accessMode,
+	}
+}
+
 func NormalizeHeadlessBackend(backend agentproto.Backend) agentproto.Backend {
 	return agentproto.NormalizeBackend(backend)
 }
@@ -182,6 +218,8 @@ func NormalizeSurfaceBackendContract(contract SurfaceBackendContract) SurfaceBac
 		return HeadlessOpenCodeSurfaceBackendContract(contract.OpenCodeProfileID)
 	case agentproto.BackendAntigravity:
 		return HeadlessAntigravitySurfaceBackendContract()
+	case agentproto.BackendDeepSeek:
+		return HeadlessDeepSeekSurfaceBackendContract(contract.DeepSeekProfileID)
 	default:
 		return HeadlessCodexSurfaceBackendContract(contract.CodexProfileID)
 	}
@@ -197,6 +235,7 @@ func SurfaceDesiredBackendContract(surface *SurfaceConsoleRecord) SurfaceBackend
 		CodexProfileID:    surface.CodexProfileID,
 		ClaudeProfileID:   surface.ClaudeProfileID,
 		OpenCodeProfileID: surface.OpenCodeProfileID,
+		DeepSeekProfileID: surface.DeepSeekProfileID,
 	})
 }
 
@@ -209,6 +248,8 @@ func NormalizeObservedInstanceBackendContract(contract InstanceBackendContract) 
 		return OpenCodeInstanceBackendContract(contract.OpenCodeProfileID)
 	case agentproto.BackendAntigravity:
 		return AntigravityInstanceBackendContract()
+	case agentproto.BackendDeepSeek:
+		return DeepSeekInstanceBackendContract(contract.DeepSeekProfileID)
 	default:
 		return CodexInstanceBackendContract(contract.CodexProfileID)
 	}
@@ -223,6 +264,7 @@ func ObservedInstanceBackendContract(inst *InstanceRecord) InstanceBackendContra
 		CodexProfileID:    inst.CodexProfileID,
 		ClaudeProfileID:   inst.ClaudeProfileID,
 		OpenCodeProfileID: inst.OpenCodeProfileID,
+		DeepSeekProfileID: inst.DeepSeekProfileID,
 	})
 }
 
@@ -237,6 +279,8 @@ func NormalizeHeadlessLaunchContract(contract HeadlessLaunchContract) HeadlessLa
 		return normalized
 	case agentproto.BackendAntigravity:
 		return HeadlessAntigravityLaunchContract(contract.AntigravityRuntimeAccessMode)
+	case agentproto.BackendDeepSeek:
+		return HeadlessDeepSeekLaunchContract(contract.DeepSeekProfileID, contract.DeepSeekRuntimeAccessMode)
 	default:
 		normalized := HeadlessCodexLaunchContract(contract.CodexProfileID)
 		normalized.CodexAdmissionRef = NormalizeCodexAdmissionRef(contract.CodexAdmissionRef)
@@ -273,6 +317,13 @@ func HeadlessLaunchContractFromSurface(surface *SurfaceConsoleRecord) HeadlessLa
 		}
 		return HeadlessAntigravityLaunchContract(accessMode)
 	}
+	if desired.Backend == agentproto.BackendDeepSeek {
+		accessMode := ""
+		if surface != nil {
+			accessMode = surface.PromptOverride.AccessMode
+		}
+		return HeadlessDeepSeekLaunchContract(EffectiveSurfaceDeepSeekProfileID(desired), accessMode)
+	}
 	return HeadlessCodexLaunchContract(EffectiveSurfaceCodexProfileID(desired))
 }
 
@@ -292,6 +343,8 @@ func HeadlessLaunchContractFromPending(pending *HeadlessLaunchRecord) HeadlessLa
 		OpenCodeAdmissionRef:         pending.OpenCodeAdmissionRef,
 		OpenCodeRuntimeAccessMode:    pending.OpenCodeRuntimeAccessMode,
 		AntigravityRuntimeAccessMode: pending.AntigravityRuntimeAccessMode,
+		DeepSeekProfileID:            pending.DeepSeekProfileID,
+		DeepSeekRuntimeAccessMode:    pending.DeepSeekRuntimeAccessMode,
 	})
 }
 
@@ -311,6 +364,8 @@ func HeadlessLaunchContractFromInstance(inst *InstanceRecord) HeadlessLaunchCont
 		OpenCodeAdmissionRef:         inst.OpenCodeAdmissionRef,
 		OpenCodeRuntimeAccessMode:    inst.OpenCodeRuntimeAccessMode,
 		AntigravityRuntimeAccessMode: inst.AntigravityRuntimeAccessMode,
+		DeepSeekProfileID:            inst.DeepSeekProfileID,
+		DeepSeekRuntimeAccessMode:    inst.DeepSeekRuntimeAccessMode,
 	})
 }
 
@@ -347,6 +402,25 @@ func AntigravityLaunchUsesSkipPermissions(value string) bool {
 	return NormalizeAntigravityRuntimeAccessMode(value) == agentproto.AccessModeFullAccess
 }
 
+func NormalizeDeepSeekRuntimeAccessMode(value string) string {
+	switch agentproto.NormalizeAccessMode(value) {
+	case agentproto.AccessModeFullAccess:
+		return agentproto.AccessModeFullAccess
+	case agentproto.AccessModeConfirm:
+		return agentproto.AccessModeConfirm
+	default:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "plan", "read-only", "read_only", "readonly":
+			return "plan"
+		}
+		return ""
+	}
+}
+
+func DeepSeekLaunchUsesFullAccess(value string) bool {
+	return NormalizeDeepSeekRuntimeAccessMode(value) == agentproto.AccessModeFullAccess
+}
+
 func EffectiveSurfaceCodexProfileID(contract SurfaceBackendContract) string {
 	contract = NormalizeSurfaceBackendContract(contract)
 	if !IsHeadlessProductMode(contract.ProductMode) || contract.Backend != agentproto.BackendCodex {
@@ -378,6 +452,17 @@ func EffectiveSurfaceOpenCodeProfileID(contract SurfaceBackendContract) string {
 		return DefaultOpenCodeProfileID
 	}
 	return NormalizeOpenCodeProfileID(contract.OpenCodeProfileID)
+}
+
+func EffectiveSurfaceDeepSeekProfileID(contract SurfaceBackendContract) string {
+	contract = NormalizeSurfaceBackendContract(contract)
+	if !IsHeadlessProductMode(contract.ProductMode) || contract.Backend != agentproto.BackendDeepSeek {
+		return ""
+	}
+	if strings.TrimSpace(contract.DeepSeekProfileID) == "" {
+		return DefaultDeepSeekProfileID
+	}
+	return NormalizeDeepSeekProfileID(contract.DeepSeekProfileID)
 }
 
 func EffectiveSurfaceBackend(surface *SurfaceConsoleRecord, inst *InstanceRecord) agentproto.Backend {
@@ -431,6 +516,22 @@ func NormalizeAntigravityProfileID(profileID string) string {
 	return profileID
 }
 
+func NormalizeDeepSeekProfileID(profileID string) string {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" || strings.EqualFold(profileID, "default") {
+		return DefaultDeepSeekProfileID
+	}
+	return profileID
+}
+
+func NormalizeDesiredDeepSeekProfileID(profileID string) string {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" {
+		return ""
+	}
+	return NormalizeDeepSeekProfileID(profileID)
+}
+
 func NormalizeBackendProfileID(backend agentproto.Backend, profileID string) string {
 	switch agentproto.NormalizeBackend(backend) {
 	case agentproto.BackendClaude:
@@ -439,6 +540,8 @@ func NormalizeBackendProfileID(backend agentproto.Backend, profileID string) str
 		return NormalizeOpenCodeProfileID(profileID)
 	case agentproto.BackendAntigravity:
 		return NormalizeAntigravityProfileID(profileID)
+	case agentproto.BackendDeepSeek:
+		return NormalizeDeepSeekProfileID(profileID)
 	default:
 		return NormalizeCodexProfileID(profileID)
 	}
@@ -470,6 +573,8 @@ func SurfaceModeAlias(mode ProductMode, backend agentproto.Backend) string {
 		return "opencode"
 	case agentproto.BackendAntigravity:
 		return "antigravity"
+	case agentproto.BackendDeepSeek:
+		return "deepseek"
 	default:
 		return "codex"
 	}

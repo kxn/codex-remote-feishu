@@ -20,6 +20,10 @@ func (s *Service) reconcileGatewayHeadlessSurfacesAfterOpenCodeProfileChange(cur
 	return s.reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current, true)
 }
 
+func (s *Service) reconcileGatewayHeadlessSurfacesAfterDeepSeekProfileChange(current *state.SurfaceConsoleRecord) []eventcontract.Event {
+	return s.reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current, true)
+}
+
 func (s *Service) reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current *state.SurfaceConsoleRecord, prepareNewOpenCodeThread bool) []eventcontract.Event {
 	if s == nil || s.root == nil || current == nil {
 		return nil
@@ -71,6 +75,9 @@ func (s *Service) reconcileHeadlessSurfaceContractWithOptions(surface *state.Sur
 	if s.surfaceBackend(surface) == agentproto.BackendOpenCode &&
 		(prepareNewOpenCodeThread || openCodeProfileContractChanged(surface, inst)) {
 		continuation = s.openCodeProfileSwitchNewThreadContinuation(surface, workspaceKey, continuation)
+	} else if s.surfaceBackend(surface) == agentproto.BackendDeepSeek &&
+		(prepareNewOpenCodeThread || deepSeekProfileContractChanged(surface, inst)) {
+		continuation = s.deepSeekProfileSwitchNewThreadContinuation(surface, workspaceKey, continuation)
 	}
 	if normalizeWorkspaceClaimKey(continuation.Attempt.WorkspaceKey) == "" && strings.TrimSpace(continuation.RestartInstanceID) == "" {
 		return nil
@@ -78,6 +85,14 @@ func (s *Service) reconcileHeadlessSurfaceContractWithOptions(surface *state.Sur
 	events := s.queueHeadlessContractRestart(nil, surface, continuation)
 	events = append(events, s.finalizeDetachedSurface(surface)...)
 	return append(events, s.restartHeadlessContractContinuation(surface, continuation)...)
+}
+
+func deepSeekProfileContractChanged(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {
+	if surface == nil || inst == nil {
+		return false
+	}
+	desiredProfileID := state.EffectiveSurfaceDeepSeekProfileID(state.SurfaceDesiredBackendContract(surface))
+	return state.NormalizeDeepSeekProfileID(inst.DeepSeekProfileID) != desiredProfileID
 }
 
 func openCodeProfileContractChanged(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {
