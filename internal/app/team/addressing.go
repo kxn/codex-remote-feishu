@@ -76,6 +76,10 @@ func ResolveTargetRef(ctx context.Context, store *Store, projectID, rawTarget, t
 		}
 		return TargetRef{}, fmt.Errorf("%w: thread target requires --thread or active task context", ErrInvalidArgument)
 
+	case strings.HasPrefix(raw, "#group:") && !strings.HasPrefix(raw, "#group:#"):
+		suffix := strings.TrimSpace(strings.TrimPrefix(raw, "#group:"))
+		return resolveThreadRef(ctx, store, projectID, suffix, callerTask)
+
 	case strings.HasPrefix(raw, "#group:#") || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "task:"):
 		if num, ok := ParseTaskNumberRef(raw); ok && store != nil {
 			t, err := store.GetTaskByRef(ctx, projectID, fmt.Sprintf("#%d", num))
@@ -105,13 +109,6 @@ func ResolveTargetRef(ctx context.Context, store *Store, projectID, rawTarget, t
 				WorkroomCardID:  t.WorkroomCardMsgID,
 			}, nil
 		}
-
-	case strings.HasPrefix(raw, "#group:"):
-		suffix := strings.TrimSpace(strings.TrimPrefix(raw, "#group:"))
-		if strings.HasPrefix(suffix, "#") && store != nil {
-			return ResolveTargetRef(ctx, store, projectID, suffix, threadOverride, callerTask)
-		}
-		return resolveThreadRef(ctx, store, projectID, suffix, callerTask)
 	}
 
 	return TargetRef{}, fmt.Errorf("%w: unsupported target %q", ErrInvalidArgument, rawTarget)

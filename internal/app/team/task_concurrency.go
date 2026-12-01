@@ -125,7 +125,6 @@ func executeTaskAssignWithArbitration(
 		return Task{}, nil, false, ErrInvalidArgument
 	}
 	opts := AssignTaskOptions{}
-	escalated := false
 	targetRoleID := strings.TrimSpace(req.ToRoleID)
 	reason := strings.TrimSpace(req.Reason)
 
@@ -133,29 +132,20 @@ func executeTaskAssignWithArbitration(
 		opts.ResetReject = true
 	} else if isReviewRejection(caller.Role, existing, targetRoleID) {
 		opts.IncrementReject = true
-		nextRejectCount := existing.RejectCount + 1
-		leaderID := strings.TrimSpace(caller.Project.LeaderRoleID)
-		if nextRejectCount >= defaultRejectionArbitrationThreshold && leaderID != "" && leaderID != caller.Role.ID {
-			if m, err := coord.store.GetProjectMember(ctx, caller.Project.ID, leaderID); err == nil && m.Status == MemberActive {
-				targetRoleID = leaderID
-				escalated = true
-				reviewerLabel := firstNonEmptyTrimmed(caller.Role.Name, caller.Role.ID)
-				intendedTarget := strings.TrimSpace(req.ToRoleID)
-				opts.InboxContentOverride = fmt.Sprintf(
-					"[连续打回仲裁 #%d（累计第 %d 轮打回）] 任务：%s\n原审核人：%s | 拟退回给：%s\n最新退回原因：%s\n\n请总负责人评估当前卡点并做仲裁（`task assign` 重新派单会自动清零打回计数）：\n1. 若原开发能力不足或偏航：改派强模型角色接手收口，或补充明确约束后再重修；\n2. 若属无关紧要的微差挑刺：核对事实后直接更新为 `done` 放行；\n3. 若涉及主观审美/需求歧义：用 `teamctl decision ask` 附现状说明/对比图交由人类拍板。",
-					existing.TaskNumber, nextRejectCount, existing.Title, reviewerLabel, intendedTarget, firstNonEmptyTrimmed(reason, "(未填写详细原因)"),
-				)
-				if reason == "" {
-					reason = fmt.Sprintf("连续第 %d 轮审核未过，升级总负责人仲裁", nextRejectCount)
-				} else {
-					reason = fmt.Sprintf("连续第 %d 轮打回仲裁：%s", nextRejectCount, reason)
-				}
-			}
-		}
+		opts.ArbitrationLeaderRoleID = strings.TrimSpace(caller.Project.LeaderRoleID)
+		opts.ArbitrationThreshold = defaultRejectionArbitrationThreshold
+		opts.ArbitrationCallerLabel = firstNonEmptyTrimmed(caller.Role.Name, caller.Role.ID)
 	}
 
 	updated, inbox, err := coord.store.AssignTaskWithOptions(ctx, caller.Project.ID, req.Task, targetRoleID, reason, caller.Role.ID, opts)
-	return updated, inbox, escalated, err
+	if err != nil {
+		return updated, inbox, false, err
+	}
+	escalated := opts.IncrementReject &&
+		opts.ArbitrationLeaderRoleID != "" &&
+		updated.OwnerRoleID == opts.ArbitrationLeaderRoleID &&
+		targetRoleID != opts.ArbitrationLeaderRoleID
+	return updated, inbox, escalated, nil
 }
 
 func formatConcurrentMemberStatusLines(

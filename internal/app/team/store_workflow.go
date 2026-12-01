@@ -225,17 +225,19 @@ func (s *Store) updateTaskSpecWithDecisions(ctx context.Context, req UpdateTaskS
 			return err
 		}
 		rows.Close()
-		content := fmt.Sprintf("[要求更新 v%d] %s\n\n%s", t.SpecVersion, t.Title, t.Description)
-		if _, _, err := insertInboxTx(ctx, tx, InboxMessage{
-			DedupKey:     fmt.Sprintf("spec:%s:v%d", t.ID, t.SpecVersion),
-			ProjectID:    t.ProjectID,
-			TaskID:       t.ID,
-			TargetRoleID: t.OwnerRoleID,
-			FromActor:    strings.TrimSpace(req.FromActor),
-			SourceMsgID:  strings.TrimSpace(req.SourceMsgID),
-			Content:      content,
-		}, now); err != nil {
-			return err
+		if strings.TrimSpace(t.OwnerRoleID) != "" {
+			content := fmt.Sprintf("[要求更新 v%d] %s\n\n%s", t.SpecVersion, t.Title, t.Description)
+			if _, _, err := insertInboxTx(ctx, tx, InboxMessage{
+				DedupKey:     fmt.Sprintf("spec:%s:v%d", t.ID, t.SpecVersion),
+				ProjectID:    t.ProjectID,
+				TaskID:       t.ID,
+				TargetRoleID: t.OwnerRoleID,
+				FromActor:    strings.TrimSpace(req.FromActor),
+				SourceMsgID:  strings.TrimSpace(req.SourceMsgID),
+				Content:      content,
+			}, now); err != nil {
+				return err
+			}
 		}
 		updated = t
 		return nil

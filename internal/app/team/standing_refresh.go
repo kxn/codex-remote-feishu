@@ -44,79 +44,73 @@ func BuildStableStandingPromptForRoleKit(project Project, role Role, roster []Ro
 	return stablePrompt, hex.EncodeToString(sum[:16])
 }
 
-// CheckStandingPromptRefresh records the active session's standing-prompt hash
-// atomically and returns true ONLY when resuming an existing session whose
-// standing-prompt hash changed since that session started or last refreshed.
-func CheckStandingPromptRefresh(teamHomeDir, sessionID, currentHash string, now time.Time) bool {
+// ShouldRefreshStandingPrompt returns true ONLY when resuming an existing session
+// whose standing-prompt hash changed since that session started or last refreshed.
+// Unlike CheckStandingPromptRefresh, it does NOT persist the new hash yet; callers
+// should invoke CommitStandingPromptHash once prompt dispatch succeeds.
+func ShouldRefreshStandingPrompt(teamHomeDir, sessionID, currentHash string) bool {
 	teamHomeDir = strings.TrimSpace(teamHomeDir)
 	sessionID = strings.TrimSpace(sessionID)
 	currentHash = strings.TrimSpace(currentHash)
-	if teamHomeDir == "" || currentHash == "" {
+	if teamHomeDir == "" || sessionID == "" || currentHash == "" {
 		return false
 	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-
 	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
 	var prev standingPromptRecord
 	if raw, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(raw, &prev)
 	}
-
-	writeRecord := func(rec standingPromptRecord) {
-		_ = os.MkdirAll(teamHomeDir, 0o755)
-		payload, err := json.Marshal(rec)
-		if err != nil {
-			return
-		}
-		tmp, err := os.CreateTemp(teamHomeDir, ".standing-prompt-*.tmp")
-		if err != nil {
-			return
-		}
-		tmpName := tmp.Name()
-		if _, wErr := tmp.Write(payload); wErr != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
-			return
-		}
-		if cErr := tmp.Close(); cErr != nil {
-			_ = os.Remove(tmpName)
-			return
-		}
-		_ = os.Rename(tmpName, path)
-	}
-
-	if sessionID == "" {
-		writeRecord(standingPromptRecord{
-			SessionID:  "",
-			PromptHash: currentHash,
-			UpdatedAt:  formatTime(now.UTC()),
-		})
-		return false
-	}
 	if prev.PromptHash == "" || (prev.SessionID != "" && prev.SessionID != sessionID) {
-		writeRecord(standingPromptRecord{
-			SessionID:  sessionID,
-			PromptHash: currentHash,
-			UpdatedAt:  formatTime(now.UTC()),
-		})
 		return false
 	}
-	if prev.PromptHash == currentHash {
-		if prev.SessionID == "" {
-			writeRecord(standingPromptRecord{
-				SessionID:  sessionID,
-				PromptHash: currentHash,
-				UpdatedAt:  formatTime(now.UTC()),
-			})
-		}
-		return false
+	return prev.PromptHash != currentHash
+}
+
+// CommitStandingPromptHash atomically persists the session's current standing-prompt hash.
+func CommitStandingPromptHash(teamHomeDir, sessionID, currentHash string, now time.Time) {
+	teamHomeDir = strings.TrimSpace(teamHomeDir)
+	sessionID = strings.TrimSpace(sessionID)
+	currentHash = strings.TrimSpace(currentHash)
+	if teamHomeDir == "" || currentHash == "" {
+		return
 	}
-	writeRecord(standingPromptRecord{
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
+	if err := os.MkdirAll(teamHomeDir, 0o755); err != nil {
+		return
+	}
+	payload, err := json.Marshal(standingPromptRecord{
 		SessionID:  sessionID,
 		PromptHash: currentHash,
 		UpdatedAt:  formatTime(now.UTC()),
 	})
-	return true
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(teamHomeDir, ".standing-prompt-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, wErr := tmp.Write(payload); wErr != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if cErr := tmp.Close(); cErr != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = os.Rename(tmpName, path)
+}
+
+// CheckStandingPromptRefresh records the active session's standing-prompt hash
+// atomically and returns true ONLY when resuming an existing session whose
+// standing-prompt hash changed since that session started or last refreshed.
+func CheckStandingPromptRefresh(teamHomeDir, sessionID, currentHash string, now time.Time) bool {
+	shouldRefresh := ShouldRefreshStandingPrompt(teamHomeDir, sessionID, currentHash)
+	CommitStandingPromptHash(teamHomeDir, sessionID, currentHash, now)
+	return shouldRefresh
 }

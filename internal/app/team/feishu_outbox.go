@@ -123,6 +123,16 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 	if err != nil {
 		return "", false, err
 	}
+	if item.MsgKind == OutboxKindCard && s.store != nil {
+		var meta struct {
+			DecisionID string `json:"decisionId"`
+		}
+		if json.Unmarshal([]byte(item.PayloadJSON), &meta) == nil && strings.TrimSpace(meta.DecisionID) != "" {
+			if dec, dErr := s.store.GetDecision(ctx, meta.DecisionID); dErr == nil && dec.Status != DecisionPending {
+				return "", false, nil
+			}
+		}
+	}
 	var (
 		previewPrep teamCardPreviewPreparation
 		opForPatch  feishu.Operation
@@ -145,6 +155,7 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 }
 
 type outboxCardPayload struct {
+	TeamMsgID      string   `json:"teamMsgId,omitempty"`
 	MessageID      string   `json:"messageId,omitempty"`
 	DecisionID     string   `json:"decisionId,omitempty"`
 	DecisionKind   string   `json:"decisionKind,omitempty"`

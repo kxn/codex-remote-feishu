@@ -69,6 +69,7 @@ type projectStatusCardState struct {
 	flushing          bool
 	dirty             bool
 	pendingImmediate  bool
+	renderGen         uint64
 	lastFlushedAt     time.Time
 	lastHash          string
 	topNoticeDisabled bool
@@ -195,9 +196,20 @@ func (s *statusCardController) RecordRenderedHash(projectID, hash string) {
 	now := s.now()
 	s.mu.Lock()
 	st := s.ensureProjectStateLocked(projectID)
+	st.renderGen++
 	st.lastHash = hash
 	st.lastFlushedAt = now
 	s.mu.Unlock()
+}
+
+func (s *statusCardController) isCurrentRenderGen(projectID string, gen uint64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.projects[strings.TrimSpace(projectID)]
+	return st != nil && st.renderGen == gen
 }
 
 func (s *statusCardController) runScheduledFlush(projectID string) {
@@ -232,6 +244,8 @@ func (s *statusCardController) FlushProjectNow(ctx context.Context, projectID st
 		return nil
 	}
 	st.flushing = true
+	st.renderGen++
+	renderGen := st.renderGen
 	topNoticeDisabled := st.topNoticeDisabled
 	lastHash := st.lastHash
 	s.mu.Unlock()
@@ -272,7 +286,15 @@ func (s *statusCardController) FlushProjectNow(ctx context.Context, projectID st
 		patchOp, _ := BuildProjectStatusCardOperation(snap, true)
 		err := s.cardClient.Apply(ctx, []feishu.Operation{patchOp})
 		if err == nil {
-			s.RecordRenderedHash(projectID, contentHash)
+			if s.isCurrentRenderGen(projectID, renderGen) {
+				now := s.now()
+				s.mu.Lock()
+				if cur := s.projects[projectID]; cur != nil && cur.renderGen == renderGen {
+					cur.lastHash = contentHash
+					cur.lastFlushedAt = now
+				}
+				s.mu.Unlock()
+			}
 			return nil
 		}
 		if !isCardPatchExpiredOrMissing(err) {
@@ -288,7 +310,15 @@ func (s *statusCardController) FlushProjectNow(ctx context.Context, projectID st
 		log.Printf("team status card create failed (%s): %v", projectID, err)
 		return err
 	}
-	s.RecordRenderedHash(projectID, contentHash)
+	if !s.isCurrentRenderGen(projectID, renderGen) {
+		return nil
+	}
+	s.mu.Lock()
+	if cur := s.projects[projectID]; cur != nil && cur.renderGen == renderGen {
+		cur.lastHash = contentHash
+		cur.lastFlushedAt = s.now()
+	}
+	s.mu.Unlock()
 	msgID := strings.TrimSpace(ops[0].MessageID)
 	if msgID == "" {
 		return nil
@@ -768,6 +798,24 @@ func (g *GroupIngress) handleStatusControlAction(ctx context.Context, action con
 	if err != nil || project.ID == "" {
 		return nil
 	}
+	if clickedMsgID := strings.TrimSpace(action.MessageID); clickedMsgID != "" && strings.TrimSpace(project.StatusCardMsgID) != "" &&
+		clickedMsgID != strings.TrimSpace(project.StatusCardMsgID) {
+		expiredOp := feishu.Operation{
+			Kind:             feishu.OperationUpdateCard,
+			GatewayID:        strings.TrimSpace(action.GatewayID),
+			SurfaceSessionID: strings.TrimSpace(action.SurfaceSessionID),
+			ReceiveID:        project.ChatID,
+			ReceiveIDType:    "chat_id",
+			ChatID:           project.ChatID,
+			MessageID:        clickedMsgID,
+			CardTitle:        "📊 团队状态卡（已过期）",
+			CardSubtitle:     "该状态卡已过期",
+			CardBody:         "群内已有更新的置顶状态卡，请使用最新状态卡操作。",
+			CardThemeKey:     "info",
+			CardUpdateMulti:  true,
+		}
+		return &feishu.ActionResult{ReplaceCurrentCard: &expiredOp}
+	}
 	rememberHumanOwner(ctx, g.store, &project, action.ActorUserID)
 
 	switch strings.TrimSpace(action.TeamStatusControl.Operation) {
@@ -876,7 +924,7 @@ func isCardPatchExpiredOrMissing(err error) bool {
 	var apiErr *feishu.APIError
 	if errors.As(err, &apiErr) && apiErr != nil {
 		switch apiErr.Code {
-		case 230072, 230011, 230002, 200001:
+		case 230072, 230011, 230002, 230001, 200001:
 			return true
 		}
 		if apiErr.StatusCode == http.StatusNotFound {
@@ -887,6 +935,7 @@ func isCardPatchExpiredOrMissing(err error) bool {
 	return strings.Contains(lower, "230072") ||
 		strings.Contains(lower, "230011") ||
 		strings.Contains(lower, "230002") ||
+		strings.Contains(lower, "230001") ||
 		strings.Contains(lower, "expired") ||
 		strings.Contains(lower, "withdrawn") ||
 		strings.Contains(lower, "recalled")

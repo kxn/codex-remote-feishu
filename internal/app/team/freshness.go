@@ -140,24 +140,33 @@ func (l *VisibleDeliveryLedger) SaveDraft(draft HeldWriteDraft) HeldWriteDraft {
 }
 
 func (l *VisibleDeliveryLedger) PopDraft(draftID, projectID, roleID string) (HeldWriteDraft, bool) {
+	d, ok, _ := l.PopDraftOfKind(draftID, projectID, roleID, "")
+	return d, ok
+}
+
+func (l *VisibleDeliveryLedger) PopDraftOfKind(draftID, projectID, roleID, expectedKind string) (HeldWriteDraft, bool, bool) {
 	if l == nil {
-		return HeldWriteDraft{}, false
+		return HeldWriteDraft{}, false, false
 	}
 	draftID = strings.TrimSpace(draftID)
 	if draftID == "" {
-		return HeldWriteDraft{}, false
+		return HeldWriteDraft{}, false, false
 	}
+	expectedKind = strings.TrimSpace(expectedKind)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	d, ok := l.drafts[draftID]
 	if !ok {
-		return HeldWriteDraft{}, false
+		return HeldWriteDraft{}, false, false
 	}
 	if d.ProjectID != projectID || d.RoleID != roleID {
-		return HeldWriteDraft{}, false
+		return HeldWriteDraft{}, false, false
+	}
+	if expectedKind != "" && strings.TrimSpace(d.Kind) != expectedKind {
+		return HeldWriteDraft{}, false, true
 	}
 	delete(l.drafts, draftID)
-	return d, true
+	return d, true, false
 }
 
 func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliveryLedger, projectID, roleID, target string, chatOnly bool, minBaselineSeq int64) ([]TeamMessage, int64, error) {
@@ -185,6 +194,7 @@ func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliver
 		Target:    target,
 		AfterSeq:  baseline,
 		Limit:     100,
+		Latest:    baseline == 0,
 		ChatOnly:  chatOnly,
 	})
 	if err != nil {
@@ -236,6 +246,8 @@ func checkWriteHold(
 	}
 	if caller.Role.ReviewerIsolation {
 		res.Hint = "目标话题有未读新消息，因开启独立验收隔离视角已隐藏正文；如确认继续发送请附带 --send-draft " + draft.ID + " 或先 --discard-draft。"
+		ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+		_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 		return res, nil
 	}
 	res.Hint = "写入前检测到目标话题有新消息，草稿已暂存。请先阅读未读消息，若内容仍适用执行原命令加 --send-draft " + draft.ID + "，否则加 --discard-draft " + draft.ID + " 后重新撰写。"
@@ -267,6 +279,8 @@ func collectAttachUnseen(
 	}
 	if caller.Role.ReviewerIsolation {
 		res.Hint = "目标话题有未读讨论（独立验收视角已省略正文）。"
+		ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+		_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 		return res
 	}
 	res.UnseenMessages = unseen
@@ -282,12 +296,17 @@ func resolveDraftRequest[T any](
 	w http.ResponseWriter,
 	ledger *VisibleDeliveryLedger,
 	caller callerContext,
+	expectedKind string,
 	sendDraft string,
 	discardDraft string,
 	applySaved func(draftID string, saved T),
 ) (minBaseline int64, handled bool) {
 	if discardID := strings.TrimSpace(discardDraft); discardID != "" {
-		_, popped := ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
+		_, popped, kindMismatch := ledger.PopDraftOfKind(discardID, caller.Project.ID, caller.Role.ID, expectedKind)
+		if kindMismatch {
+			writeJSONError(w, http.StatusBadRequest, "draft_kind_mismatch", "held draft belongs to a different command kind")
+			return 0, true
+		}
 		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
 		return 0, true
 	}
@@ -295,7 +314,11 @@ func resolveDraftRequest[T any](
 	if draftID == "" {
 		return 0, false
 	}
-	draft, ok := ledger.PopDraft(draftID, caller.Project.ID, caller.Role.ID)
+	draft, ok, kindMismatch := ledger.PopDraftOfKind(draftID, caller.Project.ID, caller.Role.ID, expectedKind)
+	if kindMismatch {
+		writeJSONError(w, http.StatusBadRequest, "draft_kind_mismatch", "held draft belongs to a different command kind")
+		return 0, true
+	}
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "draft_not_found", "held draft not found or already consumed")
 		return 0, true

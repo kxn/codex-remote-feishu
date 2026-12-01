@@ -117,6 +117,7 @@ func classifyToolActivityPath(path string) (outbound, taskMutated bool) {
 func classifyToolHeldWritePath(path string) bool {
 	switch path {
 	case "/api/team/v1/msg/send",
+		"/api/team/v1/task/reply",
 		"/api/team/v1/task/create",
 		"/api/team/v1/task/claim",
 		"/api/team/v1/task/assign":

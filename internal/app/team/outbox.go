@@ -112,24 +112,35 @@ func (w *OutboxWorker) DrainOnce(ctx context.Context) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	now := w.cfg.Now().UTC()
-	items, err := w.store.ClaimDueOutbox(ctx, now, w.cfg.BatchSize)
-	if err != nil {
-		return 0, err
-	}
 	processed := 0
-	for _, item := range items {
+	for i := 0; i < w.cfg.BatchSize; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		now := w.cfg.Now().UTC()
+		items, err := w.store.ClaimDueOutbox(ctx, now, 1)
+		if err != nil {
+			return processed, err
+		}
+		if len(items) == 0 {
+			break
+		}
+		item := items[0]
 		sendCtx, cancel := context.WithTimeout(ctx, w.cfg.SendTimeout)
 		externalID, retryable, sendErr := w.sender.Send(sendCtx, item)
 		cancel()
+
+		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		doneAt := w.cfg.Now().UTC()
 		if sendErr == nil {
-			if err := w.store.MarkOutboxSent(ctx, item.ID, externalID, doneAt); err != nil {
+			if err := w.store.MarkOutboxSent(commitCtx, item.ID, externalID, doneAt); err != nil {
+				cancelCommit()
 				return processed, err
 			}
 			if w.cfg.OnSent != nil {
-				w.cfg.OnSent(ctx, item, externalID)
+				w.cfg.OnSent(commitCtx, item, externalID)
 			}
+			cancelCommit()
 			processed++
 			continue
 		}
@@ -138,10 +149,12 @@ func (w *OutboxWorker) DrainOnce(ctx context.Context) (int, error) {
 			errMsg = "outbox send failed"
 		}
 		if _, err := w.store.ScheduleOutboxRetryOrFail(
-			ctx, item.ID, errMsg, retryable, doneAt, w.cfg.MaxAttempts, w.cfg.BaseBackoff,
+			commitCtx, item.ID, errMsg, retryable, doneAt, w.cfg.MaxAttempts, w.cfg.BaseBackoff,
 		); err != nil {
+			cancelCommit()
 			return processed, err
 		}
+		cancelCommit()
 		processed++
 	}
 	return processed, nil

@@ -119,6 +119,7 @@ func handleTaskUnassign(w http.ResponseWriter, r *http.Request, coord *Coordinat
 		writeTaskMutationErr(w, err)
 		return
 	}
+	_ = coord.StopTaskRunsForOtherRoles(r.Context(), caller.Project.ID, updated.ID, "", caller.Auth.RunID, "task_unassigned")
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{

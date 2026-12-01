@@ -437,8 +437,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	standingPrompt, stableHash := BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, roleHomeDir)
 	var standingRefreshPrompt string
-	if !execCtx.taskIsolated && teamHomeDir != "" {
-		if CheckStandingPromptRefresh(teamHomeDir, sessionID, stableHash, now) && !isFreshSession {
+	if !execCtx.taskIsolated && teamHomeDir != "" && !isFreshSession {
+		if ShouldRefreshStandingPrompt(teamHomeDir, sessionID, stableHash) {
 			standingRefreshPrompt = standingPrompt
 		}
 	}
@@ -585,7 +585,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	c.mu.Unlock()
 	if stoppedAfterLaunch {
-		if pid > 0 {
+		if pid > 0 && c.runtime != nil {
 			_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
 		}
 		c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
@@ -610,7 +610,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		wasStopped := handle.stopped || handle.finalized
 		c.mu.Unlock()
 		if wasStopped {
-			if pid > 0 {
+			if pid > 0 && c.runtime != nil {
 				_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
 			}
 			c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
@@ -632,6 +632,9 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	handle.run.Status = RunRunning
 	handle.lastEventAt = c.cfg.Now().UTC()
 	c.mu.Unlock()
+	if !execCtx.taskIsolated && teamHomeDir != "" {
+		CommitStandingPromptHash(teamHomeDir, sessionID, stableHash, c.cfg.Now().UTC())
+	}
 	if err := c.store.MarkRunRunning(ctx, run.ID, sessionID, turnID); err != nil {
 		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())
 		return err
@@ -821,9 +824,12 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 			continue
 		}
 		canceledDecisions, _ := c.store.CancelPendingTaskDecisions(ctx, task.ID, "任务已被用户停止", "system:canceled")
-		if _, err := c.store.UpdateTaskStatus(ctx, task.ID, TaskCanceled, "stopped_by_user"); err == nil {
+		if updated, err := c.store.UpdateTaskStatus(ctx, task.ID, TaskCanceled, "stopped_by_user"); err == nil {
 			canceled++
 			enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
+			if strings.TrimSpace(updated.WorkroomCardMsgID) != "" {
+				enqueueTaskAnchorSync(ctx, c, "", proj, updated)
+			}
 		}
 	}
 	runs, err := c.store.ListActiveRuns(ctx, projectID)

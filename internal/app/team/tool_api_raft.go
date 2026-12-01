@@ -78,7 +78,7 @@ type msgSendPayload struct {
 }
 
 func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext, req msgSendPayload) {
-	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved msgSendPayload) {
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, "msg_send", req.SendDraft, req.DiscardDraft, func(draftID string, saved msgSendPayload) {
 		req = saved
 		req.SendDraft = draftID
 	})
@@ -124,6 +124,10 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 	}
 
 	if ref.Kind == TargetDirectRole {
+		if strings.TrimSpace(ref.PeerRoleID) == strings.TrimSpace(caller.Role.ID) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_target", "cannot send direct message to yourself")
+			return
+		}
 		targetMember, memErr := coord.store.GetProjectMember(r.Context(), caller.Project.ID, ref.PeerRoleID)
 		if memErr != nil || targetMember.Status != MemberActive {
 			writeJSONError(w, http.StatusForbidden, "member_inactive", "target role is not an active project member")
@@ -218,6 +222,7 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		if useCard {
 			msgKind = OutboxKindCard
 			payloadBytes = []byte(marshalOutboxCardPayload(outboxCardPayload{
+				TeamMsgID:     savedMsg.ID,
 				Title:         firstNonEmptyTrimmed(req.Title, caller.Role.Name+" 汇报"),
 				Subtitle:      req.Subtitle,
 				Body:          req.Text,
@@ -468,7 +473,7 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 		writeJSONError(w, http.StatusInternalServerError, "msg_read_failed", err.Error())
 		return
 	}
-	if len(msgs) > 0 {
+	if len(msgs) > 0 && aroundSeq == 0 {
 		last := msgs[len(msgs)-1]
 		coord.ledger.RecordSeen(caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq)
 		_ = coord.store.AdvanceReadCursor(r.Context(), caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq, last.ShortID)
@@ -661,7 +666,7 @@ func handleTaskCreate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskCreatePayload) {
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, "task_create", req.SendDraft, req.DiscardDraft, func(draftID string, saved taskCreatePayload) {
 		req = saved
 		req.SendDraft = draftID
 	})
@@ -711,7 +716,7 @@ func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskClaimPayload) {
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, "task_claim", req.SendDraft, req.DiscardDraft, func(draftID string, saved taskClaimPayload) {
 		if saved.Task != "" {
 			req.Task = saved.Task
 		}
@@ -735,6 +740,7 @@ func handleTaskClaim(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		writeTaskMutationErr(w, err)
 		return
 	}
+	_ = coord.StopTaskRunsForOtherRoles(r.Context(), caller.Project.ID, updated.ID, updated.OwnerRoleID, caller.Auth.RunID, "task_claimed")
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,
@@ -762,6 +768,7 @@ func handleTaskUnclaim(w http.ResponseWriter, r *http.Request, coord *Coordinato
 		writeTaskMutationErr(w, err)
 		return
 	}
+	_ = coord.StopTaskRunsForOtherRoles(r.Context(), caller.Project.ID, updated.ID, "", caller.Auth.RunID, "task_unclaimed")
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	workroomTarget := fmt.Sprintf("#group:#%d", updated.TaskNumber)
 	unseen := collectAttachUnseen(r.Context(), coord.store, coord.ledger, caller, workroomTarget, true)
@@ -787,7 +794,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, req.SendDraft, req.DiscardDraft, func(draftID string, saved taskAssignPayload) {
+	minBaseline, handled := resolveDraftRequest(w, coord.ledger, caller, "task_assign", req.SendDraft, req.DiscardDraft, func(draftID string, saved taskAssignPayload) {
 		req = saved
 		req.SendDraft = draftID
 	})
@@ -809,6 +816,7 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeTaskMutationErr(w, err)
 		return
 	}
+	_ = coord.StopTaskRunsForOtherRoles(r.Context(), caller.Project.ID, updated.ID, updated.OwnerRoleID, caller.Auth.RunID, "task_reassigned")
 	enqueueCanceledDecisionCardPatches(r.Context(), coord.store, coord.outbox, caller.Project.ChatID, caller.Role.GatewayID, canceledDecisions)
 	_, _, _ = coord.store.AppendMessage(r.Context(), TeamMessage{
 		ProjectID: caller.Project.ID, Target: workroomTarget,

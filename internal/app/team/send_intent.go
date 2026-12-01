@@ -37,14 +37,14 @@ type pendingReaction struct {
 type SendIntentTracker struct {
 	client ReactionClient
 	mu     sync.Mutex
-	active map[string]activeReaction
+	active map[string]*pendingReaction
 	pickup map[string]*pendingReaction
 }
 
 func NewSendIntentTracker(client ReactionClient) *SendIntentTracker {
 	return &SendIntentTracker{
 		client: client,
-		active: map[string]activeReaction{},
+		active: map[string]*pendingReaction{},
 		pickup: map[string]*pendingReaction{},
 	}
 }
@@ -169,37 +169,65 @@ func (t *SendIntentTracker) executePickup(ctx context.Context, client ReactionCl
 	}
 }
 
-func (t *SendIntentTracker) MarkTyping(ctx context.Context, runID, gatewayID, chatID, messageID string) {
+func (t *SendIntentTracker) prepareTyping(runID, gatewayID, chatID, messageID string) (*pendingReaction, ReactionClient, bool) {
 	if t == nil {
-		return
+		return nil, nil, false
 	}
-	runID = strings.TrimSpace(runID)
 	gatewayID = strings.TrimSpace(gatewayID)
 	chatID = strings.TrimSpace(chatID)
 	messageID = strings.TrimSpace(messageID)
-	if runID == "" || gatewayID == "" || chatID == "" || messageID == "" || !strings.HasPrefix(messageID, "om_") {
-		return
+	if runID == "" || gatewayID == "" || chatID == "" || !strings.HasPrefix(messageID, "om_") {
+		return nil, nil, false
 	}
 	t.mu.Lock()
-	client := t.client
-	if client == nil {
-		t.mu.Unlock()
-		return
+	defer t.mu.Unlock()
+	if t.client == nil {
+		return nil, nil, false
+	}
+	if t.active == nil {
+		t.active = map[string]*pendingReaction{}
 	}
 	if _, exists := t.active[runID]; exists {
+		return nil, nil, false
+	}
+	entry := &pendingReaction{
+		rec: activeReaction{
+			gatewayID: gatewayID,
+			chatID:    chatID,
+			messageID: messageID,
+			emojiType: sendIntentEmojiType,
+		},
+	}
+	t.active[runID] = entry
+	return entry, t.client, true
+}
+
+func (t *SendIntentTracker) MarkTyping(ctx context.Context, runID, gatewayID, chatID, messageID string) {
+	runID = strings.TrimSpace(runID)
+	entry, client, ok := t.prepareTyping(runID, gatewayID, chatID, messageID)
+	if !ok {
+		return
+	}
+	err := t.applyReactionOp(ctx, client, feishu.OperationAddReaction, entry.rec)
+	t.mu.Lock()
+	if err != nil {
+		if t.active[runID] == entry {
+			delete(t.active, runID)
+		}
 		t.mu.Unlock()
 		return
 	}
-	rec := activeReaction{
-		gatewayID: gatewayID,
-		chatID:    chatID,
-		messageID: messageID,
-		emojiType: sendIntentEmojiType,
+	entry.applied = true
+	shouldRemove := entry.removed
+	if shouldRemove && t.active[runID] == entry {
+		delete(t.active, runID)
 	}
-	t.active[runID] = rec
 	t.mu.Unlock()
-
-	_ = t.applyReactionOp(ctx, client, feishu.OperationAddReaction, rec)
+	if shouldRemove {
+		rmCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = t.applyReactionOp(rmCtx, client, feishu.OperationRemoveReaction, entry.rec)
+	}
 }
 
 func (t *SendIntentTracker) ClearTyping(ctx context.Context, runID string) {
@@ -210,9 +238,12 @@ func (t *SendIntentTracker) ClearTyping(ctx context.Context, runID string) {
 	t.mu.Lock()
 	client := t.client
 	var toRemove []activeReaction
-	if rec, exists := t.active[runID]; exists {
-		delete(t.active, runID)
-		toRemove = append(toRemove, rec)
+	if entry := t.active[runID]; entry != nil {
+		entry.removed = true
+		if entry.applied {
+			delete(t.active, runID)
+			toRemove = append(toRemove, entry.rec)
+		}
 	}
 	if entry := t.pickup[runID]; entry != nil {
 		entry.removed = true

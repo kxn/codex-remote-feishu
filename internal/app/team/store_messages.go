@@ -213,14 +213,25 @@ func (s *Store) ClaimTask(ctx context.Context, projectID, taskRef, callerRoleID 
 		if err != nil || member.Status != MemberActive {
 			return ErrInactiveMember
 		}
+		prevOwner := strings.TrimSpace(t.OwnerRoleID)
 		t.OwnerRoleID = callerRoleID
 		t.Status = TaskRunning
+		if prevOwner != callerRoleID {
+			t.NativeSessionID = ""
+		}
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, t.OwnerRoleID, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET owner_role_id = ?, status = ?, native_session_id = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, string(t.Status), t.NativeSessionID, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
+		}
+		if prevOwner != "" && prevOwner != callerRoleID {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND target_role_id = ? AND status = ?
+			`, string(InboxCanceled), projectID, t.ID, prevOwner, string(InboxPending)); err != nil {
+				return err
+			}
 		}
 		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已被认领执行", t.TaskNumber), "system:canceled", now); err != nil {
 			return err
@@ -254,17 +265,26 @@ func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, caller
 		if t.OwnerRoleID != "" && t.OwnerRoleID != callerRoleID && !allowOverride {
 			return fmt.Errorf("%w: task #%d is owned by %s", ErrForbidden, t.TaskNumber, t.OwnerRoleID)
 		}
+		prevOwner := strings.TrimSpace(t.OwnerRoleID)
 		t.OwnerRoleID = ""
 		t.AssigneeReason = ""
+		t.NativeSessionID = ""
 		if forcePending || t.Status == TaskRunning || t.Status == TaskWaitingHuman {
 			t.Status = TaskPending
 		}
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = '', assignee_reason = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
+			UPDATE tasks SET owner_role_id = '', assignee_reason = '', native_session_id = '', status = ?, revision = ?, updated_at = ? WHERE id = ?
 		`, string(t.Status), t.Revision, formatTime(now), t.ID); err != nil {
 			return err
+		}
+		if prevOwner != "" {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND target_role_id = ? AND status = ?
+			`, string(InboxCanceled), projectID, t.ID, prevOwner, string(InboxPending)); err != nil {
+				return err
+			}
 		}
 		if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已取消指派/释放", t.TaskNumber), "system:canceled", now); err != nil {
 			return err
@@ -276,9 +296,12 @@ func (s *Store) releaseTaskOwner(ctx context.Context, projectID, taskRef, caller
 }
 
 type AssignTaskOptions struct {
-	IncrementReject      bool
-	ResetReject          bool
-	InboxContentOverride string
+	IncrementReject         bool
+	ResetReject             bool
+	InboxContentOverride    string
+	ArbitrationLeaderRoleID string
+	ArbitrationThreshold    int
+	ArbitrationCallerLabel  string
 }
 
 func (s *Store) AssignTask(ctx context.Context, projectID, taskRef, toRoleID, reason, fromRoleID string) (Task, *InboxMessage, error) {
@@ -307,19 +330,40 @@ func (s *Store) AssignTaskWithOptions(
 		if IsTerminalTaskStatus(t.Status) {
 			return fmt.Errorf("%w: cannot assign terminal task (%s)", ErrInvalidArgument, t.Status)
 		}
+		prevOwner := strings.TrimSpace(t.OwnerRoleID)
+		intendedTarget := toRoleID
+		if opts.IncrementReject {
+			t.RejectCount++
+			if t.Status == TaskReview {
+				t.Status = TaskPending
+			}
+			leaderID := strings.TrimSpace(opts.ArbitrationLeaderRoleID)
+			if opts.ArbitrationThreshold > 0 && t.RejectCount >= opts.ArbitrationThreshold && leaderID != "" && leaderID != strings.TrimSpace(fromRoleID) {
+				if lm, lErr := getProjectMemberTx(ctx, tx, projectID, leaderID); lErr == nil && lm.Status == MemberActive {
+					toRoleID = leaderID
+					reviewerLabel := firstNonEmptyTrimmed(opts.ArbitrationCallerLabel, fromRoleID)
+					opts.InboxContentOverride = fmt.Sprintf(
+						"[连续打回仲裁 #%d（累计第 %d 轮打回）] 任务：%s\n原审核人：%s | 拟退回给：%s\n最新退回原因：%s\n\n请总负责人评估当前卡点并做仲裁（`task assign` 重新派单会自动清零打回计数）：\n1. 若原开发能力不足或偏航：改派强模型角色接手收口，或补充明确约束后再重修；\n2. 若属无关紧要的微差挑刺：核对事实后直接更新为 `done` 放行；\n3. 若涉及主观审美/需求歧义：用 `teamctl decision ask` 附现状说明/对比图交由人类拍板。",
+						t.TaskNumber, t.RejectCount, t.Title, reviewerLabel, intendedTarget, firstNonEmptyTrimmed(reason, "(未填写详细原因)"),
+					)
+					if reason == "" {
+						reason = fmt.Sprintf("连续第 %d 轮审核未过，升级总负责人仲裁", t.RejectCount)
+					} else {
+						reason = fmt.Sprintf("连续第 %d 轮打回仲裁：%s", t.RejectCount, reason)
+					}
+				}
+			}
+		} else if opts.ResetReject {
+			t.RejectCount = 0
+		}
 		member, err := getProjectMemberTx(ctx, tx, projectID, toRoleID)
 		if err != nil || member.Status != MemberActive {
 			return ErrInactiveMember
 		}
 		t.OwnerRoleID = toRoleID
 		t.AssigneeReason = reason
-		if opts.IncrementReject {
-			t.RejectCount++
-			if t.Status == TaskReview {
-				t.Status = TaskPending
-			}
-		} else if opts.ResetReject {
-			t.RejectCount = 0
+		if prevOwner != toRoleID {
+			t.NativeSessionID = ""
 		}
 		if t.Status == TaskWaitingHuman {
 			t.Status = TaskPending
@@ -327,9 +371,16 @@ func (s *Store) AssignTaskWithOptions(
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, t.OwnerRoleID, t.AssigneeReason, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, native_session_id = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, t.AssigneeReason, t.NativeSessionID, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
+		}
+		if prevOwner != "" && prevOwner != toRoleID {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND target_role_id = ? AND status = ?
+			`, string(InboxCanceled), projectID, t.ID, prevOwner, string(InboxPending)); err != nil {
+				return err
+			}
 		}
 		if t.Status != TaskWaitingHuman {
 			if _, err := cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务 #%d 已重新派单", t.TaskNumber), "system:canceled", now); err != nil {
@@ -711,7 +762,7 @@ func (s *Store) ListUnreadSummaries(ctx context.Context, projectID, roleID strin
 			LEFT JOIN read_cursors rc ON rc.project_id = m.project_id AND rc.role_id = ? AND rc.target = m.target
 			WHERE m.project_id = ?
 			  AND m.seq > COALESCE(rc.last_read_seq, 0)
-			  AND NOT (m.sender_type = 'agent' AND m.sender_id = ?)
+			  AND NOT (m.sender_type IN ('agent', 'system') AND m.sender_id = ?)
 			  AND COALESCE(rc.muted, 0) = 0
 			GROUP BY m.target
 			ORDER BY latest_seq DESC

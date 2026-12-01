@@ -163,9 +163,14 @@ func (s *Store) UpdateProjectWorkspace(ctx context.Context, projectID, workspace
 			return err
 		}
 		if prev.WorkspaceRoot != workspaceRoot {
-			// Force worktree/workspace path recomputation on next member run.
+			// Force worktree/workspace path recomputation on next member/task run.
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE project_members SET worktree_path = '' WHERE project_id = ?
+			`, projectID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE tasks SET worktree_path = '' WHERE project_id = ?
 			`, projectID); err != nil {
 				return err
 			}

@@ -26,6 +26,7 @@ type GroupIngress struct {
 	membershipChecker ChatMembershipChecker
 	decisionReplyMu   sync.Mutex
 	resolvedReplyMsgs map[string]time.Time
+	controlDedup      map[string]time.Time
 }
 
 func NewGroupIngress(coord *Coordinator) *GroupIngress {
@@ -219,16 +220,7 @@ func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID
 	chatID = strings.TrimSpace(chatID)
 	gatewayID = strings.TrimSpace(gatewayID)
 	if existing, err := g.store.GetProjectByChatID(ctx, chatID); err == nil {
-		if role, roleErr := g.store.GetRoleByGatewayID(ctx, gatewayID); roleErr == nil {
-			mem, memErr := g.store.GetProjectMember(ctx, existing.ID, role.ID)
-			if errors.Is(memErr, ErrNotFound) || (memErr == nil && mem.Status == MemberRemoved) {
-				_, _ = g.store.UpsertProjectMember(ctx, ProjectMember{
-					ProjectID: existing.ID,
-					RoleID:    role.ID,
-					Status:    MemberActive,
-				})
-			}
-		}
+		enrollProjectMemberIfMissing(ctx, g.store, existing.ID, gatewayID)
 		leader, _ := g.store.GetRole(ctx, existing.LeaderRoleID)
 		return existing, leader, false, nil
 	}
@@ -257,6 +249,7 @@ func (g *GroupIngress) ensureGroupProject(ctx context.Context, chatID, gatewayID
 	})
 	if err != nil {
 		if existing, getErr := g.store.GetProjectByChatID(ctx, chatID); getErr == nil {
+			enrollProjectMemberIfMissing(ctx, g.store, existing.ID, gatewayID)
 			existingLeader, _ := g.store.GetRole(ctx, existing.LeaderRoleID)
 			return existing, existingLeader, false, nil
 		}
@@ -430,8 +423,38 @@ func stripLeadingMentionLabels(text string) string {
 	return rest
 }
 
+func (g *GroupIngress) claimControlCommand(chatID, msgID string) bool {
+	msgID = strings.TrimSpace(msgID)
+	if msgID == "" {
+		return true
+	}
+	key := strings.TrimSpace(chatID) + "::" + msgID
+	now := time.Now().UTC()
+	g.decisionReplyMu.Lock()
+	defer g.decisionReplyMu.Unlock()
+	if g.controlDedup == nil {
+		g.controlDedup = map[string]time.Time{}
+	}
+	if _, seen := g.controlDedup[key]; seen {
+		return false
+	}
+	if len(g.controlDedup) > 256 {
+		cutoff := now.Add(-10 * time.Minute)
+		for k, ts := range g.controlDedup {
+			if ts.Before(cutoff) {
+				delete(g.controlDedup, k)
+			}
+		}
+	}
+	g.controlDedup[key] = now
+	return true
+}
+
 func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.Action, cmd, arg string) {
 	chatID := strings.TrimSpace(action.ChatID)
+	if !g.claimControlCommand(chatID, action.MessageID) {
+		return
+	}
 	project, leader, _, err := g.ensureGroupProject(ctx, chatID, action.GatewayID)
 	if err != nil {
 		if strings.TrimSpace(action.GatewayID) != "" {
@@ -744,11 +767,9 @@ func (g *GroupIngress) resolveMessageTarget(ctx context.Context, project Project
 			// Explicit mention targets other bots, not this gateway's bot.
 			return "", "", false
 		}
-		if strings.TrimSpace(action.GatewayID) == "" {
-			for _, openID := range action.Inbound.MentionedOpenIDs {
-				if r, rErr := g.store.GetRoleByBotOpenID(ctx, openID); rErr == nil {
-					return r.ID, taskID, true
-				}
+		for _, openID := range action.Inbound.MentionedOpenIDs {
+			if r, rErr := g.store.GetRoleByBotOpenID(ctx, openID); rErr == nil {
+				return r.ID, taskID, true
 			}
 		}
 	}

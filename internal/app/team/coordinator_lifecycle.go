@@ -46,8 +46,9 @@ func (c *Coordinator) Wait() {
 	}
 }
 
-// StopTaskRunsForOtherRoles stops any active runs on taskID whose owner is not keepRoleID.
-func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, taskID, keepRoleID, reason string) error {
+// StopTaskRunsForOtherRoles stops any active runs on taskID whose owner is not keepRoleID
+// (excluding the caller's own in-flight excludeRunID so handoffs do not self-revoke mid-turn).
+func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, taskID, keepRoleID, excludeRunID, reason string) error {
 	if c == nil || c.store == nil || strings.TrimSpace(taskID) == "" {
 		return nil
 	}
@@ -55,6 +56,7 @@ func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, 
 		ctx = context.Background()
 	}
 	keepRoleID = strings.TrimSpace(keepRoleID)
+	excludeRunID = strings.TrimSpace(excludeRunID)
 	if strings.TrimSpace(reason) == "" {
 		reason = "task_reassigned"
 	}
@@ -63,7 +65,10 @@ func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, 
 		return err
 	}
 	for _, run := range runs {
-		if run.TaskID == taskID && strings.TrimSpace(run.RoleID) != keepRoleID {
+		if run.TaskID == taskID && strings.TrimSpace(run.RoleID) != keepRoleID && (excludeRunID == "" || run.ID != excludeRunID) {
+			if role, rErr := c.store.GetRole(ctx, run.RoleID); rErr == nil && role.IsLeader {
+				continue
+			}
 			c.stopRun(ctx, run, RunCanceled, reason, false)
 		}
 	}
@@ -206,7 +211,7 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 	if handle == nil {
 		return
 	}
-	if pid > 0 {
+	if pid > 0 && c.runtime != nil {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
 	}
 	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
@@ -290,7 +295,9 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 	c.tokens.RevokeByRun(run.ID, reason)
 	_ = c.store.MarkRunStopping(ctx, run.ID, reason)
 
-	_ = c.runtime.Interrupt(ctx, run.CarrierInstanceID, sessionID, turnID)
+	if c.runtime != nil {
+		_ = c.runtime.Interrupt(ctx, run.CarrierInstanceID, sessionID, turnID)
+	}
 
 	if handle != nil {
 		timer := time.NewTimer(c.cfg.StopTimeout)
@@ -298,7 +305,9 @@ func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus Run
 		case <-handle.doneCh:
 			timer.Stop()
 		case <-timer.C:
-			_ = c.runtime.Stop(ctx, run.CarrierInstanceID, pid, time.Second)
+			if c.runtime != nil {
+				_ = c.runtime.Stop(ctx, run.CarrierInstanceID, pid, time.Second)
+			}
 		}
 	}
 

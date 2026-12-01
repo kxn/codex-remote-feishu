@@ -62,6 +62,7 @@ func (s *Store) ClaimDueOutbox(ctx context.Context, now time.Time, limit int) ([
 		now = now.UTC()
 	}
 	nowStr := formatTime(now)
+	staleBeforeStr := formatTime(now.Add(-2 * time.Minute))
 	var items []OutboxItem
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
@@ -69,10 +70,10 @@ func (s *Store) ClaimDueOutbox(ctx context.Context, now time.Time, limit int) ([
 			       payload_json, external_msg_id, status, attempts, next_retry_at,
 			       last_error, created_at, updated_at
 			FROM outbox
-			WHERE status = ? AND next_retry_at <= ?
+			WHERE (status = ? AND next_retry_at <= ?) OR (status = ? AND updated_at <= ?)
 			ORDER BY next_retry_at ASC, created_at ASC, rowid ASC
 			LIMIT ?
-		`, string(OutboxPending), nowStr, limit)
+		`, string(OutboxPending), nowStr, string(OutboxSending), staleBeforeStr, limit)
 		if err != nil {
 			return err
 		}
@@ -110,20 +111,44 @@ func (s *Store) MarkOutboxSent(ctx context.Context, id, externalMsgID string, no
 	} else {
 		now = now.UTC()
 	}
+	extID := strings.TrimSpace(externalMsgID)
+	outboxID := strings.TrimSpace(id)
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
+		var msgKind, payloadJSON string
+		if qErr := tx.QueryRowContext(ctx, `SELECT msg_kind, payload_json FROM outbox WHERE id = ?`, outboxID).Scan(&msgKind, &payloadJSON); qErr != nil {
+			if errors.Is(qErr, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return qErr
+		}
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE outbox
 			SET status = ?, external_msg_id = ?, last_error = '', updated_at = ?
 			WHERE id = ?
-		`, string(OutboxSent), strings.TrimSpace(externalMsgID), formatTime(now), strings.TrimSpace(id))
-		if err != nil {
+		`, string(OutboxSent), extID, formatTime(now), outboxID); err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err == nil && n == 0 {
-			return ErrNotFound
+		if extID == "" || strings.TrimSpace(payloadJSON) == "" {
+			return nil
 		}
-		return err
+		var links struct {
+			DecisionID     string `json:"decisionId"`
+			WorkroomTaskID string `json:"workroomTaskId"`
+			TeamMsgID      string `json:"teamMsgId"`
+		}
+		if json.Unmarshal([]byte(payloadJSON), &links) != nil {
+			return nil
+		}
+		if decID := strings.TrimSpace(links.DecisionID); decID != "" && msgKind == string(OutboxKindCard) {
+			_, _ = tx.ExecContext(ctx, `UPDATE human_decisions SET card_msg_id = ? WHERE id = ? AND card_msg_id = ''`, extID, decID)
+		}
+		if taskID := strings.TrimSpace(links.WorkroomTaskID); taskID != "" && msgKind == string(OutboxKindCard) {
+			_, _ = tx.ExecContext(ctx, `UPDATE tasks SET workroom_card_msg_id = ? WHERE id = ? AND workroom_card_msg_id = ''`, extID, taskID)
+		}
+		if teamMsgID := strings.TrimSpace(links.TeamMsgID); teamMsgID != "" {
+			_, _ = tx.ExecContext(ctx, `UPDATE messages SET feishu_msg_id = ? WHERE id = ? AND feishu_msg_id = ''`, extID, teamMsgID)
+		}
+		return nil
 	})
 }
 

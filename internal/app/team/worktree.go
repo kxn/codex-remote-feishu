@@ -3,21 +3,48 @@ package team
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
 type WorkspaceManager struct {
-	stateDir string
+	stateDir  string
+	mu        sync.Mutex
+	destLocks map[string]*sync.Mutex
 }
 
 func NewWorkspaceManager(stateDir string) *WorkspaceManager {
-	return &WorkspaceManager{stateDir: filepath.Clean(strings.TrimSpace(stateDir))}
+	return &WorkspaceManager{
+		stateDir:  filepath.Clean(strings.TrimSpace(stateDir)),
+		destLocks: map[string]*sync.Mutex{},
+	}
+}
+
+func (m *WorkspaceManager) lockDest(dest string) func() {
+	if m == nil {
+		return func() {}
+	}
+	clean := filepath.Clean(strings.TrimSpace(dest))
+	m.mu.Lock()
+	if m.destLocks == nil {
+		m.destLocks = map[string]*sync.Mutex{}
+	}
+	dmu := m.destLocks[clean]
+	if dmu == nil {
+		dmu = &sync.Mutex{}
+		m.destLocks[clean] = dmu
+	}
+	m.mu.Unlock()
+	dmu.Lock()
+	return dmu.Unlock
 }
 
 // StateDir returns the base runtime state directory configured on the workspace manager.
@@ -37,9 +64,41 @@ func resolveWorkspaceRoot(ctx context.Context, root string) (cleanRoot string, i
 	return root, isGitWorkTree(ctx, root), nil
 }
 
-func ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabel string) (string, error) {
+func gitCommonDir(ctx context.Context, dir string) string {
+	out, _, err := runGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		out, _, err = runGit(ctx, dir, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return ""
+		}
+		trimmed := strings.TrimSpace(out)
+		if !filepath.IsAbs(trimmed) {
+			trimmed = filepath.Join(dir, trimmed)
+		}
+		out = trimmed
+	}
+	clean := filepath.Clean(strings.TrimSpace(out))
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func sameGitRepo(ctx context.Context, wtDir, rootDir string) bool {
+	wtCommon := gitCommonDir(ctx, wtDir)
+	rootCommon := gitCommonDir(ctx, rootDir)
+	return wtCommon != "" && rootCommon != "" && wtCommon == rootCommon
+}
+
+func (m *WorkspaceManager) ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabel string) (string, error) {
+	unlock := m.lockDest(dest)
+	defer unlock()
 	if isGitWorkTree(ctx, dest) {
-		return dest, nil
+		if sameGitRepo(ctx, dest, root) {
+			return dest, nil
+		}
+		_ = os.RemoveAll(dest)
+		_, _, _ = runGit(ctx, root, "worktree", "prune")
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", fmt.Errorf("create worktree parent: %w", err)
@@ -48,7 +107,14 @@ func ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabe
 	if _, stderr, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
 		return "", fmt.Errorf("git repository %q needs an initial commit before creating worktrees: %s (%w)", root, stderr, err)
 	}
-	if _, stderr, err := runGit(ctx, root, "worktree", "add", "-B", branch, dest, "HEAD"); err != nil {
+	_, _, branchErr := runGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	if branchErr == nil {
+		if _, stderr, err := runGit(ctx, root, "worktree", "add", dest, branch); err != nil {
+			return "", fmt.Errorf("create %s worktree: %s (%w)", kindLabel, stderr, err)
+		}
+		return dest, nil
+	}
+	if _, stderr, err := runGit(ctx, root, "worktree", "add", "-b", branch, dest, "HEAD"); err != nil {
 		return "", fmt.Errorf("create %s worktree: %s (%w)", kindLabel, stderr, err)
 	}
 	return dest, nil
@@ -77,7 +143,7 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	}
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 	branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-	return ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
+	return m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
 }
 
 // EnsureTaskWorkspace provisions an isolated directory (and git worktree/branch
@@ -110,11 +176,11 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if branch == "" {
 		branch = fmt.Sprintf("team/%s/%s", projToken, taskToken)
 	}
-	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) {
+	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) && sameGitRepo(ctx, existingWT, cleanRoot) {
 		return existingWT, branch, nil
 	}
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
-	wt, err := ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "task")
+	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "task")
 	if err != nil {
 		return "", "", err
 	}
@@ -279,17 +345,27 @@ func sanitizePathToken(raw, fallback string) string {
 		return fallback
 	}
 	var b strings.Builder
+	altered := false
 	for _, r := range raw {
 		switch {
 		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
 			b.WriteRune(r)
 		default:
 			b.WriteByte('_')
+			altered = true
 		}
 	}
 	cleaned := strings.Trim(b.String(), ".")
+	if cleaned != b.String() {
+		altered = true
+	}
+	sum := sha256.Sum256([]byte(raw))
+	suffix := "-" + hex.EncodeToString(sum[:4])
 	if cleaned == "" {
-		return fallback
+		return fallback + suffix
+	}
+	if altered {
+		return cleaned + suffix
 	}
 	return cleaned
 }

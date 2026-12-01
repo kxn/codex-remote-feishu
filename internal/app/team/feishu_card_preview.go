@@ -189,6 +189,28 @@ func (s *FeishuOutboxSender) runSecondChanceCardPreviewPatch(prep teamCardPrevie
 	cancelApply()
 	if applyErr != nil {
 		log.Printf("team card second-chance patch failed: gateway=%s chat=%s message=%s err=%v", op.GatewayID, op.ChatID, externalMsgID, applyErr)
+		return
+	}
+	if prep.decisionID != "" && s.store != nil {
+		recheckCtx, cancelRecheck := context.WithTimeout(context.Background(), applyTimeout)
+		dec, decErr := s.store.GetDecision(recheckCtx, prep.decisionID)
+		cancelRecheck()
+		if decErr == nil && dec.Status != DecisionPending {
+			sealOp := BuildResolvedDecisionCardOperation(DecisionCardSpec{
+				GatewayID:        op.GatewayID,
+				SurfaceSessionID: op.SurfaceSessionID,
+				ChatID:           op.ChatID,
+				MessageID:        strings.TrimSpace(externalMsgID),
+				DecisionID:       dec.ID,
+				DecisionKind:     dec.DecisionKind,
+				Question:         dec.Question,
+				Context:          dec.Context,
+				TaskID:           dec.TaskID,
+			}, dec.Decision, dec.DecidedBy, true)
+			sealCtx, cancelSeal := context.WithTimeout(context.Background(), applyTimeout)
+			_ = s.client.Apply(sealCtx, []feishu.Operation{sealOp})
+			cancelSeal()
+		}
 	}
 }
 

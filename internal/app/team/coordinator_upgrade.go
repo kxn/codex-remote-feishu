@@ -31,7 +31,7 @@ func (c *Coordinator) deferLaunchForUpgrade(ctx context.Context, handle *activeR
 	if handle == nil {
 		return
 	}
-	if pid > 0 {
+	if pid > 0 && c.runtime != nil {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
 	}
 	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{

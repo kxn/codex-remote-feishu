@@ -44,8 +44,8 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				backend = excluded.backend,
 				model_profile = excluded.model_profile,
 				gateway_id = excluded.gateway_id,
-				bot_app_id = excluded.bot_app_id,
-				bot_open_id = excluded.bot_open_id,
+				bot_app_id = CASE WHEN excluded.bot_app_id != '' THEN excluded.bot_app_id ELSE roles.bot_app_id END,
+				bot_open_id = CASE WHEN excluded.bot_open_id != '' THEN excluded.bot_open_id ELSE roles.bot_open_id END,
 				updated_at = excluded.updated_at
 		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
 			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.SystemPrompt, boolToInt(role.DirectChatEnabled),
@@ -445,6 +445,9 @@ func (s *Store) UpdateTaskStatus(ctx context.Context, taskID string, status Task
 		if err != nil {
 			return err
 		}
+		if IsTerminalTaskStatus(t.Status) && status != t.Status {
+			return fmt.Errorf("%w: cannot transition terminal task #%d from %s to %s", ErrConflict, t.TaskNumber, t.Status, status)
+		}
 		now := s.nowUTC()
 		t.Status = status
 		if strings.TrimSpace(summary) != "" {
@@ -580,7 +583,13 @@ func (s *Store) ClaimNextInboxFiltered(ctx context.Context, now time.Time, filte
 			        AND r2.role_id = im.target_role_id
 			        AND r2.task_id = im.task_id
 			        AND r2.status IN ('starting', 'running', 'stopping')
-			  )`
+			  )
+			  AND (im.task_id = '' OR NOT EXISTS (
+			      SELECT 1 FROM agent_runs r3
+			      WHERE r3.project_id = im.project_id
+			        AND r3.task_id = im.task_id
+			        AND r3.status IN ('starting', 'running', 'stopping')
+			  ))`
 		args := []any{string(InboxPending), string(ProjectActive), string(MemberActive), MaxRoleConcurrencyLimit, MaxRoleConcurrencyLimit}
 		for _, pair := range filter.SkipRolePairs {
 			pID := strings.TrimSpace(pair[0])

@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -53,4 +54,22 @@ func resolveOptionalParentTaskID(ctx context.Context, store *Store, projectID, r
 		return ""
 	}
 	return t.ID
+}
+
+func enrollProjectMemberIfMissing(ctx context.Context, store *Store, projectID, gatewayID string) {
+	if store == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(gatewayID) == "" {
+		return
+	}
+	role, roleErr := store.GetRoleByGatewayID(ctx, gatewayID)
+	if roleErr != nil {
+		return
+	}
+	mem, memErr := store.GetProjectMember(ctx, projectID, role.ID)
+	if errors.Is(memErr, ErrNotFound) || (memErr == nil && mem.Status == MemberRemoved) {
+		_, _ = store.UpsertProjectMember(ctx, ProjectMember{
+			ProjectID: projectID,
+			RoleID:    role.ID,
+			Status:    MemberActive,
+		})
+	}
 }
