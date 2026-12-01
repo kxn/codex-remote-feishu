@@ -2,6 +2,7 @@ package team
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,8 @@ type CrashBreakerConfig struct {
 	EarlyFailWindow  time.Duration
 	MaxEarlyFailures int
 	MaxStartFailures int
+	Cooldown         time.Duration
+	Now              func() time.Time
 }
 
 func DefaultCrashBreakerConfig() CrashBreakerConfig {
@@ -19,10 +22,13 @@ func DefaultCrashBreakerConfig() CrashBreakerConfig {
 		EarlyFailWindow:  60 * time.Second,
 		MaxEarlyFailures: 3,
 		MaxStartFailures: 5,
+		Cooldown:         5 * time.Minute,
 	}
 }
 
 type crashRoleState struct {
+	ProjectID      string
+	RoleID         string
 	EarlyFailCount int
 	StartFailCount int
 	Blocked        bool
@@ -32,7 +38,7 @@ type crashRoleState struct {
 }
 
 // WakeCrashLoopBreaker halts repeated startup/early crashes per (project, role)
-// so broken auth/profiles or wedged binaries stop burning quota until a human resets.
+// so broken auth/profiles or wedged binaries stop burning quota until cooled down or reset.
 type WakeCrashLoopBreaker struct {
 	cfg   CrashBreakerConfig
 	mu    sync.Mutex
@@ -50,6 +56,12 @@ func NewWakeCrashLoopBreaker(cfg CrashBreakerConfig) *WakeCrashLoopBreaker {
 	if cfg.MaxStartFailures <= 0 {
 		cfg.MaxStartFailures = def.MaxStartFailures
 	}
+	if cfg.Cooldown <= 0 {
+		cfg.Cooldown = def.Cooldown
+	}
+	if cfg.Now == nil {
+		cfg.Now = func() time.Time { return time.Now().UTC() }
+	}
 	return &WakeCrashLoopBreaker{
 		cfg:   cfg,
 		roles: map[string]*crashRoleState{},
@@ -64,10 +76,29 @@ func (b *WakeCrashLoopBreaker) stateLocked(projectID, roleID string) *crashRoleS
 	key := ledgerRoleKey(projectID, roleID)
 	st := b.roles[key]
 	if st == nil {
-		st = &crashRoleState{}
+		st = &crashRoleState{ProjectID: projectID, RoleID: roleID}
 		b.roles[key] = st
 	}
 	return st
+}
+
+func (b *WakeCrashLoopBreaker) unblockIfExpiredLocked(st *crashRoleState, now time.Time) bool {
+	if st == nil || !st.Blocked {
+		return false
+	}
+	if strings.HasPrefix(st.BlockReason, "fatal_boot_error:") || b.cfg.Cooldown <= 0 {
+		return false
+	}
+	if !st.BlockedAt.IsZero() && now.UTC().Sub(st.BlockedAt.UTC()) >= b.cfg.Cooldown {
+		st.Blocked = false
+		st.BlockReason = ""
+		st.EarlyFailCount = 0
+		st.StartFailCount = 0
+		st.LastError = ""
+		st.BlockedAt = time.Time{}
+		return true
+	}
+	return false
 }
 
 func (b *WakeCrashLoopBreaker) RecordStartFailure(projectID, roleID, errText string, now time.Time) (trippedNow bool, reason string) {
@@ -132,6 +163,14 @@ func (b *WakeCrashLoopBreaker) RecordRunFinished(projectID, roleID string, statu
 }
 
 func (b *WakeCrashLoopBreaker) IsBlocked(projectID, roleID string) (bool, string) {
+	now := time.Now().UTC()
+	if b != nil && b.cfg.Now != nil {
+		now = b.cfg.Now().UTC()
+	}
+	return b.IsBlockedAt(projectID, roleID, now)
+}
+
+func (b *WakeCrashLoopBreaker) IsBlockedAt(projectID, roleID string, now time.Time) (bool, string) {
 	if b == nil {
 		return false, ""
 	}
@@ -141,7 +180,31 @@ func (b *WakeCrashLoopBreaker) IsBlocked(projectID, roleID string) (bool, string
 	if st == nil || !st.Blocked {
 		return false, ""
 	}
+	if b.unblockIfExpiredLocked(st, now) {
+		return false, ""
+	}
 	return true, st.BlockReason
+}
+
+func (b *WakeCrashLoopBreaker) BlockedPairs(now time.Time) [][2]string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var pairs [][2]string
+	for _, st := range b.roles {
+		if st == nil || !st.Blocked {
+			continue
+		}
+		if b.unblockIfExpiredLocked(st, now) {
+			continue
+		}
+		if st.ProjectID != "" && st.RoleID != "" {
+			pairs = append(pairs, [2]string{st.ProjectID, st.RoleID})
+		}
+	}
+	return pairs
 }
 
 func (b *WakeCrashLoopBreaker) Reset(projectID, roleID string) {

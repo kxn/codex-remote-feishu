@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -24,6 +25,28 @@ func (s *Store) CreateRun(ctx context.Context, run AgentRun) (AgentRun, error) {
 		run.StartedAt = s.nowUTC()
 	}
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var projStatus string
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM projects WHERE id = ?`, run.ProjectID).Scan(&projStatus); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if ProjectStatus(projStatus) != ProjectActive {
+			return fmt.Errorf("%w: project %s status is %s", ErrConflict, run.ProjectID, projStatus)
+		}
+		if run.TaskID != "" {
+			tRow, tErr := getTaskTx(ctx, tx, run.TaskID)
+			if tErr != nil {
+				return tErr
+			}
+			if IsTerminalTaskStatus(tRow.Status) {
+				return fmt.Errorf("%w: task %s status is %s", ErrConflict, run.TaskID, tRow.Status)
+			}
+			if run.SpecVersion > 0 && tRow.SpecVersion != run.SpecVersion {
+				return fmt.Errorf("%w: task %s spec_version %d != %d", ErrConflict, run.TaskID, tRow.SpecVersion, run.SpecVersion)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO agent_runs (
 				id, project_id, role_id, task_id, carrier_instance_id,
@@ -571,24 +594,30 @@ func (s *Store) RecoverOnStartup(ctx context.Context, now time.Time) (RecoveryRe
 	var rep RecoveryReport
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		if res, err := tx.ExecContext(ctx, `
+			UPDATE tasks SET status = ?, updated_at = ?
+			WHERE status = ? AND (
+				EXISTS (
+					SELECT 1 FROM agent_runs r
+					WHERE r.task_id = tasks.id AND r.status IN ('starting', 'running', 'stopping')
+				)
+				OR EXISTS (
+					SELECT 1 FROM inbox_messages im
+					WHERE im.task_id = tasks.id AND im.status = ?
+				)
+			)
+		`, string(TaskPending), nowStr, string(TaskRunning), string(InboxClaimed)); err != nil {
+			return err
+		} else if n, err := res.RowsAffected(); err == nil {
+			rep.RequeuedTasks = int(n)
+		}
+
+		if res, err := tx.ExecContext(ctx, `
 			UPDATE agent_runs SET status = ?, exit_reason = 'daemon_restarted', ended_at = ?
 			WHERE status IN ('starting', 'running', 'stopping')
 		`, string(RunFailed), nowStr); err != nil {
 			return err
 		} else if n, err := res.RowsAffected(); err == nil {
 			rep.FailedRuns = int(n)
-		}
-
-		if res, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET status = ?, updated_at = ?
-			WHERE status = ? AND NOT EXISTS (
-				SELECT 1 FROM agent_runs r
-				WHERE r.task_id = tasks.id AND r.status IN ('starting', 'running', 'stopping')
-			)
-		`, string(TaskPending), nowStr, string(TaskRunning)); err != nil {
-			return err
-		} else if n, err := res.RowsAffected(); err == nil {
-			rep.RequeuedTasks = int(n)
 		}
 
 		if res, err := tx.ExecContext(ctx, `

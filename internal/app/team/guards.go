@@ -453,15 +453,19 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 		}
 		activeRuns, _ := store.ListActiveRuns(ctx, proj.ID)
 		busyRole := map[string]bool{}
+		busyTask := map[string]bool{}
 		for _, r := range activeRuns {
 			busyRole[r.RoleID] = true
+			if r.TaskID != "" {
+				busyTask[r.TaskID] = true
+			}
 		}
 		tasks, _ := store.ListTasks(ctx, proj.ID)
 		for _, t := range tasks {
 			if t.Status != TaskRunning || strings.TrimSpace(t.OwnerRoleID) == "" {
 				continue
 			}
-			if busyRole[t.OwnerRoleID] {
+			if busyRole[t.OwnerRoleID] || busyTask[t.ID] {
 				continue
 			}
 			if now.UTC().Sub(t.UpdatedAt.UTC()) < g.cfg.StallThreshold {
@@ -469,6 +473,11 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 			}
 			g.mu.Lock()
 			st := g.roleStateLocked(proj.ID, t.OwnerRoleID)
+			for k, until := range st.MsgBackoffUntil {
+				if !until.After(now.UTC()) {
+					delete(st.MsgBackoffUntil, k)
+				}
+			}
 			if len(st.ParkedMsgs) > 0 || len(st.MsgBackoffUntil) > 0 {
 				g.mu.Unlock()
 				continue

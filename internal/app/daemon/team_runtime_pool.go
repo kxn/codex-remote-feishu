@@ -139,11 +139,14 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		(backend != agentproto.BackendAntigravity || slot.promptInjectionMode == wantPromptMode) &&
 		(reqSession == "" || slot.sessionID == reqSession) &&
 		slot.connID != 0 &&
-		!slot.stopping
+		!slot.stopping &&
+		(!slot.relayBacked || r.app == nil || r.app.hasCarrierConnection(slot.carrierInstanceID, slot.connID))
 
 	if matched {
 		slot.idle = false
 		slot.finished = false
+		slot.awaitingPrompt = true
+		slot.promptCommandID = ""
 		slot.runID = req.RunID
 		slot.instanceID = req.InstanceID
 		slot.dmSink = sink
@@ -185,6 +188,8 @@ func (r *TeamCarrierRuntime) parkSlotLocked(slot *teamCarrierSlot, ttl time.Dura
 	}
 	slot.idle = true
 	slot.finished = true
+	slot.awaitingPrompt = true
+	slot.promptCommandID = ""
 	slot.runID = ""
 	slot.turnID = ""
 	slot.assistantBuf.Reset()

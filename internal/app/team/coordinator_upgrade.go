@@ -13,19 +13,35 @@ import (
 // tripping the wake crash-loop breaker.
 var ErrBackendUpgradeInProgress = errors.New("backend upgrade is in progress")
 
+type backendUpgradeChecker interface {
+	IsBackendUpgradeActive(agentproto.Backend) bool
+}
+
+func (c *Coordinator) isBackendUpgradeActive(backend agentproto.Backend) bool {
+	if c == nil || c.runtime == nil {
+		return false
+	}
+	if chk, ok := c.runtime.(backendUpgradeChecker); ok {
+		return chk.IsBackendUpgradeActive(backend)
+	}
+	return false
+}
+
 func (c *Coordinator) deferLaunchForUpgrade(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
-	now := c.cfg.Now().UTC()
-	c.tokens.RevokeByRun(handle.run.ID, reason)
-	c.releaseRunToken(handle, handle.run.ProjectID, handle.run.RoleID)
-	c.sendIntents.ClearTyping(ctx, handle.run.ID)
-	_ = c.guards.FinishRun(handle.run.ID, RunFailed, now)
+	if handle == nil {
+		return
+	}
 	if pid > 0 {
 		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
 	}
-	_ = c.store.FinishRun(ctx, handle.run.ID, RunFailed, "", reason)
-	c.removeActiveRun(handle.run.ID)
-	handle.closeDone()
-	c.NotifyStatusCard(handle.run.ProjectID, true)
+	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
+		Status:           RunCanceled,
+		Reason:           reason,
+		RequeueInbox:     true,
+		ReleaseWarm:      true,
+		SkipCrashBreaker: true,
+		SkipGuards:       true,
+	})
 }
 
 func (c *Coordinator) HasActiveRunsForBackend(backend agentproto.Backend) bool {

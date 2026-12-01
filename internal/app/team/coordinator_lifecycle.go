@@ -1,0 +1,314 @@
+package team
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+)
+
+type runFinalizeOptions struct {
+	Status             RunStatus
+	SessionID          string
+	Reason             string
+	RequeueInbox       bool
+	ReleaseWarm        bool
+	ForceStopped       bool
+	SkipCrashBreaker   bool
+	SkipGuards         bool
+	RecordStartFailure bool
+}
+
+func (c *Coordinator) projectMu(projectID string) *sync.Mutex {
+	projectID = strings.TrimSpace(projectID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.projectMus == nil {
+		c.projectMus = map[string]*sync.Mutex{}
+	}
+	mu := c.projectMus[projectID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		c.projectMus[projectID] = mu
+	}
+	return mu
+}
+
+// Wait blocks until background coordinator (and attached outbox) loops exit
+// after the Start context is canceled.
+func (c *Coordinator) Wait() {
+	if c == nil {
+		return
+	}
+	c.wg.Wait()
+	if c.outbox != nil {
+		c.outbox.Wait()
+	}
+}
+
+// StopTaskRunsForOtherRoles stops any active runs on taskID whose owner is not keepRoleID.
+func (c *Coordinator) StopTaskRunsForOtherRoles(ctx context.Context, projectID, taskID, keepRoleID, reason string) error {
+	if c == nil || c.store == nil || strings.TrimSpace(taskID) == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	keepRoleID = strings.TrimSpace(keepRoleID)
+	if strings.TrimSpace(reason) == "" {
+		reason = "task_reassigned"
+	}
+	runs, err := c.store.ListActiveRuns(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if run.TaskID == taskID && strings.TrimSpace(run.RoleID) != keepRoleID {
+			c.stopRun(ctx, run, RunCanceled, reason, false)
+		}
+	}
+	return nil
+}
+
+func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handle *activeRunHandle, opts runFinalizeOptions) {
+	if c == nil || c.store == nil || strings.TrimSpace(run.ID) == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	status := opts.Status
+	if !IsTerminalRunStatus(status) {
+		status = RunDone
+	}
+	reason := opts.Reason
+	requeueInbox := opts.RequeueInbox
+	releaseWarm := opts.ReleaseWarm
+	skipGuards := opts.SkipGuards
+	skipCrashBreaker := opts.SkipCrashBreaker
+	recordStartFailure := opts.RecordStartFailure
+
+	c.mu.Lock()
+	if handle == nil {
+		handle = c.activeRuns[run.ID]
+	}
+	if handle != nil {
+		if handle.finalized {
+			c.mu.Unlock()
+			return
+		}
+		handle.finalized = true
+		if handle.stopped {
+			if IsTerminalRunStatus(handle.stopFinalStatus) {
+				status = handle.stopFinalStatus
+			}
+			if handle.stopReason != "" {
+				reason = handle.stopReason
+			}
+			requeueInbox = handle.stopRequeueInbox
+			releaseWarm = true
+			skipGuards = true
+			if status == RunCanceled {
+				skipCrashBreaker = true
+			}
+			recordStartFailure = false
+		}
+		if handle.cancel != nil {
+			handle.cancel()
+		}
+	}
+	c.mu.Unlock()
+
+	now := c.cfg.Now().UTC()
+	startedAt := run.StartedAt
+	inboxID := ""
+	taskIsolated := false
+	if handle != nil {
+		if !handle.startedAt.IsZero() {
+			startedAt = handle.startedAt
+		}
+		inboxID = handle.inboxID
+		taskIsolated = handle.taskIsolated
+	}
+
+	// 1. Revoke bearer token + compare-and-remove token file.
+	c.tokens.RevokeByRun(run.ID, firstNonEmpty(reason, "run_finished"))
+	c.releaseRunToken(handle, run.ProjectID, run.RoleID)
+
+	// 2. Clear pending typing/pickup reactions.
+	c.sendIntents.ClearTyping(ctx, run.ID)
+
+	// 3. Persist completed native session ID before FinishRun / inbox settlement.
+	if status == RunDone {
+		if taskIsolated && run.TaskID != "" {
+			_ = c.store.UpdateTaskSession(ctx, run.TaskID, opts.SessionID)
+		} else {
+			_ = c.store.RecordMemberSessionTurn(ctx, run.ProjectID, run.RoleID, opts.SessionID, now)
+		}
+		if c.liveStall != nil {
+			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
+		}
+	}
+
+	// 4. Transition inbox row before releasing the active-run gate in FinishRun.
+	if inboxID != "" {
+		if requeueInbox {
+			_ = c.store.RequeueInbox(ctx, inboxID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, inboxID)
+		}
+	}
+
+	// 5. Commit terminal run state LAST so ClaimNextInbox's active-run gate stays closed until state is consistent.
+	if dbErr := c.store.FinishRun(ctx, run.ID, status, opts.SessionID, reason); dbErr != nil {
+		// Still clear in-memory handles cleanly on DB error.
+		_ = dbErr
+	}
+
+	// 6. Remove active handle, unblock stop waiters, and drop warm slot if requested.
+	c.removeActiveRun(run.ID)
+	if handle != nil {
+		handle.closeDone()
+	}
+	if releaseWarm && !taskIsolated {
+		c.releaseWarmRole(run.ProjectID, run.RoleID)
+	}
+
+	// 7. Update guards & crash-loop breaker.
+	if c.crashBreaker != nil && !skipCrashBreaker {
+		if recordStartFailure {
+			if tripped, tripReason := c.crashBreaker.RecordStartFailure(run.ProjectID, run.RoleID, reason, now); tripped {
+				c.postCrashBreakerNotice(ctx, run.ProjectID, run.RoleID, tripReason)
+			}
+		} else {
+			dur := now.Sub(startedAt)
+			if startedAt.IsZero() || dur < 0 {
+				dur = 0
+			}
+			if tripped, tripReason := c.crashBreaker.RecordRunFinished(run.ProjectID, run.RoleID, status, dur, reason, now); tripped {
+				c.postCrashBreakerNotice(ctx, run.ProjectID, run.RoleID, tripReason)
+			}
+		}
+	}
+	guardOut := c.guards.FinishRun(run.ID, status, now)
+	if !skipGuards && status != RunCanceled {
+		c.handleRunGuardOutcome(ctx, run, guardOut)
+	}
+	if status == RunDone && !skipGuards {
+		c.maybeNudgeLeaderFinalSummary(ctx, run, startedAt)
+	}
+
+	c.NotifyStatusCard(run.ProjectID, true)
+	c.Wake()
+}
+
+func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
+	if handle == nil {
+		return
+	}
+	if pid > 0 {
+		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
+	}
+	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
+		Status:             RunFailed,
+		Reason:             reason,
+		RequeueInbox:       false,
+		ReleaseWarm:        true,
+		SkipGuards:         true,
+		RecordStartFailure: true,
+	})
+}
+
+func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, sessionID string, status RunStatus, exitReason string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !IsTerminalRunStatus(status) {
+		status = RunDone
+	}
+	dbRun, err := c.store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	handle := c.activeRuns[runID]
+	c.mu.Unlock()
+	if handle == nil && IsTerminalRunStatus(dbRun.Status) {
+		return nil
+	}
+	if dbRun.Status == RunStopping && status == RunDone {
+		status = RunCanceled
+	}
+	stoppingOrCanceled := status == RunCanceled || dbRun.Status == RunStopping
+	c.finalizeActiveRun(ctx, dbRun, handle, runFinalizeOptions{
+		Status:           status,
+		SessionID:        sessionID,
+		Reason:           exitReason,
+		RequeueInbox:     false,
+		ReleaseWarm:      false,
+		SkipCrashBreaker: stoppingOrCanceled,
+		SkipGuards:       stoppingOrCanceled,
+	})
+	return nil
+}
+
+func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus RunStatus, reason string, requeueInbox bool) {
+	if c == nil || c.store == nil || strings.TrimSpace(run.ID) == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !IsTerminalRunStatus(finalStatus) {
+		finalStatus = RunCanceled
+	}
+
+	c.mu.Lock()
+	handle := c.activeRuns[run.ID]
+	pid := 0
+	turnID := run.NativeTurnID
+	sessionID := run.NativeSessionID
+	if handle != nil {
+		if handle.finalized {
+			c.mu.Unlock()
+			return
+		}
+		handle.stopped = true
+		handle.stopFinalStatus = finalStatus
+		handle.stopReason = reason
+		handle.stopRequeueInbox = requeueInbox
+		pid = handle.pid
+		if handle.run.NativeTurnID != "" {
+			turnID = handle.run.NativeTurnID
+		}
+		if handle.run.NativeSessionID != "" {
+			sessionID = handle.run.NativeSessionID
+		}
+	}
+	c.mu.Unlock()
+
+	c.tokens.RevokeByRun(run.ID, reason)
+	_ = c.store.MarkRunStopping(ctx, run.ID, reason)
+
+	_ = c.runtime.Interrupt(ctx, run.CarrierInstanceID, sessionID, turnID)
+
+	if handle != nil {
+		timer := time.NewTimer(c.cfg.StopTimeout)
+		select {
+		case <-handle.doneCh:
+			timer.Stop()
+		case <-timer.C:
+			_ = c.runtime.Stop(ctx, run.CarrierInstanceID, pid, time.Second)
+		}
+	}
+
+	c.finalizeActiveRun(ctx, run, handle, runFinalizeOptions{
+		Status:           finalStatus,
+		Reason:           reason,
+		RequeueInbox:     requeueInbox,
+		ReleaseWarm:      true,
+		ForceStopped:     true,
+		SkipCrashBreaker: finalStatus == RunCanceled,
+		SkipGuards:       true,
+	})
+}

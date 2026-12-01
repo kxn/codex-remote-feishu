@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,6 +103,19 @@ func (s *Server) SendCommand(instanceID string, command agentproto.Command) erro
 	current.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	s.logRaw("out", payload, agentproto.EnvelopeCommand, instanceID, command.CommandID)
 	return current.conn.WriteMessage(websocket.TextMessage, payload)
+}
+
+func (s *Server) HasConnection(instanceID string, connectionID uint64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	current := s.conns[strings.TrimSpace(instanceID)]
+	s.mu.RUnlock()
+	if current == nil {
+		return false
+	}
+	return connectionID == 0 || current.id == connectionID
 }
 
 func (s *Server) CloseConnection(instanceID string, connectionID uint64) bool {

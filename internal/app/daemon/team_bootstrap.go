@@ -192,6 +192,10 @@ func (a *App) startTeamRuntimeIfConfigured(parent context.Context) error {
 	go func() {
 		defer close(done)
 		<-runCtx.Done()
+		tr.Coordinator.Wait()
+		if tr.Outbox != nil {
+			tr.Outbox.Wait()
+		}
 	}()
 	return nil
 }

@@ -124,6 +124,28 @@ func ClearTokenFile(path string) {
 	_ = os.Remove(path)
 }
 
+// ClearTokenFileIfMatches removes a token file only when its trimmed contents match
+// expectedToken (or when expectedToken is empty), preventing an exiting run from
+// deleting credentials written by a replacement run.
+func ClearTokenFileIfMatches(path, expectedToken string) {
+	path = strings.TrimSpace(path)
+	expectedToken = strings.TrimSpace(expectedToken)
+	if path == "" {
+		return
+	}
+	if expectedToken == "" {
+		_ = os.Remove(path)
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if strings.TrimSpace(string(raw)) == expectedToken {
+		_ = os.Remove(path)
+	}
+}
+
 // ReadStartupMemoryIndex loads `MEMORY.md` (and lists `notes/*.md` filenames)
 // capped to 200 lines / 16KB for fresh or recycled sessions ONLY (preserving Prompt Cache on resume).
 func ReadStartupMemoryIndex(homeDir string) string {

@@ -83,7 +83,11 @@ func (c *Coordinator) prepareRunExecutionContext(
 func (c *Coordinator) releaseRunToken(handle *activeRunHandle, projectID, roleID string) {
 	if handle != nil {
 		if strings.TrimSpace(handle.tokenFilePath) != "" {
-			ClearTokenFile(handle.tokenFilePath)
+			if strings.TrimSpace(handle.token) != "" {
+				ClearTokenFileIfMatches(handle.tokenFilePath, handle.token)
+			} else {
+				ClearTokenFile(handle.tokenFilePath)
+			}
 			return
 		}
 		if !handle.taskIsolated {

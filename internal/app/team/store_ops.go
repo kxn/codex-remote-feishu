@@ -531,7 +531,16 @@ func insertInboxTx(ctx context.Context, tx *sql.Tx, msg InboxMessage, now time.T
 	return msg, true, nil
 }
 
+type InboxClaimFilter struct {
+	SkipRolePairs [][2]string
+	SkipInboxIDs  []string
+}
+
 func (s *Store) ClaimNextInbox(ctx context.Context, now time.Time) (*InboxMessage, error) {
+	return s.ClaimNextInboxFiltered(ctx, now, InboxClaimFilter{})
+}
+
+func (s *Store) ClaimNextInboxFiltered(ctx context.Context, now time.Time, filter InboxClaimFilter) (*InboxMessage, error) {
 	if now.IsZero() {
 		now = s.nowUTC()
 	} else {
@@ -539,7 +548,7 @@ func (s *Store) ClaimNextInbox(ctx context.Context, now time.Time) (*InboxMessag
 	}
 	var claimed *InboxMessage
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		row := tx.QueryRowContext(ctx, `
+		query := `
 			SELECT im.id, im.dedup_key, im.project_id, im.task_id, im.target_role_id,
 			       im.from_actor, im.source_msg_id, im.content, im.attachments_json,
 			       im.status, im.created_at, im.claimed_at
@@ -571,10 +580,34 @@ func (s *Store) ClaimNextInbox(ctx context.Context, now time.Time) (*InboxMessag
 			        AND r2.role_id = im.target_role_id
 			        AND r2.task_id = im.task_id
 			        AND r2.status IN ('starting', 'running', 'stopping')
-			  )
+			  )`
+		args := []any{string(InboxPending), string(ProjectActive), string(MemberActive), MaxRoleConcurrencyLimit, MaxRoleConcurrencyLimit}
+		for _, pair := range filter.SkipRolePairs {
+			pID := strings.TrimSpace(pair[0])
+			rID := strings.TrimSpace(pair[1])
+			if pID != "" && rID != "" {
+				query += ` AND NOT (im.project_id = ? AND im.target_role_id = ?)`
+				args = append(args, pID, rID)
+			}
+		}
+		var cleanInboxIDs []string
+		for _, id := range filter.SkipInboxIDs {
+			if id = strings.TrimSpace(id); id != "" {
+				cleanInboxIDs = append(cleanInboxIDs, id)
+			}
+		}
+		if len(cleanInboxIDs) > 0 {
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(cleanInboxIDs)), ",")
+			query += ` AND im.id NOT IN (` + placeholders + `)`
+			for _, id := range cleanInboxIDs {
+				args = append(args, id)
+			}
+		}
+		query += `
 			ORDER BY im.created_at ASC, im.id ASC
 			LIMIT 1
-		`, string(InboxPending), string(ProjectActive), string(MemberActive), MaxRoleConcurrencyLimit, MaxRoleConcurrencyLimit)
+		`
+		row := tx.QueryRowContext(ctx, query, args...)
 		msg, err := scanInboxMessage(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

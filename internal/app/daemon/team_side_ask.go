@@ -117,6 +117,9 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 		delete(e.running, roleKey)
 		e.mu.Unlock()
 	}()
+	if e.app != nil && e.app.isBackendUpgradeActive(agentproto.BackendClaude) {
+		return "", fmt.Errorf("%w: claude upgrade in progress", errSideAskSkipped)
+	}
 
 	env, err := e.buildForkEnv(req.Role.ModelProfile)
 	if err != nil {

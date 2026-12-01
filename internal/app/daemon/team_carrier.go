@@ -51,6 +51,13 @@ func (a *App) CloseCarrierConnection(instanceID string, connID uint64) bool {
 	return a.relay.CloseConnection(instanceID, connID)
 }
 
+func (a *App) hasCarrierConnection(instanceID string, connID uint64) bool {
+	if a == nil || a.relay == nil {
+		return false
+	}
+	return a.relay.HasConnection(instanceID, connID)
+}
+
 func (a *App) serveTeamToolHTTP(w http.ResponseWriter, r *http.Request) {
 	h := a.teamToolHandler()
 	if h == nil {

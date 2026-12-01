@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -142,10 +143,23 @@ func CoalesceClaimedInbox(ctx context.Context, store *Store, primary *InboxMessa
 		}
 		var parts []string
 		parts = append(parts, strings.TrimSpace(primary.Content))
+		var mergedAttachments []json.RawMessage
+		appendAttachments := func(raw string) {
+			raw = strings.TrimSpace(raw)
+			if raw == "" || raw == "[]" || raw == "null" {
+				return
+			}
+			var items []json.RawMessage
+			if json.Unmarshal([]byte(raw), &items) == nil && len(items) > 0 {
+				mergedAttachments = append(mergedAttachments, items...)
+			}
+		}
+		appendAttachments(primary.AttachmentsJSON)
 		for _, ex := range extras {
 			if strings.TrimSpace(ex.Content) != "" {
 				parts = append(parts, strings.TrimSpace(ex.Content))
 			}
+			appendAttachments(ex.AttachmentsJSON)
 			if _, uErr := tx.ExecContext(ctx, `
 				UPDATE inbox_messages SET status = ?, claimed_at = ? WHERE id = ?
 			`, string(InboxDone), formatTime(now.UTC()), ex.ID); uErr != nil {
@@ -153,7 +167,23 @@ func CoalesceClaimedInbox(ctx context.Context, store *Store, primary *InboxMessa
 			}
 			merged++
 		}
-		primary.Content = strings.Join(parts, "\n\n---\n\n")
+		mergedContent := strings.Join(parts, "\n\n---\n\n")
+		mergedAttachmentsJSON := primary.AttachmentsJSON
+		if len(mergedAttachments) > 0 {
+			if b, mErr := json.Marshal(mergedAttachments); mErr == nil {
+				mergedAttachmentsJSON = string(b)
+			}
+		}
+		if strings.TrimSpace(mergedAttachmentsJSON) == "" {
+			mergedAttachmentsJSON = "[]"
+		}
+		if _, uErr := tx.ExecContext(ctx, `
+			UPDATE inbox_messages SET content = ?, attachments_json = ? WHERE id = ?
+		`, mergedContent, mergedAttachmentsJSON, primary.ID); uErr != nil {
+			return uErr
+		}
+		primary.Content = mergedContent
+		primary.AttachmentsJSON = mergedAttachmentsJSON
 		return nil
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {

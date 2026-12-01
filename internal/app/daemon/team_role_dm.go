@@ -70,9 +70,10 @@ type roleDMActiveRun struct {
 }
 
 type roleDMChatQueue struct {
-	pending []roleDMQueuedItem
-	running bool
-	active  *roleDMActiveRun
+	pending    []roleDMQueuedItem
+	running    bool
+	active     *roleDMActiveRun
+	sessionGen uint64
 }
 
 // RoleDMController handles dedicated 1-on-1 Feishu direct chats for specialist
@@ -252,7 +253,20 @@ func (c *RoleDMController) effectiveWorkDir(roleHome string, rec roleDMSessionRe
 	return c.resolveStateDir()
 }
 
+func (c *RoleDMController) bumpSessionGen(roleID, sessionKey string) {
+	qKey := roleDMQueueKey(roleID, sessionKey)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	q := c.chats[qKey]
+	if q == nil {
+		q = &roleDMChatQueue{}
+		c.chats[qKey] = q
+	}
+	q.sessionGen++
+}
+
 func (c *RoleDMController) handleNewThreadCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action) {
+	c.bumpSessionGen(role.ID, sessionKey)
 	c.updateSessionRecord(role.ID, sessionKey, func(rec *roleDMSessionRecord) {
 		rec.NativeSessionID = ""
 	})
@@ -304,6 +318,7 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 	}
 
 	if strings.EqualFold(arg, "reset") || strings.EqualFold(arg, "default") {
+		c.bumpSessionGen(role.ID, sessionKey)
 		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 			r.WorkDir = ""
 			r.NativeSessionID = ""
@@ -329,6 +344,7 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 		return
 	}
 
+	c.bumpSessionGen(role.ID, sessionKey)
 	c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 		r.WorkDir = target
 		r.NativeSessionID = ""
@@ -543,8 +559,10 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	defer cancelRun()
 
 	qKey := roleDMQueueKey(role.ID, sessionKey)
+	var startGen uint64
 	c.mu.Lock()
 	if q := c.chats[qKey]; q != nil {
+		startGen = q.sessionGen
 		q.active = &roleDMActiveRun{
 			instanceID: instanceID,
 			sessionID:  rec.NativeSessionID,
@@ -630,12 +648,18 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	}
 
 	if result.status == team.RunDone {
-		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
-			if result.sessionID != "" {
-				r.NativeSessionID = result.sessionID
-			}
-			r.TurnCount++
-		})
+		c.mu.Lock()
+		q := c.chats[qKey]
+		sameSessionGen := q == nil || q.sessionGen == startGen
+		c.mu.Unlock()
+		if sameSessionGen {
+			c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+				if result.sessionID != "" {
+					r.NativeSessionID = result.sessionID
+				}
+				r.TurnCount++
+			})
+		}
 	}
 	c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, result.status, result.reason, sink.FinalText())
 	return false

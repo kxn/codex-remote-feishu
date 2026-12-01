@@ -421,6 +421,9 @@ func (a *App) startBackendUpgrade(ctx context.Context, req backendUpgradeStartRe
 		}
 		a.mu.Unlock()
 		a.runQueuedDaemonAsyncResults()
+		if tr := a.activeTeamRuntime(); tr != nil && tr.Coordinator != nil {
+			tr.Coordinator.Wake()
+		}
 		return codexupgraderuntime.TransactionSnapshot{}, fmt.Errorf("%w: %s", ErrBackendUpgradeBusy, strings.Join(lateBlocked, "；"))
 	}
 
@@ -500,6 +503,9 @@ func (a *App) runBackendUpgrade(ctx context.Context, tx *codexupgraderuntime.Tra
 		}
 		a.mu.Unlock()
 		a.runQueuedDaemonAsyncResults()
+		if tr := a.activeTeamRuntime(); tr != nil && tr.Coordinator != nil {
+			tr.Coordinator.Wake()
+		}
 
 		if req.OnComplete != nil {
 			req.OnComplete(finalSnap, runErr)

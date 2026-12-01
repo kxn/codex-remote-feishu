@@ -497,6 +497,14 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 			}
 			continue
 		}
+		if c.crashBreaker != nil {
+			if blocked, _ := c.crashBreaker.IsBlockedAt(act.ProjectID, act.RoleID, now); blocked {
+				continue
+			}
+		}
+		if c.store.CountPendingInboxForRole(ctx, act.ProjectID, act.RoleID) > 0 {
+			continue
+		}
 		_, _, err := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("stall-wake:%s:%d", act.Task.ID, seq),
 			ProjectID:    act.ProjectID,

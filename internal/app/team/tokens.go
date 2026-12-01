@@ -6,28 +6,34 @@ import (
 	"encoding/hex"
 	"strings"
 	"sync"
+	"time"
 )
 
+const revokedTokenTTL = 10 * time.Minute
+
 type RunAuth struct {
-	Token             string `json:"-"`
-	RunID             string `json:"runId"`
-	ProjectID         string `json:"projectId"`
-	RoleID            string `json:"roleId"`
-	TaskID            string `json:"taskId,omitempty"`
-	SpecVersion       int    `json:"specVersion"`
-	IsTemporaryHelper bool   `json:"isTemporaryHelper"`
-	Revoked           bool   `json:"revoked"`
-	RevokeReason      string `json:"revokeReason,omitempty"`
+	Token             string    `json:"-"`
+	RunID             string    `json:"runId"`
+	ProjectID         string    `json:"projectId"`
+	RoleID            string    `json:"roleId"`
+	TaskID            string    `json:"taskId,omitempty"`
+	SpecVersion       int       `json:"specVersion"`
+	IsTemporaryHelper bool      `json:"isTemporaryHelper"`
+	Revoked           bool      `json:"revoked"`
+	RevokeReason      string    `json:"revokeReason,omitempty"`
+	RevokedAt         time.Time `json:"-"`
 }
 
 type TokenRegistry struct {
 	mu     sync.RWMutex
 	tokens map[string]RunAuth
+	now    func() time.Time
 }
 
 func NewTokenRegistry() *TokenRegistry {
 	return &TokenRegistry{
 		tokens: map[string]RunAuth{},
+		now:    func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -40,7 +46,18 @@ func (r *TokenRegistry) Issue(auth RunAuth) string {
 	}
 	auth.Revoked = false
 	auth.RevokeReason = ""
+	auth.RevokedAt = time.Time{}
+	now := time.Now().UTC()
+	if r.now != nil {
+		now = r.now().UTC()
+	}
+	cutoff := now.Add(-revokedTokenTTL)
 	r.mu.Lock()
+	for tok, existing := range r.tokens {
+		if existing.Revoked && !existing.RevokedAt.IsZero() && !existing.RevokedAt.After(cutoff) {
+			delete(r.tokens, tok)
+		}
+	}
 	r.tokens[auth.Token] = auth
 	r.mu.Unlock()
 	return auth.Token
@@ -70,12 +87,17 @@ func (r *TokenRegistry) RevokeByRun(runID, reason string) {
 	}
 	runID = strings.TrimSpace(runID)
 	reason = strings.TrimSpace(reason)
+	now := time.Now().UTC()
+	if r.now != nil {
+		now = r.now().UTC()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for tok, auth := range r.tokens {
 		if auth.RunID == runID && !auth.Revoked {
 			auth.Revoked = true
 			auth.RevokeReason = reason
+			auth.RevokedAt = now
 			r.tokens[tok] = auth
 		}
 	}

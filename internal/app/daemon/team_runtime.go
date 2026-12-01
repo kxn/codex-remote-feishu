@@ -52,6 +52,9 @@ type teamCarrierSlot struct {
 	idle                bool
 	finished            bool
 	stopping            bool
+	awaitingPrompt      bool
+	relayBacked         bool
+	promptCommandID     string
 	assistantBuf        strings.Builder
 }
 
@@ -119,6 +122,13 @@ func (r *TeamCarrierRuntime) effectiveRelayURL() string {
 		}
 	}
 	return ""
+}
+
+func (r *TeamCarrierRuntime) IsBackendUpgradeActive(backend agentproto.Backend) bool {
+	if r == nil || r.app == nil {
+		return false
+	}
+	return r.app.isBackendUpgradeActive(backend)
 }
 
 func (r *TeamCarrierRuntime) OwnsInstance(instanceID string) bool {
@@ -338,6 +348,12 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 
 	select {
 	case <-slot.helloCh:
+		r.mu.Lock()
+		stoppedOrDone := slot.stopping || slot.finished
+		r.mu.Unlock()
+		if stoppedOrDone {
+			return 0, fmt.Errorf("team carrier %s stopped during launch", instanceID)
+		}
 		return pid, nil
 	case <-ctx.Done():
 		_ = r.Stop(context.Background(), instanceID, pid, time.Second)
@@ -376,6 +392,12 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 	plan := agentproto.DefaultPromptDispatchPlanForExecutionThread(sessionID)
 	plan.CWD = strings.TrimSpace(cwd)
 	cmdID := team.NewID("tcmd")
+	r.mu.Lock()
+	if cur := r.lookupSlotLocked(instanceID); cur != nil {
+		cur.promptCommandID = cmdID
+		cur.awaitingPrompt = false
+	}
+	r.mu.Unlock()
 	cmd := agentproto.Command{
 		CommandID: cmdID,
 		IssuedAt:  time.Now().UTC(),
@@ -494,10 +516,12 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 
 func (r *TeamCarrierRuntime) OnCarrierHello(_ context.Context, meta relayws.ConnectionMeta, hello agentproto.Hello) {
 	instanceID := strings.TrimSpace(hello.Instance.InstanceID)
+	relayBacked := r.app != nil && r.app.hasCarrierConnection(instanceID, meta.ConnectionID)
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	if slot != nil {
 		slot.connID = meta.ConnectionID
+		slot.relayBacked = relayBacked
 		slot.helloOnce.Do(func() { close(slot.helloCh) })
 	}
 	r.mu.Unlock()
@@ -569,6 +593,15 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 			r.observeTokenUsage(meta.ConnectionID, instanceID, coord, ev)
 
 		case agentproto.EventTurnCompleted:
+			r.mu.Lock()
+			slot := r.lookupSlotLocked(instanceID)
+			evTurnID := strings.TrimSpace(ev.TurnID)
+			ignoreTurn := slot == nil || slot.finished || !r.sameConnLocked(slot, meta.ConnectionID) || slot.awaitingPrompt ||
+				(evTurnID != "" && strings.TrimSpace(slot.turnID) != "" && evTurnID != strings.TrimSpace(slot.turnID))
+			r.mu.Unlock()
+			if ignoreTurn {
+				continue
+			}
 			status := mapCarrierTurnStatus(ev.Status, xutil.FirstNonEmpty(ev.ErrorMessage, problemErrorText(ev.Problem)))
 			reason := formatCarrierErrorReason(ev.ErrorMessage, ev.Problem, ev.Status)
 			if reason == "" {
@@ -577,6 +610,13 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 			r.finishSlotFromEvent(ctx, meta.ConnectionID, instanceID, strings.TrimSpace(ev.ThreadID), status, reason)
 
 		case agentproto.EventSystemError:
+			r.mu.Lock()
+			slot := r.lookupSlotLocked(instanceID)
+			ignoreErr := slot == nil || slot.finished || !r.sameConnLocked(slot, meta.ConnectionID) || slot.awaitingPrompt
+			r.mu.Unlock()
+			if ignoreErr {
+				continue
+			}
 			reason := formatCarrierErrorReason(ev.ErrorMessage, ev.Problem, "")
 			if reason == "" {
 				continue
@@ -590,6 +630,23 @@ func (r *TeamCarrierRuntime) OnCarrierCommandAck(ctx context.Context, meta relay
 	if ack.Accepted {
 		return
 	}
+	cmdID := strings.TrimSpace(ack.CommandID)
+	if strings.HasPrefix(cmdID, "tsteer") || strings.HasPrefix(cmdID, "tintr") {
+		log.Printf("team carrier %s ignoring non-fatal command ack failure for %s: %s", instanceID, cmdID, strings.TrimSpace(ack.Error))
+		return
+	}
+	r.mu.Lock()
+	slot := r.lookupSlotLocked(instanceID)
+	if slot != nil && !r.sameConnLocked(slot, meta.ConnectionID) {
+		r.mu.Unlock()
+		return
+	}
+	if slot != nil && slot.promptCommandID != "" && cmdID != "" && cmdID != slot.promptCommandID {
+		r.mu.Unlock()
+		log.Printf("team carrier %s ignoring stale command ack failure (%s != %s): %s", instanceID, cmdID, slot.promptCommandID, strings.TrimSpace(ack.Error))
+		return
+	}
+	r.mu.Unlock()
 	reason := strings.TrimSpace(ack.Error)
 	if reason == "" {
 		reason = "command rejected"
@@ -645,12 +702,15 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	}
 	if threadID == "" {
 		threadID = slot.sessionID
+	} else {
+		slot.sessionID = threadID
 	}
 	runID := slot.runID
 	pid := slot.pid
 	savedConnID := slot.connID
 	dmSink := slot.dmSink
 	slot.dmSink = nil
+	slot.finished = true
 	carrierID := slot.carrierInstanceID
 	if carrierID == "" {
 		carrierID = slot.instanceID
@@ -658,24 +718,37 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	delete(r.slots, slot.instanceID)
 	ttl := r.warmTTLForBackendLocked(slot.backend)
 	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0 && (r.app == nil || !r.app.isBackendUpgradeActive(slot.backend))
-	var evicted *teamCarrierSlot
-	if canWarm {
-		evicted = r.parkSlotLocked(slot, ttl)
-	} else {
-		slot.finished = true
+	if !canWarm {
 		delete(r.carrierSlots, carrierID)
 	}
 	r.mu.Unlock()
 
-	if evicted != nil {
-		go r.cleanupFinishedCarrier(evicted.carrierInstanceID, evicted.connID, evicted.pid)
-	}
 	if dmSink != nil {
 		dmSink.OnCompleted(ctx, threadID, status, reason)
 	} else if coord := r.getCoordinator(); coord != nil && runID != "" {
 		_ = coord.HandleCarrierTurnCompleted(ctx, runID, threadID, status, reason)
 	}
-	if !canWarm {
+
+	var evicted *teamCarrierSlot
+	shouldCleanupCurrent := !canWarm
+	if canWarm {
+		r.mu.Lock()
+		stillEligible := !slot.stopping && !slot.idle &&
+			(r.app == nil || !r.app.isBackendUpgradeActive(slot.backend)) &&
+			(!slot.relayBacked || r.app == nil || r.app.hasCarrierConnection(carrierID, savedConnID))
+		if stillEligible {
+			evicted = r.parkSlotLocked(slot, ttl)
+			shouldCleanupCurrent = false
+		} else {
+			delete(r.carrierSlots, carrierID)
+			shouldCleanupCurrent = true
+		}
+		r.mu.Unlock()
+	}
+	if evicted != nil {
+		go r.cleanupFinishedCarrier(evicted.carrierInstanceID, evicted.connID, evicted.pid)
+	}
+	if shouldCleanupCurrent {
 		go r.cleanupFinishedCarrier(carrierID, savedConnID, pid)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type OutboxWorker struct {
 	sender OutboxSender
 	cfg    OutboxConfig
 	wakeCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 func NewOutboxWorker(store *Store, sender OutboxSender, cfg OutboxConfig) *OutboxWorker {
@@ -71,7 +73,16 @@ func (w *OutboxWorker) Wake() {
 	}
 }
 
+func (w *OutboxWorker) Wait() {
+	if w == nil {
+		return
+	}
+	w.wg.Wait()
+}
+
 func (w *OutboxWorker) Run(ctx context.Context) error {
+	w.wg.Add(1)
+	defer w.wg.Done()
 	if ctx == nil {
 		ctx = context.Background()
 	}

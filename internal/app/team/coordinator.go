@@ -68,24 +68,30 @@ type CoordinatorConfig struct {
 }
 
 type activeRunHandle struct {
-	run           AgentRun
-	backend       agentproto.Backend
-	inboxID       string
-	teamHomeDir   string
-	tokenFilePath string
-	taskIsolated  bool
-	sourceMsgID   string
-	chatID        string
-	gatewayID     string
-	pid           int
-	startedAt     time.Time
-	lastEventAt   time.Time
-	openTools     map[string]struct{}
-	phase         string
-	recovering    bool
-	cancel        context.CancelFunc
-	doneCh        chan struct{}
-	once          sync.Once
+	run              AgentRun
+	backend          agentproto.Backend
+	inboxID          string
+	token            string
+	teamHomeDir      string
+	tokenFilePath    string
+	taskIsolated     bool
+	sourceMsgID      string
+	chatID           string
+	gatewayID        string
+	pid              int
+	startedAt        time.Time
+	lastEventAt      time.Time
+	openTools        map[string]struct{}
+	phase            string
+	recovering       bool
+	stopped          bool
+	finalized        bool
+	stopFinalStatus  RunStatus
+	stopReason       string
+	stopRequeueInbox bool
+	cancel           context.CancelFunc
+	doneCh           chan struct{}
+	once             sync.Once
 }
 
 func (h *activeRunHandle) closeDone() {
@@ -118,6 +124,8 @@ type Coordinator struct {
 
 	mu             sync.Mutex
 	activeRuns     map[string]*activeRunHandle
+	projectMus     map[string]*sync.Mutex
+	wg             sync.WaitGroup
 	wakeCh         chan struct{}
 	lastStallCheck time.Time
 	stallSeq       int64
@@ -146,6 +154,9 @@ func NewCoordinator(
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
+	if cfg.CrashBreaker.Now == nil {
+		cfg.CrashBreaker.Now = cfg.Now
+	}
 	if cfg.RecyclePolicy.MaxTurns <= 0 && cfg.RecyclePolicy.MaxAge <= 0 && cfg.RecyclePolicy.MaxContextPct <= 0 &&
 		cfg.RecyclePolicy.ColdCacheGap <= 0 && cfg.RecyclePolicy.ColdMinTokens <= 0 {
 		cfg.RecyclePolicy = DefaultSessionRecyclePolicy()
@@ -172,6 +183,7 @@ func NewCoordinator(
 		runtime:      runtime,
 		cfg:          cfg,
 		activeRuns:   map[string]*activeRunHandle{},
+		projectMus:   map[string]*sync.Mutex{},
 		wakeCh:       make(chan struct{}, 1),
 	}
 	coord.statusCard = newStatusCardController(coord, cfg.StatusCardClient, cfg.SurfaceClient, cfg.StatusCard)
@@ -230,13 +242,19 @@ func (c *Coordinator) Start(ctx context.Context) (RecoveryReport, error) {
 		return report, err
 	}
 	if c.outbox != nil {
+		c.wg.Add(1)
 		go func() {
+			defer c.wg.Done()
 			if err := c.outbox.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("team outbox stopped: %v", err)
 			}
 		}()
 	}
-	go c.runLoop(ctx)
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.runLoop(ctx)
+	}()
 	return report, nil
 }
 
@@ -276,28 +294,45 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 			_ = c.store.RequeueInbox(context.Background(), id)
 		}
 	}()
+	filter := InboxClaimFilter{}
+	if c.crashBreaker != nil {
+		filter.SkipRolePairs = append(filter.SkipRolePairs, c.crashBreaker.BlockedPairs(c.cfg.Now().UTC())...)
+	}
 	dispatched := 0
 	for i := 0; i < 16; i++ {
 		now := c.cfg.Now().UTC()
-		msg, err := c.store.ClaimNextInbox(ctx, now)
+		msg, err := c.store.ClaimNextInboxFiltered(ctx, now, filter)
 		if err != nil {
 			return dispatched, err
 		}
 		if msg == nil {
 			break
 		}
+		if role, rErr := c.store.GetRole(ctx, msg.TargetRoleID); rErr == nil {
+			backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
+			if !ok {
+				backend = agentproto.BackendCodex
+			}
+			if c.isBackendUpgradeActive(backend) {
+				deferredIDs = append(deferredIDs, msg.ID)
+				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
+				continue
+			}
+		}
 		if allowed, _ := c.guards.IsMessageDispatchAllowed(msg.ProjectID, msg.TargetRoleID, InboxMsgGuardKey(*msg), now); !allowed {
 			deferredIDs = append(deferredIDs, msg.ID)
+			filter.SkipInboxIDs = append(filter.SkipInboxIDs, msg.ID)
 			continue
 		}
-		if blocked, _ := c.crashBreaker.IsBlocked(msg.ProjectID, msg.TargetRoleID); blocked {
+		if blocked, _ := c.crashBreaker.IsBlockedAt(msg.ProjectID, msg.TargetRoleID, now); blocked {
 			deferredIDs = append(deferredIDs, msg.ID)
+			filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 			continue
 		}
 		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
 			if errors.Is(err, ErrBackendUpgradeInProgress) {
-				deferredIDs = append(deferredIDs, msg.ID)
+				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
 			}
 			return dispatched, err
@@ -310,17 +345,29 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) error {
 	project, err := c.store.GetProject(ctx, msg.ProjectID)
 	if err != nil {
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		if errors.Is(err, ErrConflict) {
+			_ = c.store.RequeueInbox(ctx, msg.ID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, msg.ID)
+		}
 		return err
 	}
 	role, err := c.store.GetRole(ctx, msg.TargetRoleID)
 	if err != nil {
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		if errors.Is(err, ErrConflict) {
+			_ = c.store.RequeueInbox(ctx, msg.ID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, msg.ID)
+		}
 		return err
 	}
 	member, err := c.store.GetProjectMember(ctx, project.ID, role.ID)
 	if err != nil {
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		if errors.Is(err, ErrConflict) {
+			_ = c.store.RequeueInbox(ctx, msg.ID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, msg.ID)
+		}
 		return err
 	}
 	var taskPtr *Task
@@ -337,7 +384,11 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	now := c.cfg.Now().UTC()
 	execCtx, err := c.prepareRunExecutionContext(ctx, project, role, member, taskPtr, now)
 	if err != nil {
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		if errors.Is(err, ErrConflict) {
+			_ = c.store.RequeueInbox(ctx, msg.ID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, msg.ID)
+		}
 		return err
 	}
 	worktreePath := execCtx.worktreePath
@@ -364,7 +415,11 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		Status:            RunStarting,
 	})
 	if err != nil {
-		_ = c.store.MarkInboxDone(ctx, msg.ID)
+		if errors.Is(err, ErrConflict) {
+			_ = c.store.RequeueInbox(ctx, msg.ID)
+		} else {
+			_ = c.store.MarkInboxDone(ctx, msg.ID)
+		}
 		return err
 	}
 
@@ -468,6 +523,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		run:           run,
 		backend:       backend,
 		inboxID:       msg.ID,
+		token:         token,
 		teamHomeDir:   teamHomeDir,
 		tokenFilePath: tokenFilePath,
 		taskIsolated:  execCtx.taskIsolated,
@@ -520,13 +576,52 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		return err
 	}
 	c.mu.Lock()
-	handle.pid = pid
+	stoppedAfterLaunch := handle.stopped || handle.finalized || runCtx.Err() != nil
+	stopStatus := handle.stopFinalStatus
+	stopReason := handle.stopReason
+	stopRequeue := handle.stopRequeueInbox
+	if !stoppedAfterLaunch {
+		handle.pid = pid
+	}
 	c.mu.Unlock()
+	if stoppedAfterLaunch {
+		if pid > 0 {
+			_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
+		}
+		c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
+			Status:           firstNonEmptyRunStatus(stopStatus, RunCanceled),
+			Reason:           firstNonEmpty(stopReason, "stopped_during_launch"),
+			RequeueInbox:     stopRequeue,
+			ReleaseWarm:      true,
+			ForceStopped:     true,
+			SkipCrashBreaker: true,
+			SkipGuards:       true,
+		})
+		return context.Canceled
+	}
 
 	turnID, err := c.runtime.SendPrompt(ctx, instanceID, sessionID, worktreePath, prompt)
 	if err != nil {
 		if errors.Is(err, ErrBackendUpgradeInProgress) {
 			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
+			return err
+		}
+		c.mu.Lock()
+		wasStopped := handle.stopped || handle.finalized
+		c.mu.Unlock()
+		if wasStopped {
+			if pid > 0 {
+				_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
+			}
+			c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
+				Status:           RunCanceled,
+				Reason:           firstNonEmpty(handle.stopReason, "stopped_during_send_prompt"),
+				RequeueInbox:     handle.stopRequeueInbox,
+				ReleaseWarm:      true,
+				ForceStopped:     true,
+				SkipCrashBreaker: true,
+				SkipGuards:       true,
+			})
 			return err
 		}
 		c.failLaunch(ctx, handle, pid, "send_prompt_failed: "+err.Error())
@@ -538,31 +633,18 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	handle.lastEventAt = c.cfg.Now().UTC()
 	c.mu.Unlock()
 	if err := c.store.MarkRunRunning(ctx, run.ID, sessionID, turnID); err != nil {
+		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())
 		return err
 	}
 	go c.watchRunTimeout(runCtx, handle)
 	return nil
 }
 
-func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
-	now := c.cfg.Now().UTC()
-	c.tokens.RevokeByRun(handle.run.ID, reason)
-	c.releaseRunToken(handle, handle.run.ProjectID, handle.run.RoleID)
-	c.sendIntents.ClearTyping(ctx, handle.run.ID)
-	_ = c.guards.FinishRun(handle.run.ID, RunFailed, now)
-	if pid > 0 {
-		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
+func firstNonEmptyRunStatus(cur, fallback RunStatus) RunStatus {
+	if IsTerminalRunStatus(cur) {
+		return cur
 	}
-	_ = c.store.FinishRun(ctx, handle.run.ID, RunFailed, "", reason)
-	_ = c.store.MarkInboxDone(ctx, handle.inboxID)
-	c.removeActiveRun(handle.run.ID)
-	handle.closeDone()
-	c.NotifyStatusCard(handle.run.ProjectID, true)
-	if c.crashBreaker != nil {
-		if tripped, tripReason := c.crashBreaker.RecordStartFailure(handle.run.ProjectID, handle.run.RoleID, reason, now); tripped {
-			c.postCrashBreakerNotice(ctx, handle.run.ProjectID, handle.run.RoleID, tripReason)
-		}
-	}
+	return fallback
 }
 
 func (c *Coordinator) watchRunTimeout(runCtx context.Context, handle *activeRunHandle) {
@@ -572,72 +654,15 @@ func (c *Coordinator) watchRunTimeout(runCtx context.Context, handle *activeRunH
 	case <-runCtx.Done():
 		return
 	case <-timer.C:
+		c.mu.Lock()
+		alreadyStopped := handle == nil || handle.stopped || handle.finalized
+		c.mu.Unlock()
+		if alreadyStopped {
+			return
+		}
 		c.stopRun(context.Background(), handle.run, RunFailed, "run_timeout", false)
 		c.handleRunTimeoutRecovery(context.Background(), handle.run)
 	}
-}
-
-func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, sessionID string, status RunStatus, exitReason string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !IsTerminalRunStatus(status) {
-		status = RunDone
-	}
-	run, err := c.store.GetRun(ctx, runID)
-	if err != nil {
-		return err
-	}
-	if run.Status == RunStopping && status == RunDone {
-		status = RunCanceled
-	}
-	c.tokens.RevokeByRun(runID, "run_finished")
-	c.sendIntents.ClearTyping(ctx, runID)
-	if !IsTerminalRunStatus(run.Status) {
-		if err := c.store.FinishRun(ctx, runID, status, sessionID, exitReason); err != nil {
-			return err
-		}
-	}
-	handle := c.removeActiveRun(runID)
-	now := c.cfg.Now().UTC()
-	if status == RunDone {
-		if handle != nil && handle.taskIsolated && run.TaskID != "" {
-			_ = c.store.UpdateTaskSession(ctx, run.TaskID, sessionID)
-		} else {
-			_ = c.store.RecordMemberSessionTurn(ctx, run.ProjectID, run.RoleID, sessionID, now)
-		}
-		if c.liveStall != nil {
-			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
-		}
-	}
-	startedAt := run.StartedAt
-	c.releaseRunToken(handle, run.ProjectID, run.RoleID)
-	if handle != nil {
-		if !handle.startedAt.IsZero() {
-			startedAt = handle.startedAt
-		}
-		if handle.inboxID != "" {
-			_ = c.store.MarkInboxDone(ctx, handle.inboxID)
-		}
-		handle.closeDone()
-	}
-	if c.crashBreaker != nil {
-		dur := now.Sub(startedAt)
-		if startedAt.IsZero() || dur < 0 {
-			dur = 0
-		}
-		if tripped, tripReason := c.crashBreaker.RecordRunFinished(run.ProjectID, run.RoleID, status, dur, exitReason, now); tripped {
-			c.postCrashBreakerNotice(ctx, run.ProjectID, run.RoleID, tripReason)
-		}
-	}
-	guardOut := c.guards.FinishRun(runID, status, now)
-	c.handleRunGuardOutcome(ctx, run, guardOut)
-	if status == RunDone {
-		c.maybeNudgeLeaderFinalSummary(ctx, run, startedAt)
-	}
-	c.NotifyStatusCard(run.ProjectID, true)
-	c.Wake()
-	return nil
 }
 
 func (c *Coordinator) HandleCarrierDisconnect(ctx context.Context, instanceID string) error {
@@ -681,6 +706,9 @@ func (c *Coordinator) PauseProject(ctx context.Context, projectID string) error 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	pmu := c.projectMu(projectID)
+	pmu.Lock()
+	defer pmu.Unlock()
 	if err := c.store.UpdateProjectStatus(ctx, projectID, ProjectPaused); err != nil {
 		return err
 	}
@@ -704,6 +732,9 @@ func (c *Coordinator) ResumeProject(ctx context.Context, projectID string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	pmu := c.projectMu(projectID)
+	pmu.Lock()
+	defer pmu.Unlock()
 	if err := c.store.UpdateProjectStatus(ctx, projectID, ProjectActive); err != nil {
 		return err
 	}
@@ -776,6 +807,9 @@ func (c *Coordinator) CancelProjectActiveTasks(ctx context.Context, projectID st
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	pmu := c.projectMu(projectID)
+	pmu.Lock()
+	defer pmu.Unlock()
 	tasks, err := c.store.ListTasks(ctx, projectID)
 	if err != nil {
 		return 0, err
@@ -820,52 +854,6 @@ func (c *Coordinator) StopAllActiveRuns(ctx context.Context, reason string) {
 		c.stopRun(ctx, run, RunCanceled, reason, false)
 	}
 	c.releaseAllWarm()
-}
-
-func (c *Coordinator) stopRun(ctx context.Context, run AgentRun, finalStatus RunStatus, reason string, requeueInbox bool) {
-	c.tokens.RevokeByRun(run.ID, reason)
-	_ = c.store.MarkRunStopping(ctx, run.ID, reason)
-
-	handle := c.getActiveRun(run.ID)
-	pid := 0
-	turnID := run.NativeTurnID
-	if handle != nil {
-		pid = handle.pid
-		if handle.run.NativeTurnID != "" {
-			turnID = handle.run.NativeTurnID
-		}
-	}
-	_ = c.runtime.Interrupt(ctx, run.CarrierInstanceID, run.NativeSessionID, turnID)
-
-	if handle != nil {
-		timer := time.NewTimer(c.cfg.StopTimeout)
-		select {
-		case <-handle.doneCh:
-			timer.Stop()
-		case <-timer.C:
-			_ = c.runtime.Stop(ctx, run.CarrierInstanceID, pid, time.Second)
-		}
-	}
-
-	_ = c.store.FinishRun(ctx, run.ID, finalStatus, "", reason)
-	c.sendIntents.ClearTyping(ctx, run.ID)
-	_ = c.guards.FinishRun(run.ID, finalStatus, c.cfg.Now().UTC())
-	removed := c.removeActiveRun(run.ID)
-	c.releaseRunToken(removed, run.ProjectID, run.RoleID)
-	if removed != nil {
-		if removed.inboxID != "" {
-			if requeueInbox {
-				_ = c.store.RequeueInbox(ctx, removed.inboxID)
-			} else {
-				_ = c.store.MarkInboxDone(ctx, removed.inboxID)
-			}
-		}
-		removed.closeDone()
-	}
-	if removed == nil || !removed.taskIsolated {
-		c.releaseWarmRole(run.ProjectID, run.RoleID)
-	}
-	c.NotifyStatusCard(run.ProjectID, true)
 }
 
 func (c *Coordinator) getActiveRun(runID string) *activeRunHandle {
