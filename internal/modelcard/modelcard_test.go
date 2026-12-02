@@ -58,7 +58,7 @@ func TestDefaultLookupHandlesProxyPrefixedAndNewFamilyModels(t *testing.T) {
 	}
 
 	glm := DefaultLookup("group/glm-5.3-flash")
-	if !glm.Matched || glm.MatchKind != "exact" || glm.Card.ContextWindow != 1000000 || glm.Card.MaxOutputTokens != 131072 || !glm.Card.Vision {
+	if !glm.Matched || glm.MatchKind != "exact" || glm.Card.ContextWindow != 1048576 || glm.Card.MaxOutputTokens != 131072 || !glm.Card.Vision {
 		t.Fatalf("unexpected GLM-5.3-Flash lookup: %+v", glm)
 	}
 

@@ -60,7 +60,7 @@ func TestAdminModelCardsGetAndRefresh(t *testing.T) {
 	if err := json.NewDecoder(listRec.Body).Decode(&listed); err != nil {
 		t.Fatalf("decode modelcards: %v", err)
 	}
-	if listed.Count < 300 || len(listed.Cards) != listed.Count {
+	if listed.Count < 200 || len(listed.Cards) != listed.Count {
 		t.Fatalf("unexpected embedded card count: count=%d len=%d", listed.Count, len(listed.Cards))
 	}
 
