@@ -16,6 +16,8 @@ func materializeOpenCodeProfileSummariesWithNativeAvailability(
 	profiles := config.ListOpenCodeProfiles(cfg)
 	records := make([]state.OpenCodeProfileSummary, 0, len(profiles))
 	for _, profile := range profiles {
+		expanded := profile.OpenCodeAPIProfileSecretConfig
+		var provider *config.ModelProviderConfig
 		status := ""
 		available := true
 		if profile.BuiltIn {
@@ -27,23 +29,40 @@ func materializeOpenCodeProfileSummariesWithNativeAvailability(
 				}
 			}
 		} else {
-			status = config.OpenCodeAPIProfileStatus(profile.OpenCodeAPIProfileSecretConfig)
-			available = status == ""
+			expanded, provider, status = config.ExpandOpenCodeProfile(cfg, profile.OpenCodeAPIProfileSecretConfig)
+			if expanded.SourceKind == config.OpenCodeSourceKindNative && status == "" && !nativeAvailable {
+				available = false
+				status = strings.TrimSpace(nativeStatusCode)
+				if status == "" {
+					status = openCodeNativeUnconfiguredStatus
+				}
+			} else {
+				available = status == ""
+			}
+		}
+		var providerName, providerProtocol string
+		if provider != nil {
+			providerName = provider.Name
+			providerProtocol = provider.Protocol
 		}
 		records = append(records, state.OpenCodeProfileSummary{
-			ID:           strings.TrimSpace(profile.ID),
-			Revision:     profile.Revision,
-			ETag:         state.OpenCodeProfileDefinitionETag(profile.ID, profile.Revision),
-			Name:         strings.TrimSpace(profile.Name),
-			ProviderType: strings.TrimSpace(profile.ProviderType),
-			BaseURL:      strings.TrimSpace(profile.BaseURL),
-			Model:        strings.TrimSpace(profile.Model),
-			StatusCode:   strings.TrimSpace(status),
-			Available:    available,
-			BuiltIn:      profile.BuiltIn,
-			Editable:     !profile.BuiltIn,
-			Deletable:    !profile.BuiltIn,
-			HasAPIKey:    strings.TrimSpace(profile.APIKey) != "",
+			ID:               strings.TrimSpace(expanded.ID),
+			Revision:         expanded.Revision,
+			ETag:             state.OpenCodeProfileDefinitionETag(expanded.ID, expanded.Revision),
+			Name:             strings.TrimSpace(expanded.Name),
+			SourceKind:       strings.TrimSpace(expanded.SourceKind),
+			ProviderID:       strings.TrimSpace(expanded.ProviderID),
+			ProviderName:     providerName,
+			ProviderProtocol: providerProtocol,
+			ProviderType:     strings.TrimSpace(expanded.ProviderType),
+			BaseURL:          strings.TrimSpace(expanded.BaseURL),
+			Model:            strings.TrimSpace(expanded.Model),
+			StatusCode:       strings.TrimSpace(status),
+			Available:        available,
+			BuiltIn:          profile.BuiltIn,
+			Editable:         !profile.BuiltIn,
+			Deletable:        !profile.BuiltIn,
+			HasAPIKey:        strings.TrimSpace(expanded.APIKey) != "",
 		})
 	}
 	return records

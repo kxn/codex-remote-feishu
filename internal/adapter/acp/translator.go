@@ -49,9 +49,10 @@ type Translator struct {
 	initialEffort       string
 	initialMode         string
 
-	serverCaps          serverCapabilities
-	initialModelApplied map[string]bool
-	lastModelCatalog    *agentproto.ModelCatalogSnapshot
+	serverCaps           serverCapabilities
+	initialModelApplied  map[string]bool
+	initialEffortApplied map[string]bool
+	lastModelCatalog     *agentproto.ModelCatalogSnapshot
 
 	currentSessionID string
 	openSessions     map[string]bool
@@ -197,25 +198,26 @@ func NewTranslator(instanceID, workspaceRoot string) *Translator {
 
 func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorOptions) *Translator {
 	translator := &Translator{
-		dialect:             normalizeDialect(opts.Dialect),
-		instanceID:          strings.TrimSpace(instanceID),
-		workspaceRoot:       pathcanon.Native(workspaceRoot),
-		promptInjectionMode: normalizeTranslatorPromptInjectionMode(opts.PromptInjectionMode),
-		appendSystemPrompt:  strings.TrimSpace(opts.AppendSystemPrompt),
-		initialProvider:     strings.TrimSpace(opts.InitialProvider),
-		initialModel:        strings.TrimSpace(opts.InitialModel),
-		initialEffort:       strings.TrimSpace(opts.InitialEffort),
-		initialMode:         strings.TrimSpace(opts.InitialMode),
-		initialModelApplied: map[string]bool{},
-		openSessions:        map[string]bool{},
-		sessions:            map[string]sessionState{},
-		activeTurns:         map[string]*turnState{},
-		messageItems:        map[string]*itemState{},
-		threadUsage:         map[string]*agentproto.ThreadTokenUsage{},
-		pendingRPC:          map[string]pendingRPC{},
-		pendingPermissions:  map[string]pendingPermission{},
-		writeApprovals:      map[string]writeApproval{},
-		historyHydrations:   map[string]*historyHydrationState{},
+		dialect:              normalizeDialect(opts.Dialect),
+		instanceID:           strings.TrimSpace(instanceID),
+		workspaceRoot:        pathcanon.Native(workspaceRoot),
+		promptInjectionMode:  normalizeTranslatorPromptInjectionMode(opts.PromptInjectionMode),
+		appendSystemPrompt:   strings.TrimSpace(opts.AppendSystemPrompt),
+		initialProvider:      strings.TrimSpace(opts.InitialProvider),
+		initialModel:         strings.TrimSpace(opts.InitialModel),
+		initialEffort:        strings.TrimSpace(opts.InitialEffort),
+		initialMode:          strings.TrimSpace(opts.InitialMode),
+		initialModelApplied:  map[string]bool{},
+		initialEffortApplied: map[string]bool{},
+		openSessions:         map[string]bool{},
+		sessions:             map[string]sessionState{},
+		activeTurns:          map[string]*turnState{},
+		messageItems:         map[string]*itemState{},
+		threadUsage:          map[string]*agentproto.ThreadTokenUsage{},
+		pendingRPC:           map[string]pendingRPC{},
+		pendingPermissions:   map[string]pendingPermission{},
+		writeApprovals:       map[string]writeApproval{},
+		historyHydrations:    map[string]*historyHydrationState{},
 	}
 	translator.InitNextID(1)
 	return translator
@@ -255,6 +257,7 @@ func (t *Translator) ResetForChildRestart() {
 	t.writeApprovals = map[string]writeApproval{}
 	t.historyHydrations = map[string]*historyHydrationState{}
 	t.initialModelApplied = map[string]bool{}
+	t.initialEffortApplied = map[string]bool{}
 }
 
 func (t *Translator) BuildInitializeFrame() ([]byte, error) {

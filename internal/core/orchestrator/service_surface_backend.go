@@ -43,7 +43,7 @@ func (s *Service) setSurfaceDesiredContract(surface *state.SurfaceConsoleRecord,
 	case contract.Backend == agentproto.BackendOpenCode:
 		surface.OpenCodeProfileID = contract.OpenCodeProfileID
 	case contract.Backend == agentproto.BackendAntigravity:
-		// Antigravity uses the host's built-in OAuth default without profile IDs.
+		surface.AntigravityProfileID = contract.AntigravityProfileID
 	case contract.Backend == agentproto.BackendDeepSeek:
 		surface.DeepSeekProfileID = contract.DeepSeekProfileID
 	default:
@@ -64,7 +64,7 @@ func (s *Service) headlessLaunchContract(surface *state.SurfaceConsoleRecord) st
 			launch.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(surface.OpenCodeAdmissionRef)
 		}
 	case agentproto.BackendAntigravity:
-		launch = state.HeadlessAntigravityLaunchContract(settings.PromptOverride.AccessMode)
+		launch = state.HeadlessAntigravityLaunchContractWithProfile(state.EffectiveSurfaceAntigravityProfileID(contract), settings.PromptOverride.AccessMode)
 	case agentproto.BackendDeepSeek:
 		launch = state.HeadlessDeepSeekLaunchContract(state.EffectiveSurfaceDeepSeekProfileID(contract), settings.PromptOverride.AccessMode)
 	default:
@@ -113,6 +113,7 @@ func (s *Service) applyHeadlessLaunchContract(command *control.DaemonCommand, co
 	command.OpenCodeProfileID = contract.OpenCodeProfileID
 	command.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(contract.OpenCodeAdmissionRef)
 	command.OpenCodeRuntimeAccessMode = contract.OpenCodeRuntimeAccessMode
+	command.AntigravityProfileID = contract.AntigravityProfileID
 	command.AntigravityRuntimeAccessMode = contract.AntigravityRuntimeAccessMode
 	command.DeepSeekProfileID = contract.DeepSeekProfileID
 	command.DeepSeekRuntimeAccessMode = contract.DeepSeekRuntimeAccessMode
@@ -151,6 +152,21 @@ func (s *Service) SurfaceOpenCodeProfileID(surfaceID string) string {
 
 func (s *Service) surfaceOpenCodeProfileID(surface *state.SurfaceConsoleRecord) string {
 	return state.EffectiveSurfaceOpenCodeProfileID(s.surfaceDesiredContract(surface))
+}
+
+func (s *Service) SurfaceAntigravityProfileID(surfaceID string) string {
+	if s == nil || s.root == nil {
+		return ""
+	}
+	surface := s.root.Surfaces[strings.TrimSpace(surfaceID)]
+	if surface == nil {
+		return ""
+	}
+	return s.surfaceAntigravityProfileID(surface)
+}
+
+func (s *Service) surfaceAntigravityProfileID(surface *state.SurfaceConsoleRecord) string {
+	return state.EffectiveSurfaceAntigravityProfileID(s.surfaceDesiredContract(surface))
 }
 
 func (s *Service) SurfaceDeepSeekProfileID(surfaceID string) string {
@@ -208,6 +224,12 @@ func (s *Service) surfaceWorkspaceDefaultsContract(surface *state.SurfaceConsole
 			}
 			return state.OpenCodeInstanceBackendContract("")
 		case agentproto.BackendAntigravity:
+			if desired.Backend == agentproto.BackendAntigravity && state.EffectiveSurfaceAntigravityProfileID(desired) != "" {
+				return state.AntigravityInstanceBackendContract(state.EffectiveSurfaceAntigravityProfileID(desired))
+			}
+			if observed.Backend == agentproto.BackendAntigravity {
+				return observed
+			}
 			return state.AntigravityInstanceBackendContract()
 		case agentproto.BackendDeepSeek:
 			if desired.Backend == agentproto.BackendDeepSeek && state.EffectiveSurfaceDeepSeekProfileID(desired) != "" {

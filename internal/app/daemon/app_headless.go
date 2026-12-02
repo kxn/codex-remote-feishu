@@ -19,7 +19,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
-	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -186,13 +185,25 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 		}
 	}
 	if backend == agentproto.BackendAntigravity {
-		if accessMode := state.NormalizeAntigravityRuntimeAccessMode(command.AntigravityRuntimeAccessMode); accessMode != "" {
-			env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, accessMode)
-		}
-		promptMode := a.effectiveAntigravityPromptInjectionModeLocked(env)
-		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
-		if promptMode != config.AntigravityPromptInjectionAppend {
-			env = envutil.Remove(env, config.AntigravityAppendSystemPromptEnv)
+		var antigravityErr error
+		env, antigravityErr = a.applyAntigravityHeadlessLaunchEnvLocked(env, cfg.Paths.StateDir, command)
+		if antigravityErr != nil {
+			code := "antigravity_profile_prepare_failed"
+			retryable := true
+			if errors.Is(antigravityErr, errAntigravityProfileNotFound) {
+				code = "antigravity_profile_not_found"
+				retryable = false
+			}
+			return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfoFromError(antigravityErr, agentproto.ErrorInfo{
+				Code:             code,
+				Layer:            "daemon",
+				Stage:            "headless_start",
+				Operation:        "start_headless",
+				Message:          "Antigravity Profile 准备失败。",
+				SurfaceSessionID: command.SurfaceSessionID,
+				ThreadID:         command.ThreadID,
+				Retryable:        retryable,
+			}), now)
 		}
 	}
 	launchArgs := append([]string{}, cfg.LaunchArgs...)
@@ -547,15 +558,22 @@ func resolveOpenCodeLaunchProfile(cfg config.AppConfig, profileID string, admiss
 			for _, revision := range record.Revisions {
 				if config.NormalizeOpenCodeProfileID(revision.ID) == normalizedID && revision.Revision == ref.ProfileRef.Revision {
 					revision.ID = normalizedID
-					return config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: revision}, nil
+					expanded, _, status := config.ExpandOpenCodeProfile(cfg, revision)
+					if status != "" {
+						return config.OpenCodeProfile{}, fmt.Errorf("opencode profile %s@%d unavailable: %s", normalizedID, ref.ProfileRef.Revision, status)
+					}
+					return config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: expanded}, nil
 				}
 			}
 		}
 		return config.OpenCodeProfile{}, fmt.Errorf("opencode profile revision %s@%d not found", normalizedID, ref.ProfileRef.Revision)
 	}
-	profile, ok := config.ResolveOpenCodeProfile(cfg, normalizedID)
+	profile, status, ok := config.ResolveOpenCodeProfileWithStatus(cfg, normalizedID)
 	if !ok {
 		return config.OpenCodeProfile{}, fmt.Errorf("opencode profile %q not found", normalizedID)
+	}
+	if status != "" {
+		return config.OpenCodeProfile{}, fmt.Errorf("opencode profile %q unavailable: %s", normalizedID, status)
 	}
 	return profile, nil
 }

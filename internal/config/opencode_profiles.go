@@ -16,10 +16,14 @@ const (
 	OpenCodeBinaryEnv               = "OPENCODE_BIN"
 	OpenCodeRuntimeProfileIDEnv     = "CODEX_REMOTE_OPENCODE_PROFILE_ID"
 	OpenCodeRuntimeAccessModeEnv    = "CODEX_REMOTE_OPENCODE_RUNTIME_ACCESS_MODE"
+	OpenCodeEffortEnv               = "CODEX_REMOTE_OPENCODE_EFFORT"
 	OpenCodeLaunchJSONEnv           = "CODEX_REMOTE_OPENCODE_LAUNCH_JSON"
 	OpenCodeConfigContentEnv        = "OPENCODE_CONFIG_CONTENT"
 	OpenCodeAuthContentEnv          = "OPENCODE_AUTH_CONTENT"
 	OpenCodeDisableProjectConfigEnv = "OPENCODE_DISABLE_PROJECT_CONFIG"
+
+	OpenCodeSourceKindNative   = "native"
+	OpenCodeSourceKindProvider = "provider"
 
 	OpenCodeProjectConfigInherit = "inherit"
 	OpenCodeProjectConfigDisable = "disable"
@@ -48,10 +52,12 @@ type OpenCodeAPIProfileSecretConfig struct {
 	CredentialGeneration uint64 `json:"credentialGeneration"`
 	ConnectionGeneration uint64 `json:"connectionGeneration"`
 	Name                 string `json:"name"`
+	SourceKind           string `json:"sourceKind,omitempty"`
+	ProviderID           string `json:"providerId,omitempty"`
 	ProviderType         string `json:"providerType,omitempty"`
-	BaseURL              string `json:"baseURL"`
-	APIKey               string `json:"apiKey"`
-	Model                string `json:"model"`
+	BaseURL              string `json:"baseURL,omitempty"`
+	APIKey               string `json:"apiKey,omitempty"`
+	Model                string `json:"model,omitempty"`
 	SmallModel           string `json:"smallModel,omitempty"`
 	ReviewModel          string `json:"reviewModel,omitempty"`
 	SubagentModel        string `json:"subagentModel,omitempty"`
@@ -67,6 +73,8 @@ type OpenCodeAPIProfileSecretConfig struct {
 
 type OpenCodeAPIProfileInput struct {
 	Name              string
+	SourceKind        string
+	ProviderID        string
 	ProviderType      string
 	BaseURL           string
 	APIKey            string
@@ -117,6 +125,20 @@ func CurrentOpenCodeAPIProfile(record OpenCodeAPIProfileRecord) (OpenCodeAPIProf
 
 func OpenCodeAPIProfileStatus(profile OpenCodeAPIProfileSecretConfig) string {
 	profile = normalizeOpenCodeAPIProfileRevision(profile)
+	if normalizeOpenCodeSourceKind(profile.SourceKind) == OpenCodeSourceKindNative {
+		for _, m := range []string{profile.Model, profile.SmallModel, profile.ReviewModel, profile.SubagentModel} {
+			if m != "" && !IsValidOpenCodeNativeModelRef(m) {
+				return "profile_definition_incomplete"
+			}
+		}
+		return ""
+	}
+	if strings.TrimSpace(profile.ProviderID) != "" {
+		if profile.Model == "" {
+			return "profile_definition_incomplete"
+		}
+		return ""
+	}
 	if profile.ProviderType == "" || profile.Model == "" ||
 		(profile.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat && profile.BaseURL == "") ||
 		(profile.BaseURL != "" && validateProfileBaseURL(profile.BaseURL) != nil) {
@@ -128,6 +150,48 @@ func OpenCodeAPIProfileStatus(profile OpenCodeAPIProfileSecretConfig) string {
 	return ""
 }
 
+// ExpandOpenCodeProfile resolves a stored OpenCode profile against cfg.ModelProviders.
+func ExpandOpenCodeProfile(cfg AppConfig, profile OpenCodeAPIProfileSecretConfig) (OpenCodeAPIProfileSecretConfig, *ModelProviderConfig, string) {
+	profile = normalizeOpenCodeAPIProfileRevision(profile)
+	if normalizeOpenCodeSourceKind(profile.SourceKind) == OpenCodeSourceKindNative {
+		profile.ProviderID = ""
+		profile.ProviderType = ""
+		profile.BaseURL = ""
+		profile.APIKey = ""
+		profile.DataIsolationMode = OpenCodeDataIsolationInherit
+		return profile, nil, OpenCodeAPIProfileStatus(profile)
+	}
+	if strings.TrimSpace(profile.ProviderID) == "" {
+		return profile, nil, OpenCodeAPIProfileStatus(profile)
+	}
+	profile.ProviderType = ""
+	profile.BaseURL = ""
+	profile.APIKey = ""
+	provider, ok := FindModelProvider(cfg.ModelProviders, profile.ProviderID)
+	if !ok {
+		return profile, nil, "provider_not_found"
+	}
+	if !ModelProviderSupportsBackend(provider.Protocol, "opencode") {
+		return profile, &provider, "provider_protocol_incompatible"
+	}
+	if provider.Protocol == ModelProviderProtocolGoogleGemini {
+		profile.ProviderType = OpenCodeProviderTypeGoogleGemini
+	} else {
+		profile.ProviderType = OpenCodeProviderTypeOpenAICompatibleChat
+	}
+	profile.BaseURL = provider.BaseURL
+	profile.APIKey = provider.APIKey
+	if profile.Model == "" ||
+		(profile.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat && profile.BaseURL == "") ||
+		(profile.BaseURL != "" && validateProfileBaseURL(profile.BaseURL) != nil) {
+		return profile, &provider, "profile_definition_incomplete"
+	}
+	if profile.APIKey == "" {
+		return profile, &provider, "profile_secret_missing"
+	}
+	return profile, &provider, ""
+}
+
 func ListOpenCodeProfiles(cfg AppConfig) []OpenCodeProfile {
 	profiles := []OpenCodeProfile{BuiltInOpenCodeProfile()}
 	for _, record := range NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles) {
@@ -135,25 +199,33 @@ func ListOpenCodeProfiles(cfg AppConfig) []OpenCodeProfile {
 		if !ok {
 			continue
 		}
-		profiles = append(profiles, OpenCodeProfile{OpenCodeAPIProfileSecretConfig: profile})
+		expanded, _, _ := ExpandOpenCodeProfile(cfg, profile)
+		profiles = append(profiles, OpenCodeProfile{OpenCodeAPIProfileSecretConfig: expanded})
 	}
 	return profiles
 }
 
 func ResolveOpenCodeProfile(cfg AppConfig, profileID string) (OpenCodeProfile, bool) {
+	profile, _, ok := ResolveOpenCodeProfileWithStatus(cfg, profileID)
+	return profile, ok
+}
+
+func ResolveOpenCodeProfileWithStatus(cfg AppConfig, profileID string) (OpenCodeProfile, string, bool) {
 	profileID = NormalizeOpenCodeProfileID(profileID)
 	if profileID == OpenCodeDefaultProfileID {
-		return BuiltInOpenCodeProfile(), true
+		return BuiltInOpenCodeProfile(), "", true
 	}
-	for _, profile := range ListOpenCodeProfiles(cfg) {
-		if profile.BuiltIn {
+	for _, record := range NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles) {
+		current, ok := CurrentOpenCodeAPIProfile(record)
+		if !ok {
 			continue
 		}
-		if CanonicalOpenCodeProfileID(profile.ID) == profileID {
-			return profile, true
+		if CanonicalOpenCodeProfileID(current.ID) == profileID {
+			expanded, _, status := ExpandOpenCodeProfile(cfg, current)
+			return OpenCodeProfile{OpenCodeAPIProfileSecretConfig: expanded}, status, true
 		}
 	}
-	return OpenCodeProfile{}, false
+	return OpenCodeProfile{}, "", false
 }
 
 func PrepareOpenCodeAPIProfileCreate(existing []OpenCodeAPIProfileRecord, input OpenCodeAPIProfileInput) (OpenCodeAPIProfileRecord, error) {
@@ -177,6 +249,8 @@ func PrepareOpenCodeAPIProfileCreate(existing []OpenCodeAPIProfileRecord, input 
 		CredentialGeneration: 1,
 		ConnectionGeneration: 1,
 		Name:                 input.Name,
+		SourceKind:           input.SourceKind,
+		ProviderID:           input.ProviderID,
 		ProviderType:         input.ProviderType,
 		BaseURL:              input.BaseURL,
 		APIKey:               input.APIKey,
@@ -201,14 +275,21 @@ func PrepareOpenCodeAPIProfileUpdate(record OpenCodeAPIProfileRecord, input Open
 	if !ok {
 		return record, false, fmt.Errorf("opencode profile current revision is missing")
 	}
-	if input.APIKey == "" {
+	if strings.TrimSpace(input.SourceKind) == "" {
+		input.SourceKind = current.SourceKind
+	}
+	if normalizeOpenCodeSourceKind(input.SourceKind) == OpenCodeSourceKindProvider &&
+		strings.TrimSpace(input.ProviderID) == "" &&
+		strings.TrimSpace(current.ProviderID) == "" &&
+		input.APIKey == "" {
 		input.APIKey = current.APIKey
 	}
 	input, err := validateOpenCodeAPIProfileInput(input, true)
 	if err != nil {
 		return record, false, err
 	}
-	if current.Name == input.Name && current.ProviderType == input.ProviderType &&
+	if current.Name == input.Name && current.SourceKind == input.SourceKind && current.ProviderID == input.ProviderID &&
+		current.ProviderType == input.ProviderType &&
 		current.BaseURL == input.BaseURL && current.APIKey == input.APIKey &&
 		current.Model == input.Model && current.SmallModel == input.SmallModel && current.ReviewModel == input.ReviewModel &&
 		current.SubagentModel == input.SubagentModel && current.Instruction == input.Instruction &&
@@ -221,8 +302,11 @@ func PrepareOpenCodeAPIProfileUpdate(record OpenCodeAPIProfileRecord, input Open
 	next := current
 	next.Revision = current.Revision + 1
 	next.Name = input.Name
+	next.SourceKind = input.SourceKind
+	next.ProviderID = input.ProviderID
 	next.ProviderType = input.ProviderType
 	next.BaseURL = input.BaseURL
+	next.APIKey = input.APIKey
 	next.Model = input.Model
 	next.SmallModel = input.SmallModel
 	next.ReviewModel = input.ReviewModel
@@ -235,11 +319,12 @@ func PrepareOpenCodeAPIProfileUpdate(record OpenCodeAPIProfileRecord, input Open
 	next.ProjectConfigMode = input.ProjectConfigMode
 	next.DataIsolationMode = input.DataIsolationMode
 	next.PermissionMode = input.PermissionMode
-	if current.APIKey != input.APIKey {
-		next.APIKey = input.APIKey
+	credChanged := openCodeGenerationAccessors.APIKeyOf(next) != openCodeGenerationAccessors.APIKeyOf(current)
+	connChanged := openCodeGenerationAccessors.BaseURLOf(next) != openCodeGenerationAccessors.BaseURLOf(current)
+	if credChanged {
 		next.CredentialGeneration++
 	}
-	if current.ProviderType != input.ProviderType || current.BaseURL != input.BaseURL || current.APIKey != input.APIKey {
+	if credChanged || connChanged {
 		next.ConnectionGeneration++
 	}
 	record.ID = current.ID
@@ -361,6 +446,8 @@ func ValidateOpenCodeAPIProfileRecords(records []OpenCodeAPIProfileRecord) error
 func normalizeOpenCodeAPIProfileRevision(profile OpenCodeAPIProfileSecretConfig) OpenCodeAPIProfileSecretConfig {
 	profile.ID = CanonicalOpenCodeProfileID(profile.ID)
 	profile.Name = strings.TrimSpace(profile.Name)
+	profile.SourceKind = normalizeOpenCodeSourceKind(profile.SourceKind)
+	profile.ProviderID = strings.TrimSpace(profile.ProviderID)
 	profile.ProviderType = normalizeOpenCodeProviderType(profile.ProviderType)
 	profile.BaseURL = strings.TrimSpace(profile.BaseURL)
 	profile.Model = strings.TrimSpace(profile.Model)
@@ -371,12 +458,30 @@ func normalizeOpenCodeAPIProfileRevision(profile OpenCodeAPIProfileSecretConfig)
 	profile.ReasoningEffort = strings.ToLower(strings.TrimSpace(profile.ReasoningEffort))
 	profile.ProjectConfigMode = normalizeOpenCodeProjectConfigMode(profile.ProjectConfigMode)
 	profile.DataIsolationMode = normalizeOpenCodeDataIsolationMode(profile.DataIsolationMode)
+	if profile.SourceKind == OpenCodeSourceKindNative {
+		profile.DataIsolationMode = OpenCodeDataIsolationInherit
+		profile.ProviderID = ""
+		profile.ProviderType = ""
+		profile.BaseURL = ""
+	}
 	profile.PermissionMode = strings.ToLower(strings.TrimSpace(profile.PermissionMode))
 	return profile
 }
 
+// IsValidOpenCodeNativeModelRef reports whether value is formatted as provider/model.
+func IsValidOpenCodeNativeModelRef(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.ContainsFunc(value, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+		return false
+	}
+	providerID, modelID, ok := strings.Cut(value, "/")
+	return ok && strings.TrimSpace(providerID) != "" && strings.TrimSpace(modelID) != ""
+}
+
 func validateOpenCodeAPIProfileInput(input OpenCodeAPIProfileInput, requireKey bool) (OpenCodeAPIProfileInput, error) {
 	input.Name = strings.TrimSpace(input.Name)
+	input.SourceKind = normalizeOpenCodeSourceKind(input.SourceKind)
+	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.ProviderType = normalizeOpenCodeProviderType(input.ProviderType)
 	input.BaseURL = strings.TrimSpace(input.BaseURL)
 	input.Model = strings.TrimSpace(input.Model)
@@ -391,18 +496,54 @@ func validateOpenCodeAPIProfileInput(input OpenCodeAPIProfileInput, requireKey b
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 64 || hasUnsafeProfileText(input.Name) {
 		return input, fmt.Errorf("opencode profile name is invalid")
 	}
-	if input.ProviderType == "" {
-		return input, fmt.Errorf("opencode profile providerType is invalid")
-	}
-	if input.BaseURL == "" && input.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat {
-		return input, fmt.Errorf("opencode profile baseURL is invalid")
-	}
-	if len(input.BaseURL) > 2048 {
-		return input, fmt.Errorf("opencode profile baseURL is invalid")
-	}
-	if input.BaseURL != "" {
-		if err := validateProfileBaseURL(input.BaseURL); err != nil {
-			return input, fmt.Errorf("opencode profile baseURL is invalid: %w", err)
+	switch input.SourceKind {
+	case OpenCodeSourceKindNative:
+		input.ProviderID = ""
+		input.ProviderType = ""
+		input.BaseURL = ""
+		input.APIKey = ""
+		input.DataIsolationMode = OpenCodeDataIsolationInherit
+		for fieldName, val := range map[string]string{
+			"model":         input.Model,
+			"smallModel":    input.SmallModel,
+			"reviewModel":   input.ReviewModel,
+			"subagentModel": input.SubagentModel,
+		} {
+			if val != "" && !IsValidOpenCodeNativeModelRef(val) {
+				return input, fmt.Errorf("opencode native %s must be in provider/model format", fieldName)
+			}
+		}
+	default:
+		if input.ProviderID != "" {
+			if len(input.ProviderID) > 128 || hasUnsafeProfileText(input.ProviderID) {
+				return input, fmt.Errorf("opencode profile providerId is invalid")
+			}
+			input.BaseURL = ""
+			input.APIKey = ""
+		} else {
+			if input.ProviderType == "" {
+				return input, fmt.Errorf("opencode profile providerType is invalid")
+			}
+			if input.BaseURL == "" && input.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat {
+				return input, fmt.Errorf("opencode profile baseURL is invalid")
+			}
+			if len(input.BaseURL) > 2048 {
+				return input, fmt.Errorf("opencode profile baseURL is invalid")
+			}
+			if input.BaseURL != "" {
+				if err := validateProfileBaseURL(input.BaseURL); err != nil {
+					return input, fmt.Errorf("opencode profile baseURL is invalid: %w", err)
+				}
+			}
+			if requireKey && input.APIKey == "" {
+				return input, fmt.Errorf("opencode profile apiKey is required")
+			}
+			if len(input.APIKey) > 16*1024 || strings.ContainsAny(input.APIKey, "\x00\r\n") {
+				return input, fmt.Errorf("opencode profile apiKey is invalid")
+			}
+		}
+		if input.Model == "" {
+			return input, fmt.Errorf("opencode profile model is invalid")
 		}
 	}
 	for fieldName, value := range map[string]string{
@@ -417,9 +558,6 @@ func validateOpenCodeAPIProfileInput(input OpenCodeAPIProfileInput, requireKey b
 		if fieldName == "reasoningEffort" || fieldName == "permissionMode" {
 			limit = 64
 		}
-		if fieldName == "model" && value == "" {
-			return input, fmt.Errorf("opencode profile model is invalid")
-		}
 		if len(value) > limit || hasUnsafeProfileText(value) {
 			return input, fmt.Errorf("opencode profile %s is invalid", fieldName)
 		}
@@ -430,12 +568,6 @@ func validateOpenCodeAPIProfileInput(input OpenCodeAPIProfileInput, requireKey b
 	if err := ValidateProfileTokenLimits(input.ContextWindow, input.MaxOutputTokens); err != nil {
 		return input, fmt.Errorf("opencode profile token limit is invalid: %w", err)
 	}
-	if requireKey && input.APIKey == "" {
-		return input, fmt.Errorf("opencode profile apiKey is required")
-	}
-	if len(input.APIKey) > 16*1024 || strings.ContainsAny(input.APIKey, "\x00\r\n") {
-		return input, fmt.Errorf("opencode profile apiKey is invalid")
-	}
 	return input, nil
 }
 
@@ -444,13 +576,31 @@ func validateStoredOpenCodeAPIProfileRevision(revision OpenCodeAPIProfileSecretC
 	if normalized.Name == "" || utf8.RuneCountInString(normalized.Name) > 64 || hasUnsafeProfileText(revision.Name) {
 		return fmt.Errorf("invalid name")
 	}
-	if normalizeOpenCodeProviderType(revision.ProviderType) == "" {
-		return fmt.Errorf("invalid providerType")
+	if normalized.SourceKind == OpenCodeSourceKindNative {
+		if strings.TrimSpace(revision.ProviderID) != "" || strings.TrimSpace(revision.BaseURL) != "" || revision.APIKey != "" {
+			return fmt.Errorf("native opencode profile cannot carry provider or inline credentials")
+		}
+		for _, m := range []string{normalized.Model, normalized.SmallModel, normalized.ReviewModel, normalized.SubagentModel} {
+			if m != "" && !IsValidOpenCodeNativeModelRef(m) {
+				return fmt.Errorf("invalid native model ref %q", m)
+			}
+		}
+	} else if normalized.ProviderID != "" {
+		if len(normalized.ProviderID) > 128 || hasUnsafeProfileText(normalized.ProviderID) || normalized.Model == "" {
+			return fmt.Errorf("invalid provider reference or model")
+		}
+	} else {
+		if normalizeOpenCodeProviderType(revision.ProviderType) == "" {
+			return fmt.Errorf("invalid providerType")
+		}
+		if (normalized.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat && normalized.BaseURL == "") ||
+			(normalized.BaseURL != "" && validateProfileBaseURL(normalized.BaseURL) != nil) ||
+			normalized.Model == "" {
+			return fmt.Errorf("invalid endpoint or model")
+		}
 	}
-	if (normalized.ProviderType == OpenCodeProviderTypeOpenAICompatibleChat && normalized.BaseURL == "") ||
-		len(normalized.BaseURL) > 2048 ||
-		(normalized.BaseURL != "" && validateProfileBaseURL(normalized.BaseURL) != nil) ||
-		normalized.Model == "" || len(normalized.Model) > 256 || hasUnsafeProfileText(revision.Model) ||
+	if len(normalized.BaseURL) > 2048 ||
+		len(normalized.Model) > 256 || hasUnsafeProfileText(revision.Model) ||
 		len(normalized.SmallModel) > 256 || hasUnsafeProfileText(revision.SmallModel) ||
 		len(normalized.ReviewModel) > 256 || hasUnsafeProfileText(revision.ReviewModel) ||
 		len(normalized.SubagentModel) > 256 || hasUnsafeProfileText(revision.SubagentModel) ||
@@ -465,6 +615,15 @@ func validateStoredOpenCodeAPIProfileRevision(revision OpenCodeAPIProfileSecretC
 		return fmt.Errorf("invalid generation")
 	}
 	return nil
+}
+
+func normalizeOpenCodeSourceKind(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case OpenCodeSourceKindNative:
+		return OpenCodeSourceKindNative
+	default:
+		return OpenCodeSourceKindProvider
+	}
 }
 
 func validateOpenCodeProfileNameUnique(records []OpenCodeAPIProfileRecord, exceptID, name string) error {

@@ -20,6 +20,9 @@ type adminClaudeProfileView struct {
 	ID                string                         `json:"id"`
 	Name              string                         `json:"name,omitempty"`
 	AuthMode          string                         `json:"authMode,omitempty"`
+	ProviderID        string                         `json:"providerId,omitempty"`
+	ProviderName      string                         `json:"providerName,omitempty"`
+	ProviderProtocol  string                         `json:"providerProtocol,omitempty"`
 	BaseURL           string                         `json:"baseURL,omitempty"`
 	HasAuthToken      bool                           `json:"hasAuthToken"`
 	Model             string                         `json:"model,omitempty"`
@@ -30,6 +33,8 @@ type adminClaudeProfileView struct {
 	ContextWindow     int                            `json:"contextWindow,omitempty"`
 	MaxOutputTokens   int                            `json:"maxOutputTokens,omitempty"`
 	BuiltIn           bool                           `json:"builtIn,omitempty"`
+	Available         bool                           `json:"available"`
+	StatusCode        string                         `json:"statusCode,omitempty"`
 	Persisted         bool                           `json:"persisted"`
 	ReadOnly          bool                           `json:"readOnly,omitempty"`
 	ContextPreference state.ProfileContextPreference `json:"contextPreference"`
@@ -49,6 +54,8 @@ type claudeContextPreferenceResponse struct {
 
 type claudeProfileWriteRequest struct {
 	Name            *string `json:"name"`
+	AuthMode        *string `json:"authMode"`
+	ProviderID      *string `json:"providerId"`
 	BaseURL         *string `json:"baseURL"`
 	AuthToken       *string `json:"authToken"`
 	Model           *string `json:"model"`
@@ -128,10 +135,20 @@ func (a *App) handleClaudeProfileCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	providerID := optionalStringValue(req.ProviderID)
+	authMode := resolveClaudeWriteAuthMode(req.AuthMode, providerID, config.ClaudeAuthModeAuthToken)
+	if authMode == config.ClaudeAuthModeProvider {
+		if code, msg := validateClaudeProviderReference(updated, providerID); code != "" {
+			a.adminConfigMu.Unlock()
+			writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg, Details: providerID})
+			return
+		}
+	}
 	profile := config.ClaudeProfileConfig{
 		ID:              profileID,
 		Name:            name,
-		AuthMode:        config.ClaudeAuthModeAuthToken,
+		AuthMode:        authMode,
+		ProviderID:      providerID,
 		BaseURL:         optionalStringValue(req.BaseURL),
 		AuthToken:       optionalStringValue(req.AuthToken),
 		Model:           optionalStringValue(req.Model),
@@ -141,6 +158,14 @@ func (a *App) handleClaudeProfileCreate(w http.ResponseWriter, r *http.Request) 
 		VisionSupported: optionalBoolValue(req.VisionSupported),
 		ContextWindow:   optionalIntValue(req.ContextWindow),
 		MaxOutputTokens: optionalIntValue(req.MaxOutputTokens),
+	}
+	if authMode == config.ClaudeAuthModeInherit {
+		profile.ProviderID = ""
+		profile.BaseURL = ""
+		profile.AuthToken = ""
+	} else if authMode == config.ClaudeAuthModeProvider {
+		profile.BaseURL = ""
+		profile.AuthToken = ""
 	}
 	if err := config.ValidateProfileTokenLimits(profile.ContextWindow, profile.MaxOutputTokens); err != nil {
 		a.adminConfigMu.Unlock()
@@ -208,7 +233,10 @@ func (a *App) handleClaudeProfileCreate(w http.ResponseWriter, r *http.Request) 
 	a.mu.Unlock()
 
 	preference, _ := preferenceStore.ClaudeCurrent(profile.ID)
-	view := adminClaudeProfileViewFromConfig(config.ClaudeProfile{ClaudeProfileConfig: profile})
+	a.mu.Lock()
+	nativeAvailable, nativeStatusCode := a.probeClaudeNativeAvailabilityLocked()
+	a.mu.Unlock()
+	view := adminClaudeProfileViewWithCfg(updated, config.ClaudeProfile{ClaudeProfileConfig: profile}, nativeAvailable, nativeStatusCode)
 	view.ContextPreference = preference
 	writeJSON(w, http.StatusCreated, claudeProfileResponse{
 		Profile: view,
@@ -296,11 +324,37 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 				})
 				return
 			}
+			if teamRefs := a.teamRoleProfileReferences(agentproto.BackendClaude, previousProfileID); len(teamRefs) > 0 {
+				a.adminConfigMu.Unlock()
+				writeProfileInUseError(w, "claude_profile_in_use", "claude profile is referenced by AI team roles and cannot change ID on rename", previousProfileID, teamRefs)
+				return
+			}
 			current.ID = nextID
 		}
 		current.Name = name
 	}
-	current.AuthMode = config.ClaudeAuthModeAuthToken
+	nextProviderID := current.ProviderID
+	if req.ProviderID != nil {
+		nextProviderID = optionalStringValue(req.ProviderID)
+	}
+	nextAuthMode := resolveClaudeWriteAuthMode(req.AuthMode, nextProviderID, config.NormalizeClaudeAuthMode(current.AuthMode))
+	if req.AuthMode != nil && config.NormalizeClaudeAuthMode(*req.AuthMode) == config.ClaudeAuthModeInherit {
+		nextAuthMode = config.ClaudeAuthModeInherit
+	} else if req.AuthMode != nil && config.NormalizeClaudeAuthMode(*req.AuthMode) == config.ClaudeAuthModeAuthToken && req.ProviderID == nil {
+		nextAuthMode = config.ClaudeAuthModeAuthToken
+		nextProviderID = ""
+	} else if req.ProviderID != nil && nextProviderID != "" && req.AuthMode == nil {
+		nextAuthMode = config.ClaudeAuthModeProvider
+	}
+	if nextAuthMode == config.ClaudeAuthModeProvider {
+		if code, msg := validateClaudeProviderReference(updated, nextProviderID); code != "" {
+			a.adminConfigMu.Unlock()
+			writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg, Details: nextProviderID})
+			return
+		}
+	}
+	current.AuthMode = nextAuthMode
+	current.ProviderID = nextProviderID
 	if req.BaseURL != nil {
 		current.BaseURL = optionalStringValue(req.BaseURL)
 	}
@@ -315,6 +369,16 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.AuthToken != nil {
 		current.AuthToken = optionalStringValue(req.AuthToken)
+	}
+	if current.AuthMode == config.ClaudeAuthModeInherit {
+		current.ProviderID = ""
+		current.BaseURL = ""
+		current.AuthToken = ""
+	} else if current.AuthMode == config.ClaudeAuthModeProvider {
+		current.BaseURL = ""
+		current.AuthToken = ""
+	} else if current.AuthMode == config.ClaudeAuthModeAuthToken {
+		current.ProviderID = ""
 	}
 	if req.ReasoningEffort != nil {
 		current.ReasoningEffort = config.NormalizeClaudeReasoningEffort(optionalStringValue(req.ReasoningEffort))
@@ -379,9 +443,20 @@ func (a *App) handleClaudeProfileUpdate(w http.ResponseWriter, r *http.Request) 
 		a.syncClaudeWorkspaceProfileStateLocked()
 	}
 	a.mu.Unlock()
+	affectedClaude := map[agentproto.Backend]map[string]bool{
+		agentproto.BackendClaude: {
+			canonicalBackendProfileID(agentproto.BackendClaude, previousProfileID): true,
+			canonicalBackendProfileID(agentproto.BackendClaude, current.ID):        true,
+		},
+	}
+	a.evictIdleRuntimesForProfiles(affectedClaude)
+	a.markNonCodexSurfacesRefreshPendingForProfiles(affectedClaude)
 
 	preference, _ := preferenceStore.ClaudeCurrent(current.ID)
-	view := adminClaudeProfileViewFromConfig(config.ClaudeProfile{ClaudeProfileConfig: current})
+	a.mu.Lock()
+	nativeAvailable, nativeStatusCode := a.probeClaudeNativeAvailabilityLocked()
+	a.mu.Unlock()
+	view := adminClaudeProfileViewWithCfg(updated, config.ClaudeProfile{ClaudeProfileConfig: current}, nativeAvailable, nativeStatusCode)
 	view.ContextPreference = preference
 	writeJSON(w, http.StatusOK, claudeProfileResponse{
 		Profile: view,
@@ -432,7 +507,7 @@ func (a *App) handleClaudeProfileDelete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	updated.Claude.Profiles = append(updated.Claude.Profiles[:index], updated.Claude.Profiles[index+1:]...)
+	updated.Claude.Profiles = append(append([]config.ClaudeProfileConfig(nil), updated.Claude.Profiles[:index]...), updated.Claude.Profiles[index+1:]...)
 	if err := config.WriteAppConfig(loaded.Path, updated); err != nil {
 		a.adminConfigMu.Unlock()
 		writeAPIError(w, http.StatusInternalServerError, apiError{
@@ -461,6 +536,9 @@ func (a *App) handleClaudeProfileDelete(w http.ResponseWriter, r *http.Request) 
 		a.syncClaudeWorkspaceProfileStateLocked()
 	}
 	a.mu.Unlock()
+	a.evictIdleRuntimesForProfiles(map[agentproto.Backend]map[string]bool{
+		agentproto.BackendClaude: {canonicalBackendProfileID(agentproto.BackendClaude, profileID): true},
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -531,6 +609,12 @@ func (a *App) adminClaudeProfilesViewWithContextLocked(cfg config.AppConfig) ([]
 	if err != nil {
 		return nil, err
 	}
+	nativeAvailable, nativeStatusCode := true, ""
+	if a != nil {
+		a.mu.Lock()
+		nativeAvailable, nativeStatusCode = a.probeClaudeNativeAvailabilityLocked()
+		a.mu.Unlock()
+	}
 	profiles := config.ListClaudeProfiles(cfg)
 	views := make([]adminClaudeProfileView, 0, len(profiles))
 	for _, profile := range profiles {
@@ -538,7 +622,7 @@ func (a *App) adminClaudeProfilesViewWithContextLocked(cfg config.AppConfig) ([]
 		if !ok {
 			return nil, fmt.Errorf("claude profile context preference missing for %s", profile.ID)
 		}
-		view := adminClaudeProfileViewFromConfig(profile)
+		view := adminClaudeProfileViewWithCfg(cfg, profile, nativeAvailable, nativeStatusCode)
 		view.ContextPreference = preference
 		views = append(views, view)
 	}
@@ -562,11 +646,39 @@ func writeClaudeContextPreferenceError(w http.ResponseWriter, err error) {
 	}
 }
 
+func resolveClaudeWriteAuthMode(rawAuthMode *string, providerID, fallback string) string {
+	if rawAuthMode != nil {
+		return config.NormalizeClaudeAuthMode(*rawAuthMode)
+	}
+	if strings.TrimSpace(providerID) != "" {
+		return config.ClaudeAuthModeProvider
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return config.ClaudeAuthModeAuthToken
+}
+
+func validateClaudeProviderReference(cfg config.AppConfig, providerID string) (string, string) {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return "claude_provider_required", "providerId is required when authMode is provider"
+	}
+	provider, ok := config.FindModelProvider(cfg.ModelProviders, providerID)
+	if !ok {
+		return "model_provider_not_found", "referenced model provider not found"
+	}
+	if !config.ModelProviderSupportsBackend(provider.Protocol, "claude") {
+		return "model_provider_protocol_incompatible", "referenced model provider does not support Claude (requires anthropic_messages)"
+	}
+	return "", ""
+}
+
 func adminPersistedClaudeSettingsView(cfg config.AppConfig) adminClaudeSettingsView {
 	profiles := config.NormalizeClaudeProfiles(cfg.Claude.Profiles)
 	view := adminClaudeSettingsView{Profiles: make([]adminClaudeProfileView, 0, len(profiles))}
 	for _, profile := range profiles {
-		view.Profiles = append(view.Profiles, adminClaudeProfileViewFromConfig(config.ClaudeProfile{ClaudeProfileConfig: profile}))
+		view.Profiles = append(view.Profiles, adminClaudeProfileViewWithCfg(cfg, config.ClaudeProfile{ClaudeProfileConfig: profile}, true, ""))
 	}
 	if len(view.Profiles) == 0 {
 		view.Profiles = nil
@@ -575,22 +687,51 @@ func adminPersistedClaudeSettingsView(cfg config.AppConfig) adminClaudeSettingsV
 }
 
 func adminClaudeProfileViewFromConfig(profile config.ClaudeProfile) adminClaudeProfileView {
+	return adminClaudeProfileViewWithCfg(config.AppConfig{}, profile, true, "")
+}
+
+func adminClaudeProfileViewWithCfg(cfg config.AppConfig, profile config.ClaudeProfile, nativeAvailable bool, nativeStatusCode string) adminClaudeProfileView {
+	expanded := profile.ClaudeProfileConfig
+	var provider *config.ModelProviderConfig
+	statusCode := ""
+	if !profile.BuiltIn {
+		expanded, provider, statusCode = config.ExpandClaudeProfile(cfg, profile.ClaudeProfileConfig)
+	}
+	authMode := config.NormalizeClaudeAuthMode(expanded.AuthMode)
+	available := statusCode == ""
+	if (profile.BuiltIn || authMode == config.ClaudeAuthModeInherit) && !nativeAvailable {
+		available = false
+		statusCode = strings.TrimSpace(nativeStatusCode)
+		if statusCode == "" {
+			statusCode = claudeNativeUnconfiguredStatus
+		}
+	}
+	var providerName, providerProtocol string
+	if provider != nil {
+		providerName = provider.Name
+		providerProtocol = provider.Protocol
+	}
 	return adminClaudeProfileView{
-		ID:              strings.TrimSpace(profile.ID),
-		Name:            strings.TrimSpace(profile.Name),
-		AuthMode:        config.NormalizeClaudeAuthMode(profile.AuthMode),
-		BaseURL:         strings.TrimSpace(profile.BaseURL),
-		HasAuthToken:    strings.TrimSpace(profile.AuthToken) != "",
-		Model:           strings.TrimSpace(profile.Model),
-		SmallModel:      strings.TrimSpace(profile.SmallModel),
-		SubagentModel:   strings.TrimSpace(profile.SubagentModel),
-		ReasoningEffort: config.NormalizeClaudeReasoningEffort(profile.ReasoningEffort),
-		VisionSupported: profile.VisionSupported,
-		ContextWindow:   profile.ContextWindow,
-		MaxOutputTokens: profile.MaxOutputTokens,
-		BuiltIn:         profile.BuiltIn,
-		Persisted:       !profile.BuiltIn,
-		ReadOnly:        profile.BuiltIn,
+		ID:               strings.TrimSpace(expanded.ID),
+		Name:             strings.TrimSpace(expanded.Name),
+		AuthMode:         authMode,
+		ProviderID:       strings.TrimSpace(expanded.ProviderID),
+		ProviderName:     providerName,
+		ProviderProtocol: providerProtocol,
+		BaseURL:          strings.TrimSpace(expanded.BaseURL),
+		HasAuthToken:     strings.TrimSpace(expanded.AuthToken) != "",
+		Model:            strings.TrimSpace(expanded.Model),
+		SmallModel:       strings.TrimSpace(expanded.SmallModel),
+		SubagentModel:    strings.TrimSpace(expanded.SubagentModel),
+		ReasoningEffort:  config.NormalizeClaudeReasoningEffort(expanded.ReasoningEffort),
+		VisionSupported:  expanded.VisionSupported,
+		ContextWindow:    expanded.ContextWindow,
+		MaxOutputTokens:  expanded.MaxOutputTokens,
+		BuiltIn:          profile.BuiltIn,
+		Available:        available,
+		StatusCode:       statusCode,
+		Persisted:        !profile.BuiltIn,
+		ReadOnly:         profile.BuiltIn,
 	}
 }
 

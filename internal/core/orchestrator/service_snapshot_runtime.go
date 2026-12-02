@@ -122,6 +122,15 @@ func (s *Service) MaterializeSurfaceResumeWithOpenCodeProfile(surfaceID, gateway
 	s.MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID, contract, verbosity, planMode)
 }
 
+func (s *Service) MaterializeSurfaceResumeWithAntigravityProfile(surfaceID, gatewayID, chatID, actorUserID string, mode state.ProductMode, backend agentproto.Backend, antigravityProfileID string, verbosity state.SurfaceVerbosity, planMode state.PlanModeSetting) {
+	contract := state.NormalizeSurfaceBackendContract(state.SurfaceBackendContract{
+		ProductMode:          mode,
+		Backend:              backend,
+		AntigravityProfileID: antigravityProfileID,
+	})
+	s.MaterializeSurfaceResumeContract(surfaceID, gatewayID, chatID, actorUserID, contract, verbosity, planMode)
+}
+
 func (s *Service) MaterializeSurfaceResumeWithDeepSeekProfile(surfaceID, gatewayID, chatID, actorUserID string, mode state.ProductMode, backend agentproto.Backend, deepSeekProfileID string, verbosity state.SurfaceVerbosity, planMode state.PlanModeSetting) {
 	contract := state.NormalizeSurfaceBackendContract(state.SurfaceBackendContract{
 		ProductMode:       mode,

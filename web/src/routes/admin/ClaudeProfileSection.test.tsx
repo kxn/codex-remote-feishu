@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ClaudeProfileSection } from "./ClaudeProfileSection";
-import { makeClaudeProfile } from "../../test/fixtures";
+import { makeClaudeProfile, makeModelProvider } from "../../test/fixtures";
 import { installMockFetch } from "../../test/http";
 
 describe("ClaudeProfileSection", () => {
@@ -106,6 +106,13 @@ describe("ClaudeProfileSection", () => {
         <ClaudeProfileSection
           profiles={profiles}
           loadError=""
+          modelProviders={[
+            makeModelProvider({
+              id: "mp_anth",
+              name: "Anthropic GW",
+              protocol: "anthropic_messages",
+            }),
+          ]}
           setProfiles={setProfiles}
           onReload={async () => {}}
         />
@@ -143,6 +150,8 @@ describe("ClaudeProfileSection", () => {
     );
     expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
+      authMode: "auth_token",
+      providerId: "",
       name: "DevSeek 2",
       baseURL: "https://proxy.second/v1",
       authToken: "updated-token",
@@ -171,8 +180,7 @@ describe("ClaudeProfileSection", () => {
     expect(await screen.findByText("请填写名称。")).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/名称/), "新配置");
-    await user.type(screen.getByLabelText("端点地址"), "https://proxy.new/v1");
-    await user.type(screen.getByLabelText("认证 Token"), "new-token");
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_anth");
     await user.type(screen.getByLabelText("主模型"), "sonnet-4");
     await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.type(screen.getByLabelText("轻量模型"), "haiku-4");
@@ -184,9 +192,10 @@ describe("ClaudeProfileSection", () => {
     );
     expect(createCall).toBeDefined();
     expect(JSON.parse(String(createCall?.init?.body))).toEqual({
+      authMode: "provider",
+      providerId: "mp_anth",
       name: "新配置",
-      baseURL: "https://proxy.new/v1",
-      authToken: "new-token",
+      baseURL: "",
       model: "sonnet-4",
       smallModel: "haiku-4",
       subagentModel: "",

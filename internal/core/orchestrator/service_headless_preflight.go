@@ -105,6 +105,9 @@ func antigravityLaunchContractMatches(current, desired state.HeadlessLaunchContr
 	if current.Backend != agentproto.BackendAntigravity || desired.Backend != agentproto.BackendAntigravity {
 		return false
 	}
+	if state.NormalizeAntigravityProfileID(current.AntigravityProfileID) != state.NormalizeAntigravityProfileID(desired.AntigravityProfileID) {
+		return false
+	}
 	// Only toggling `full_access` alters the CLI launch flag (`--dangerously-skip-permissions`).
 	// `confirm`, `accept_edits`, `auto`, and `plan` switch dynamically via ACP configOptions.
 	return state.AntigravityLaunchUsesSkipPermissions(current.AntigravityRuntimeAccessMode) ==
@@ -164,6 +167,7 @@ func headlessLaunchRecordFromContract(
 		OpenCodeProfileID:            contract.OpenCodeProfileID,
 		OpenCodeAdmissionRef:         state.NormalizeOpenCodeAdmissionRef(contract.OpenCodeAdmissionRef),
 		OpenCodeRuntimeAccessMode:    contract.OpenCodeRuntimeAccessMode,
+		AntigravityProfileID:         contract.AntigravityProfileID,
 		AntigravityRuntimeAccessMode: contract.AntigravityRuntimeAccessMode,
 		DeepSeekProfileID:            contract.DeepSeekProfileID,
 		DeepSeekRuntimeAccessMode:    contract.DeepSeekRuntimeAccessMode,

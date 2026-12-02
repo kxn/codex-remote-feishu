@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { TeamSection } from "./TeamSection";
 import {
+  makeAntigravityProfile,
   makeApp,
   makeClaudeProfile,
   makeCodexProfile,
@@ -33,6 +34,10 @@ function makeTeamTestProps() {
     deepSeekProfiles: [
       makeDeepSeekProfile(),
       makeDeepSeekProfile({ id: "ds-work", name: "DeepSeek Work", builtIn: false, persisted: true, readOnly: false }),
+    ],
+    antigravityProfiles: [
+      makeAntigravityProfile(),
+      makeAntigravityProfile({ id: "agp_deep", name: "Gemini Pro High", model: "gemini-2.5-pro", builtIn: false, editable: true, deletable: true }),
     ],
   };
 }
@@ -354,12 +359,22 @@ describe("TeamSection", () => {
     });
   });
 
-  it("loads Antigravity models when antigravity backend is selected and creates role with chosen model", async () => {
+  it("selects named Antigravity profiles and preserves legacy raw model IDs", async () => {
     const user = userEvent.setup();
     const { calls } = installMockFetch({
       "/api/admin/team/overview": {
         body: {
-          roles: [],
+          roles: [
+            {
+              id: "role-legacy-agy",
+              name: "旧版研究员",
+              isLeader: false,
+              responsibilities: "调研",
+              backend: "antigravity",
+              modelProfile: "gemini-4-neon",
+              gatewayId: "bot-1",
+            },
+          ],
           projects: [],
           archetypes: [
             {
@@ -373,16 +388,6 @@ describe("TeamSection", () => {
               responsibilities:
                 "负责独立验收与代码审查：所有结论必须对照真实代码、命令输出或实际界面核查，绝不轻信实现者的文字总结；只报告问题、复现步骤与核查依据，绝不自己动手改代码；测不到的部分诚实标明未验证。",
             },
-          ],
-        },
-      },
-      "/api/admin/antigravity/models": {
-        body: {
-          available: true,
-          defaultModel: "gemini-4-neon",
-          models: [
-            { id: "gemini-4-neon", name: "Gemini 4 Neon" },
-            { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
           ],
         },
       },
@@ -402,12 +407,19 @@ describe("TeamSection", () => {
 
     render(<TeamSection {...makeTeamTestProps()} />);
 
+    await user.click(await screen.findByRole("button", { name: /旧版研究员/ }));
+    expect(
+      screen.getByRole("option", { name: "历史模型 ID：gemini-4-neon（兼容保留）" }),
+    ).toBeInTheDocument();
+
     await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
     await user.type(screen.getByLabelText(/角色名称/), "架构师");
     await user.selectOptions(screen.getByLabelText("对话后端"), "antigravity");
 
-    expect(await screen.findByRole("option", { name: "Gemini 4 Neon (gemini-4-neon)" })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("模型配置"), "gemini-4-neon");
+    expect(
+      await screen.findByRole("option", { name: "Gemini Pro High（gemini-2.5-pro）" }),
+    ).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("模型配置"), "agp_deep");
     await user.type(screen.getByLabelText("职责说明"), "负责架构设计");
     await user.click(screen.getByRole("button", { name: "创建角色" }));
 
@@ -418,7 +430,7 @@ describe("TeamSection", () => {
     expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
       name: "架构师",
       backend: "antigravity",
-      modelProfile: "gemini-4-neon",
+      modelProfile: "agp_deep",
       responsibilities: "负责架构设计",
     });
   });
@@ -629,5 +641,75 @@ describe("TeamSection", () => {
       backend: "deepseek",
       modelProfile: "ds-work",
     });
+  });
+
+  it("renders Antigravity default option and deleted agp_ profile fallback label properly", async () => {
+    const user = userEvent.setup();
+    installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [
+            {
+              id: "role-default-agy",
+              name: "默认反重力",
+              backend: "antigravity",
+              modelProfile: "default",
+              responsibilities: "执行",
+              gatewayId: "bot-1",
+            },
+            {
+              id: "role-deleted-agp",
+              name: "失效配置反重力",
+              backend: "antigravity",
+              modelProfile: "agp_deleted",
+              responsibilities: "执行",
+              gatewayId: "bot-1",
+            },
+          ],
+          projects: [],
+        },
+      },
+    });
+
+    const props = makeTeamTestProps();
+    render(<TeamSection {...props} />);
+
+    await user.click(await screen.findByRole("button", { name: /默认反重力/ }));
+    expect(screen.getByRole("option", { name: "本机默认" })).toBeInTheDocument();
+    expect((screen.getByLabelText("模型配置") as HTMLSelectElement).value).toBe("default");
+    // Checkbox label uses .checkbox-line styling
+    expect(screen.getByText(/设为团队负责人/).closest("label")).toHaveClass("checkbox-line");
+
+    await user.click(await screen.findByRole("button", { name: /失效配置反重力/ }));
+    expect(
+      screen.getByRole("option", { name: "已删除的 Antigravity 配置（agp_deleted）" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows fallback option label when a non-Antigravity team role references a deleted profile", async () => {
+    const user = userEvent.setup();
+    installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [
+            {
+              id: "role-deleted-codex",
+              name: "失效配置 Codex",
+              backend: "codex",
+              modelProfile: "cp_gone",
+              responsibilities: "执行",
+              gatewayId: "bot-1",
+            },
+          ],
+          projects: [],
+        },
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+    await user.click(await screen.findByRole("button", { name: /失效配置 Codex/ }));
+    expect(
+      screen.getByRole("option", { name: "已删除的配置（cp_gone）" }),
+    ).toBeInTheDocument();
   });
 });

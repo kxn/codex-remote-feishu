@@ -48,6 +48,7 @@ type AppConfig struct {
 	OpenCode       OpenCodeSettings       `json:"openCode,omitempty"`
 	Antigravity    AntigravitySettings    `json:"antigravity,omitempty"`
 	DeepSeek       DeepSeekSettings       `json:"deepseek,omitempty"`
+	ModelProviders []ModelProviderConfig  `json:"modelProviders,omitempty"`
 	Feishu         FeishuSettings         `json:"feishu"`
 	VisionAssist   VisionAssistSettings   `json:"visionAssist,omitempty"`
 	Debug          DebugSettings          `json:"debug"`
@@ -91,10 +92,11 @@ type ToolSettings struct {
 
 // VisionAssistSettings 是视觉辅助（describe_image）背后的辅助模型端点配置。
 type VisionAssistSettings struct {
-	Protocol string `json:"protocol,omitempty"`
-	BaseURL  string `json:"baseURL,omitempty"`
-	APIKey   string `json:"apiKey,omitempty"`
-	Model    string `json:"model,omitempty"`
+	ProviderID string `json:"providerId,omitempty"`
+	Protocol   string `json:"protocol,omitempty"`
+	BaseURL    string `json:"baseURL,omitempty"`
+	APIKey     string `json:"apiKey,omitempty"`
+	Model      string `json:"model,omitempty"`
 }
 
 type ExternalAccessSettings struct {
@@ -224,10 +226,19 @@ func WriteAppConfig(path string, cfg AppConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	if err := ValidateModelProviders(cfg.ModelProviders); err != nil {
+		return err
+	}
 	if err := ValidateCodexAPIProfileRecords(cfg.Codex.Profiles); err != nil {
 		return err
 	}
 	if err := ValidateOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles); err != nil {
+		return err
+	}
+	if err := ValidateAntigravityProfiles(cfg.Antigravity.Profiles); err != nil {
+		return err
+	}
+	if err := ValidateDeepSeekProfiles(cfg.DeepSeek.Profiles); err != nil {
 		return err
 	}
 	cfg = cfg.normalized()
@@ -286,11 +297,17 @@ func readConfigFile(path string) (AppConfig, error) {
 		}
 		return AppConfig{}, fmt.Errorf("parse json config %s: %w", path, err)
 	}
+	if err := ValidateModelProviders(cfg.ModelProviders); err != nil {
+		return AppConfig{}, fmt.Errorf("validate model providers %s: %w", path, err)
+	}
 	if err := ValidateCodexAPIProfileRecords(cfg.Codex.Profiles); err != nil {
 		return AppConfig{}, fmt.Errorf("validate codex profile catalog %s: %w", path, err)
 	}
 	if err := ValidateOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles); err != nil {
 		return AppConfig{}, fmt.Errorf("validate opencode profile catalog %s: %w", path, err)
+	}
+	if err := ValidateAntigravityProfiles(cfg.Antigravity.Profiles); err != nil {
+		return AppConfig{}, fmt.Errorf("validate antigravity profile catalog %s: %w", path, err)
 	}
 	if err := ValidateDeepSeekProfiles(cfg.DeepSeek.Profiles); err != nil {
 		return AppConfig{}, fmt.Errorf("validate deepseek profile catalog %s: %w", path, err)
@@ -432,6 +449,7 @@ func (cfg AppConfig) normalized() AppConfig {
 		cfg.Wrapper.NameMode = defaults.Wrapper.NameMode
 	}
 
+	cfg.ModelProviders = NormalizeModelProviders(cfg.ModelProviders)
 	cfg.Codex.Providers = NormalizeLegacyCodexProviders(cfg.Codex.Providers)
 	cfg.Codex.Profiles = NormalizeCodexAPIProfileRecords(cfg.Codex.Profiles)
 	cfg.Claude.BinaryPath = strings.TrimSpace(cfg.Claude.BinaryPath)
@@ -441,6 +459,7 @@ func (cfg AppConfig) normalized() AppConfig {
 	cfg.Antigravity.BinaryPath = strings.TrimSpace(cfg.Antigravity.BinaryPath)
 	cfg.Antigravity.StateDBPath = strings.TrimSpace(cfg.Antigravity.StateDBPath)
 	cfg.Antigravity.PromptInjectionMode = NormalizeAntigravityPromptInjectionMode(cfg.Antigravity.PromptInjectionMode)
+	cfg.Antigravity.Profiles = NormalizeAntigravityProfiles(cfg.Antigravity.Profiles)
 	cfg.DeepSeek.BinaryPath = strings.TrimSpace(cfg.DeepSeek.BinaryPath)
 	cfg.DeepSeek.HomeDir = strings.TrimSpace(cfg.DeepSeek.HomeDir)
 	cfg.DeepSeek.Profiles = NormalizeDeepSeekProfiles(cfg.DeepSeek.Profiles)

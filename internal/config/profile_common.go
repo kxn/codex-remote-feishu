@@ -152,16 +152,37 @@ var codexGenerationAccessors = apiGenerationAccessors[CodexAPIProfileSecretConfi
 	RevisionOf: func(p CodexAPIProfileSecretConfig) uint64 { return p.Revision },
 	CredGenOf:  func(p CodexAPIProfileSecretConfig) uint64 { return p.CredentialGeneration },
 	ConnGenOf:  func(p CodexAPIProfileSecretConfig) uint64 { return p.ConnectionGeneration },
-	APIKeyOf:   func(p CodexAPIProfileSecretConfig) string { return p.APIKey },
-	BaseURLOf:  func(p CodexAPIProfileSecretConfig) string { return p.BaseURL },
+	APIKeyOf: func(p CodexAPIProfileSecretConfig) string {
+		if p.Kind == CodexProfileKindNative || p.Kind == CodexProfileKindOAuth {
+			return ""
+		}
+		if strings.TrimSpace(p.ProviderID) != "" {
+			return "provider:" + strings.TrimSpace(p.ProviderID)
+		}
+		return p.APIKey
+	},
+	BaseURLOf: func(p CodexAPIProfileSecretConfig) string {
+		return string(p.Kind) + "\x00" + strings.TrimSpace(p.ProviderID) + "\x00" + strings.TrimSpace(p.BaseURL)
+	},
 }
 
 var openCodeGenerationAccessors = apiGenerationAccessors[OpenCodeAPIProfileSecretConfig]{
 	RevisionOf: func(p OpenCodeAPIProfileSecretConfig) uint64 { return p.Revision },
 	CredGenOf:  func(p OpenCodeAPIProfileSecretConfig) uint64 { return p.CredentialGeneration },
 	ConnGenOf:  func(p OpenCodeAPIProfileSecretConfig) uint64 { return p.ConnectionGeneration },
-	APIKeyOf:   func(p OpenCodeAPIProfileSecretConfig) string { return p.APIKey },
+	APIKeyOf: func(p OpenCodeAPIProfileSecretConfig) string {
+		if normalizeOpenCodeSourceKind(p.SourceKind) == OpenCodeSourceKindNative {
+			return ""
+		}
+		if strings.TrimSpace(p.ProviderID) != "" {
+			return "provider:" + strings.TrimSpace(p.ProviderID)
+		}
+		return p.APIKey
+	},
 	BaseURLOf: func(p OpenCodeAPIProfileSecretConfig) string {
-		return normalizeOpenCodeProviderType(p.ProviderType) + "\x00" + strings.TrimSpace(p.BaseURL)
+		return normalizeOpenCodeSourceKind(p.SourceKind) + "\x00" +
+			strings.TrimSpace(p.ProviderID) + "\x00" +
+			normalizeOpenCodeProviderType(p.ProviderType) + "\x00" +
+			strings.TrimSpace(p.BaseURL)
 	},
 }

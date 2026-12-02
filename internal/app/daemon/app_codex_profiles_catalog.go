@@ -52,11 +52,13 @@ func (a *App) materializeCodexProfileSummariesLocked(cfg config.AppConfig) []sta
 		ID:              state.NativeCodexProfileID,
 		Kind:            state.CodexProfileKindNative,
 		Name:            "本机默认",
+		BuiltIn:         true,
 		StatusCode:      strings.TrimSpace(nativeStatusCode),
 		Available:       nativeAvailable,
 		ContextEditable: true,
 	}}
-	if oauth, ok := a.codexOAuthProfileState.current(); ok {
+	oauth, oauthOK := a.codexOAuthProfileState.current()
+	if oauthOK {
 		profiles = append(profiles, codexOAuthProfileSummary(oauth, state.ProfileContextPreference{}))
 	}
 	for _, record := range config.NormalizeCodexAPIProfileRecords(cfg.Codex.Profiles) {
@@ -64,7 +66,7 @@ func (a *App) materializeCodexProfileSummariesLocked(cfg config.AppConfig) []sta
 		if !ok {
 			continue
 		}
-		profiles = append(profiles, codexAPIProfileSummary(current, state.ProfileContextPreference{}))
+		profiles = append(profiles, codexAPIProfileSummaryWithRuntime(cfg, current, state.ProfileContextPreference{}, nativeAvailable, nativeStatusCode, oauth, oauthOK))
 	}
 	return profiles
 }
@@ -75,6 +77,7 @@ func codexOAuthProfileSummary(oauth state.CodexOAuthProfileState, preference sta
 		Revision:          oauth.Revision,
 		Kind:              state.CodexProfileKindOAuth,
 		Name:              "ChatGPT 登录",
+		BuiltIn:           true,
 		StatusCode:        strings.TrimSpace(xutil.FirstNonEmpty(oauth.AvailabilityCode, oauth.LastProbeErrorCode, oauth.Status)),
 		Available:         strings.TrimSpace(oauth.Status) == "detected" && strings.TrimSpace(oauth.AvailabilityCode) == "",
 		ContextEditable:   true,

@@ -603,3 +603,43 @@ func TestAdminClaudeProfileTeamRoleReferenceBlocksDelete(t *testing.T) {
 		t.Fatalf("expected 409 team_role conflict, got status=%d body=%s", deleted.Code, deleted.Body.String())
 	}
 }
+
+func TestAdminClaudeProfileSwitchProviderToAuthTokenPreservesInlineCredentials(t *testing.T) {
+	cfg := config.DefaultAppConfig()
+	cfg.ModelProviders = []config.ModelProviderConfig{{
+		ID:                   "mp_ant_claude",
+		Revision:             1,
+		CredentialGeneration: 1,
+		ConnectionGeneration: 1,
+		Name:                 "Anthropic GW",
+		Protocol:             config.ModelProviderProtocolAnthropicMessages,
+		BaseURL:              "https://gw-ant.example",
+		APIKey:               "sk-gw-ant",
+	}}
+	cfg.Claude.Profiles = []config.ClaudeProfileConfig{{
+		ID:         "cl-switch",
+		Name:       "cl-switch",
+		AuthMode:   config.ClaudeAuthModeProvider,
+		ProviderID: "mp_ant_claude",
+		Model:      "claude-sonnet-4-5",
+	}}
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	if err := app.ensureCommittedProfileContextPreferences(cfg); err != nil {
+		t.Fatalf("ensureCommittedProfileContextPreferences: %v", err)
+	}
+
+	// Switch from provider -> auth_token WITHOUT sending explicit "providerId": "".
+	rec := performAdminRequest(t, app, http.MethodPut, "/api/admin/claude/profiles/cl-switch", `{
+		"authMode": "auth_token",
+		"baseURL": "https://direct-ant.example",
+		"authToken": "sk-direct-ant"
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch provider -> auth_token failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp claudeProfileResponse
+	_ = json.NewDecoder(rec.Body).Decode(&resp)
+	if resp.Profile.AuthMode != config.ClaudeAuthModeAuthToken || resp.Profile.ProviderID != "" || resp.Profile.BaseURL != "https://direct-ant.example" || !resp.Profile.HasAuthToken {
+		t.Fatalf("expected inline auth_token credentials preserved and providerId cleared, got %#v", resp.Profile)
+	}
+}

@@ -11,7 +11,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
-const profileCatalogMigrationVersion = 1
+const profileCatalogMigrationVersion = 2
 
 func (a *App) reconcileProfileCatalogMigration() {
 	a.mu.Lock()
@@ -65,48 +65,88 @@ func (a *App) runProfileCatalogMigrationLocked() error {
 	if len(loaded.Config.Codex.Providers) > 0 && len(loaded.Config.Codex.Profiles) > 0 {
 		return fmt.Errorf("legacy codex profiles conflict with canonical profiles")
 	}
+	if loaded.Config.Codex.ProfileCatalogMigrationVersion >= 1 && len(loaded.Config.Codex.Providers) != 0 {
+		return fmt.Errorf("migration marker conflicts with legacy codex providers")
+	}
 	if err := a.verifyProfileMigrationStoresWritable(); err != nil {
 		return err
 	}
 
-	planned, _, diagnostics := config.MigrateLegacyCodexProviders(loaded.Config)
-	codexModes := map[string]string{config.CodexNativeProfileID: state.CodexContextModeDefault}
-	knownRevisions := map[string]uint64{config.CodexNativeProfileID: 1}
+	planned := loaded.Config
+	var diagnostics []config.CodexProfileMigrationDiagnostic
+	knownRevisions := map[string]uint64{
+		config.CodexNativeProfileID: 1,
+		config.CodexOAuthProfileID:  1,
+	}
+	if oauth, ok := a.currentCodexOAuthProfile(); ok && oauth.Revision > 0 {
+		knownRevisions[config.CodexOAuthProfileID] = oauth.Revision
+	}
+	needsV1 := planned.Codex.ProfileCatalogMigrationVersion < 1
+	preferenceStore, err := a.profileContextPreferenceStore()
+	if err != nil {
+		return err
+	}
+	if needsV1 {
+		var legacyDiagnostics []config.CodexProfileMigrationDiagnostic
+		planned, _, legacyDiagnostics = config.MigrateLegacyCodexProviders(planned)
+		diagnostics = append(diagnostics, legacyDiagnostics...)
+		codexModes := map[string]string{config.CodexNativeProfileID: state.CodexContextModeDefault}
+		for _, record := range planned.Codex.Profiles {
+			current, ok := config.CurrentCodexAPIProfile(record)
+			if !ok {
+				return fmt.Errorf("canonical profile %s has no current revision", record.ID)
+			}
+			codexModes[record.ID] = state.CodexContextModeDefault
+			knownRevisions[record.ID] = current.Revision
+		}
+		claudeModes := map[string]string{config.ClaudeDefaultProfileID: state.ClaudeContextModeDefault}
+		for index := range planned.Claude.Profiles {
+			profile := &planned.Claude.Profiles[index]
+			baseModel, extended := config.SplitClaudeExtendedContextSuffix(profile.Model)
+			profile.Model = baseModel
+			mode := state.ClaudeContextModeDefault
+			if extended {
+				mode = state.ClaudeContextModeExtended
+			}
+			claudeModes[profile.ID] = mode
+		}
+		if err := preferenceStore.ApplyInitialPreferences(codexModes, claudeModes); err != nil {
+			return fmt.Errorf("write initial profile preferences: %w", err)
+		}
+	} else {
+		if err := a.ensureCommittedProfileContextPreferences(planned); err != nil {
+			return err
+		}
+	}
+
+	planned, _ = config.MigrateModelProvidersV2(planned)
 	for _, record := range planned.Codex.Profiles {
 		current, ok := config.CurrentCodexAPIProfile(record)
 		if !ok {
 			return fmt.Errorf("canonical profile %s has no current revision", record.ID)
 		}
-		codexModes[record.ID] = state.CodexContextModeDefault
 		knownRevisions[record.ID] = current.Revision
 	}
-	claudeModes := map[string]string{config.ClaudeDefaultProfileID: state.ClaudeContextModeDefault}
-	for index := range planned.Claude.Profiles {
-		profile := &planned.Claude.Profiles[index]
-		baseModel, extended := config.SplitClaudeExtendedContextSuffix(profile.Model)
-		profile.Model = baseModel
-		mode := state.ClaudeContextModeDefault
-		if extended {
-			mode = state.ClaudeContextModeExtended
+	knownOpenCodeRevisions := map[string]uint64{config.OpenCodeDefaultProfileID: 1}
+	for _, record := range planned.OpenCode.Profiles {
+		if current, ok := config.CurrentOpenCodeAPIProfile(record); ok && current.Revision > 0 {
+			knownOpenCodeRevisions[state.NormalizeOpenCodeProfileID(record.ID)] = current.Revision
 		}
-		claudeModes[profile.ID] = mode
 	}
-	preferenceStore, err := a.profileContextPreferenceStore()
-	if err != nil {
+	if err := a.ensureCommittedProfileContextPreferences(planned); err != nil {
 		return err
 	}
-	if err := preferenceStore.ApplyInitialPreferences(codexModes, claudeModes); err != nil {
-		return fmt.Errorf("write initial profile preferences: %w", err)
-	}
 
-	selectionDiagnostics, err := a.migrateDurableProfileSelections(knownRevisions)
+	selectionDiagnostics, err := a.migrateDurableProfileSelections(knownRevisions, knownOpenCodeRevisions, needsV1)
 	if err != nil {
 		return err
 	}
 	diagnostics = append(diagnostics, selectionDiagnostics...)
 	planned.Version = currentConfigVersionValue()
 	planned.Codex.ProfileCatalogMigrationVersion = profileCatalogMigrationVersion
-	planned.Codex.MigrationDiagnostics = diagnostics
+	if needsV1 {
+		planned.Codex.MigrationDiagnostics = diagnostics
+	}
 	if err := config.WriteAppConfig(loaded.Path, planned); err != nil {
 		return fmt.Errorf("commit profile catalog migration: %w", err)
 	}
@@ -117,6 +157,7 @@ func (a *App) runProfileCatalogMigrationLocked() error {
 	a.syncAntigravityAvailabilityLocked(planned)
 	a.syncDeepSeekProfilesCatalogLocked(planned)
 	a.materializeBotCapabilitySettingsStateLocked()
+	a.materializeSurfaceResumeStateLocked()
 	a.syncSurfaceResumeStateLocked(nil)
 	a.mu.Unlock()
 	return nil
@@ -217,15 +258,17 @@ func (a *App) verifyProfileMigrationStoresWritable() error {
 	return nil
 }
 
-func (a *App) migrateDurableProfileSelections(knownRevisions map[string]uint64) ([]config.CodexProfileMigrationDiagnostic, error) {
+func (a *App) migrateDurableProfileSelections(knownRevisions, knownOpenCodeRevisions map[string]uint64, includeDiagnostics bool) ([]config.CodexProfileMigrationDiagnostic, error) {
 	diagnostics := make([]config.CodexProfileMigrationDiagnostic, 0)
 	botEntries := a.botCapabilitySettingsState.store.Entries()
 	botRecords := make([]state.BotCapabilitySettingsRecord, 0, len(botEntries))
 	for _, record := range botEntries {
 		record.CodexProfileID = state.NormalizeCodexProfileID(record.CodexProfileID)
 		record.LegacyCodexProviderID = ""
-		if _, ok := knownRevisions[record.CodexProfileID]; !ok {
-			diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: record.CodexProfileID, Code: "profile_not_found"})
+		if includeDiagnostics {
+			if _, ok := knownRevisions[record.CodexProfileID]; !ok {
+				diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: record.CodexProfileID, Code: "profile_not_found"})
+			}
 		}
 		botRecords = append(botRecords, record)
 	}
@@ -239,18 +282,40 @@ func (a *App) migrateDurableProfileSelections(knownRevisions map[string]uint64) 
 		entry.LegacyCodexProviderID = ""
 		revision, known := knownRevisions[entry.CodexProfileID]
 		if !known {
-			diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: entry.CodexProfileID, Code: "profile_not_found"})
+			if includeDiagnostics {
+				diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: entry.CodexProfileID, Code: "profile_not_found"})
+			}
 			entry.CodexAdmissionRef = nil
 		}
 		selectionConflict := entry.CodexProfileSelectionStatus == surfaceresume.CodexProfileSelectionStatusConflict
 		if selectionConflict {
-			diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: entry.CodexProfileID, Code: surfaceresume.CodexProfileSelectionStatusConflict})
+			if includeDiagnostics {
+				diagnostics = append(diagnostics, config.CodexProfileMigrationDiagnostic{ProfileID: entry.CodexProfileID, Code: surfaceresume.CodexProfileSelectionStatusConflict})
+			}
 			entry.CodexAdmissionRef = nil
 		}
 		if known && !selectionConflict && strings.TrimSpace(entry.ResumeThreadID) != "" && agentproto.NormalizeBackend(agentproto.Backend(entry.Backend)) == agentproto.BackendCodex {
+			prefRev := uint64(1)
+			if entry.CodexAdmissionRef != nil && entry.CodexAdmissionRef.ContextPreferenceRef.Revision > 0 {
+				prefRev = entry.CodexAdmissionRef.ContextPreferenceRef.Revision
+			}
 			entry.CodexAdmissionRef = &state.CodexAdmissionRef{
 				ProfileRef:           state.CodexProfileRef{ID: entry.CodexProfileID, Revision: revision},
-				ContextPreferenceRef: state.CodexContextPreferenceRef{ProfileID: entry.CodexProfileID, Revision: 1},
+				ContextPreferenceRef: state.CodexContextPreferenceRef{ProfileID: entry.CodexProfileID, Revision: prefRev},
+			}
+		}
+		if entry.OpenCodeAdmissionRef != nil {
+			opID := strings.TrimSpace(entry.OpenCodeProfileID)
+			if opID == "" {
+				opID = entry.OpenCodeAdmissionRef.ProfileRef.ID
+			}
+			opID = state.NormalizeOpenCodeProfileID(opID)
+			if ocRev, ocKnown := knownOpenCodeRevisions[opID]; ocKnown {
+				entry.OpenCodeAdmissionRef = &state.OpenCodeAdmissionRef{
+					ProfileRef: state.OpenCodeProfileRef{ID: opID, Revision: ocRev},
+				}
+			} else {
+				entry.OpenCodeAdmissionRef = nil
 			}
 		}
 		surfaceEntries[key] = entry

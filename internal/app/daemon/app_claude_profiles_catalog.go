@@ -21,13 +21,17 @@ func materializeClaudeProfileRecordsWithNativeAvailability(
 	records := make([]state.ClaudeProfileRecord, 0, len(profiles))
 	systemDefaultReasoningEffort = state.NormalizeClaudeReasoningEffort(systemDefaultReasoningEffort)
 	for _, profile := range profiles {
-		reasoningEffort := strings.TrimSpace(profile.ReasoningEffort)
+		expanded := profile.ClaudeProfileConfig
+		statusCode := ""
+		if !profile.BuiltIn {
+			expanded, _, statusCode = config.ExpandClaudeProfile(cfg, profile.ClaudeProfileConfig)
+		}
+		reasoningEffort := strings.TrimSpace(expanded.ReasoningEffort)
 		if reasoningEffort == "" {
 			reasoningEffort = systemDefaultReasoningEffort
 		}
-		statusCode := ""
-		available := true
-		if profile.BuiltIn && !nativeAvailable {
+		available := statusCode == ""
+		if (profile.BuiltIn || config.NormalizeClaudeAuthMode(expanded.AuthMode) == config.ClaudeAuthModeInherit) && !nativeAvailable {
 			available = false
 			statusCode = strings.TrimSpace(nativeStatusCode)
 			if statusCode == "" {
@@ -35,8 +39,8 @@ func materializeClaudeProfileRecordsWithNativeAvailability(
 			}
 		}
 		records = append(records, state.NormalizeClaudeProfileRecord(state.ClaudeProfileRecord{
-			ID:              strings.TrimSpace(profile.ID),
-			Name:            strings.TrimSpace(profile.Name),
+			ID:              strings.TrimSpace(expanded.ID),
+			Name:            strings.TrimSpace(expanded.Name),
 			ReasoningEffort: reasoningEffort,
 			StatusCode:      statusCode,
 			Available:       available,

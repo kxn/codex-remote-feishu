@@ -20,6 +20,7 @@ func TestFeishuConfigFlowRegistryRoundTrip(t *testing.T) {
 		{commandID: FeishuCommandClaudeProfile, actionKind: ActionClaudeProfileCommand, bareCommand: "/claudeprofile", intentKind: FeishuUIIntentShowClaudeProfileCatalog},
 		{commandID: FeishuCommandOpenCodeProfile, actionKind: ActionOpenCodeProfileCommand, bareCommand: "/opencodeprofile", intentKind: FeishuUIIntentShowOpenCodeProfileCatalog},
 		{commandID: FeishuCommandDeepSeekProfile, actionKind: ActionDeepSeekProfileCommand, bareCommand: "/deepseekprofile", intentKind: FeishuUIIntentShowDeepSeekProfileCatalog},
+		{commandID: FeishuCommandAntigravityProfile, actionKind: ActionAntigravityProfileCommand, bareCommand: "/antigravityprofile", intentKind: FeishuUIIntentShowAntigravityProfileCatalog},
 		{commandID: FeishuCommandGoal, actionKind: ActionGoalCommand, bareCommand: "/goal", intentKind: FeishuUIIntentShowGoalCatalog},
 		{commandID: FeishuCommandAutoWhip, actionKind: ActionAutoWhipCommand, bareCommand: "/autowhip", intentKind: FeishuUIIntentShowAutoWhipCatalog},
 		{commandID: FeishuCommandAutoContinue, actionKind: ActionAutoContinueCommand, bareCommand: "/autocontinue", intentKind: FeishuUIIntentShowAutoContinueCatalog},

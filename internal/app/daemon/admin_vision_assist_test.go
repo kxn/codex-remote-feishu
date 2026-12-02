@@ -64,8 +64,42 @@ func TestAdminVisionAssistReadWrite(t *testing.T) {
 	if err := json.NewDecoder(loaded.Body).Decode(&loadedResponse); err != nil {
 		t.Fatalf("decode reloaded: %v", err)
 	}
-	if !loadedResponse.HasAPIKey || loadedResponse.Settings.Model != "gpt-v2" {
+	if !loadedResponse.HasAPIKey || !loadedResponse.HasInlineAPIKey || loadedResponse.Settings.Model != "gpt-v2" {
 		t.Fatalf("expected api key preserved and model updated, got %#v", loadedResponse)
+	}
+
+	// 绑定带 key 的 provider（无 inline key）时 hasAPIKey=true 而 hasInlineAPIKey=false，且 Anthropic BaseURL 自动补全 /v1。
+	cfgWithProvider := config.DefaultAppConfig()
+	cfgWithProvider.ModelProviders = []config.ModelProviderConfig{
+		{
+			ID:                   "mp_anth",
+			Revision:             1,
+			CredentialGeneration: 1,
+			ConnectionGeneration: 1,
+			Name:                 "Anthropic",
+			Protocol:             config.ModelProviderProtocolAnthropicMessages,
+			BaseURL:              "https://anth.example",
+			APIKey:               "provider-key",
+		},
+	}
+	cfgWithProvider.VisionAssist = config.VisionAssistSettings{
+		ProviderID: "mp_anth",
+		Model:      "claude-sonnet",
+	}
+	providerApp, _ := newFeishuAdminTestApp(t, cfgWithProvider, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	provRespRec := performAdminRequest(t, providerApp, http.MethodGet, "/api/admin/vision-assist", "")
+	if provRespRec.Code != http.StatusOK {
+		t.Fatalf("provider GET status = %d body=%s", provRespRec.Code, provRespRec.Body.String())
+	}
+	var provResp visionAssistResponse
+	if err := json.NewDecoder(provRespRec.Body).Decode(&provResp); err != nil {
+		t.Fatalf("decode provider GET: %v", err)
+	}
+	if !provResp.HasAPIKey || provResp.HasInlineAPIKey {
+		t.Fatalf("expected hasAPIKey=true and hasInlineAPIKey=false, got %#v", provResp)
+	}
+	if provResp.Settings.BaseURL != "https://anth.example/v1" {
+		t.Fatalf("expected /v1 suffix on anthropic provider baseURL, got %q", provResp.Settings.BaseURL)
 	}
 }
 

@@ -53,6 +53,7 @@ type InstanceHello struct {
 	ClaudeReasoningEffort        string  `json:"claudeReasoningEffort,omitempty"`
 	OpenCodeProfileID            string  `json:"openCodeProfileId,omitempty"`
 	OpenCodeRuntimeAccessMode    string  `json:"openCodeRuntimeAccessMode,omitempty"`
+	AntigravityProfileID         string  `json:"antigravityProfileId,omitempty"`
 	AntigravityRuntimeAccessMode string  `json:"antigravityRuntimeAccessMode,omitempty"`
 	DeepSeekProfileID            string  `json:"deepSeekProfileId,omitempty"`
 	DeepSeekRuntimeAccessMode    string  `json:"deepSeekRuntimeAccessMode,omitempty"`

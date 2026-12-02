@@ -80,7 +80,7 @@ export function useConfigEditorSection<TItem extends ConfigEditorItem, TDraft>(
     }
     if (activeItem.builtIn) {
       setEditorMode("built-in");
-      setDraft(createEmptyDraft());
+      setDraft(createDraftFromItem(activeItem));
       return;
     }
     setEditorMode("edit");
@@ -92,7 +92,7 @@ export function useConfigEditorSection<TItem extends ConfigEditorItem, TDraft>(
   function selectPersistedItem(item: TItem) {
     setActiveItemID(item.id);
     setEditorMode(item.builtIn ? "built-in" : "edit");
-    setDraft(item.builtIn ? createEmptyDraft() : createDraftFromItem(item));
+    setDraft(createDraftFromItem(item));
   }
 
   function startCreateBlank() {
@@ -111,7 +111,7 @@ export function useConfigEditorSection<TItem extends ConfigEditorItem, TDraft>(
     if (fallbackItem.builtIn) {
       setActiveItemID(fallbackItem.id);
       setEditorMode("built-in");
-      setDraft(createEmptyDraft());
+      setDraft(createDraftFromItem(fallbackItem));
       setDetailNotice(null);
       return;
     }
@@ -124,7 +124,7 @@ export function useConfigEditorSection<TItem extends ConfigEditorItem, TDraft>(
     if (item.builtIn) {
       setActiveItemID(item.id);
       setEditorMode("built-in");
-      setDraft(createEmptyDraft());
+      setDraft(createDraftFromItem(item));
       return;
     }
     selectPersistedItem(item);
@@ -139,7 +139,7 @@ export function useConfigEditorSection<TItem extends ConfigEditorItem, TDraft>(
     if (nextSelected.builtIn) {
       setActiveItemID(nextSelected.id);
       setEditorMode("built-in");
-      setDraft(createEmptyDraft());
+      setDraft(createDraftFromItem(nextSelected));
       return;
     }
     selectPersistedItem(nextSelected);

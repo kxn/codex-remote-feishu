@@ -415,10 +415,16 @@ func TestDeepSeekAuditDefaultProbeDuplicateConflictResumeResetAndEnvClean(t *tes
 	}
 
 	// Duplicate profile name returns 409 duplicate_deepseek_profile_name.
-	_ = performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"DupDS","providerType":"deepseek_official"}`)
-	dupRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"dupds","providerType":"deepseek_official"}`)
+	_ = performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"DupDS","providerType":"openai_compatible","baseURL":"https://api.example.com/v1","model":"deepseek-chat"}`)
+	dupRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"dupds","providerType":"openai_compatible","baseURL":"https://api.example.com/v1","model":"deepseek-chat"}`)
 	if dupRec.Code != http.StatusConflict || !strings.Contains(dupRec.Body.String(), "duplicate_deepseek_profile_name") {
 		t.Fatalf("expected 409 duplicate_deepseek_profile_name, got %d body=%s", dupRec.Code, dupRec.Body.String())
+	}
+
+	// Reject creating new inline profiles with deepseek_official.
+	officialRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"BlockedOfficial","providerType":"deepseek_official"}`)
+	if officialRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when creating inline deepseek_official profile, got %d body=%s", officialRec.Code, officialRec.Body.String())
 	}
 
 	// Non-DeepSeek surface remembering custom profile still blocks delete & deduplicates surface_desired.
@@ -470,5 +476,65 @@ func TestDeepSeekAuditDefaultProbeDuplicateConflictResumeResetAndEnvClean(t *tes
 	entry, ok := app.surfaceResumeRuntime.store.Get("surface-reset-1")
 	if !ok || entry.ResumeThreadID != "" || entry.ResumeHeadless {
 		t.Fatalf("expected ResumeThreadID/ResumeHeadless cleared after detached DeepSeek profile switch, got %#v", entry)
+	}
+
+	// Clearing providerId on a provider-bound profile without specifying providerType must be rejected (cannot fall back to deepseek_official).
+	provCreate := performAdminRequest(t, app, http.MethodPost, "/api/admin/model-providers", `{
+		"name": "DS Chat GW",
+		"protocol": "openai_chat",
+		"baseURL": "https://ds-gw.example/v1",
+		"apiKey": "sk-ds-gw"
+	}`)
+	if provCreate.Code != http.StatusCreated {
+		t.Fatalf("create provider status = %d body=%s", provCreate.Code, provCreate.Body.String())
+	}
+	var provResp modelProviderResponse
+	_ = json.NewDecoder(provCreate.Body).Decode(&provResp)
+
+	respCreate := performAdminRequest(t, app, http.MethodPost, "/api/admin/model-providers", `{
+		"name": "CX Responses GW",
+		"protocol": "openai_responses",
+		"baseURL": "https://cx-gw.example/v1",
+		"apiKey": "sk-cx-gw"
+	}`)
+	if respCreate.Code != http.StatusCreated {
+		t.Fatalf("create responses provider status = %d body=%s", respCreate.Code, respCreate.Body.String())
+	}
+	var respProv modelProviderResponse
+	_ = json.NewDecoder(respCreate.Body).Decode(&respProv)
+
+	missingProvRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", `{"name":"Missing Prov","sourceKind":"provider","providerId":"mp-missing","model":"deepseek-chat"}`)
+	if missingProvRec.Code != http.StatusNotFound || !strings.Contains(missingProvRec.Body.String(), "model_provider_not_found") {
+		t.Fatalf("expected 404 model_provider_not_found, got %d body=%s", missingProvRec.Code, missingProvRec.Body.String())
+	}
+	incompatRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", fmt.Sprintf(`{"name":"Incompat Prov","sourceKind":"provider","providerId":%q,"model":"deepseek-chat"}`, respProv.Provider.ID))
+	if incompatRec.Code != http.StatusBadRequest || !strings.Contains(incompatRec.Body.String(), "model_provider_protocol_incompatible") {
+		t.Fatalf("expected 400 model_provider_protocol_incompatible, got %d body=%s", incompatRec.Code, incompatRec.Body.String())
+	}
+
+	boundCreate := performAdminRequest(t, app, http.MethodPost, "/api/admin/deepseek/profiles", fmt.Sprintf(`{"name":"DS_Canon","sourceKind":"provider","providerId":%q,"model":"deepseek-chat"}`, provResp.Provider.ID))
+	if boundCreate.Code != http.StatusCreated {
+		t.Fatalf("create bound deepseek profile status = %d body=%s", boundCreate.Code, boundCreate.Body.String())
+	}
+	var boundResp deepSeekProfileResponse
+	_ = json.NewDecoder(boundCreate.Body).Decode(&boundResp)
+	clearProvRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/deepseek/profiles/"+boundResp.Profile.ID, `{"sourceKind":"custom","providerId":""}`)
+	if clearProvRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting providerId clear without providerType, got %d body=%s", clearProvRec.Code, clearProvRec.Body.String())
+	}
+
+	// Canonical ref matching covers uppercase/underscore variants (e.g. ds_canon vs ds-canon).
+	app.service.MaterializeSurfaceResumeWithDeepSeekProfile("surface-canon-ds", "gw-1", "chat-canon", "user-1", "normal", agentproto.BackendDeepSeek, strings.ToUpper(strings.ReplaceAll(boundResp.Profile.ID, "-", "_")), "", "")
+	app.adminConfigMu.Lock()
+	canonRefs := app.deepSeekProfileReferencesLocked(boundResp.Profile.ID)
+	app.adminConfigMu.Unlock()
+	foundCanon := false
+	for _, ref := range canonRefs {
+		if ref.Kind == "surface_desired" && ref.Name == "surface-canon-ds" {
+			foundCanon = true
+		}
+	}
+	if !foundCanon {
+		t.Fatalf("expected canonical DeepSeek ref match for %q, got %#v", boundResp.Profile.ID, canonRefs)
 	}
 }

@@ -5,6 +5,8 @@ import type {
   CodexProfileSummary,
   DeepSeekProfileSummary,
   DeepSeekSettingsResponse,
+  AntigravityProfileSummary,
+  ModelProviderSummary,
   FeishuAppAutoConfigPlan,
   FeishuAppAutoConfigPlanResponse,
   FeishuAppSummary,
@@ -556,6 +558,51 @@ export function makeLogsStorageStatus(
     rootDir: "/tmp/logs",
     fileCount: 0,
     totalBytes: 0,
+    ...overrides,
+  };
+}
+
+export function makeModelProvider(
+  overrides: Partial<ModelProviderSummary> = {},
+): ModelProviderSummary {
+  const protocol = overrides.protocol ?? "openai_chat";
+  return {
+    id: "mp_test",
+    revision: 1,
+    etag: '"model-provider:mp_test:1"',
+    name: "Test Provider",
+    protocol,
+    supportedBackends:
+      overrides.supportedBackends ??
+      (protocol === "openai_responses"
+        ? ["codex", "vision"]
+        : protocol === "anthropic_messages"
+          ? ["claude", "deepseek", "vision"]
+          : protocol === "google_gemini"
+            ? ["opencode", "vision"]
+            : ["opencode", "deepseek", "vision"]),
+    baseURL: "https://api.example.com/v1",
+    hasAPIKey: true,
+    extraModels: [],
+    referenceCount: 0,
+    ...overrides,
+  };
+}
+
+export function makeAntigravityProfile(
+  overrides: Partial<AntigravityProfileSummary> = {},
+): AntigravityProfileSummary {
+  const builtIn = overrides.builtIn ?? true;
+  return {
+    id: builtIn ? "default" : "agp_custom",
+    name: builtIn ? "本机默认" : "Gemini Thinking",
+    model: builtIn ? "" : "gemini-2.5-pro",
+    reasoningEffort: "",
+    instruction: "",
+    builtIn,
+    available: true,
+    editable: !builtIn,
+    deletable: !builtIn,
     ...overrides,
   };
 }

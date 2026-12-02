@@ -24,6 +24,9 @@ const (
 	DeepSeekProviderOpenAICompatible    = "openai_compatible"
 	DeepSeekProviderAnthropicCompatible = "anthropic_compatible"
 
+	DeepSeekSourceKindNative   = "native"
+	DeepSeekSourceKindProvider = "provider"
+
 	DeepSeekConfiguredBinaryEnv    = "CODEX_REMOTE_DEEPSEEK_BINARY"
 	DeepSeekBinaryEnv              = "DSH_BIN"
 	DeepSeekAltBinaryEnv           = "DEEPSEEK_BIN"
@@ -50,6 +53,8 @@ type DeepSeekSettings struct {
 type DeepSeekProfileConfig struct {
 	ID              string   `json:"id,omitempty"`
 	Name            string   `json:"name,omitempty"`
+	SourceKind      string   `json:"sourceKind,omitempty"`
+	ProviderID      string   `json:"providerId,omitempty"`
 	ProviderType    string   `json:"providerType,omitempty"`
 	BaseURL         string   `json:"baseURL,omitempty"`
 	APIKey          string   `json:"apiKey,omitempty"`
@@ -136,11 +141,22 @@ func normalizeDeepSeekExtraModels(primary string, extras []string) []string {
 	return out
 }
 
-func NormalizeDeepSeekProfileConfig(profile DeepSeekProfileConfig) DeepSeekProfileConfig {
-	providerType := NormalizeDeepSeekProviderType(profile.ProviderType)
-	if providerType == "" {
-		providerType = DeepSeekProviderDeepSeekOfficial
+// NormalizeDeepSeekSourceKind normalizes DeepSeek profile source kind to native or provider.
+func NormalizeDeepSeekSourceKind(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case DeepSeekSourceKindNative:
+		return DeepSeekSourceKindNative
+	default:
+		return DeepSeekSourceKindProvider
 	}
+}
+
+func NormalizeDeepSeekProfileConfig(profile DeepSeekProfileConfig) DeepSeekProfileConfig {
+	sourceKind := NormalizeDeepSeekSourceKind(profile.SourceKind)
+	providerID := strings.TrimSpace(profile.ProviderID)
+	providerType := NormalizeDeepSeekProviderType(profile.ProviderType)
+	baseURL := strings.TrimRight(strings.TrimSpace(profile.BaseURL), "/")
+	apiKey := strings.TrimSpace(profile.APIKey)
 	contextWindow := profile.ContextWindow
 	if contextWindow < 0 {
 		contextWindow = 0
@@ -154,12 +170,27 @@ func NormalizeDeepSeekProfileConfig(profile DeepSeekProfileConfig) DeepSeekProfi
 	if thinkingFormat != "deepseek" && thinkingFormat != "openai" && thinkingFormat != "qwen" {
 		thinkingFormat = ""
 	}
+	if sourceKind == DeepSeekSourceKindNative {
+		providerID = ""
+		providerType = ""
+		baseURL = ""
+		apiKey = ""
+		thinkingFormat = ""
+	} else if providerID != "" {
+		providerType = ""
+		baseURL = ""
+		apiKey = ""
+	} else if providerType == "" {
+		providerType = DeepSeekProviderDeepSeekOfficial
+	}
 	return DeepSeekProfileConfig{
 		ID:              strings.TrimSpace(profile.ID),
 		Name:            strings.TrimSpace(profile.Name),
+		SourceKind:      sourceKind,
+		ProviderID:      providerID,
 		ProviderType:    providerType,
-		BaseURL:         strings.TrimRight(strings.TrimSpace(profile.BaseURL), "/"),
-		APIKey:          strings.TrimSpace(profile.APIKey),
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
 		Model:           model,
 		ExtraModels:     normalizeDeepSeekExtraModels(model, profile.ExtraModels),
 		ThinkingFormat:  thinkingFormat,
@@ -181,6 +212,11 @@ func NormalizeDeepSeekProfiles(profiles []DeepSeekProfileConfig) []DeepSeekProfi
 	}
 	for _, profile := range profiles {
 		current := NormalizeDeepSeekProfileConfig(profile)
+		if current.SourceKind != DeepSeekSourceKindNative && current.ProviderID != "" {
+			current.ProviderType = ""
+			current.BaseURL = ""
+			current.APIKey = ""
+		}
 		current.ID = nextDeepSeekProfileID(current.ID, current.Name, used)
 		if current.Name == "" {
 			current.Name = current.ID
@@ -207,6 +243,15 @@ func ValidateDeepSeekProfiles(profiles []DeepSeekProfileConfig) error {
 			return fmt.Errorf("deepseek profile name %q already exists", p.Name)
 		}
 		seenNames[key] = struct{}{}
+		if p.SourceKind == DeepSeekSourceKindNative {
+			continue
+		}
+		if p.ProviderID != "" {
+			if len(p.ProviderID) > 128 || hasUnsafeProfileText(p.ProviderID) {
+				return fmt.Errorf("deepseek profile %q has invalid providerId", p.Name)
+			}
+			continue
+		}
 		if p.BaseURL != "" {
 			parsed, err := url.Parse(p.BaseURL)
 			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
@@ -223,10 +268,54 @@ func ValidateDeepSeekProfiles(profiles []DeepSeekProfileConfig) error {
 	return nil
 }
 
+// ExpandDeepSeekProfile resolves a stored DeepSeek profile against cfg.ModelProviders.
+func ExpandDeepSeekProfile(cfg AppConfig, profile DeepSeekProfileConfig) (DeepSeekProfileConfig, *ModelProviderConfig, string) {
+	profile = NormalizeDeepSeekProfileConfig(profile)
+	if profile.SourceKind == DeepSeekSourceKindNative {
+		return profile, nil, ""
+	}
+	if profile.ProviderID == "" {
+		if (profile.ProviderType == DeepSeekProviderOpenAICompatible || profile.ProviderType == DeepSeekProviderAnthropicCompatible) &&
+			(profile.BaseURL == "" || profile.Model == "") {
+			return profile, nil, "profile_definition_incomplete"
+		}
+		return profile, nil, ""
+	}
+	// 始终先清除内联残余字段，避免 provider 缺失或不兼容时误用旧凭据。
+	profile.ProviderType = ""
+	profile.BaseURL = ""
+	profile.APIKey = ""
+	provider, ok := FindModelProvider(cfg.ModelProviders, profile.ProviderID)
+	if !ok {
+		return profile, nil, "provider_not_found"
+	}
+	if !ModelProviderSupportsBackend(provider.Protocol, "deepseek") {
+		return profile, &provider, "provider_protocol_incompatible"
+	}
+	switch provider.Protocol {
+	case ModelProviderProtocolOpenAIChat:
+		profile.ProviderType = DeepSeekProviderOpenAICompatible
+	case ModelProviderProtocolAnthropicMessages:
+		profile.ProviderType = DeepSeekProviderAnthropicCompatible
+	case ModelProviderProtocolLegacyDeepSeekOfficial:
+		profile.ProviderType = DeepSeekProviderDeepSeekOfficial
+	}
+	profile.BaseURL = provider.BaseURL
+	profile.APIKey = provider.APIKey
+	mergedExtras := append(append([]string(nil), profile.ExtraModels...), provider.ExtraModels...)
+	profile.ExtraModels = normalizeDeepSeekExtraModels(profile.Model, mergedExtras)
+	if (profile.ProviderType == DeepSeekProviderOpenAICompatible || profile.ProviderType == DeepSeekProviderAnthropicCompatible) &&
+		(profile.BaseURL == "" || profile.Model == "") {
+		return profile, &provider, "profile_definition_incomplete"
+	}
+	return profile, &provider, ""
+}
+
 func ListDeepSeekProfiles(cfg AppConfig) []DeepSeekProfile {
 	profiles := []DeepSeekProfile{BuiltInDeepSeekProfile()}
 	for _, profile := range NormalizeDeepSeekProfiles(cfg.DeepSeek.Profiles) {
-		profiles = append(profiles, DeepSeekProfile{DeepSeekProfileConfig: profile})
+		expanded, _, _ := ExpandDeepSeekProfile(cfg, profile)
+		profiles = append(profiles, DeepSeekProfile{DeepSeekProfileConfig: expanded})
 	}
 	return profiles
 }
@@ -245,16 +334,22 @@ func IndexOfDeepSeekProfile(profiles []DeepSeekProfileConfig, profileID string) 
 }
 
 func ResolveDeepSeekProfile(cfg AppConfig, profileID string) (DeepSeekProfile, bool) {
+	profile, _, ok := ResolveDeepSeekProfileWithStatus(cfg, profileID)
+	return profile, ok
+}
+
+func ResolveDeepSeekProfileWithStatus(cfg AppConfig, profileID string) (DeepSeekProfile, string, bool) {
 	profileID = CanonicalDeepSeekProfileID(profileID)
 	if profileID == "" || profileID == DeepSeekDefaultProfileID {
-		return BuiltInDeepSeekProfile(), true
+		return BuiltInDeepSeekProfile(), "", true
 	}
 	for _, profile := range NormalizeDeepSeekProfiles(cfg.DeepSeek.Profiles) {
 		if CanonicalDeepSeekProfileID(profile.ID) == profileID {
-			return DeepSeekProfile{DeepSeekProfileConfig: profile}, true
+			expanded, _, status := ExpandDeepSeekProfile(cfg, profile)
+			return DeepSeekProfile{DeepSeekProfileConfig: expanded}, status, true
 		}
 	}
-	return DeepSeekProfile{}, false
+	return DeepSeekProfile{}, "", false
 }
 
 func nextDeepSeekProfileID(id, name string, used map[string]struct{}) string {

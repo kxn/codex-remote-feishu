@@ -65,10 +65,10 @@ func ClaudeProfileRuntimeSettings(profile ClaudeProfile) ClaudeRuntimeSettings {
 		return ClaudeRuntimeSettings{}
 	}
 	settings := ClaudeRuntimeSettings{Env: map[string]string{}}
-	if value := strings.TrimSpace(profile.BaseURL); value != "" {
-		settings.Env[ClaudeBaseURLEnv] = value
-	}
-	if NormalizeClaudeAuthMode(profile.AuthMode) == ClaudeAuthModeAuthToken {
+	if NormalizeClaudeAuthMode(profile.AuthMode) != ClaudeAuthModeInherit {
+		if value := strings.TrimSpace(profile.BaseURL); value != "" {
+			settings.Env[ClaudeBaseURLEnv] = value
+		}
 		if value := strings.TrimSpace(profile.AuthToken); value != "" {
 			settings.Env[ClaudeAuthTokenEnv] = value
 		}

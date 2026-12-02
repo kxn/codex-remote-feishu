@@ -18,7 +18,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
-	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -35,6 +34,7 @@ type teamCarrierSlot struct {
 	carrierInstanceID   string
 	backend             agentproto.Backend
 	modelProfile        string
+	profileFingerprint  string
 	worktreePath        string
 	worktreeInfo        os.FileInfo
 	sessionID           string
@@ -165,24 +165,25 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	}
 
 	slot := &teamCarrierSlot{
-		runID:             req.RunID,
-		projectID:         req.ProjectID,
-		roleID:            req.RoleID,
-		taskID:            req.TaskID,
-		taskIsolated:      req.TaskIsolated,
-		instanceID:        instanceID,
-		carrierInstanceID: instanceID,
-		backend:           backend,
-		modelProfile:      req.ModelProfile,
-		worktreePath:      req.WorktreePath,
-		worktreeInfo:      statOptionalDir(req.WorktreePath),
-		sessionID:         strings.TrimSpace(req.SessionID),
-		standingPrompt:    req.StandingPrompt,
-		roleHomeDir:       strings.TrimSpace(req.RoleHomeDir),
-		isDirectChat:      req.IsDirectChat,
-		dmSink:            sink,
-		tokenFilePath:     strings.TrimSpace(req.TokenFilePath),
-		helloCh:           make(chan struct{}),
+		runID:              req.RunID,
+		projectID:          req.ProjectID,
+		roleID:             req.RoleID,
+		taskID:             req.TaskID,
+		taskIsolated:       req.TaskIsolated,
+		instanceID:         instanceID,
+		carrierInstanceID:  instanceID,
+		backend:            backend,
+		modelProfile:       req.ModelProfile,
+		profileFingerprint: teamProfileFingerprint(r.app, backend, req.ModelProfile),
+		worktreePath:       req.WorktreePath,
+		worktreeInfo:       statOptionalDir(req.WorktreePath),
+		sessionID:          strings.TrimSpace(req.SessionID),
+		standingPrompt:     req.StandingPrompt,
+		roleHomeDir:        strings.TrimSpace(req.RoleHomeDir),
+		isDirectChat:       req.IsDirectChat,
+		dmSink:             sink,
+		tokenFilePath:      strings.TrimSpace(req.TokenFilePath),
+		helloCh:            make(chan struct{}),
 	}
 	r.mu.Lock()
 	r.slots[instanceID] = slot
@@ -284,31 +285,15 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 			launchArgs = projectedArgs
 		}
 	case agentproto.BackendAntigravity:
-		promptMode := r.app.effectiveAntigravityPromptInjectionMode(env)
+		preparedEnv, promptMode, prepErr := prepareAntigravityTeamLaunch(r.app, env, cfg.Paths.StateDir, req)
+		if prepErr != nil {
+			cleanupSlot()
+			return 0, prepErr
+		}
 		r.mu.Lock()
 		slot.promptInjectionMode = promptMode
 		r.mu.Unlock()
-		env = config.UpsertEnvValue(env, config.AntigravityRuntimeAccessModeEnv, agentproto.AccessModeFullAccess)
-		env = config.UpsertEnvValue(env, config.AntigravityPromptInjectionModeEnv, promptMode)
-		if promptMode == config.AntigravityPromptInjectionAppend {
-			env = envutil.Remove(env, config.AntigravityRuleDirEnv)
-			env = mergeTeamAppendSystemPrompt(env, config.AntigravityAppendSystemPromptEnv, req.StandingPrompt)
-		} else {
-			env = envutil.Remove(env, config.AntigravityAppendSystemPromptEnv)
-			ruleDir, err := syncAntigravityTeamRuleFile(antigravityTeamRuleDir(cfg.Paths.StateDir, req), req.StandingPrompt)
-			if err != nil {
-				cleanupSlot()
-				return 0, fmt.Errorf("prepare antigravity team rule file: %w", err)
-			}
-			if ruleDir != "" {
-				env = config.UpsertEnvValue(env, config.AntigravityRuleDirEnv, ruleDir)
-			} else {
-				env = envutil.Remove(env, config.AntigravityRuleDirEnv)
-			}
-		}
-		if model := strings.TrimSpace(req.ModelProfile); model != "" && !strings.EqualFold(model, "default") {
-			env = config.UpsertEnvValue(env, config.AntigravityModelEnv, model)
-		}
+		env = preparedEnv
 	case agentproto.BackendDeepSeek:
 		preparedEnv, prepErr := prepareDeepSeekTeamLaunchEnv(r.app, env, req)
 		if prepErr != nil {

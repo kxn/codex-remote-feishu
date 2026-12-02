@@ -44,7 +44,7 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 			case agentproto.BackendOpenCode:
 				return state.NormalizeDesiredOpenCodeProfileID(record.OpenCodeProfileID)
 			case agentproto.BackendAntigravity:
-				return "default"
+				return state.NormalizeDesiredAntigravityProfileID(record.AntigravityProfileID)
 			case agentproto.BackendDeepSeek:
 				return state.NormalizeDesiredDeepSeekProfileID(record.DeepSeekProfileID)
 			default:
@@ -58,7 +58,7 @@ func (s *Service) surfaceProfileIDForBackend(surface *state.SurfaceConsoleRecord
 	case agentproto.BackendOpenCode:
 		return s.surfaceOpenCodeProfileID(surface)
 	case agentproto.BackendAntigravity:
-		return "default"
+		return s.surfaceAntigravityProfileID(surface)
 	case agentproto.BackendDeepSeek:
 		return s.surfaceDeepSeekProfileID(surface)
 	default:
@@ -90,18 +90,25 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 		return validateResolvedCatalogProfile(agentproto.BackendOpenCode, "OpenCode Profile", profileID, ok, profile.ID, func() string { return openCodeProfileDisplayName(profile) }, profile.Available, func() string { return openCodeProfileUnavailableReasonText(profile) })
 	case agentproto.BackendAntigravity:
 		avail := s.root.AntigravityAvailability
-		if !avail.Checked || avail.BinaryResolved {
+		if avail.Checked && !avail.BinaryResolved {
+			reason := "当前宿主机未检测到可用的 Antigravity (agy) 可执行文件。"
+			if errText := strings.TrimSpace(avail.ErrorMessage); errText != "" {
+				reason = fmt.Sprintf("Antigravity (agy) 当前不可用：%s", errText)
+			}
+			issue := profileIssueMetadataForBackend(agentproto.BackendAntigravity)
+			issue.CommandID = control.FeishuCommandMode
+			issue.SlashCommand = "/mode"
+			issue.ProfileID = s.surfaceProfileIDForBackend(surface, agentproto.BackendAntigravity)
+			issue.ProfileName = issue.ProfileID
+			issue.Reason = reason
+			return issue, false
+		}
+		if len(s.root.AntigravityProfiles) == 0 {
 			return surfaceProfileDriftIssue{}, true
 		}
-		reason := "当前宿主机未检测到可用的 Antigravity (agy) 可执行文件。"
-		if errText := strings.TrimSpace(avail.ErrorMessage); errText != "" {
-			reason = fmt.Sprintf("Antigravity (agy) 当前不可用：%s", errText)
-		}
-		issue := profileIssueMetadataForBackend(agentproto.BackendAntigravity)
-		issue.ProfileID = "default"
-		issue.ProfileName = "default"
-		issue.Reason = reason
-		return issue, false
+		profileID := s.surfaceProfileIDForBackend(surface, agentproto.BackendAntigravity)
+		profile, ok := s.resolveAntigravityProfileSelection(profileID)
+		return validateResolvedCatalogProfile(agentproto.BackendAntigravity, "Antigravity Profile", profileID, ok, profile.ID, func() string { return antigravityProfileDisplayName(profile) }, profile.Available, func() string { return antigravityProfileUnavailableReasonText(profile) })
 	case agentproto.BackendDeepSeek:
 		avail := s.root.DeepSeekAvailability
 		if avail.Checked && (!avail.BinaryResolved || !avail.NodeSupported) {
@@ -187,8 +194,8 @@ func profileIssueMetadataForBackend(backend agentproto.Backend) surfaceProfileDr
 	case agentproto.BackendAntigravity:
 		return surfaceProfileDriftIssue{
 			Backend:      agentproto.BackendAntigravity,
-			CommandID:    control.FeishuCommandMode,
-			SlashCommand: "/mode",
+			CommandID:    control.FeishuCommandAntigravityProfile,
+			SlashCommand: "/antigravityprofile",
 			BackendLabel: "Antigravity",
 		}
 	case agentproto.BackendDeepSeek:
@@ -215,7 +222,7 @@ func (s *Service) availableProfileOptionsForBackend(backend agentproto.Backend) 
 	case agentproto.BackendOpenCode:
 		return s.openCodeProfileCommandOptionsForSelection(false)
 	case agentproto.BackendAntigravity:
-		return nil
+		return s.antigravityProfileCommandOptionsForSelection(false)
 	case agentproto.BackendDeepSeek:
 		return s.deepSeekProfileCommandOptionsForSelection(false)
 	default:

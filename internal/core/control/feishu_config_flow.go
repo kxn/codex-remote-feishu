@@ -9,6 +9,7 @@ const (
 	FeishuConfigFlowValueSurfaceCodexProfile        FeishuConfigFlowValueKey = "surface_codex_profile"
 	FeishuConfigFlowValueSurfaceClaudeProfile       FeishuConfigFlowValueKey = "surface_claude_profile"
 	FeishuConfigFlowValueSurfaceOpenCodeProfile     FeishuConfigFlowValueKey = "surface_opencode_profile"
+	FeishuConfigFlowValueSurfaceAntigravityProfile  FeishuConfigFlowValueKey = "surface_antigravity_profile"
 	FeishuConfigFlowValueSurfaceDeepSeekProfile     FeishuConfigFlowValueKey = "surface_deepseek_profile"
 	FeishuConfigFlowValueSurfaceAutoWhip            FeishuConfigFlowValueKey = "surface_auto_whip"
 	FeishuConfigFlowValueSurfaceAutoContinue        FeishuConfigFlowValueKey = "surface_auto_continue"
@@ -135,6 +136,14 @@ var feishuConfigFlowDefinitions = []FeishuConfigFlowDefinition{
 		IntentKind:      FeishuUIIntentShowDeepSeekProfileCatalog,
 		PageBuilder:     deepSeekProfilePageViewFromCommandConfigView,
 		CurrentValueKey: FeishuConfigFlowValueSurfaceDeepSeekProfile,
+	},
+	{
+		CommandID:       FeishuCommandAntigravityProfile,
+		ActionKind:      ActionAntigravityProfileCommand,
+		BareCommand:     "/antigravityprofile",
+		IntentKind:      FeishuUIIntentShowAntigravityProfileCatalog,
+		PageBuilder:     antigravityProfilePageViewFromCommandConfigView,
+		CurrentValueKey: FeishuConfigFlowValueSurfaceAntigravityProfile,
 	},
 	{
 		CommandID:   FeishuCommandGoal,

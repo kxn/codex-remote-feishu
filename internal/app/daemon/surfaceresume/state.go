@@ -31,6 +31,7 @@ type Entry struct {
 	ClaudeProfileID             string                      `json:"claudeProfileID,omitempty"`
 	OpenCodeProfileID           string                      `json:"openCodeProfileID,omitempty"`
 	OpenCodeAdmissionRef        *state.OpenCodeAdmissionRef `json:"openCodeAdmissionRef,omitempty"`
+	AntigravityProfileID        string                      `json:"antigravityProfileID,omitempty"`
 	DeepSeekProfileID           string                      `json:"deepSeekProfileID,omitempty"`
 	Verbosity                   string                      `json:"verbosity,omitempty"`
 	AccessMode                  string                      `json:"accessMode,omitempty"`
@@ -142,6 +143,7 @@ func NormalizeEntry(entry Entry) (Entry, bool) {
 	entry.ClaudeProfileID = strings.TrimSpace(entry.ClaudeProfileID)
 	entry.OpenCodeProfileID = strings.TrimSpace(entry.OpenCodeProfileID)
 	entry.OpenCodeAdmissionRef = normalizeOpenCodeAdmissionRef(entry.OpenCodeAdmissionRef)
+	entry.AntigravityProfileID = strings.TrimSpace(entry.AntigravityProfileID)
 	entry.DeepSeekProfileID = strings.TrimSpace(entry.DeepSeekProfileID)
 	codexProfileID := entry.CodexProfileID
 	if codexProfileID == "" {
@@ -154,12 +156,14 @@ func NormalizeEntry(entry Entry) (Entry, bool) {
 		entry.ClaudeProfileID,
 		entry.OpenCodeProfileID,
 		entry.DeepSeekProfileID,
+		entry.AntigravityProfileID,
 	)
 	entry.Backend = string(rawContract.Backend)
 	entry.CodexProfileID = state.EffectiveSurfaceCodexProfileID(rawContract)
 	entry.LegacyCodexProviderID = ""
 	entry.ClaudeProfileID = state.EffectiveSurfaceClaudeProfileID(rawContract)
 	entry.OpenCodeProfileID = state.EffectiveSurfaceOpenCodeProfileID(rawContract)
+	entry.AntigravityProfileID = state.EffectiveSurfaceAntigravityProfileID(rawContract)
 	entry.DeepSeekProfileID = state.EffectiveSurfaceDeepSeekProfileID(rawContract)
 	entry = CanonicalizeEntryProfileSelection(entry)
 	if entry.CodexProfileID == "" {
@@ -215,6 +219,7 @@ func SameEntryContent(left, right Entry) bool {
 		strings.TrimSpace(left.ClaudeProfileID) == strings.TrimSpace(right.ClaudeProfileID) &&
 		strings.TrimSpace(left.OpenCodeProfileID) == strings.TrimSpace(right.OpenCodeProfileID) &&
 		sameOpenCodeAdmissionRef(left.OpenCodeAdmissionRef, right.OpenCodeAdmissionRef) &&
+		strings.TrimSpace(left.AntigravityProfileID) == strings.TrimSpace(right.AntigravityProfileID) &&
 		strings.TrimSpace(left.DeepSeekProfileID) == strings.TrimSpace(right.DeepSeekProfileID) &&
 		strings.TrimSpace(left.Verbosity) == strings.TrimSpace(right.Verbosity) &&
 		strings.TrimSpace(left.AccessMode) == strings.TrimSpace(right.AccessMode) &&
@@ -240,6 +245,11 @@ func CanonicalizeEntryProfileSelection(entry Entry) Entry {
 		if state.NormalizeOpenCodeProfileID(entry.OpenCodeProfileID) == state.DefaultOpenCodeProfileID {
 			entry.OpenCodeAdmissionRef = nil
 		}
+	}
+	if !state.IsHeadlessProductMode(mode) || backend != agentproto.BackendAntigravity {
+		entry.AntigravityProfileID = ""
+	} else {
+		entry.AntigravityProfileID = state.NormalizeAntigravityProfileID(entry.AntigravityProfileID)
 	}
 	if !state.IsHeadlessProductMode(mode) || backend != agentproto.BackendDeepSeek {
 		entry.DeepSeekProfileID = ""

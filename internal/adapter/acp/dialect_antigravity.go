@@ -395,7 +395,7 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 		return t.buildDeepSeekPromptConfigSequence(session, command)
 	}
 	if !t.isAntigravity() {
-		return promptConfigSequence(command)
+		return t.buildOpenCodePromptConfigSequence(command, session)
 	}
 	sequence := make([]configOptionSet, 0, 3)
 	modelCfgID := xutil.FirstNonEmpty(session.ModelConfigID, "model")
@@ -404,21 +404,23 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 
 	explicitModel := strings.TrimSpace(command.Overrides.Model)
 	explicitEffort := strings.TrimSpace(command.Overrides.ReasoningEffort)
-	fromInitial := false
+	fromInitialModel := false
+	fromInitialEffort := false
 	if explicitModel == "" && strings.TrimSpace(t.initialModel) != "" && !t.initialModelApplied[session.ID] {
 		explicitModel = strings.TrimSpace(t.initialModel)
-		fromInitial = true
+		fromInitialModel = true
 	}
-	if explicitEffort == "" && strings.TrimSpace(t.initialEffort) != "" && !t.initialModelApplied[session.ID] {
+	if explicitEffort == "" && strings.TrimSpace(t.initialEffort) != "" && !t.initialEffortApplied[session.ID] {
 		explicitEffort = strings.TrimSpace(t.initialEffort)
+		fromInitialEffort = true
 	}
 
-	resolvedModel, resolvedEffort, err := resolveAntigravityModelAndEffort(t.dialect, session, explicitModel, explicitEffort, fromInitial)
+	resolvedModel, resolvedEffort, err := resolveAntigravityModelAndEffort(t.dialect, session, explicitModel, explicitEffort, fromInitialModel)
 	if err != nil {
 		return nil, err
 	}
 	if resolvedModel != "" && !strings.EqualFold(resolvedModel, strings.TrimSpace(session.CurrentModel)) {
-		sequence = append(sequence, configOptionSet{ID: modelCfgID, Value: resolvedModel})
+		sequence = append(sequence, configOptionSet{ID: modelCfgID, Value: resolvedModel, FromInitial: fromInitialModel})
 	}
 	if resolvedEffort != "" {
 		normalizedEffort := normalizeACPReasoningEffort(t.dialect, resolvedEffort)
@@ -426,7 +428,7 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 			return nil, fmt.Errorf("unsupported Antigravity reasoning effort %q", resolvedEffort)
 		}
 		if !strings.EqualFold(normalizedEffort, strings.TrimSpace(session.CurrentEffort)) || resolvedModel != "" {
-			sequence = append(sequence, configOptionSet{ID: effortCfgID, Value: normalizedEffort})
+			sequence = append(sequence, configOptionSet{ID: effortCfgID, Value: normalizedEffort, FromInitial: fromInitialEffort})
 		}
 	}
 
@@ -437,8 +439,17 @@ func (t *Translator) buildPromptConfigSequence(session sessionState, command age
 	if shouldSetMode && !strings.EqualFold(targetMode, strings.TrimSpace(session.CurrentMode)) {
 		sequence = append(sequence, configOptionSet{ID: modeCfgID, Value: targetMode})
 	}
-	if fromInitial && t.initialModelApplied != nil && session.ID != "" {
+	if fromInitialModel && session.ID != "" {
+		if t.initialModelApplied == nil {
+			t.initialModelApplied = map[string]bool{}
+		}
 		t.initialModelApplied[session.ID] = true
+	}
+	if fromInitialEffort && session.ID != "" {
+		if t.initialEffortApplied == nil {
+			t.initialEffortApplied = map[string]bool{}
+		}
+		t.initialEffortApplied[session.ID] = true
 	}
 	return sequence, nil
 }

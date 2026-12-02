@@ -226,18 +226,36 @@ func (s *Service) resolvePromptConfig(inst *state.InstanceRecord, surface *state
 	} else if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
 		if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
 			profile = normalizeCodexProfileSummary(profile)
-			if profile.Kind == state.CodexProfileKindAPI {
-				if model := strings.TrimSpace(profile.Model); model != "" {
-					baseModel = configValue{Value: model, Source: "profile"}
-				}
-				if effort := normalizeModelReasoningEffort(profile.ReasoningEffort); effort != "" {
-					baseEffort = configValue{Value: effort, Source: "profile"}
-				}
+			if model := strings.TrimSpace(profile.Model); model != "" {
+				baseModel = configValue{Value: model, Source: "profile"}
+			}
+			if effort := normalizeModelReasoningEffort(profile.ReasoningEffort); effort != "" {
+				baseEffort = configValue{Value: effort, Source: "profile"}
 			}
 			if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
 				override.Model = ""
 				baseModel = configValue{Value: fixedModel, Source: "profile"}
 				baseEffort = configValue{Value: fixedCodexAPIProfileReasoning(profile), Source: "profile"}
+			}
+		}
+	} else if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
+		if profile, ok := s.surfaceAntigravityProfileSummary(surface); ok {
+			profile = normalizeAntigravityProfileSummary(profile)
+			if model := strings.TrimSpace(profile.Model); model != "" {
+				baseModel = configValue{Value: model, Source: "profile"}
+			}
+			if effort := state.NormalizeAntigravityReasoningEffort(profile.ReasoningEffort); effort != "" {
+				baseEffort = configValue{Value: effort, Source: "profile"}
+			}
+		}
+	} else if agentproto.NormalizeBackend(backend) == agentproto.BackendDeepSeek {
+		if profile, ok := s.surfaceDeepSeekProfileSummary(surface); ok {
+			profile = normalizeDeepSeekProfileSummary(profile)
+			if model := strings.TrimSpace(profile.Model); model != "" {
+				baseModel = configValue{Value: model, Source: "profile"}
+			}
+			if effort := state.NormalizeDeepSeekReasoningEffort(profile.ReasoningEffort); effort != "" {
+				baseEffort = configValue{Value: effort, Source: "profile"}
 			}
 		}
 	}

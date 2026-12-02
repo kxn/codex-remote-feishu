@@ -48,10 +48,23 @@ func (s *Service) CodexProfiles() []state.CodexProfileSummary {
 	sort.SliceStable(profiles, func(i, j int) bool {
 		left := profiles[i]
 		right := profiles[j]
-		leftRank := codexProfileKindRank(left.Kind)
-		rightRank := codexProfileKindRank(right.Kind)
-		if leftRank != rightRank {
-			return leftRank < rightRank
+		leftBuiltIn := isBuiltInCodexProfileSummary(left)
+		rightBuiltIn := isBuiltInCodexProfileSummary(right)
+		if leftBuiltIn != rightBuiltIn {
+			return leftBuiltIn
+		}
+		if leftBuiltIn {
+			leftBuiltInRank := codexBuiltInProfileKindRank(left.Kind)
+			rightBuiltInRank := codexBuiltInProfileKindRank(right.Kind)
+			if leftBuiltInRank != rightBuiltInRank {
+				return leftBuiltInRank < rightBuiltInRank
+			}
+		} else {
+			leftRank := codexProfileKindRank(left.Kind)
+			rightRank := codexProfileKindRank(right.Kind)
+			if leftRank != rightRank {
+				return leftRank < rightRank
+			}
 		}
 		if left.Name != right.Name {
 			return left.Name < right.Name
@@ -101,6 +114,9 @@ func (s *Service) CodexProfileContextEvidence(profileID string, preferenceRevisi
 func normalizeCodexProfileSummary(value state.CodexProfileSummary) state.CodexProfileSummary {
 	value.ID = strings.TrimSpace(value.ID)
 	value.Name = strings.TrimSpace(value.Name)
+	value.ProviderID = strings.TrimSpace(value.ProviderID)
+	value.ProviderName = strings.TrimSpace(value.ProviderName)
+	value.ProviderProtocol = strings.TrimSpace(value.ProviderProtocol)
 	value.Model = strings.TrimSpace(value.Model)
 	value.ReasoningEffort = normalizeModelReasoningEffort(value.ReasoningEffort)
 	if value.Kind == "" {
@@ -109,11 +125,13 @@ func normalizeCodexProfileSummary(value state.CodexProfileSummary) state.CodexPr
 	switch value.ID {
 	case state.NativeCodexProfileID:
 		value.Kind = state.CodexProfileKindNative
+		value.BuiltIn = true
 		value.Name = "本机默认"
 		value.StatusCode = strings.TrimSpace(value.StatusCode)
 		value.Available = value.StatusCode == ""
 	case state.OAuthCodexProfileID:
 		value.Kind = state.CodexProfileKindOAuth
+		value.BuiltIn = true
 		if value.Name == "" {
 			value.Name = "ChatGPT 登录"
 		}
@@ -125,11 +143,22 @@ func normalizeCodexProfileSummary(value state.CodexProfileSummary) state.CodexPr
 	return value
 }
 
+func isBuiltInCodexProfileSummary(profile state.CodexProfileSummary) bool {
+	return profile.BuiltIn || profile.ID == state.NativeCodexProfileID || profile.ID == state.OAuthCodexProfileID
+}
+
+func codexBuiltInProfileKindRank(kind state.CodexProfileKind) int {
+	if kind == state.CodexProfileKindNative {
+		return 0
+	}
+	return 1
+}
+
 func codexProfileKindRank(kind state.CodexProfileKind) int {
 	switch kind {
-	case state.CodexProfileKindNative:
-		return 0
 	case state.CodexProfileKindOAuth:
+		return 0
+	case state.CodexProfileKindNative:
 		return 1
 	default:
 		return 2

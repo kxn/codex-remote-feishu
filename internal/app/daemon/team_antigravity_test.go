@@ -643,3 +643,50 @@ func TestAntigravityHeadlessLaunchEnvInjectionModes(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityHeadlessLaunchStripsStaleProfileEnv(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	workDir := filepath.Join(tmpDir, "ws")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(tmpDir, "config.json")
+
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	var launched relayruntime.HeadlessLaunchOptions
+	app.startHeadless = func(opts relayruntime.HeadlessLaunchOptions) (int, error) {
+		launched = opts
+		return 7102, nil
+	}
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath: configPath,
+		LoadConfig: func() (config.LoadedAppConfig, error) {
+			return config.LoadedAppConfig{Path: configPath, Config: config.DefaultAppConfig()}, nil
+		},
+	})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		BinaryPath: "codex-remote-test",
+		Paths:      relayruntime.Paths{StateDir: tmpDir, LogsDir: tmpDir},
+		BaseEnv: []string{
+			config.AntigravityModelEnv + "=stale-model",
+			config.AntigravityEffortEnv + "=high",
+			config.AntigravityRuleDirEnv + "=/tmp/stale-rules",
+		},
+	})
+
+	_ = app.startManagedHeadless(control.DaemonCommand{
+		Kind:                 control.DaemonCommandStartHeadless,
+		InstanceID:           "inst-agy-clean",
+		Backend:              agentproto.BackendAntigravity,
+		AntigravityProfileID: config.AntigravityDefaultProfileID,
+		ThreadCWD:            workDir,
+	})
+
+	for _, key := range []string{config.AntigravityModelEnv, config.AntigravityEffortEnv, config.AntigravityRuleDirEnv} {
+		if got := envLookup(launched.Env, key); got != "" {
+			t.Fatalf("expected stale %s stripped for default profile, got %q", key, got)
+		}
+	}
+}

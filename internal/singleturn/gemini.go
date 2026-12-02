@@ -35,7 +35,11 @@ func (p *geminiProvider) Complete(ctx context.Context, req Request) (string, err
 	if len(parts) == 0 {
 		return "", fmt.Errorf("singleturn: empty message content")
 	}
-	body, err := postJSON(ctx, p.client, p.cfg.BaseURL+"/models/"+model+":generateContent", p.cfg.APIKey, nil, map[string]any{
+	headers := map[string]string(nil)
+	if key := strings.TrimSpace(p.cfg.APIKey); key != "" {
+		headers = map[string]string{"x-goog-api-key": key}
+	}
+	body, err := postJSON(ctx, p.client, p.cfg.BaseURL+"/models/"+model+":generateContent", "", headers, map[string]any{
 		"contents": []any{map[string]any{"role": "user", "parts": parts}},
 	})
 	if err != nil {

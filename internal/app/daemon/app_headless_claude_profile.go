@@ -34,9 +34,12 @@ func (a *App) applyClaudeHeadlessProfileEnv(baseEnv []string, backend agentproto
 	if err != nil {
 		return nil, config.ClaudeRuntimeSettings{}, err
 	}
-	profile, ok := config.ResolveClaudeProfile(loaded.Config, profileID)
+	profile, status, ok := config.ResolveClaudeProfileWithStatus(loaded.Config, profileID)
 	if !ok {
 		return nil, config.ClaudeRuntimeSettings{}, claudeProfileNotFoundError{profileID: profileID}
+	}
+	if status != "" {
+		return nil, config.ClaudeRuntimeSettings{}, fmt.Errorf("claude profile %q unavailable: %s", profile.ID, status)
 	}
 	preferenceStore, err := a.profileContextPreferenceStore()
 	if err != nil {
@@ -48,7 +51,7 @@ func (a *App) applyClaudeHeadlessProfileEnv(baseEnv []string, backend agentproto
 	}
 	if preference.Mode == state.ClaudeContextModeExtended || (!profile.BuiltIn && profile.ContextWindow >= 1000000) {
 		model, _ := config.SplitClaudeExtendedContextSuffix(profile.Model)
-		if profile.BuiltIn {
+		if profile.BuiltIn || (profile.AuthMode == config.ClaudeAuthModeInherit && model == "") {
 			model = "sonnet"
 		}
 		if model != "" {

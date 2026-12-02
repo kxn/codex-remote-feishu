@@ -97,6 +97,17 @@ func (s *Service) buildConfigCommandViewState(
 		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
 			view.Config.FormDefaultValue = s.surfaceOpenCodeProfileID(surface)
 		}
+	case control.FeishuCommandAntigravityProfile:
+		view.Config.FormOptions = s.antigravityProfileCommandOptions()
+		if strings.TrimSpace(view.Config.StatusText) == "" {
+			if lines := s.unavailableAntigravityProfileLines(); len(lines) != 0 {
+				view.Config.StatusKind = "info"
+				view.Config.StatusText = strings.Join(lines, "\n")
+			}
+		}
+		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
+			view.Config.FormDefaultValue = s.surfaceAntigravityProfileID(surface)
+		}
 	case control.FeishuCommandDeepSeekProfile:
 		view.Config.FormOptions = s.deepSeekProfileCommandOptions()
 		if strings.TrimSpace(view.Config.StatusText) == "" {
@@ -204,6 +215,11 @@ func (s *Service) resolveConfigFlowValue(
 			return s.surfaceOpenCodeProfileID(surface)
 		}
 		return state.DefaultOpenCodeProfileID
+	case control.FeishuConfigFlowValueSurfaceAntigravityProfile:
+		if surface != nil {
+			return s.surfaceAntigravityProfileID(surface)
+		}
+		return state.DefaultAntigravityProfileID
 	case control.FeishuConfigFlowValueSurfaceDeepSeekProfile:
 		if surface != nil {
 			return s.surfaceDeepSeekProfileID(surface)
@@ -310,7 +326,21 @@ func (s *Service) unavailableCodexProfileLines() []string {
 	)
 }
 
+func providerUnavailableReasonText(statusCode string) (string, bool) {
+	switch strings.TrimSpace(statusCode) {
+	case "provider_not_found":
+		return "绑定的模型提供方已不存在，请到 Web 管理界面重新选择或修改配置。", true
+	case "provider_protocol_incompatible":
+		return "绑定的模型提供方协议与当前对话后端不兼容，请到 Web 管理界面修改。", true
+	default:
+		return "", false
+	}
+}
+
 func codexProfileUnavailableReasonText(profile state.CodexProfileSummary) string {
+	if text, handled := providerUnavailableReasonText(profile.StatusCode); handled {
+		return text
+	}
 	switch strings.TrimSpace(profile.StatusCode) {
 	case "codex_native_unconfigured":
 		return "未检测到本机 Codex 登录或配置文件（~/.codex/auth.json、config.toml 或 OPENAI_API_KEY）。请先在本机登录/配置 Codex，或切换到其它可用 Profile。"
@@ -359,6 +389,9 @@ func (s *Service) unavailableClaudeProfileLines() []string {
 }
 
 func claudeProfileUnavailableReasonText(profile state.ClaudeProfileRecord) string {
+	if text, handled := providerUnavailableReasonText(profile.StatusCode); handled {
+		return text
+	}
 	switch strings.TrimSpace(profile.StatusCode) {
 	case "claude_native_unconfigured":
 		return "未检测到本机 Claude 登录或环境变量/settings.json 凭据。请先在本机完成 Claude 登录或到 Web 管理页新建配置。"

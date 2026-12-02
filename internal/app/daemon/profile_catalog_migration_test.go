@@ -102,15 +102,21 @@ func TestProfileCatalogStartupMigrationIsIdempotentAndCommitsLast(t *testing.T) 
 	if err != nil {
 		t.Fatalf("LoadAppConfigAtPath: %v", err)
 	}
-	if loaded.Config.Codex.ProfileCatalogMigrationVersion != 1 {
+	if loaded.Config.Codex.ProfileCatalogMigrationVersion != profileCatalogMigrationVersion {
 		t.Fatalf("migration marker = %d", loaded.Config.Codex.ProfileCatalogMigrationVersion)
 	}
 	if len(loaded.Config.Codex.Providers) != 0 || len(loaded.Config.Codex.Profiles) != 1 {
 		t.Fatalf("legacy provider was not cut over: %#v", loaded.Config.Codex)
 	}
+	if len(loaded.Config.Codex.Profiles[0].Revisions) != 2 || loaded.Config.Codex.Profiles[0].Revisions[0].APIKey != " secret " {
+		t.Fatalf("historical codex revision 1 altered: %#v", loaded.Config.Codex.Profiles[0].Revisions)
+	}
 	profile, ok := config.CurrentCodexAPIProfile(loaded.Config.Codex.Profiles[0])
-	if !ok || profile.ID != "team-proxy" || profile.Revision != 1 || profile.APIKey != " secret " {
+	if !ok || profile.ID != "team-proxy" || profile.Revision != 2 || profile.ProviderID == "" {
 		t.Fatalf("unexpected migrated profile: %#v ok=%v", profile, ok)
+	}
+	if mp, ok := config.FindModelProvider(loaded.Config.ModelProviders, profile.ProviderID); !ok || mp.APIKey != "secret" {
+		t.Fatalf("unexpected migrated model provider: %#v ok=%v", mp, ok)
 	}
 	if loaded.Config.Claude.Profiles[0].Model != "claude-sonnet-4-5" {
 		t.Fatalf("Claude model suffix was not split: %#v", loaded.Config.Claude.Profiles[0])
@@ -193,14 +199,18 @@ func TestProfileCatalogMigrationPreservesSurfaceAdmissionRefAfterProjection(t *t
 	}}
 	writeLegacyCodexProvidersConfig(t, configPath, cfg)
 	surfaceStore := surfaceresume.NewStore(surfaceresume.StatePath(stateDir))
+	repoDir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatalf("mkdir repo: %v", err)
+	}
 	if err := surfaceStore.Put(surfaceresume.Entry{
 		SurfaceSessionID:   "surface-1",
 		ProductMode:        string(state.ProductModeNormal),
 		Backend:            string(agentproto.BackendCodex),
 		CodexProfileID:     "team-proxy",
 		ResumeThreadID:     "thread-1",
-		ResumeThreadCWD:    "/data/dl/repo",
-		ResumeWorkspaceKey: "/data/dl/repo",
+		ResumeThreadCWD:    repoDir,
+		ResumeWorkspaceKey: repoDir,
 		ResumeHeadless:     true,
 	}); err != nil {
 		t.Fatalf("write legacy surface resume: %v", err)
@@ -215,7 +225,7 @@ func TestProfileCatalogMigrationPreservesSurfaceAdmissionRefAfterProjection(t *t
 	if !ok || entry.CodexAdmissionRef == nil {
 		t.Fatalf("migrated admission ref was cleared by projection: %#v ok=%v", entry, ok)
 	}
-	if entry.CodexAdmissionRef.ProfileRef.ID != "team-proxy" || entry.CodexAdmissionRef.ProfileRef.Revision != 1 ||
+	if entry.CodexAdmissionRef.ProfileRef.ID != "team-proxy" || entry.CodexAdmissionRef.ProfileRef.Revision != 2 ||
 		entry.CodexAdmissionRef.ContextPreferenceRef.ProfileID != "team-proxy" || entry.CodexAdmissionRef.ContextPreferenceRef.Revision != 1 {
 		t.Fatalf("unexpected migrated admission ref: %#v", entry.CodexAdmissionRef)
 	}
@@ -774,6 +784,149 @@ func TestClaudeProfileDeleteRollsBackDefinitionWhenPreferenceDeleteFails(t *test
 	}
 	if config.IndexOfClaudeProfile(loaded.Config.Claude.Profiles, "devseek") < 0 {
 		t.Fatalf("failed preference deletion left definition deleted: %#v", loaded.Config.Claude.Profiles)
+	}
+}
+
+func TestProfileCatalogMigrationV1ToV2DaemonRoundTripAndIdempotency(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config.json")
+	stateDir := filepath.Join(root, "state")
+	codexRec, err := config.PrepareCodexAPIProfileCreate(nil, config.CodexAPIProfileInput{
+		Kind:            config.CodexProfileKindAPI,
+		Name:            "V1 Codex",
+		BaseURL:         "https://responses.example/v1",
+		APIKey:          "sk-v1-codex",
+		Model:           "gpt-5.5",
+		ReasoningEffort: "high",
+	})
+	if err != nil {
+		t.Fatalf("PrepareCodexAPIProfileCreate: %v", err)
+	}
+	ocRec, err := config.PrepareOpenCodeAPIProfileCreate(nil, config.OpenCodeAPIProfileInput{
+		Name:         "V1 OpenCode",
+		SourceKind:   config.OpenCodeSourceKindProvider,
+		ProviderType: config.OpenCodeProviderTypeOpenAICompatibleChat,
+		BaseURL:      "https://chat.example/v1",
+		APIKey:       "sk-shared",
+		Model:        "qwen3-coder",
+	})
+	if err != nil {
+		t.Fatalf("PrepareOpenCodeAPIProfileCreate: %v", err)
+	}
+	cfg := config.DefaultAppConfig()
+	cfg.Codex.ProfileCatalogMigrationVersion = 1
+	cfg.Codex.Profiles = []config.CodexAPIProfileRecord{codexRec}
+	cfg.Claude.Profiles = []config.ClaudeProfileConfig{
+		{ID: "c1", Name: "Claude API", AuthMode: config.ClaudeAuthModeAuthToken, BaseURL: "https://ant.example", AuthToken: "sk-ant", Model: "claude-sonnet-4-5"},
+	}
+	cfg.OpenCode.Profiles = []config.OpenCodeAPIProfileRecord{ocRec}
+	cfg.DeepSeek.Profiles = []config.DeepSeekProfileConfig{
+		{ID: "d1", Name: "DS Chat", ProviderType: config.DeepSeekProviderOpenAICompatible, BaseURL: "https://chat.example/v1", APIKey: "sk-shared", Model: "deepseek-chat"},
+	}
+	cfg.VisionAssist = config.VisionAssistSettings{
+		Protocol: "openai_chat",
+		BaseURL:  "https://chat.example/v1",
+		APIKey:   "sk-shared",
+		Model:    "gpt-4o-vision",
+	}
+	if err := config.WriteAppConfig(configPath, cfg); err != nil {
+		t.Fatalf("WriteAppConfig: %v", err)
+	}
+
+	surfaceStore := surfaceresume.NewStore(surfaceresume.StatePath(stateDir))
+	if err := surfaceStore.Put(surfaceresume.Entry{
+		SurfaceSessionID: "feishu:main:chat:oc_v1",
+		GatewayID:        "main",
+		ChatID:           "oc_v1",
+		ProductMode:      string(state.ProductModeNormal),
+		Backend:          string(agentproto.BackendCodex),
+		CodexProfileID:   codexRec.ID,
+		ResumeThreadID:   "thread-v1",
+		ResumeHeadless:   true,
+		CodexAdmissionRef: &state.CodexAdmissionRef{
+			ProfileRef:           state.CodexProfileRef{ID: codexRec.ID, Revision: 1},
+			ContextPreferenceRef: state.CodexContextPreferenceRef{ProfileID: codexRec.ID, Revision: 3},
+		},
+	}); err != nil {
+		t.Fatalf("write surface resume: %v", err)
+	}
+	if err := surfaceStore.Put(surfaceresume.Entry{
+		SurfaceSessionID: "feishu:main:chat:oc_oauth",
+		GatewayID:        "main",
+		ChatID:           "oc_oauth",
+		ProductMode:      string(state.ProductModeNormal),
+		Backend:          string(agentproto.BackendCodex),
+		CodexProfileID:   config.CodexOAuthProfileID,
+		ResumeThreadID:   "thread-oauth",
+		ResumeHeadless:   true,
+		CodexAdmissionRef: &state.CodexAdmissionRef{
+			ProfileRef:           state.CodexProfileRef{ID: config.CodexOAuthProfileID, Revision: 1},
+			ContextPreferenceRef: state.CodexContextPreferenceRef{ProfileID: config.CodexOAuthProfileID, Revision: 1},
+		},
+	}); err != nil {
+		t.Fatalf("write oauth surface resume: %v", err)
+	}
+	if err := surfaceStore.Put(surfaceresume.Entry{
+		SurfaceSessionID:  "feishu:main:chat:oc_opencode",
+		GatewayID:         "main",
+		ChatID:            "oc_opencode",
+		ProductMode:       string(state.ProductModeNormal),
+		Backend:           string(agentproto.BackendOpenCode),
+		OpenCodeProfileID: ocRec.ID,
+		ResumeThreadID:    "thread-oc",
+		ResumeHeadless:    true,
+		OpenCodeAdmissionRef: &state.OpenCodeAdmissionRef{
+			ProfileRef: state.OpenCodeProfileRef{ID: ocRec.ID, Revision: 1},
+		},
+	}); err != nil {
+		t.Fatalf("write opencode surface resume: %v", err)
+	}
+
+	startProfileMigrationTestApp(t, configPath, stateDir)
+
+	loaded, err := config.LoadAppConfigAtPath(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfigAtPath after v1->v2: %v", err)
+	}
+	if loaded.Config.Codex.ProfileCatalogMigrationVersion != profileCatalogMigrationVersion {
+		t.Fatalf("migration version = %d, want %d", loaded.Config.Codex.ProfileCatalogMigrationVersion, profileCatalogMigrationVersion)
+	}
+	// Expected deduplicated providers: codex responses, claude anthropic, shared openai_chat (OpenCode+DeepSeek+VisionAssist)
+	if len(loaded.Config.ModelProviders) != 3 {
+		t.Fatalf("len(ModelProviders) = %d, want 3: %#v", len(loaded.Config.ModelProviders), loaded.Config.ModelProviders)
+	}
+	codexCur, ok := config.CurrentCodexAPIProfile(loaded.Config.Codex.Profiles[0])
+	if !ok || codexCur.Revision != 2 || len(loaded.Config.Codex.Profiles[0].Revisions) != 2 || codexCur.ProviderID == "" {
+		t.Fatalf("unexpected codex v2 profile: %#v", loaded.Config.Codex.Profiles[0])
+	}
+	migratedSurface, err := surfaceresume.LoadStore(surfaceresume.StatePath(stateDir))
+	if err != nil {
+		t.Fatalf("LoadStore surface resume: %v", err)
+	}
+	entry, ok := migratedSurface.Get("feishu:main:chat:oc_v1")
+	if !ok || entry.CodexAdmissionRef == nil || entry.CodexAdmissionRef.ProfileRef.Revision != 2 || entry.CodexAdmissionRef.ContextPreferenceRef.Revision != 3 {
+		t.Fatalf("expected v1->v2 surface admission ref revision updated to 2 and context pref 3 preserved, got %#v", entry)
+	}
+	oauthEntry, ok := migratedSurface.Get("feishu:main:chat:oc_oauth")
+	if !ok || oauthEntry.CodexAdmissionRef == nil || oauthEntry.CodexAdmissionRef.ProfileRef.ID != config.CodexOAuthProfileID || oauthEntry.CodexAdmissionRef.ProfileRef.Revision == 0 {
+		t.Fatalf("expected v1->v2 migration to preserve cp_oauth CodexAdmissionRef, got %#v", oauthEntry)
+	}
+	ocEntry, ok := migratedSurface.Get("feishu:main:chat:oc_opencode")
+	if !ok || ocEntry.ResumeThreadID != "thread-oc" || ocEntry.OpenCodeAdmissionRef == nil || ocEntry.OpenCodeAdmissionRef.ProfileRef.Revision != 2 {
+		t.Fatalf("expected v1->v2 migration to preserve ResumeThreadID and bump OpenCodeAdmissionRef revision to 2, got %#v", ocEntry)
+	}
+
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	startProfileMigrationTestApp(t, configPath, stateDir)
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("ReadFile replay: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("v2 migration replay modified config.json")
 	}
 }
 

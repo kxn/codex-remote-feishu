@@ -121,6 +121,7 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	a.mu.Lock()
 	if a.service != nil {
 		a.service.SetAntigravityAvailability(avail)
+		a.service.MaterializeAntigravityProfiles(buildAntigravityProfileSummaries(loaded.Config, avail))
 	}
 	a.mu.Unlock()
 

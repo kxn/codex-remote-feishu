@@ -29,6 +29,7 @@ const (
 
 type RuntimeResolver struct {
 	APIProfiles             []config.CodexAPIProfileRecord
+	ModelProviders          []config.ModelProviderConfig
 	Preference              func(state.CodexContextPreferenceRef) (state.ProfileContextPreference, bool)
 	OAuthState              *state.CodexOAuthProfileState
 	Native                  state.CodexNativeConnectionEvidence
@@ -163,7 +164,18 @@ func (r RuntimeResolver) Resolve(ref state.CodexAdmissionRef) (RuntimeProjection
 	case state.NativeCodexProfileID:
 		projection, ok = r.resolveNative(ref, preference, capabilitySet)
 	default:
-		return r.resolveAPI(ref, preference, capabilitySet)
+		profile, found := findAPIProfileRevision(r.APIProfiles, ref.ProfileRef)
+		if !found {
+			return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
+		}
+		switch profile.Kind {
+		case state.CodexProfileKindOAuth:
+			return r.resolveDerivedOAuth(ref, profile, preference, capabilitySet)
+		case state.CodexProfileKindNative:
+			return r.resolveDerivedNative(ref, profile, preference, capabilitySet)
+		default:
+			return r.resolveAPIProfile(ref, profile, preference, capabilitySet)
+		}
 	}
 	if !ok {
 		return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
@@ -182,19 +194,26 @@ func (r RuntimeResolver) resolvePreference(ref state.CodexContextPreferenceRef) 
 	return preference, true
 }
 
-func (r RuntimeResolver) resolveAPI(ref state.CodexAdmissionRef, preference state.ProfileContextPreference, capabilitySet string) (RuntimeProjection, error) {
-	profile, ok := findAPIProfileRevision(r.APIProfiles, ref.ProfileRef)
-	if !ok {
-		return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
+func (r RuntimeResolver) resolveAPIProfile(ref state.CodexAdmissionRef, profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference, capabilitySet string) (RuntimeProjection, error) {
+	resolved, provider, status := config.ResolveCodexProfileSecret(config.AppConfig{ModelProviders: r.ModelProviders}, profile)
+	if status != "" {
+		switch status {
+		case ErrorProfileSecretMissing:
+			return RuntimeProjection{}, runtimeError(ErrorProfileSecretMissing)
+		default:
+			return RuntimeProjection{}, runtimeError(ErrorProfileDefinitionIncomplete)
+		}
 	}
-	if status := config.CodexAPIProfileStatus(profile); status != "" {
-		return RuntimeProjection{}, runtimeError(status)
+	profile = resolved
+	connGen := profile.ConnectionGeneration
+	if provider != nil {
+		connGen += provider.ConnectionGeneration
 	}
 
 	providerID := availableInternalProviderID(profile.ID, r.ReservedProviderIDs)
 	connection := state.CodexConnectionContract{
 		ProfileRef:           ref.ProfileRef,
-		ConnectionGeneration: profile.ConnectionGeneration,
+		ConnectionGeneration: connGen,
 		Kind:                 state.CodexProfileKindAPI,
 		ModelProviderID:      providerID,
 		ModelEndpointID:      profile.BaseURL,
@@ -271,23 +290,34 @@ func (r RuntimeResolver) resolveAPI(ref state.CodexAdmissionRef, preference stat
 	return RuntimeProjection{Connection: connection, Thread: thread, Launch: launch}, nil
 }
 
-func (r RuntimeResolver) resolveOAuth(ref state.CodexAdmissionRef, capabilitySet string) (RuntimeProjection, error) {
+func (r RuntimeResolver) validateOAuthState() (*state.CodexOAuthProfileState, error) {
 	oauth := r.OAuthState
-	if oauth == nil || oauth.ProfileID != state.OAuthCodexProfileID || oauth.Revision != ref.ProfileRef.Revision {
-		return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
+	if oauth == nil || oauth.ProfileID != state.OAuthCodexProfileID {
+		return nil, runtimeError(ErrorProfileRevisionUnavailable)
 	}
 	switch oauth.Status {
 	case string(OAuthProbeStatusDetected):
 	case string(OAuthProbeStatusMissing):
-		return RuntimeProjection{}, runtimeError(ErrorOAuthMissing)
+		return nil, runtimeError(ErrorOAuthMissing)
 	default:
 		if code := knownOAuthProbeRuntimeError(oauth.LastProbeErrorCode); code != "" {
-			return RuntimeProjection{}, runtimeError(code)
+			return nil, runtimeError(code)
 		}
-		return RuntimeProjection{}, runtimeError(ErrorOAuthProbeUnknown)
+		return nil, runtimeError(ErrorOAuthProbeUnknown)
 	}
 	if oauth.AvailabilityCode != "" {
-		return RuntimeProjection{}, runtimeError(oauth.AvailabilityCode)
+		return nil, runtimeError(oauth.AvailabilityCode)
+	}
+	return oauth, nil
+}
+
+func (r RuntimeResolver) resolveOAuth(ref state.CodexAdmissionRef, capabilitySet string) (RuntimeProjection, error) {
+	oauth, err := r.validateOAuthState()
+	if err != nil {
+		return RuntimeProjection{}, err
+	}
+	if oauth.Revision != ref.ProfileRef.Revision {
+		return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
 	}
 	if capabilitySet != CodexProfileCapabilitySetV1 {
 		code := strings.TrimSpace(r.CapabilityErrorCode)
@@ -328,6 +358,77 @@ func (r RuntimeResolver) resolveOAuth(ref state.CodexAdmissionRef, capabilitySet
 	}, nil
 }
 
+func (r RuntimeResolver) resolveDerivedOAuth(ref state.CodexAdmissionRef, profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference, capabilitySet string) (RuntimeProjection, error) {
+	oauth, err := r.validateOAuthState()
+	if err != nil {
+		return RuntimeProjection{}, err
+	}
+	if strings.TrimSpace(oauth.CapabilitySet) != CodexProfileCapabilitySetV1 {
+		return RuntimeProjection{}, runtimeError(ErrorCodexCapabilityUnsupported)
+	}
+	connection := state.CodexConnectionContract{
+		ProfileRef:           ref.ProfileRef,
+		ConnectionGeneration: oauth.AuthGeneration,
+		Kind:                 state.CodexProfileKindOAuth,
+		ModelProviderID:      "openai",
+		ModelEndpointID:      "openai_chatgpt_official",
+		ChatGPTEndpointID:    "chatgpt_official",
+		CapabilitySet:        capabilitySet,
+	}
+	connection.ConnectionContractID = connectionContractID(connection)
+	thread := explicitDerivedThreadPolicy(profile, preference)
+	thread.ThreadPolicyID = threadPolicyID(ref, thread)
+	cliOverrides := []string{
+		"-c", codexOverride("model_provider", "openai"),
+		"-c", codexOverride("openai_base_url", ""),
+	}
+	cliOverrides = appendDerivedModelCLIOverrides(cliOverrides, profile)
+	return RuntimeProjection{
+		Connection: connection,
+		Thread:     thread,
+		Launch: SecretLaunchMaterial{
+			CLIOverrides:   cliOverrides,
+			ClearedEnvKeys: nonNativeClearedEnvKeys(r.NativeProviderEnvKeys),
+		},
+	}, nil
+}
+
+func (r RuntimeResolver) resolveDerivedNative(ref state.CodexAdmissionRef, profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference, capabilitySet string) (RuntimeProjection, error) {
+	if r.Native.ConnectionGeneration == 0 {
+		return RuntimeProjection{}, runtimeError(ErrorProfileRevisionUnavailable)
+	}
+	connection := state.CodexConnectionContract{
+		ProfileRef:           ref.ProfileRef,
+		ConnectionGeneration: r.Native.ConnectionGeneration,
+		Kind:                 state.CodexProfileKindNative,
+		ModelProviderID:      strings.TrimSpace(r.Native.ModelProviderID),
+		ModelEndpointID:      strings.TrimSpace(r.Native.ModelEndpointID),
+		ChatGPTEndpointID:    strings.TrimSpace(r.Native.ChatGPTEndpointID),
+		CapabilitySet:        capabilitySet,
+	}
+	connection.ConnectionContractID = connectionContractID(connection)
+	thread := explicitDerivedThreadPolicy(profile, preference)
+	thread.ThreadPolicyID = threadPolicyID(ref, thread)
+	cliOverrides := appendDerivedModelCLIOverrides(nil, profile)
+	return RuntimeProjection{
+		Connection: connection,
+		Thread:     thread,
+		Launch: SecretLaunchMaterial{
+			CLIOverrides: cliOverrides,
+		},
+	}, nil
+}
+
+func appendDerivedModelCLIOverrides(cliOverrides []string, profile config.CodexAPIProfileSecretConfig) []string {
+	if subagentModel := strings.TrimSpace(profile.SubagentModel); subagentModel != "" {
+		cliOverrides = append(cliOverrides, "-c", codexOverride("agents.default_subagent_model", subagentModel))
+	}
+	if reviewModel := strings.TrimSpace(profile.ReviewModel); reviewModel != "" {
+		cliOverrides = append(cliOverrides, "-c", codexOverride("review_model", reviewModel))
+	}
+	return cliOverrides
+}
+
 func (r RuntimeResolver) resolveNative(ref state.CodexAdmissionRef, preference state.ProfileContextPreference, capabilitySet string) (RuntimeProjection, bool) {
 	if r.Native.Revision != ref.ProfileRef.Revision || r.Native.ConnectionGeneration == 0 {
 		return RuntimeProjection{}, false
@@ -359,6 +460,42 @@ func findAPIProfileRevision(records []config.CodexAPIProfileRecord, ref state.Co
 		}
 	}
 	return config.CodexAPIProfileSecretConfig{}, false
+}
+
+func explicitDerivedThreadPolicy(profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference) state.CodexThreadPolicy {
+	modelMode := state.CodexThreadValueDefault
+	model := strings.TrimSpace(profile.Model)
+	if model != "" {
+		modelMode = state.CodexThreadValueExplicit
+	}
+	reviewMode := state.CodexReviewModelConfig
+	if strings.TrimSpace(profile.ReviewModel) != "" {
+		reviewMode = state.CodexReviewModelExplicit
+	} else if model != "" {
+		reviewMode = state.CodexReviewModelSameAsMain
+	}
+	reasoningMode := state.CodexThreadValueDefault
+	reasoningEffort := strings.TrimSpace(profile.ReasoningEffort)
+	if reasoningEffort != "" {
+		reasoningMode = state.CodexThreadValueExplicit
+	}
+	policy := state.CodexThreadPolicy{
+		ModelMode:            modelMode,
+		Model:                model,
+		ReviewModelMode:      reviewMode,
+		ReviewModel:          strings.TrimSpace(profile.ReviewModel),
+		ReasoningMode:        reasoningMode,
+		ReasoningEffort:      reasoningEffort,
+		DeveloperInstruction: "",
+		ContextMode:          preference.Mode,
+		PreferenceRevision:   preference.Revision,
+	}
+	applyContextPreference(&policy)
+	if profile.ContextWindow > 0 {
+		policy.ContextWindow = int64(profile.ContextWindow)
+		policy.AutoCompactLimit = int64(profile.ContextWindow) * 90 / 100
+	}
+	return policy
 }
 
 func explicitAPIThreadPolicy(profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference) state.CodexThreadPolicy {

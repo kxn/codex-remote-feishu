@@ -60,6 +60,7 @@ func authorizePendingHeadlessForTest(t *testing.T, app *App, command control.Dae
 		OpenCodeProfileID:            state.NormalizeOpenCodeProfileID(command.OpenCodeProfileID),
 		OpenCodeAdmissionRef:         state.NormalizeOpenCodeAdmissionRef(command.OpenCodeAdmissionRef),
 		OpenCodeRuntimeAccessMode:    state.NormalizeOpenCodeRuntimeAccessMode(command.OpenCodeRuntimeAccessMode),
+		AntigravityProfileID:         state.NormalizeAntigravityProfileID(command.AntigravityProfileID),
 		AntigravityRuntimeAccessMode: state.NormalizeAntigravityRuntimeAccessMode(command.AntigravityRuntimeAccessMode),
 		DeepSeekProfileID:            state.NormalizeDeepSeekProfileID(command.DeepSeekProfileID),
 		DeepSeekRuntimeAccessMode:    state.NormalizeDeepSeekRuntimeAccessMode(command.DeepSeekRuntimeAccessMode),

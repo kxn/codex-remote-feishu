@@ -12,6 +12,8 @@ import {
   userFacingError,
 } from "../lib/api";
 import type {
+  AntigravityProfilesResponse,
+  AntigravityProfileSummary,
   AntigravityPromptInjectionMode,
   AntigravitySettingsResponse,
   AutostartDetectResponse,
@@ -37,6 +39,8 @@ import type {
   ModelCard,
   ModelCardsRefreshResponse,
   ModelCardsResponse,
+  ModelProviderSummary,
+  ModelProvidersResponse,
   OpenCodeProfilesResponse,
   OpenCodeProfileSummary,
   PreviewDriveCleanupResponse,
@@ -67,11 +71,17 @@ import {
 } from "./shared/feishuAutoConfig";
 import { AutoConfigRequirementList } from "./shared/AutoConfigRequirementList";
 import { runAdminStorageCleanup } from "./shared/adminStorage";
+import { AntigravityProfileSection } from "./admin/AntigravityProfileSection";
 import { AntigravitySettingsSection } from "./admin/AntigravitySettingsSection";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { DeepSeekProfileSection } from "./admin/DeepSeekProfileSection";
+import { ModelProvidersSection } from "./admin/ModelProvidersSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
+import {
+  filterCompatibleModelProviders,
+  modelProviderProtocolLabel,
+} from "./admin/ProfileEditorShared";
 import { RuntimeBackendsSection } from "./admin/RuntimeBackendsSection";
 import { TeamSection } from "./admin/TeamSection";
 import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
@@ -96,6 +106,7 @@ type NewRobotForm = {
 
 type AdminAreaID = "overview" | "bots" | "team" | "backends" | "system";
 type BackendTabID =
+  | "providers"
   | "claude"
   | "codex"
   | "opencode"
@@ -136,6 +147,12 @@ export function AdminRoute() {
   );
   const [detailNotice, setDetailNotice] = useState<DetailNotice | null>(null);
   const [autoConfigCopyNotice, setAutoConfigCopyNotice] = useState<DetailNotice | null>(null);
+  const [modelProviders, setModelProviders] = useState<ModelProviderSummary[]>([]);
+  const [modelProvidersError, setModelProvidersError] = useState("");
+  const [antigravityProfiles, setAntigravityProfiles] = useState<
+    AntigravityProfileSummary[]
+  >([]);
+  const [antigravityProfilesError, setAntigravityProfilesError] = useState("");
   const [codexProfiles, setCodexProfiles] = useState<CodexProfileSummary[]>([]);
   const [codexProfilesError, setCodexProfilesError] = useState("");
   const [claudeProfiles, setClaudeProfiles] = useState<ClaudeProfileSummary[]>([]);
@@ -160,6 +177,7 @@ export function AdminRoute() {
   const [antigravitySettingsSaving, setAntigravitySettingsSaving] = useState(false);
   const [visionAssist, setVisionAssist] = useState<VisionAssistResponse | null>(null);
   const [visionAssistError, setVisionAssistError] = useState("");
+  const [visionAssistSaveError, setVisionAssistSaveError] = useState("");
   const [visionAssistSaving, setVisionAssistSaving] = useState(false);
   const [newRobotForm, setNewRobotForm] = useState<NewRobotForm>({
     name: "",
@@ -277,6 +295,8 @@ export function AdminRoute() {
     const [
       bootstrapState,
       appList,
+      modelProvidersResult,
+      antigravityProfilesResult,
       codexProfilesResult,
       claudeProfilesResult,
       openCodeProfilesResult,
@@ -287,6 +307,8 @@ export function AdminRoute() {
     ] = await Promise.all([
       requestJSON<BootstrapState>("/api/admin/bootstrap-state"),
       requestJSON<FeishuAppsResponse>("/api/admin/feishu/apps"),
+      safeRequest<ModelProvidersResponse>("/api/admin/model-providers"),
+      safeRequest<AntigravityProfilesResponse>("/api/admin/antigravity/profiles"),
       safeRequest<CodexProfilesResponse>("/api/admin/codex/profiles"),
       safeRequest<ClaudeProfilesResponse>("/api/admin/claude/profiles"),
       safeRequest<OpenCodeProfilesResponse>("/api/admin/opencode/profiles"),
@@ -324,6 +346,10 @@ export function AdminRoute() {
     setBootstrap(bootstrapState);
     setApps(appList.apps);
     setSelectedRobotID(nextSelectedRobotID);
+    setModelProviders(modelProvidersResult.data?.providers || []);
+    setModelProvidersError(modelProvidersResult.error);
+    setAntigravityProfiles(antigravityProfilesResult.data?.profiles || []);
+    setAntigravityProfilesError(antigravityProfilesResult.error);
     setCodexProfiles(codexProfilesResult.data?.profiles || []);
     setCodexProfilesError(codexProfilesResult.error);
     setClaudeProfiles(claudeProfilesResult.data?.profiles || []);
@@ -1223,6 +1249,7 @@ export function AdminRoute() {
       case "team":
         return (
           <TeamSection
+            antigravityProfiles={antigravityProfiles}
             apps={apps}
             claudeProfiles={claudeProfiles}
             codexProfiles={codexProfiles}
@@ -1410,6 +1437,16 @@ export function AdminRoute() {
         ) : null}
         <div className="tab-bar">
           <button
+            className={backendTab === "providers" ? "on" : ""}
+            type="button"
+            onClick={() => {
+              setBackendTab("providers");
+              void refreshProviderDependentState();
+            }}
+          >
+            模型提供方
+          </button>
+          <button
             className={backendTab === "claude" ? "on" : ""}
             type="button"
             onClick={() => setBackendTab("claude")}
@@ -1467,12 +1504,26 @@ export function AdminRoute() {
             辅助模型
           </button>
         </div>
-        {backendTab === "claude" ? (
+        {backendTab === "providers" ? (
+          <ModelProvidersSection
+            loadError={modelProvidersError}
+            providers={modelProviders}
+            setProviders={setModelProviders}
+            onProvidersChanged={async () => {
+              await refreshProviderDependentState();
+            }}
+            onReload={async () => {
+              await loadAdminPage({ preferredRobotID: selectedRobotID });
+            }}
+          />
+        ) : backendTab === "claude" ? (
           <ClaudeProfileSection
             loadError={claudeProfilesError}
             modelCards={modelCards}
+            modelProviders={modelProviders}
             profiles={claudeProfiles}
             setProfiles={setClaudeProfiles}
+            onNavigateToProviders={() => setBackendTab("providers")}
             onReload={async () => {
               await loadAdminPage({ preferredRobotID: selectedRobotID });
             }}
@@ -1481,8 +1532,10 @@ export function AdminRoute() {
           <CodexProfileSection
             loadError={codexProfilesError}
             modelCards={modelCards}
+            modelProviders={modelProviders}
             profiles={codexProfiles}
             setProfiles={setCodexProfiles}
+            onNavigateToProviders={() => setBackendTab("providers")}
             onReload={async () => {
               await loadAdminPage({ preferredRobotID: selectedRobotID });
             }}
@@ -1491,31 +1544,45 @@ export function AdminRoute() {
           <OpenCodeProfileSection
             loadError={openCodeProfilesError}
             modelCards={modelCards}
+            modelProviders={modelProviders}
             profiles={openCodeProfiles}
             setProfiles={setOpenCodeProfiles}
+            onNavigateToProviders={() => setBackendTab("providers")}
             onReload={async () => {
               await loadAdminPage({ preferredRobotID: selectedRobotID });
             }}
           />
         ) : backendTab === "antigravity" ? (
-          <AntigravitySettingsSection
-            loadError={antigravitySettingsError}
-            loading={antigravitySettingsLoading}
-            saving={antigravitySettingsSaving}
-            settings={antigravitySettings}
-            onReload={() => void loadAntigravitySettings()}
-            onSave={(mode) => void saveAntigravitySettings(mode)}
-          />
+          <>
+            <AntigravityProfileSection
+              loadError={antigravityProfilesError}
+              profiles={antigravityProfiles}
+              setProfiles={setAntigravityProfiles}
+              onReload={async () => {
+                await loadAdminPage({ preferredRobotID: selectedRobotID });
+              }}
+            />
+            <AntigravitySettingsSection
+              loadError={antigravitySettingsError}
+              loading={antigravitySettingsLoading}
+              saving={antigravitySettingsSaving}
+              settings={antigravitySettings}
+              onReload={() => void loadAntigravitySettings()}
+              onSave={(mode) => void saveAntigravitySettings(mode)}
+            />
+          </>
         ) : backendTab === "deepseek" ? (
           <DeepSeekProfileSection
             loadError={deepSeekProfilesError}
             modelCards={modelCards}
+            modelProviders={modelProviders}
             profiles={deepSeekProfiles}
             setProfiles={setDeepSeekProfiles}
             settings={deepSeekSettings}
             settingsError={deepSeekSettingsError}
             settingsLoading={deepSeekSettingsLoading}
             settingsSaving={deepSeekSettingsSaving}
+            onNavigateToProviders={() => setBackendTab("providers")}
             onReload={async () => {
               await loadAdminPage({ preferredRobotID: selectedRobotID });
               await loadDeepSeekSettings();
@@ -1646,8 +1713,48 @@ export function AdminRoute() {
       });
       setVisionAssist(data);
       setVisionAssistError("");
+      setVisionAssistSaveError("");
     } catch (error) {
       setVisionAssistError(formatError(error));
+    }
+  }
+
+  async function refreshProviderDependentState() {
+    const [
+      modelProvidersResult,
+      codexProfilesResult,
+      claudeProfilesResult,
+      openCodeProfilesResult,
+      deepSeekProfilesResult,
+    ] = await Promise.all([
+      safeRequest<ModelProvidersResponse>("/api/admin/model-providers"),
+      safeRequest<CodexProfilesResponse>("/api/admin/codex/profiles"),
+      safeRequest<ClaudeProfilesResponse>("/api/admin/claude/profiles"),
+      safeRequest<OpenCodeProfilesResponse>("/api/admin/opencode/profiles"),
+      safeRequest<DeepSeekProfilesResponse>("/api/admin/deepseek/profiles"),
+    ]);
+    if (modelProvidersResult.data?.providers) {
+      setModelProviders(modelProvidersResult.data.providers);
+      setModelProvidersError(modelProvidersResult.error);
+    }
+    if (codexProfilesResult.data?.profiles) {
+      setCodexProfiles(codexProfilesResult.data.profiles);
+      setCodexProfilesError(codexProfilesResult.error);
+    }
+    if (claudeProfilesResult.data?.profiles) {
+      setClaudeProfiles(claudeProfilesResult.data.profiles);
+      setClaudeProfilesError(claudeProfilesResult.error);
+    }
+    if (openCodeProfilesResult.data?.profiles) {
+      setOpenCodeProfiles(openCodeProfilesResult.data.profiles);
+      setOpenCodeProfilesError(openCodeProfilesResult.error);
+    }
+    if (deepSeekProfilesResult.data?.profiles) {
+      setDeepSeekProfiles(deepSeekProfilesResult.data.profiles);
+      setDeepSeekProfilesError(deepSeekProfilesResult.error);
+    }
+    if (visionAssist) {
+      await loadVisionAssist();
     }
   }
 
@@ -1656,23 +1763,33 @@ export function AdminRoute() {
       return;
     }
     setVisionAssistSaving(true);
+    setVisionAssistSaveError("");
+    const settings = visionAssist.settings;
+    const payload = settings.providerId?.trim()
+      ? {
+          providerId: settings.providerId.trim(),
+          model: settings.model?.trim() ?? "",
+        }
+      : settings;
     try {
       const saved = await sendJSON<VisionAssistResponse>(
         "/api/admin/vision-assist",
         "PUT",
-        visionAssist.settings,
+        payload,
       );
       setVisionAssist(saved);
       setVisionAssistError("");
+      setVisionAssistSaveError("");
       setDetailNotice({ tone: "good", message: "辅助模型配置已保存。" });
     } catch (error) {
-      setVisionAssistError(formatError(error));
+      setVisionAssistSaveError(formatError(error));
     } finally {
       setVisionAssistSaving(false);
     }
   }
 
   function updateVisionSetting(key: keyof VisionAssistResponse["settings"], value: string) {
+    setVisionAssistSaveError("");
     setVisionAssist((current) =>
       current
         ? { ...current, settings: { ...current.settings, [key]: value } }
@@ -1707,42 +1824,145 @@ export function AdminRoute() {
       );
     }
     const settings = visionAssist.settings;
+    const compatibleProviders = filterCompatibleModelProviders(
+      modelProviders,
+      "vision",
+    );
+    const hasLegacyInline =
+      !settings.providerId?.trim() &&
+      Boolean(settings.baseURL?.trim() || visionAssist.hasAPIKey);
+    const selectedProviderID = settings.providerId?.trim() || "";
+    const matchedProvider =
+      modelProviders.find((item) => item.id === selectedProviderID) ?? null;
+    const isMissingProvider =
+      visionAssist.statusCode === "provider_not_found" ||
+      visionAssist.statusCode === "model_provider_missing" ||
+      Boolean(selectedProviderID && !matchedProvider);
+    const isIncompatibleProvider =
+      visionAssist.statusCode === "provider_protocol_incompatible" ||
+      visionAssist.statusCode === "model_provider_protocol_incompatible";
+
     return (
       <section className="card">
         <h3>图片辅助模型</h3>
-        <div className="form-grid">
-          <label className="field">
-            <span>协议</span>
-            <select
-              aria-label="协议"
-              value={settings.protocol ?? "openai_chat"}
-              onChange={(event) => updateVisionSetting("protocol", event.target.value)}
-            >
-              <option value="openai_chat">OpenAI Chat</option>
-              <option value="openai_responses">OpenAI Responses</option>
-              <option value="anthropic">Anthropic Messages</option>
-              <option value="gemini">Gemini</option>
-            </select>
+        {isMissingProvider ? (
+          <div className="notice-banner warn stack-top">
+            原绑定的模型提供方已不存在，请重新选择提供方或切换到内联配置。
+          </div>
+        ) : isIncompatibleProvider ? (
+          <div className="notice-banner warn stack-top">
+            当前绑定的模型提供方协议不受图片辅助支持，请更换提供方。
+          </div>
+        ) : null}
+        <div className="form-grid stack-top">
+          <label className="field form-grid-span-2">
+            <span>模型提供方</span>
+            <div className="inline-status-row">
+              <select
+                aria-label="模型提供方"
+                value={selectedProviderID}
+                onChange={(event) => {
+                  const nextProviderID = event.target.value;
+                  setVisionAssistSaveError("");
+                  setVisionAssist((current) => {
+                    if (!current) {
+                      return current;
+                    }
+                    const switchingToInline =
+                      Boolean(current.settings.providerId?.trim()) &&
+                      nextProviderID === "";
+                    return {
+                      ...current,
+                      settings: {
+                        ...current.settings,
+                        providerId: nextProviderID,
+                        ...(switchingToInline
+                          ? { protocol: "openai_chat", baseURL: "", apiKey: "" }
+                          : {}),
+                      },
+                    };
+                  });
+                }}
+              >
+                <option value="">
+                  {hasLegacyInline
+                    ? "不使用提供方（沿用旧版自定义连接）"
+                    : "请选择或留空使用自定义连接"}
+                </option>
+                {selectedProviderID &&
+                !compatibleProviders.some((item) => item.id === selectedProviderID) ? (
+                  <option value={selectedProviderID} disabled>
+                    {matchedProvider
+                      ? `不兼容的提供方 (${matchedProvider.name})`
+                      : `已删除的提供方 (${selectedProviderID})`}
+                  </option>
+                ) : null}
+                {compatibleProviders.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.name}（{modelProviderProtocolLabel(provider.protocol)}）
+                  </option>
+                ))}
+              </select>
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={() => setBackendTab("providers")}
+              >
+                去管理模型提供方
+              </button>
+            </div>
+            {matchedProvider ? (
+              <small className="field-hint">
+                已绑定：{[
+                  modelProviderProtocolLabel(matchedProvider.protocol),
+                  matchedProvider.baseURL?.trim() || "默认官方端点",
+                  matchedProvider.hasAPIKey ? "已配置 API Key" : "无 API Key",
+                ].join(" · ")}
+              </small>
+            ) : null}
           </label>
-          <label className="field">
-            <span>Base URL</span>
-            <input
-              aria-label="Base URL"
-              placeholder="https://api.example.com/v1"
-              value={settings.baseURL ?? ""}
-              onChange={(event) => updateVisionSetting("baseURL", event.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>API Key</span>
-            <input
-              aria-label="API Key"
-              type="password"
-              placeholder={visionAssist.hasAPIKey ? "已配置，留空保持不变" : "输入 API Key"}
-              value={settings.apiKey ?? ""}
-              onChange={(event) => updateVisionSetting("apiKey", event.target.value)}
-            />
-          </label>
+
+          {!selectedProviderID ? (
+            <>
+              <label className="field">
+                <span>协议</span>
+                <select
+                  aria-label="协议"
+                  value={settings.protocol ?? "openai_chat"}
+                  onChange={(event) => updateVisionSetting("protocol", event.target.value)}
+                >
+                  <option value="openai_chat">OpenAI Chat</option>
+                  <option value="openai_responses">OpenAI Responses</option>
+                  <option value="anthropic">Anthropic Messages</option>
+                  <option value="gemini">Gemini</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Base URL</span>
+                <input
+                  aria-label="Base URL"
+                  placeholder="https://api.example.com/v1"
+                  value={settings.baseURL ?? ""}
+                  onChange={(event) => updateVisionSetting("baseURL", event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>API Key</span>
+                <input
+                  aria-label="API Key"
+                  type="password"
+                  placeholder={
+                    (visionAssist.hasInlineAPIKey ?? (!selectedProviderID && visionAssist.hasAPIKey))
+                      ? "已配置，留空保持不变"
+                      : "输入 API Key"
+                  }
+                  value={settings.apiKey ?? ""}
+                  onChange={(event) => updateVisionSetting("apiKey", event.target.value)}
+                />
+              </label>
+            </>
+          ) : null}
+
           <label className="field">
             <span>模型名</span>
             <input
@@ -1753,6 +1973,9 @@ export function AdminRoute() {
             />
           </label>
         </div>
+        {visionAssistSaveError ? (
+          <div className="notice-banner warn stack-top">{visionAssistSaveError}</div>
+        ) : null}
         <div className="button-row">
           <button
             className="primary-button"

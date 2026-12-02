@@ -18,6 +18,7 @@ import {
 } from "../../lib/modelCards";
 import type {
   ModelCard,
+  ModelProviderSummary,
   OpenCodeProfileReference,
   OpenCodeProfileReferencesResponse,
   OpenCodeProfileResponse,
@@ -35,9 +36,12 @@ import {
 } from "./ConfigEditorShared";
 import { ModelComboInput, type ModelOption } from "./ModelComboInput";
 import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
+import { ProfileSourceSelector } from "./ProfileSourceSelector";
 import {
   appendOrReplaceProfileItem,
+  describeCommonProfileError,
   formatProfileReferenceLabel,
+  modelProviderProtocolLabel,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
@@ -48,6 +52,8 @@ import {
 } from "./profileModelUtils";
 
 type OpenCodeProfileDraft = {
+  sourceMode: string;
+  providerId: string;
   name: string;
   providerType: string;
   baseURL: string;
@@ -68,6 +74,8 @@ type OpenCodeProfileSectionProps = {
   setProfiles: Dispatch<SetStateAction<OpenCodeProfileSummary[]>>;
   onReload: () => Promise<void>;
   modelCards?: ModelCard[];
+  modelProviders?: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
 };
 
 const newOpenCodeProfileID = "new-opencode-profile";
@@ -81,6 +89,8 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
     setProfiles,
     onReload,
     modelCards = defaultFallbackModelCards,
+    modelProviders = [],
+    onNavigateToProviders,
   } = props;
   const [deleteReferences, setDeleteReferences] = useState<OpenCodeProfileReference[]>(
     [],
@@ -155,6 +165,17 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
       selectPersistedItem(response.profile);
       setDetailNotice({ tone: "good", message: "OpenCode 配置已保存。" });
     } catch (error) {
+      if (error instanceof APIRequestError && error.status === 412) {
+        const latest = (error.details as { profile?: OpenCodeProfileSummary } | undefined)?.profile;
+        if (latest?.id) {
+          setProfiles((current) =>
+            appendOrReplaceProfileItem(current, latest, activeProfile?.id ?? latest.id),
+          );
+          selectPersistedItem(latest);
+        } else {
+          await onReload();
+        }
+      }
       setDetailNotice({
         tone: "danger",
         message: `保存没有完成：${describeOpenCodeProfileError(error)}`,
@@ -216,6 +237,11 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
       applyNextItems(nextProfiles);
       setDetailNotice({ tone: "good", message: "OpenCode 配置已删除。" });
     } catch (error) {
+      setDeleteTargetID(null);
+      setDeleteReferences([]);
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
+      }
       setDetailNotice({
         tone: "danger",
         message: `删除没有完成：${describeOpenCodeProfileError(error)}`,
@@ -242,7 +268,7 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
         getItemSummary={profileCardSummary}
         getItemTag={profileTag}
         newItemTitle="新增配置"
-        newItemSummary="新建 API 配置"
+        newItemSummary="新建 OpenCode 配置（模型提供方 / 本机登录衍生）"
         detailCard={renderOpenCodeProfileDetailCard({
           actionBusy,
           activeProfile,
@@ -251,20 +277,35 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
           draft,
           editorMode,
           modelCards,
+          modelProviders,
+          onNavigateToProviders,
           discoveredOptions: discovery.discoveredOptions,
           discovering: discovery.discovering,
           discoverError: discovery.discoverError,
           discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (value) => void handleStartDelete(value),
-          onDiscover: () =>
+          onDiscover: () => {
+            if (draft.sourceMode === "provider") {
+              const providerId = draft.providerId.trim();
+              if (!providerId) {
+                discovery.fail("请先选择模型提供方");
+                return;
+              }
+              void discovery.discover({
+                backend: "opencode",
+                providerId,
+              });
+              return;
+            }
             void discovery.discover({
               backend: "opencode",
               providerType: normalizeOpenCodeProviderType(draft.providerType),
               baseURL: draft.baseURL,
               token: draft.apiKey,
               profileID: editorMode === "edit" ? activeProfile?.id : undefined,
-            }),
+            });
+          },
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
           onStartCreate: startCreateBlank,
@@ -306,6 +347,8 @@ type OpenCodeDetailCardProps = Pick<
 > & {
   activeProfile: OpenCodeProfileSummary | null;
   modelCards: ModelCard[];
+  modelProviders: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
   discoveredOptions: ModelOption[];
   discovering: boolean;
   discoverError: string;
@@ -327,6 +370,8 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
     draft,
     editorMode,
     modelCards,
+    modelProviders,
+    onNavigateToProviders,
     discoveredOptions,
     discovering,
     discoverError,
@@ -359,7 +404,39 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
         ? `新增配置：${draft.name.trim()}`
         : "新增 OpenCode 配置"
       : profileTitle(activeProfile);
-  const description = editorMode === "create" ? "填写 API 连接与主模型信息" : "";
+  const description = editorMode === "create" ? "选择来源方式，并设置主模型与运行参数" : "";
+  const isProviderMode = draft.sourceMode === "provider";
+  const isNativeDerivedMode = draft.sourceMode === "native";
+  const isLegacyInlineMode = draft.sourceMode === "inline";
+  const openCodeSourceOptions = [
+    {
+      value: "provider",
+      label: "模型提供方（OpenAI Chat / Gemini）",
+      description: "复用在「模型提供方」配置的端点与 API Key",
+    },
+    {
+      value: "native",
+      label: "本机 OpenCode 登录衍生",
+      description:
+        "沿用宿主机 OpenCode 登录态与共享数据目录；主模型需使用 provider/model 格式（如 openai/gpt-5）",
+    },
+    ...(editorMode === "edit" &&
+    (isLegacyInlineMode ||
+      Boolean(
+        activeProfile &&
+          !activeProfile.builtIn &&
+          !activeProfile.providerId?.trim() &&
+          activeProfile.sourceKind !== "native",
+      ))
+      ? [
+          {
+            value: "inline",
+            label: "旧版内联端点（兼容）",
+            description: "保留内联协议、端点与 Key，或改选模型提供方集中管理",
+          },
+        ]
+      : []),
+  ];
 
   return (
     <ConfigFormDetailCard
@@ -409,94 +486,130 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
           />
         </label>
 
-        <label className="field">
-          <span>
-            协议类型 <em className="field-required">*</em>
-          </span>
-          <select
-            required
-            aria-label="协议类型"
-            value={normalizeOpenCodeProviderType(draft.providerType)}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                providerType: event.target.value,
-              }))
-            }
-          >
-            <option value={openCodeProviderTypeOpenAICompatibleChat}>
-              OpenAI 兼容
-            </option>
-            <option value={openCodeProviderTypeGoogleGemini}>Gemini</option>
-          </select>
-        </label>
+        <ProfileSourceSelector
+          backend="opencode"
+          disabled={actionBusy === "save-opencode-profile"}
+          modeOptions={openCodeSourceOptions}
+          providerId={draft.providerId}
+          providers={modelProviders}
+          sourceMode={draft.sourceMode}
+          onNavigateToProviders={onNavigateToProviders}
+          onProviderIdChange={(providerId) =>
+            onDraftChange((current) => ({ ...current, providerId }))
+          }
+          onSourceModeChange={(sourceMode) =>
+            onDraftChange((current) => ({
+              ...current,
+              sourceMode,
+              providerId: sourceMode === "provider" ? current.providerId : "",
+            }))
+          }
+        />
 
-        <label className="field">
-          <span>
-            端点地址{" "}
-            {normalizeOpenCodeProviderType(draft.providerType) ===
-            openCodeProviderTypeOpenAICompatibleChat ? (
-              <em className="field-required">*</em>
-            ) : null}
-          </span>
-          <input
-            required={
-              normalizeOpenCodeProviderType(draft.providerType) ===
-              openCodeProviderTypeOpenAICompatibleChat
-            }
-            value={draft.baseURL}
-            placeholder="例如：https://api.example.com/v1"
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                baseURL: event.target.value,
-              }))
-            }
-          />
-        </label>
+        {isLegacyInlineMode ? (
+          <>
+            <label className="field">
+              <span>
+                协议类型 <em className="field-required">*</em>
+              </span>
+              <select
+                required
+                aria-label="协议类型"
+                value={normalizeOpenCodeProviderType(draft.providerType)}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    providerType: event.target.value,
+                  }))
+                }
+              >
+                <option value={openCodeProviderTypeOpenAICompatibleChat}>
+                  OpenAI 兼容
+                </option>
+                <option value={openCodeProviderTypeGoogleGemini}>Gemini</option>
+              </select>
+            </label>
 
-        <label className="field">
-          <span>
-            API Key{" "}
-            {editorMode === "create" ? <em className="field-required">*</em> : null}
-          </span>
-          <input
-            autoComplete="new-password"
-            placeholder="输入新的 API Key"
-            required={editorMode === "create"}
-            type="password"
-            value={draft.apiKey}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                apiKey: event.target.value,
-              }))
-            }
-          />
-        </label>
+            <label className="field">
+              <span>
+                端点地址{" "}
+                {normalizeOpenCodeProviderType(draft.providerType) ===
+                openCodeProviderTypeOpenAICompatibleChat ? (
+                  <em className="field-required">*</em>
+                ) : null}
+              </span>
+              <input
+                required={
+                  normalizeOpenCodeProviderType(draft.providerType) ===
+                  openCodeProviderTypeOpenAICompatibleChat
+                }
+                value={draft.baseURL}
+                placeholder="例如：https://api.example.com/v1"
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    baseURL: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label className="field">
+              <span>
+                API Key{" "}
+                {editorMode === "create" ? <em className="field-required">*</em> : null}
+              </span>
+              <input
+                autoComplete="new-password"
+                placeholder="输入新的 API Key"
+                required={editorMode === "create"}
+                type="password"
+                value={draft.apiKey}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    apiKey: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          </>
+        ) : null}
 
         <div className="form-grid-span-2">
           <ModelComboInput
             action={
-              <DiscoverModelsButton
-                disabled={actionBusy === "save-opencode-profile"}
-                loading={discovering}
-                onClick={onDiscover}
-              />
+              isProviderMode || isLegacyInlineMode ? (
+                <DiscoverModelsButton
+                  disabled={actionBusy === "save-opencode-profile"}
+                  loading={discovering}
+                  onClick={onDiscover}
+                />
+              ) : undefined
             }
             hint={
-              <ModelCardMatchHint
-                discoverError={discoverError}
-                discoverNotice={discoverNotice}
-                model={draft.model}
-                modelCards={modelCards}
-              />
+              isNativeDerivedMode ? (
+                <small className="field-hint">
+                  本机衍生配置沿用宿主机 OpenCode 登录态与共享数据目录，主模型需使用 `provider/model` 格式（如 `openai/gpt-5`）。
+                </small>
+              ) : (
+                <ModelCardMatchHint
+                  discoverError={discoverError}
+                  discoverNotice={discoverNotice}
+                  model={draft.model}
+                  modelCards={modelCards}
+                />
+              )
             }
             id="opencode-main-model"
             label="主模型"
             modelCards={modelCards}
             options={discoveredOptions}
-            placeholder="例如：kimi-k3.1-pro 或下拉选择/手填"
+            placeholder={
+              isNativeDerivedMode
+                ? "例如：openai/gpt-5 或 anthropic/claude-sonnet-4-5"
+                : "例如：kimi-k3.1-pro 或下拉选择/手填"
+            }
             required
             value={draft.model}
             onChange={(nextModel) =>
@@ -558,6 +671,8 @@ function renderOpenCodeProfileDetailCard(props: OpenCodeDetailCardProps) {
 
 function createEmptyDraft(): OpenCodeProfileDraft {
   return {
+    sourceMode: "provider",
+    providerId: "",
     name: "",
     providerType: openCodeProviderTypeOpenAICompatibleChat,
     baseURL: "",
@@ -575,7 +690,17 @@ function createEmptyDraft(): OpenCodeProfileDraft {
 
 function createDraftFromProfile(profile: OpenCodeProfileSummary): OpenCodeProfileDraft {
   const rawWindow = profile.contextWindow ?? 0;
+  const providerID = profile.providerId?.trim() || "";
+  const sourceKind = profile.sourceKind?.trim() || "";
+  const sourceMode =
+    sourceKind === "native"
+      ? "native"
+      : providerID
+        ? "provider"
+        : "inline";
   return {
+    sourceMode,
+    providerId: providerID,
     name: profileTitle(profile),
     providerType: normalizeOpenCodeProviderType(profile.providerType),
     baseURL: profile.baseURL?.trim() || "",
@@ -599,22 +724,35 @@ function validateDraft(draft: OpenCodeProfileDraft, editorMode: EditorMode): str
   if (nameError) {
     return nameError;
   }
-  const baseURLError = requiredProfileFieldMessage(draft.baseURL, "端点地址");
-  if (
-    normalizeOpenCodeProviderType(draft.providerType) ===
-      openCodeProviderTypeOpenAICompatibleChat &&
-    baseURLError
-  ) {
-    return baseURLError;
-  }
-  const apiKeyError =
-    editorMode === "create" ? requiredProfileFieldMessage(draft.apiKey, "API Key") : "";
-  if (apiKeyError) {
-    return apiKeyError;
+  if (draft.sourceMode === "provider") {
+    const providerError = requiredProfileFieldMessage(
+      draft.providerId,
+      "模型提供方",
+    );
+    if (providerError) {
+      return providerError;
+    }
+  } else if (draft.sourceMode === "inline") {
+    const baseURLError = requiredProfileFieldMessage(draft.baseURL, "端点地址");
+    if (
+      normalizeOpenCodeProviderType(draft.providerType) ===
+        openCodeProviderTypeOpenAICompatibleChat &&
+      baseURLError
+    ) {
+      return baseURLError;
+    }
+    const apiKeyError =
+      editorMode === "create" ? requiredProfileFieldMessage(draft.apiKey, "API Key") : "";
+    if (apiKeyError) {
+      return apiKeyError;
+    }
   }
   const modelError = requiredProfileFieldMessage(draft.model, "主模型");
   if (modelError) {
     return modelError;
+  }
+  if (draft.sourceMode === "native" && !draft.model.trim().includes("/")) {
+    return "本机衍生配置的主模型需使用 provider/model 格式（例如 openai/gpt-5）。";
   }
   if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
     return "请填写有效的自定义上下文长度。";
@@ -623,11 +761,16 @@ function validateDraft(draft: OpenCodeProfileDraft, editorMode: EditorMode): str
 }
 
 function buildCreatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRequest {
+  const isNative = draft.sourceMode === "native";
+  const isProvider = draft.sourceMode === "provider";
   return {
     name: draft.name.trim(),
-    providerType: normalizeOpenCodeProviderType(draft.providerType),
-    baseURL: draft.baseURL.trim(),
-    apiKey: draft.apiKey,
+    sourceKind: isNative ? "native" : "provider",
+    providerId: isProvider ? draft.providerId.trim() : "",
+    providerType:
+      isNative || isProvider ? "" : normalizeOpenCodeProviderType(draft.providerType),
+    baseURL: isNative || isProvider ? "" : draft.baseURL.trim(),
+    apiKey: isNative || isProvider ? "" : draft.apiKey,
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -639,10 +782,15 @@ function buildCreatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRe
 }
 
 function buildUpdatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRequest {
+  const isNative = draft.sourceMode === "native";
+  const isProvider = draft.sourceMode === "provider";
   const payload: OpenCodeProfileWriteRequest = {
     name: draft.name.trim(),
-    providerType: normalizeOpenCodeProviderType(draft.providerType),
-    baseURL: draft.baseURL.trim(),
+    sourceKind: isNative ? "native" : "provider",
+    providerId: isProvider ? draft.providerId.trim() : "",
+    providerType:
+      isNative || isProvider ? "" : normalizeOpenCodeProviderType(draft.providerType),
+    baseURL: isNative || isProvider ? "" : draft.baseURL.trim(),
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -651,9 +799,11 @@ function buildUpdatePayload(draft: OpenCodeProfileDraft): OpenCodeProfileWriteRe
     contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
     maxOutputTokens: draft.maxOutputTokens || 0,
   };
-  const apiKey = optionalString(draft.apiKey);
-  if (apiKey) {
-    payload.apiKey = apiKey;
+  if (draft.sourceMode === "inline") {
+    const apiKey = optionalString(draft.apiKey);
+    if (apiKey) {
+      payload.apiKey = apiKey;
+    }
   }
   return payload;
 }
@@ -687,9 +837,15 @@ function profileCardSummary(profile: OpenCodeProfileSummary): string {
   if (profile.builtIn) {
     return "本机默认配置";
   }
+  const sourceLabel =
+    profile.sourceKind === "native"
+      ? "本机登录衍生"
+      : profile.providerName?.trim()
+        ? `${profile.providerName.trim()}${profile.providerProtocol ? ` (${modelProviderProtocolLabel(profile.providerProtocol)})` : ""}`
+        : profile.baseURL?.trim() || openCodeProviderTypeLabel(profile.providerType);
   const parts = [
     profile.available ? "" : statusLabel(profile.statusCode),
-    profile.baseURL?.trim() || openCodeProviderTypeLabel(profile.providerType),
+    sourceLabel,
     profile.model?.trim() ? `模型 ${profile.model.trim()}` : "",
     profile.smallModel?.trim() ? `轻量 ${profile.smallModel.trim()}` : "",
     profile.subagentModel?.trim() ? `子代理 ${profile.subagentModel.trim()}` : "",
@@ -701,7 +857,13 @@ function profileCardSummary(profile: OpenCodeProfileSummary): string {
 }
 
 function profileTag(profile: OpenCodeProfileSummary): string {
-  return profile.builtIn ? "默认" : "API";
+  if (profile.builtIn) {
+    return "默认";
+  }
+  if (profile.sourceKind === "native") {
+    return "本机衍生";
+  }
+  return profile.providerId?.trim() ? "提供方" : "API";
 }
 
 function openCodeProviderTypeLabel(value: string | undefined): string {
@@ -725,18 +887,14 @@ function statusLabel(statusCode?: string): string {
 }
 
 function describeOpenCodeProfileError(error: unknown): string {
+  const common = describeCommonProfileError(error);
+  if (common) {
+    return common;
+  }
   if (error instanceof APIRequestError) {
     switch (error.code) {
-      case "profile_revision_required":
-        return "页面状态已过期，请重新读取后再保存。";
-      case "profile_revision_conflict":
-        return "这个配置已被其他窗口修改，请重新读取后再保存。";
-      case "profile_not_found":
-        return "当前配置已经不存在，请重新读取后再试。";
       case "opencode_profile_read_only":
         return "这个配置不能直接修改。";
-      case "profile_in_use":
-        return "这个配置仍在使用中，请先切换或结束相关会话。";
       case "duplicate_opencode_profile_name":
         return "这个名称已经存在，请换一个名字。";
       case "opencode_profile_limit_reached":
@@ -744,7 +902,9 @@ function describeOpenCodeProfileError(error: unknown): string {
       case "profile_catalog_degraded":
         return "当前 OpenCode 配置目录不可用，请检查配置状态后再试。";
       case "invalid_opencode_profile":
-        return "请检查配置内容。";
+        return error.details
+          ? `请检查配置内容：${error.details}`
+          : "请检查配置内容。";
       default:
         break;
     }

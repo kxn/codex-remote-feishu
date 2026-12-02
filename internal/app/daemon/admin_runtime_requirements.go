@@ -128,7 +128,9 @@ func (a *App) refreshRuntimeEnvironmentState() {
 		a.codexNativeConnection.failedAt = time.Time{}
 	}
 	if a.service != nil {
-		a.service.SetAntigravityAvailability(resolveAntigravityAvailability(baseEnv, loaded.Config.Antigravity.BinaryPath))
+		avail := resolveAntigravityAvailability(baseEnv, loaded.Config.Antigravity.BinaryPath)
+		a.service.SetAntigravityAvailability(avail)
+		a.service.MaterializeAntigravityProfiles(buildAntigravityProfileSummaries(loaded.Config, avail))
 		a.syncClaudeProfilesCatalogLocked(loaded.Config)
 		a.syncOpenCodeProfilesCatalogLocked(loaded.Config)
 		a.syncDeepSeekProfilesCatalogLocked(loaded.Config)

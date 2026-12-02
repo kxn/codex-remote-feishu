@@ -565,8 +565,10 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		inst.OpenCodeRuntimeAccessMode = ""
 	}
 	if backend == agentproto.BackendAntigravity {
+		inst.AntigravityProfileID = state.NormalizeAntigravityProfileID(hello.Instance.AntigravityProfileID)
 		inst.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(hello.Instance.AntigravityRuntimeAccessMode)
 	} else {
+		inst.AntigravityProfileID = ""
 		inst.AntigravityRuntimeAccessMode = ""
 	}
 	if backend == agentproto.BackendDeepSeek {
@@ -915,7 +917,13 @@ func (a *App) onTick(ctx context.Context, now time.Time) {
 	a.handleUIEventsLocked(ctx, uiEvents)
 	a.syncManagedHeadlessLocked(now)
 	a.maybeRefreshIdleManagedHeadlessLocked(now)
+	if a.shuttingDown {
+		return
+	}
 	a.reapIdleHeadless(now)
+	if a.shuttingDown {
+		return
+	}
 	a.ensureMinIdleManagedHeadlessLocked(now)
 	a.surfaceResumeRuntime.vscodeStartupCheckDue = false
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{

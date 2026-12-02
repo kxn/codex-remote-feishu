@@ -18,9 +18,12 @@ type adminOpenCodeProfileView struct {
 	Revision          uint64 `json:"revision,omitempty"`
 	ETag              string `json:"etag,omitempty"`
 	Name              string `json:"name,omitempty"`
+	SourceKind        string `json:"sourceKind,omitempty"`
+	ProviderID        string `json:"providerId,omitempty"`
+	ProviderName      string `json:"providerName,omitempty"`
+	ProviderProtocol  string `json:"providerProtocol,omitempty"`
 	ProviderType      string `json:"providerType,omitempty"`
 	BaseURL           string `json:"baseURL,omitempty"`
-	APIKey            string `json:"apiKey,omitempty"`
 	HasAPIKey         bool   `json:"hasAPIKey"`
 	Model             string `json:"model,omitempty"`
 	SmallModel        string `json:"smallModel,omitempty"`
@@ -54,6 +57,8 @@ type opencodeProfileReferencesResponse = profileReferencesResponse
 
 type opencodeProfileWriteRequest struct {
 	Name              *string `json:"name"`
+	SourceKind        *string `json:"sourceKind"`
+	ProviderID        *string `json:"providerId"`
 	ProviderType      *string `json:"providerType"`
 	BaseURL           *string `json:"baseURL"`
 	APIKey            *string `json:"apiKey"`
@@ -124,8 +129,44 @@ func (a *App) handleOpenCodeProfileUpdate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a.syncOpenCodeProfilesCatalogFromConfig()
+	a.evictIdleRuntimesForProfiles(map[agentproto.Backend]map[string]bool{
+		agentproto.BackendOpenCode: {canonicalBackendProfileID(agentproto.BackendOpenCode, profile.ID): true},
+	})
+	a.refreshOpenCodeSurfacesAfterProfileUpdate(profile.ID, profile.Revision)
 	w.Header().Set("ETag", profile.ETag)
 	writeJSON(w, http.StatusOK, opencodeProfileResponse{Profile: profile})
+}
+
+func (a *App) refreshOpenCodeSurfacesAfterProfileUpdate(profileID string, revision uint64) {
+	if a == nil || a.service == nil || revision == 0 {
+		return
+	}
+	normalizedID := config.NormalizeOpenCodeProfileID(profileID)
+	nextRef := &state.OpenCodeAdmissionRef{
+		ProfileRef: state.OpenCodeProfileRef{ID: normalizedID, Revision: revision},
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, surface := range a.service.Surfaces() {
+		if surface == nil {
+			continue
+		}
+		contract := state.SurfaceDesiredBackendContract(surface)
+		if !state.IsHeadlessProductMode(contract.ProductMode) || contract.Backend != agentproto.BackendOpenCode {
+			continue
+		}
+		if config.NormalizeOpenCodeProfileID(contract.OpenCodeProfileID) != normalizedID {
+			continue
+		}
+		surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(nextRef)
+		if attachedID := strings.TrimSpace(surface.AttachedInstanceID); attachedID != "" || surface.PendingHeadless != nil {
+			surface.ContractRefreshPending = true
+			if attachedID != "" {
+				surface.ContractRefreshInstanceID = attachedID
+			}
+		}
+	}
+	a.syncSurfaceResumeStateLocked(nil)
 }
 
 func (a *App) handleOpenCodeProfileDelete(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +220,9 @@ func (a *App) createOpenCodeProfileLocked(input config.OpenCodeAPIProfileInput) 
 	if err != nil {
 		return adminOpenCodeProfileView{}, fmt.Errorf("config_unavailable: %w", err)
 	}
+	if err := validateOpenCodeProviderReference(loaded.Config, input); err != nil {
+		return adminOpenCodeProfileView{}, err
+	}
 	record, err := config.PrepareOpenCodeAPIProfileCreate(loaded.Config.OpenCode.Profiles, input)
 	if err != nil {
 		return adminOpenCodeProfileView{}, err
@@ -189,7 +233,7 @@ func (a *App) createOpenCodeProfileLocked(input config.OpenCodeAPIProfileInput) 
 		return adminOpenCodeProfileView{}, fmt.Errorf("config_write_failed: %w", err)
 	}
 	current, _ := config.CurrentOpenCodeAPIProfile(record)
-	return adminOpenCodeProfileViewFromProfile(config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current}), nil
+	return adminOpenCodeProfileViewFromConfig(updated, config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current}), nil
 }
 
 func (a *App) updateOpenCodeProfileLocked(profileID, expectedETag string, req opencodeProfileWriteRequest) (adminOpenCodeProfileView, string, error) {
@@ -210,12 +254,15 @@ func (a *App) updateOpenCodeProfileLocked(profileID, expectedETag string, req op
 	if !ok {
 		return adminOpenCodeProfileView{}, "", fmt.Errorf("profile_catalog_degraded: current revision missing")
 	}
-	currentView := adminOpenCodeProfileViewFromProfile(config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
+	currentView := adminOpenCodeProfileViewFromConfig(loaded.Config, config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
 	currentETag := currentView.ETag
 	if expectedETag != currentETag {
 		return currentView, currentETag, profilecontextstate.ErrETagMismatch
 	}
 	input := openCodeAPIProfileUpdateInputFromRequest(current, req)
+	if err := validateOpenCodeProviderReference(loaded.Config, input); err != nil {
+		return adminOpenCodeProfileView{}, currentETag, err
+	}
 	if err := config.ValidateOpenCodeAPIProfileNameUnique(loaded.Config.OpenCode.Profiles, profileID, input.Name); err != nil {
 		return adminOpenCodeProfileView{}, currentETag, err
 	}
@@ -229,10 +276,11 @@ func (a *App) updateOpenCodeProfileLocked(profileID, expectedETag string, req op
 		if err := config.WriteAppConfig(loaded.Path, updated); err != nil {
 			return adminOpenCodeProfileView{}, currentETag, fmt.Errorf("config_write_failed: %w", err)
 		}
+		loaded.Config = updated
 		record = updated.OpenCode.Profiles[index]
 	}
 	current, _ = config.CurrentOpenCodeAPIProfile(record)
-	view := adminOpenCodeProfileViewFromProfile(config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
+	view := adminOpenCodeProfileViewFromConfig(loaded.Config, config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
 	return view, view.ETag, nil
 }
 
@@ -253,7 +301,7 @@ func (a *App) deleteOpenCodeProfileLocked(profileID, expectedETag string) (admin
 	if !ok {
 		return adminOpenCodeProfileView{}, "", fmt.Errorf("profile_catalog_degraded: current revision missing")
 	}
-	currentView := adminOpenCodeProfileViewFromProfile(config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
+	currentView := adminOpenCodeProfileViewFromConfig(loaded.Config, config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: current})
 	if expectedETag != currentView.ETag {
 		return currentView, currentView.ETag, profilecontextstate.ErrETagMismatch
 	}
@@ -272,37 +320,51 @@ func adminOpenCodeProfileViews(cfg config.AppConfig) []adminOpenCodeProfileView 
 	profiles := config.ListOpenCodeProfiles(cfg)
 	views := make([]adminOpenCodeProfileView, 0, len(profiles))
 	for _, profile := range profiles {
-		views = append(views, adminOpenCodeProfileViewFromProfile(profile))
+		views = append(views, adminOpenCodeProfileViewFromConfig(cfg, profile))
 	}
 	return views
 }
 
 func adminOpenCodeProfileViewFromProfile(profile config.OpenCodeProfile) adminOpenCodeProfileView {
+	return adminOpenCodeProfileViewFromConfig(config.AppConfig{}, profile)
+}
+
+func adminOpenCodeProfileViewFromConfig(cfg config.AppConfig, profile config.OpenCodeProfile) adminOpenCodeProfileView {
+	expanded := profile.OpenCodeAPIProfileSecretConfig
+	var provider *config.ModelProviderConfig
 	status := ""
-	available := true
 	if !profile.BuiltIn {
-		status = config.OpenCodeAPIProfileStatus(profile.OpenCodeAPIProfileSecretConfig)
-		available = status == ""
+		expanded, provider, status = config.ExpandOpenCodeProfile(cfg, profile.OpenCodeAPIProfileSecretConfig)
+	}
+	available := status == ""
+	var providerName, providerProtocol string
+	if provider != nil {
+		providerName = provider.Name
+		providerProtocol = provider.Protocol
 	}
 	view := adminOpenCodeProfileView{
-		ID:                profile.ID,
-		Revision:          profile.Revision,
-		ETag:              state.OpenCodeProfileDefinitionETag(profile.ID, profile.Revision),
-		Name:              profile.Name,
-		ProviderType:      profile.ProviderType,
-		BaseURL:           profile.BaseURL,
-		HasAPIKey:         strings.TrimSpace(profile.APIKey) != "",
-		Model:             profile.Model,
-		SmallModel:        profile.SmallModel,
-		ReviewModel:       profile.ReviewModel,
-		SubagentModel:     profile.SubagentModel,
-		ReasoningEffort:   profile.ReasoningEffort,
-		ProjectConfigMode: profile.ProjectConfigMode,
-		DataIsolationMode: profile.DataIsolationMode,
-		PermissionMode:    profile.PermissionMode,
-		VisionSupported:   profile.VisionSupported,
-		ContextWindow:     profile.ContextWindow,
-		MaxOutputTokens:   profile.MaxOutputTokens,
+		ID:                expanded.ID,
+		Revision:          expanded.Revision,
+		ETag:              state.OpenCodeProfileDefinitionETag(expanded.ID, expanded.Revision),
+		Name:              expanded.Name,
+		SourceKind:        expanded.SourceKind,
+		ProviderID:        expanded.ProviderID,
+		ProviderName:      providerName,
+		ProviderProtocol:  providerProtocol,
+		ProviderType:      expanded.ProviderType,
+		BaseURL:           expanded.BaseURL,
+		HasAPIKey:         strings.TrimSpace(expanded.APIKey) != "",
+		Model:             expanded.Model,
+		SmallModel:        expanded.SmallModel,
+		ReviewModel:       expanded.ReviewModel,
+		SubagentModel:     expanded.SubagentModel,
+		ReasoningEffort:   expanded.ReasoningEffort,
+		ProjectConfigMode: expanded.ProjectConfigMode,
+		DataIsolationMode: expanded.DataIsolationMode,
+		PermissionMode:    expanded.PermissionMode,
+		VisionSupported:   expanded.VisionSupported,
+		ContextWindow:     expanded.ContextWindow,
+		MaxOutputTokens:   expanded.MaxOutputTokens,
 		Available:         available,
 		StatusCode:        status,
 		BuiltIn:           profile.BuiltIn,
@@ -312,9 +374,29 @@ func adminOpenCodeProfileViewFromProfile(profile config.OpenCodeProfile) adminOp
 	return view
 }
 
+func validateOpenCodeProviderReference(cfg config.AppConfig, input config.OpenCodeAPIProfileInput) error {
+	if strings.EqualFold(strings.TrimSpace(input.SourceKind), config.OpenCodeSourceKindNative) {
+		return nil
+	}
+	providerID := strings.TrimSpace(input.ProviderID)
+	if providerID == "" {
+		return nil
+	}
+	provider, ok := config.FindModelProvider(cfg.ModelProviders, providerID)
+	if !ok {
+		return fmt.Errorf("model_provider_not_found: %s", providerID)
+	}
+	if !config.ModelProviderSupportsBackend(provider.Protocol, "opencode") {
+		return fmt.Errorf("model_provider_protocol_incompatible: %s", provider.Protocol)
+	}
+	return nil
+}
+
 func openCodeAPIProfileInputFromRequest(req opencodeProfileWriteRequest) config.OpenCodeAPIProfileInput {
 	return config.OpenCodeAPIProfileInput{
 		Name:              optionalStringValue(req.Name),
+		SourceKind:        optionalStringValue(req.SourceKind),
+		ProviderID:        optionalStringValue(req.ProviderID),
 		ProviderType:      optionalStringValue(req.ProviderType),
 		BaseURL:           optionalStringValue(req.BaseURL),
 		APIKey:            optionalStringValue(req.APIKey),
@@ -335,6 +417,8 @@ func openCodeAPIProfileInputFromRequest(req opencodeProfileWriteRequest) config.
 func openCodeAPIProfileUpdateInputFromRequest(current config.OpenCodeAPIProfileSecretConfig, req opencodeProfileWriteRequest) config.OpenCodeAPIProfileInput {
 	input := config.OpenCodeAPIProfileInput{
 		Name:              current.Name,
+		SourceKind:        current.SourceKind,
+		ProviderID:        current.ProviderID,
 		ProviderType:      current.ProviderType,
 		BaseURL:           current.BaseURL,
 		APIKey:            current.APIKey,
@@ -352,6 +436,12 @@ func openCodeAPIProfileUpdateInputFromRequest(current config.OpenCodeAPIProfileS
 	}
 	if req.Name != nil {
 		input.Name = *req.Name
+	}
+	if req.SourceKind != nil {
+		input.SourceKind = *req.SourceKind
+	}
+	if req.ProviderID != nil {
+		input.ProviderID = *req.ProviderID
 	}
 	if req.ProviderType != nil {
 		input.ProviderType = *req.ProviderType
@@ -415,15 +505,14 @@ func (a *App) openCodeProfileReferencesLocked(profileID string) []profileReferen
 	defer a.mu.Unlock()
 	if a.botCapabilitySettingsState.store != nil {
 		for _, record := range a.botCapabilitySettingsState.store.Entries() {
-			if agentproto.NormalizeBackend(record.Backend) == agentproto.BackendOpenCode && config.NormalizeOpenCodeProfileID(record.OpenCodeProfileID) == profileID {
+			if config.NormalizeOpenCodeProfileID(record.OpenCodeProfileID) == profileID {
 				references = append(references, profileReference{Kind: "bot_default", Name: record.GatewayID, Reason: "selected as bot default"})
 			}
 		}
 	}
 	if a.surfaceResumeRuntime.store != nil {
 		for _, entry := range a.surfaceResumeRuntime.store.Entries() {
-			if agentproto.NormalizeBackend(agentproto.Backend(entry.Backend)) == agentproto.BackendOpenCode &&
-				config.NormalizeOpenCodeProfileID(entry.OpenCodeProfileID) == profileID {
+			if config.NormalizeOpenCodeProfileID(entry.OpenCodeProfileID) == profileID {
 				references = append(references, profileReference{Kind: "surface_desired", Name: entry.SurfaceSessionID, Reason: "selected for surface"})
 			}
 			if openCodeAdmissionRefProfileID(entry.OpenCodeAdmissionRef) == profileID {
@@ -435,13 +524,15 @@ func (a *App) openCodeProfileReferencesLocked(profileID string) []profileReferen
 		if surface == nil {
 			continue
 		}
-		if agentproto.NormalizeBackend(surface.Backend) == agentproto.BackendOpenCode && config.NormalizeOpenCodeProfileID(surface.OpenCodeProfileID) == profileID {
+		if config.NormalizeOpenCodeProfileID(surface.OpenCodeProfileID) == profileID {
 			references = append(references, opencodeProfileReference{Kind: "surface_desired", Name: surface.SurfaceSessionID, Reason: "selected for surface"})
 		}
 		if openCodeAdmissionRefProfileID(surface.OpenCodeAdmissionRef) == profileID {
 			references = append(references, opencodeProfileReference{Kind: "surface_actual", Name: surface.SurfaceSessionID, Reason: "active route admission"})
 		}
-		if pending := surface.PendingHeadless; pending != nil && openCodeAdmissionRefProfileID(pending.OpenCodeAdmissionRef) == profileID {
+		if pending := surface.PendingHeadless; pending != nil &&
+			(openCodeAdmissionRefProfileID(pending.OpenCodeAdmissionRef) == profileID ||
+				config.NormalizeOpenCodeProfileID(pending.OpenCodeProfileID) == profileID) {
 			references = append(references, opencodeProfileReference{Kind: "pending_headless", Name: xutil.FirstNonEmpty(pending.InstanceID, surface.SurfaceSessionID), Reason: "pending headless launch"})
 		}
 		for _, item := range surface.QueueItems {

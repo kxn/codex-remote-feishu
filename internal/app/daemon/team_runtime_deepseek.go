@@ -35,11 +35,13 @@ func prepareDeepSeekTeamLaunchEnv(app *App, baseEnv []string, req team.CarrierLa
 			if homeDir := strings.TrimSpace(loaded.Config.DeepSeek.HomeDir); homeDir != "" {
 				env = config.UpsertEnvValue(env, config.DeepSeekConfiguredHomeDirEnv, homeDir)
 			}
-			profile, ok := config.ResolveDeepSeekProfile(loaded.Config, profileID)
+			profile, status, ok := config.ResolveDeepSeekProfileWithStatus(loaded.Config, profileID)
 			if !ok {
 				if !state.IsDefaultBackendProfileID(agentproto.BackendDeepSeek, req.ModelProfile) {
 					return nil, fmt.Errorf("prepare deepseek team profile %q: profile not found", profileID)
 				}
+			} else if status != "" {
+				return nil, fmt.Errorf("prepare deepseek team profile %q unavailable: %s", profileID, status)
 			} else if !profile.BuiltIn {
 				profCopy := profile.DeepSeekProfileConfig
 				spec.Profile = &profCopy

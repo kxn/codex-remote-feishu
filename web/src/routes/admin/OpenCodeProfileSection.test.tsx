@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { OpenCodeProfileSection } from "./OpenCodeProfileSection";
-import { makeOpenCodeProfile } from "../../test/fixtures";
+import { makeModelProvider, makeOpenCodeProfile } from "../../test/fixtures";
 import { installMockFetch } from "../../test/http";
 
 describe("OpenCodeProfileSection", () => {
@@ -94,6 +94,13 @@ describe("OpenCodeProfileSection", () => {
         <OpenCodeProfileSection
           profiles={profiles}
           loadError=""
+          modelProviders={[
+            makeModelProvider({
+              id: "mp_oc",
+              name: "OC OpenAI Chat",
+              protocol: "openai_chat",
+            }),
+          ]}
           setProfiles={setProfiles}
           onReload={async () => {}}
         />
@@ -141,6 +148,8 @@ describe("OpenCodeProfileSection", () => {
     );
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
       name: "Team OpenCode 2",
+      sourceKind: "provider",
+      providerId: "",
       providerType: "openai_compatible_chat",
       baseURL: "https://proxy.second/v1",
       model: "kimi-k2-pro",
@@ -154,9 +163,7 @@ describe("OpenCodeProfileSection", () => {
 
     await user.click(screen.getByRole("button", { name: /新增配置/ }));
     await user.type(screen.getByLabelText(/名称/), "新 OpenCode");
-    expect(screen.getByLabelText(/协议类型/)).toHaveValue("openai_compatible_chat");
-    await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
-    await user.type(screen.getByLabelText(/API Key/), "new-secret");
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_oc");
     await user.type(screen.getByLabelText("主模型"), "auto/kimi-k3.1-pro");
     await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.type(screen.getByLabelText("轻量模型"), "kimi-small");
@@ -172,9 +179,11 @@ describe("OpenCodeProfileSection", () => {
     expect(createCall).toBeDefined();
     expect(JSON.parse(String(createCall?.init?.body))).toEqual({
       name: "新 OpenCode",
-      providerType: "openai_compatible_chat",
-      baseURL: "https://proxy.new/v1",
-      apiKey: "new-secret",
+      sourceKind: "provider",
+      providerId: "mp_oc",
+      providerType: "",
+      baseURL: "",
+      apiKey: "",
       model: "auto/kimi-k3.1-pro",
       smallModel: "kimi-small",
       subagentModel: "kimi-agent",
@@ -278,6 +287,13 @@ describe("OpenCodeProfileSection", () => {
         <OpenCodeProfileSection
           profiles={profiles}
           loadError=""
+          modelProviders={[
+            makeModelProvider({
+              id: "mp_oc",
+              name: "OC OpenAI Chat",
+              protocol: "openai_chat",
+            }),
+          ]}
           setProfiles={setProfiles}
           onReload={async () => {}}
         />
@@ -287,8 +303,7 @@ describe("OpenCodeProfileSection", () => {
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: /新增配置/ }));
     await user.type(screen.getByLabelText(/名称/), "重复名称");
-    await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
-    await user.type(screen.getByLabelText(/API Key/), "secret");
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_oc");
     await user.type(screen.getByLabelText("主模型"), "kimi-k2");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
 

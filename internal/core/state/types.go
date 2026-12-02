@@ -182,6 +182,7 @@ type Root struct {
 	CodexProfiles                   map[string]CodexProfileSummary
 	ClaudeProfiles                  map[string]ClaudeProfileRecord
 	OpenCodeProfiles                map[string]OpenCodeProfileSummary
+	AntigravityProfiles             map[string]AntigravityProfileSummary
 	DeepSeekProfiles                map[string]DeepSeekProfileSummary
 	AntigravityAvailability         AntigravityAvailability
 	DeepSeekAvailability            DeepSeekAvailability
@@ -224,6 +225,7 @@ type BotCapabilitySettingsRecord struct {
 	ClaudeProfileID           string
 	OpenCodeProfileID         string
 	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
+	AntigravityProfileID      string
 	DeepSeekProfileID         string
 	PromptOverride            ModelConfigRecord
 	CodexPromptOverride       ModelConfigRecord
@@ -261,6 +263,7 @@ type InstanceRecord struct {
 	OpenCodeProfileID            string
 	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
+	AntigravityProfileID         string
 	AntigravityRuntimeAccessMode string
 	DeepSeekProfileID            string
 	DeepSeekRuntimeAccessMode    string
@@ -346,53 +349,55 @@ type SurfaceConsoleRecord struct {
 	ActorUserID      string
 	// ProductMode carries the outer runtime shape: headless vs vscode.
 	// Backend carries the inner provider choice inside that shape.
-	ProductMode             ProductMode
-	Backend                 agentproto.Backend
-	CodexProfileID          string
-	CodexAdmissionRef       *CodexAdmissionRef
-	CodexConnectionContract *CodexConnectionContract
-	CodexThreadPolicy       *CodexThreadPolicy
-	ContractRefreshPending  bool
-	ClaudeProfileID         string
-	OpenCodeProfileID       string
-	OpenCodeAdmissionRef    *OpenCodeAdmissionRef
-	DeepSeekProfileID       string
-	Verbosity               SurfaceVerbosity
-	PlanMode                PlanModeSetting
-	PlanModeOverrideSet     bool
-	ClaimedWorkspaceKey     string
-	AttachedInstanceID      string
-	SelectedThreadID        string
-	LastInboundAt           time.Time
-	RouteMode               RouteMode
-	Abandoning              bool
-	DispatchMode            DispatchMode
-	ActiveTurnOrigin        agentproto.InitiatorKind
-	ActiveQueueItemID       string
-	QueuedQueueItemIDs      []string
-	StagedImages            map[string]*StagedImageRecord
-	StagedFiles             map[string]*StagedFileRecord
-	QueueItems              map[string]*QueueItemRecord
-	PreparedThreadCWD       string
-	PreparedFromThreadID    string
-	PreparedAt              time.Time
-	PromptOverride          ModelConfigRecord
-	PendingHeadless         *HeadlessLaunchRecord
-	PendingRequests         map[string]*RequestPromptRecord
-	PendingRequestOrder     []string
-	ActiveRequestCapture    *RequestCaptureRecord
-	ActiveExecProgress      *ExecCommandProgressRecord
-	ActiveReasoning         *SurfaceReasoningProgressRecord
-	RecentFinalCards        []*FinalCardRecord
-	SurfaceMessageSeq       int
-	SurfaceMessages         map[string]*SurfaceMessageRecord
-	LastThreadHistory       *agentproto.ThreadHistoryRecord
-	LastSelection           *SelectionAnnouncementRecord
-	AutoWhip                AutoWhipRuntimeRecord
-	AutoContinue            AutoContinueRuntimeRecord
-	ReviewSession           *ReviewSessionRecord
-	PendingTextInput        *PendingTextInputRecord
-	PromptSuggestion        *PromptSuggestionRecord
+	ProductMode               ProductMode
+	Backend                   agentproto.Backend
+	CodexProfileID            string
+	CodexAdmissionRef         *CodexAdmissionRef
+	CodexConnectionContract   *CodexConnectionContract
+	CodexThreadPolicy         *CodexThreadPolicy
+	ContractRefreshPending    bool
+	ContractRefreshInstanceID string
+	ClaudeProfileID           string
+	OpenCodeProfileID         string
+	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
+	AntigravityProfileID      string
+	DeepSeekProfileID         string
+	Verbosity                 SurfaceVerbosity
+	PlanMode                  PlanModeSetting
+	PlanModeOverrideSet       bool
+	ClaimedWorkspaceKey       string
+	AttachedInstanceID        string
+	SelectedThreadID          string
+	LastInboundAt             time.Time
+	RouteMode                 RouteMode
+	Abandoning                bool
+	DispatchMode              DispatchMode
+	ActiveTurnOrigin          agentproto.InitiatorKind
+	ActiveQueueItemID         string
+	QueuedQueueItemIDs        []string
+	StagedImages              map[string]*StagedImageRecord
+	StagedFiles               map[string]*StagedFileRecord
+	QueueItems                map[string]*QueueItemRecord
+	PreparedThreadCWD         string
+	PreparedFromThreadID      string
+	PreparedAt                time.Time
+	PromptOverride            ModelConfigRecord
+	PendingHeadless           *HeadlessLaunchRecord
+	PendingRequests           map[string]*RequestPromptRecord
+	PendingRequestOrder       []string
+	ActiveRequestCapture      *RequestCaptureRecord
+	ActiveExecProgress        *ExecCommandProgressRecord
+	ActiveReasoning           *SurfaceReasoningProgressRecord
+	RecentFinalCards          []*FinalCardRecord
+	SurfaceMessageSeq         int
+	SurfaceMessages           map[string]*SurfaceMessageRecord
+	LastThreadHistory         *agentproto.ThreadHistoryRecord
+	LastSelection             *SelectionAnnouncementRecord
+	AutoWhip                  AutoWhipRuntimeRecord
+	AutoContinue              AutoContinueRuntimeRecord
+	ReviewSession             *ReviewSessionRecord
+	PendingTextInput          *PendingTextInputRecord
+	PromptSuggestion          *PromptSuggestionRecord
 }
 
 type PromptSuggestionRecord struct {
@@ -689,6 +694,7 @@ type HeadlessLaunchRecord struct {
 	OpenCodeProfileID            string
 	OpenCodeAdmissionRef         *OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
+	AntigravityProfileID         string
 	AntigravityRuntimeAccessMode string
 	DeepSeekProfileID            string
 	DeepSeekRuntimeAccessMode    string
@@ -891,6 +897,7 @@ func NewRoot() *Root {
 		CodexProfiles:                   map[string]CodexProfileSummary{},
 		ClaudeProfiles:                  map[string]ClaudeProfileRecord{},
 		OpenCodeProfiles:                map[string]OpenCodeProfileSummary{},
+		AntigravityProfiles:             map[string]AntigravityProfileSummary{},
 		DeepSeekProfiles:                map[string]DeepSeekProfileSummary{},
 		ClaudeWorkspaceProfileSnapshots: map[string]ClaudeWorkspaceProfileSnapshotRecord{},
 	}

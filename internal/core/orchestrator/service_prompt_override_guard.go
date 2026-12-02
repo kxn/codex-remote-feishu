@@ -73,22 +73,24 @@ func (s *Service) sanitizePromptOverridesForDispatch(surface *state.SurfaceConso
 		}
 		return compactPromptOverride(override), promptOverrideGuardResult{}
 	}
-	if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
-		if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
-			overrideModel := strings.TrimSpace(override.Model)
-			overrideEffort := strings.TrimSpace(override.ReasoningEffort)
-			override.Model = ""
-			override.ReasoningEffort = ""
-			if overrideModel != "" && !strings.EqualFold(overrideModel, fixedModel) {
-				return compactPromptOverride(override), promptOverrideGuardResult{
-					Backend:         agentproto.BackendCodex,
-					DroppedModel:    true,
-					Model:           overrideModel,
-					FixedModel:      fixedModel,
-					ReasoningEffort: overrideEffort,
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
+		if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
+			if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
+				overrideModel := strings.TrimSpace(override.Model)
+				overrideEffort := strings.TrimSpace(override.ReasoningEffort)
+				override.Model = ""
+				override.ReasoningEffort = ""
+				if overrideModel != "" && !strings.EqualFold(overrideModel, fixedModel) {
+					return compactPromptOverride(override), promptOverrideGuardResult{
+						Backend:         agentproto.BackendCodex,
+						DroppedModel:    true,
+						Model:           overrideModel,
+						FixedModel:      fixedModel,
+						ReasoningEffort: overrideEffort,
+					}
 				}
+				return compactPromptOverride(override), promptOverrideGuardResult{}
 			}
-			return compactPromptOverride(override), promptOverrideGuardResult{}
 		}
 	}
 	if normalizedBackend := agentproto.NormalizeBackend(backend); normalizedBackend == agentproto.BackendAntigravity || normalizedBackend == agentproto.BackendDeepSeek {

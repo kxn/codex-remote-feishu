@@ -209,6 +209,7 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 		OpenCodeProfileID:            launchContract.OpenCodeProfileID,
 		OpenCodeAdmissionRef:         state.NormalizeOpenCodeAdmissionRef(launchContract.OpenCodeAdmissionRef),
 		OpenCodeRuntimeAccessMode:    launchContract.OpenCodeRuntimeAccessMode,
+		AntigravityProfileID:         launchContract.AntigravityProfileID,
 		AntigravityRuntimeAccessMode: launchContract.AntigravityRuntimeAccessMode,
 		DeepSeekProfileID:            launchContract.DeepSeekProfileID,
 		DeepSeekRuntimeAccessMode:    launchContract.DeepSeekRuntimeAccessMode,

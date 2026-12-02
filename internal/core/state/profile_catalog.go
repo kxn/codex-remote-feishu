@@ -24,8 +24,9 @@ const (
 	NativeCodexProfileID = "cp_native"
 	OAuthCodexProfileID  = "cp_oauth"
 
-	DefaultOpenCodeProfileID = "op_default"
-	DefaultDeepSeekProfileID = "default"
+	DefaultOpenCodeProfileID    = "op_default"
+	DefaultAntigravityProfileID = "default"
+	DefaultDeepSeekProfileID    = "default"
 )
 
 type CodexProfileRef struct {
@@ -53,39 +54,60 @@ type OpenCodeAdmissionRef struct {
 }
 
 type OpenCodeProfileSummary struct {
+	ID               string `json:"id"`
+	Revision         uint64 `json:"revision,omitempty"`
+	ETag             string `json:"etag,omitempty"`
+	Name             string `json:"name"`
+	SourceKind       string `json:"sourceKind,omitempty"`
+	ProviderID       string `json:"providerId,omitempty"`
+	ProviderName     string `json:"providerName,omitempty"`
+	ProviderProtocol string `json:"providerProtocol,omitempty"`
+	ProviderType     string `json:"providerType,omitempty"`
+	BaseURL          string `json:"baseURL,omitempty"`
+	Model            string `json:"model,omitempty"`
+	ContextWindow    int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int    `json:"maxOutputTokens,omitempty"`
+	StatusCode       string `json:"statusCode,omitempty"`
+	Available        bool   `json:"available"`
+	BuiltIn          bool   `json:"builtIn,omitempty"`
+	Editable         bool   `json:"editable"`
+	Deletable        bool   `json:"deletable"`
+	HasAPIKey        bool   `json:"hasAPIKey,omitempty"`
+}
+
+type AntigravityProfileSummary struct {
 	ID              string `json:"id"`
-	Revision        uint64 `json:"revision,omitempty"`
-	ETag            string `json:"etag,omitempty"`
 	Name            string `json:"name"`
-	ProviderType    string `json:"providerType,omitempty"`
-	BaseURL         string `json:"baseURL,omitempty"`
 	Model           string `json:"model,omitempty"`
-	ContextWindow   int    `json:"contextWindow,omitempty"`
-	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	Instruction     string `json:"instruction,omitempty"`
 	StatusCode      string `json:"statusCode,omitempty"`
 	Available       bool   `json:"available"`
 	BuiltIn         bool   `json:"builtIn,omitempty"`
 	Editable        bool   `json:"editable"`
 	Deletable       bool   `json:"deletable"`
-	HasAPIKey       bool   `json:"hasAPIKey,omitempty"`
 }
 
 type DeepSeekProfileSummary struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	ProviderType    string `json:"providerType,omitempty"`
-	BaseURL         string `json:"baseURL,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoningEffort,omitempty"`
-	VisionSupported bool   `json:"visionSupported,omitempty"`
-	ContextWindow   int    `json:"contextWindow,omitempty"`
-	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
-	StatusCode      string `json:"statusCode,omitempty"`
-	Available       bool   `json:"available"`
-	BuiltIn         bool   `json:"builtIn,omitempty"`
-	Editable        bool   `json:"editable"`
-	Deletable       bool   `json:"deletable"`
-	HasAPIKey       bool   `json:"hasAPIKey,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	SourceKind       string `json:"sourceKind,omitempty"`
+	ProviderID       string `json:"providerId,omitempty"`
+	ProviderName     string `json:"providerName,omitempty"`
+	ProviderProtocol string `json:"providerProtocol,omitempty"`
+	ProviderType     string `json:"providerType,omitempty"`
+	BaseURL          string `json:"baseURL,omitempty"`
+	Model            string `json:"model,omitempty"`
+	ReasoningEffort  string `json:"reasoningEffort,omitempty"`
+	VisionSupported  bool   `json:"visionSupported,omitempty"`
+	ContextWindow    int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int    `json:"maxOutputTokens,omitempty"`
+	StatusCode       string `json:"statusCode,omitempty"`
+	Available        bool   `json:"available"`
+	BuiltIn          bool   `json:"builtIn,omitempty"`
+	Editable         bool   `json:"editable"`
+	Deletable        bool   `json:"deletable"`
+	HasAPIKey        bool   `json:"hasAPIKey,omitempty"`
 }
 
 func NormalizeCodexAdmissionRef(value *CodexAdmissionRef) *CodexAdmissionRef {
@@ -164,6 +186,10 @@ type CodexProfileSummary struct {
 	Revision               uint64                   `json:"revision,omitempty"`
 	ETag                   string                   `json:"etag,omitempty"`
 	Kind                   CodexProfileKind         `json:"kind"`
+	BuiltIn                bool                     `json:"builtIn,omitempty"`
+	ProviderID             string                   `json:"providerId,omitempty"`
+	ProviderName           string                   `json:"providerName,omitempty"`
+	ProviderProtocol       string                   `json:"providerProtocol,omitempty"`
 	Name                   string                   `json:"name"`
 	BaseURL                string                   `json:"baseURL,omitempty"`
 	Model                  string                   `json:"model,omitempty"`

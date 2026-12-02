@@ -105,10 +105,62 @@ export interface FeishuRuntimeApplyState {
   retryAvailable?: boolean;
 }
 
+export type SelectableModelProviderProtocol =
+  | "openai_responses"
+  | "openai_chat"
+  | "anthropic_messages"
+  | "google_gemini";
+
+export type ModelProviderProtocol =
+  | SelectableModelProviderProtocol
+  | "deepseek_official";
+
+export interface ModelProviderSummary {
+  id: string;
+  revision: number;
+  etag?: string;
+  name: string;
+  protocol: ModelProviderProtocol | string;
+  legacyProtocol?: boolean;
+  supportedBackends: string[];
+  baseURL?: string;
+  hasAPIKey: boolean;
+  extraModels?: string[];
+  referenceCount: number;
+}
+
+export interface ModelProvidersResponse {
+  providers: ModelProviderSummary[];
+}
+
+export interface ModelProviderResponse {
+  provider: ModelProviderSummary;
+}
+
+export interface ModelProviderWriteRequest {
+  name?: string;
+  protocol?: string;
+  baseURL?: string;
+  apiKey?: string;
+  clearAPIKey?: boolean;
+  extraModels?: string[];
+}
+
+export interface ModelProviderDiscoverRequest {
+  providerId?: string;
+  protocol?: string;
+  baseURL?: string;
+  apiKey?: string;
+  token?: string;
+}
+
 export interface ClaudeProfileSummary {
   id: string;
   name?: string;
   authMode?: string;
+  providerId?: string;
+  providerName?: string;
+  providerProtocol?: string;
   baseURL?: string;
   hasAuthToken: boolean;
   model?: string;
@@ -119,6 +171,8 @@ export interface ClaudeProfileSummary {
   contextWindow?: number;
   maxOutputTokens?: number;
   builtIn?: boolean;
+  available?: boolean;
+  statusCode?: string;
   persisted: boolean;
   readOnly?: boolean;
   contextPreference?: ProfileContextPreference;
@@ -134,6 +188,8 @@ export interface ClaudeProfileResponse {
 
 export interface ClaudeProfileWriteRequest {
   name?: string;
+  authMode?: string;
+  providerId?: string;
   baseURL?: string;
   authToken?: string;
   model?: string;
@@ -157,6 +213,10 @@ export interface CodexProfileSummary {
   revision?: number;
   etag?: string;
   kind: "native" | "oauth" | "api" | string;
+  builtIn?: boolean;
+  providerId?: string;
+  providerName?: string;
+  providerProtocol?: string;
   name?: string;
   baseURL?: string;
   model?: string;
@@ -202,6 +262,8 @@ export interface CodexProfileReferencesResponse {
 }
 
 export interface CodexProfileWriteRequest {
+  kind?: "native" | "oauth" | "api" | string;
+  providerId?: string;
   name?: string;
   baseURL?: string;
   apiKey?: string;
@@ -219,9 +281,12 @@ export interface OpenCodeProfileSummary {
   revision?: number;
   etag?: string;
   name?: string;
+  sourceKind?: string;
+  providerId?: string;
+  providerName?: string;
+  providerProtocol?: string;
   providerType?: string;
   baseURL?: string;
-  apiKey?: string;
   hasAPIKey: boolean;
   model?: string;
   smallModel?: string;
@@ -262,6 +327,8 @@ export interface OpenCodeProfileReferencesResponse {
 
 export interface OpenCodeProfileWriteRequest {
   name?: string;
+  sourceKind?: string;
+  providerId?: string;
   providerType?: string;
   baseURL?: string;
   apiKey?: string;
@@ -674,16 +741,60 @@ export interface LogsStorageCleanupResponse {
 }
 
 export interface VisionAssistSettings {
+  providerId?: string;
   protocol?: string;
   baseURL?: string;
   apiKey?: string;
   model?: string;
 }
 
+export interface ProfileReference {
+  kind: string;
+  name?: string;
+  reason?: string;
+}
+
+export interface ProfileReferencesResponse {
+  profileID?: string;
+  references: ProfileReference[];
+}
+
 export interface VisionAssistResponse {
   configured: boolean;
   hasAPIKey: boolean;
+  hasInlineAPIKey?: boolean;
+  providerName?: string;
+  providerProtocol?: string;
+  statusCode?: string;
   settings: VisionAssistSettings;
+}
+
+export interface AntigravityProfileSummary {
+  id: string;
+  name?: string;
+  model?: string;
+  reasoningEffort?: string;
+  instruction?: string;
+  builtIn?: boolean;
+  available: boolean;
+  statusCode?: string;
+  editable: boolean;
+  deletable: boolean;
+}
+
+export interface AntigravityProfilesResponse {
+  profiles: AntigravityProfileSummary[];
+}
+
+export interface AntigravityProfileResponse {
+  profile: AntigravityProfileSummary;
+}
+
+export interface AntigravityProfileWriteRequest {
+  name?: string;
+  model?: string;
+  reasoningEffort?: string;
+  instruction?: string;
 }
 
 export type AntigravityPromptInjectionMode = "rule_file" | "system_prompt_append";
@@ -723,6 +834,10 @@ export interface DeepSeekSettingsResponse {
 export interface DeepSeekProfileSummary {
   id: string;
   name?: string;
+  sourceKind?: string;
+  providerId?: string;
+  providerName?: string;
+  providerProtocol?: string;
   providerType?: string;
   baseURL?: string;
   hasAPIKey: boolean;
@@ -762,6 +877,8 @@ export interface DeepSeekProfileReferencesResponse {
 
 export interface DeepSeekProfileWriteRequest {
   name?: string;
+  sourceKind?: string;
+  providerId?: string;
   providerType?: string;
   baseURL?: string;
   apiKey?: string;
@@ -895,9 +1012,10 @@ export interface ModelCardsRefreshResponse extends ModelCardsResponse {
 
 export interface ModelDiscoverRequest {
   backend: "claude" | "codex" | "opencode" | "deepseek";
+  providerId?: string;
   providerType?: string;
-  baseURL: string;
-  token: string;
+  baseURL?: string;
+  token?: string;
   profileID?: string;
 }
 

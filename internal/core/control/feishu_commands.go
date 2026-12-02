@@ -36,6 +36,7 @@ const (
 	FeishuCommandCodexProfile         = "codex_profile"
 	FeishuCommandClaudeProfile        = "claude_profile"
 	FeishuCommandOpenCodeProfile      = "opencode_profile"
+	FeishuCommandAntigravityProfile   = "antigravity_profile"
 	FeishuCommandDeepSeekProfile      = "deepseek_profile"
 	FeishuCommandGoal                 = "goal"
 	FeishuCommandHelp                 = "help"
@@ -465,6 +466,7 @@ var feishuCommandSpecs = []feishuCommandSpec{
 	goalCommandSpec(),
 	openCodeProfileCommandSpec(),
 	deepSeekProfileCommandSpec(),
+	antigravityProfileCommandSpec(),
 	{
 		definition: FeishuCommandDefinition{
 			ID:               FeishuCommandWorkspace,

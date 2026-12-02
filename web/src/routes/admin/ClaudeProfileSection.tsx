@@ -20,6 +20,7 @@ import type {
   ClaudeProfileWriteRequest,
   CodexContextPreferenceResponse,
   ModelCard,
+  ModelProviderSummary,
 } from "../../lib/types";
 import {
   ConfigDeleteConfirmModal,
@@ -30,8 +31,11 @@ import {
 } from "./ConfigEditorShared";
 import { ModelComboInput, type ModelOption } from "./ModelComboInput";
 import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
+import { ProfileSourceSelector } from "./ProfileSourceSelector";
 import {
   appendOrReplaceProfileItem,
+  describeCommonProfileError,
+  modelProviderProtocolLabel,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
@@ -42,6 +46,8 @@ import {
 } from "./profileModelUtils";
 
 type ClaudeProfileDraft = {
+  sourceMode: string;
+  providerId: string;
   name: string;
   baseURL: string;
   authToken: string;
@@ -61,6 +67,8 @@ type ClaudeProfileSectionProps = {
   setProfiles: Dispatch<SetStateAction<ClaudeProfileSummary[]>>;
   onReload: () => Promise<void>;
   modelCards?: ModelCard[];
+  modelProviders?: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
 };
 
 const newClaudeProfileID = "new-claude-profile";
@@ -74,6 +82,8 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
     setProfiles,
     onReload,
     modelCards = defaultFallbackModelCards,
+    modelProviders = [],
+    onNavigateToProviders,
   } = props;
   const editor = useConfigEditorSection<ClaudeProfileSummary, ClaudeProfileDraft>({
     items: profiles,
@@ -122,11 +132,13 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
             buildCreatePayload(draft),
           )
         ).profile;
-        if (desiredPrefMode !== contextMode(nextProfile)) {
-          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
-        }
         setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
         selectPersistedItem(nextProfile);
+        if (desiredPrefMode !== contextMode(nextProfile)) {
+          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
+          setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
+          selectPersistedItem(nextProfile);
+        }
         setDetailNotice({ tone: "good", message: "Claude 配置已创建。" });
         return;
       }
@@ -147,19 +159,26 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
           buildUpdatePayload(draft),
         );
         nextProfile = response.profile;
+        setProfiles((current) =>
+          appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
+        );
+        selectPersistedItem(nextProfile);
       }
       if (desiredPrefMode !== contextMode(nextProfile)) {
         nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
+        setProfiles((current) =>
+          appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
+        );
+        selectPersistedItem(nextProfile);
       }
-      setProfiles((current) =>
-        appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
-      );
-      selectPersistedItem(nextProfile);
       setDetailNotice({
         tone: "good",
         message: activeProfile.builtIn ? "上下文偏好已保存。" : "Claude 配置已保存。",
       });
     } catch (error) {
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
+      }
       setDetailNotice({
         tone: "danger",
         message: `保存没有完成：${describeClaudeProfileError(error)}`,
@@ -197,6 +216,10 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
       applyNextItems(nextProfiles);
       setDetailNotice({ tone: "good", message: "Claude 配置已删除。" });
     } catch (error) {
+      setDeleteTargetID(null);
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
+      }
       setDetailNotice({
         tone: "danger",
         message: `删除没有完成：${describeClaudeProfileError(error)}`,
@@ -222,7 +245,7 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
         getItemTitle={profileTitle}
         getItemSummary={profileCardSummary}
         newItemTitle="新增配置"
-        newItemSummary="新建 Claude 配置"
+        newItemSummary="新建 Claude 配置（模型提供方 / 本机登录衍生）"
         detailCard={renderClaudeProfileDetailCard({
           actionBusy,
           activeProfile,
@@ -231,19 +254,34 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
           draft,
           editorMode,
           modelCards,
+          modelProviders,
+          onNavigateToProviders,
           discoveredOptions: discovery.discoveredOptions,
           discovering: discovery.discovering,
           discoverError: discovery.discoverError,
           discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: setDeleteTargetID,
-          onDiscover: () =>
+          onDiscover: () => {
+            if (draft.sourceMode === "provider") {
+              const providerId = draft.providerId.trim();
+              if (!providerId) {
+                discovery.fail("请先选择模型提供方");
+                return;
+              }
+              void discovery.discover({
+                backend: "claude",
+                providerId,
+              });
+              return;
+            }
             void discovery.discover({
               backend: "claude",
-              baseURL: draft.baseURL,
-              token: draft.authToken,
+              baseURL: draft.sourceMode === "auth_token" ? draft.baseURL : "",
+              token: draft.sourceMode === "auth_token" ? draft.authToken : "",
               profileID: editorMode === "edit" ? activeProfile?.id : undefined,
-            }),
+            });
+          },
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
         })}
@@ -292,6 +330,8 @@ type ClaudeDetailCardProps = Pick<
 > & {
   activeProfile: ClaudeProfileSummary | null;
   modelCards: ModelCard[];
+  modelProviders: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
   discoveredOptions: ModelOption[];
   discovering: boolean;
   discoverError: string;
@@ -312,6 +352,8 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
     draft,
     editorMode,
     modelCards,
+    modelProviders,
+    onNavigateToProviders,
     discoveredOptions,
     discovering,
     discoverError,
@@ -330,6 +372,36 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
         : "新增 Claude 配置"
       : profileTitle(activeProfile);
   const isBuiltIn = editorMode === "built-in";
+  const isProviderMode = draft.sourceMode === "provider";
+  const isLegacyInlineMode = draft.sourceMode === "auth_token";
+  const claudeSourceOptions = [
+    {
+      value: "provider",
+      label: "模型提供方（Anthropic Messages）",
+      description: "复用在「模型提供方」配置的端点与 API Key",
+    },
+    {
+      value: "inherit",
+      label: "本机 Claude 登录衍生",
+      description: "沿用宿主机 Claude 登录态，可独立预设主模型、推理强度与 1M 上下文",
+    },
+    ...(editorMode === "edit" &&
+    (isLegacyInlineMode ||
+      Boolean(
+        activeProfile &&
+          !activeProfile.builtIn &&
+          activeProfile.authMode !== "inherit" &&
+          !activeProfile.providerId?.trim(),
+      ))
+      ? [
+          {
+            value: "auth_token",
+            label: "旧版内联端点（兼容）",
+            description: "保留旧版自定义端点与认证 Token，或改选模型提供方集中管理",
+          },
+        ]
+      : []),
+  ];
 
   return (
     <ConfigFormDetailCard
@@ -420,44 +492,70 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
               />
             </label>
 
-            <label className="field">
-              <span>端点地址</span>
-              <input
-                value={draft.baseURL}
-                placeholder="例如：https://api.example.com/v1"
-                onChange={(event) =>
-                  onDraftChange((current) => ({
-                    ...current,
-                    baseURL: event.target.value,
-                  }))
-                }
-              />
-            </label>
+            <ProfileSourceSelector
+              backend="claude"
+              disabled={actionBusy === "save-claude-profile"}
+              modeOptions={claudeSourceOptions}
+              providerId={draft.providerId}
+              providers={modelProviders}
+              sourceMode={draft.sourceMode}
+              onNavigateToProviders={onNavigateToProviders}
+              onProviderIdChange={(providerId) =>
+                onDraftChange((current) => ({ ...current, providerId }))
+              }
+              onSourceModeChange={(sourceMode) =>
+                onDraftChange((current) => ({
+                  ...current,
+                  sourceMode,
+                  providerId: sourceMode === "provider" ? current.providerId : "",
+                }))
+              }
+            />
 
-            <label className="field">
-              <span>认证 Token</span>
-              <input
-                autoComplete="new-password"
-                placeholder="输入认证 Token"
-                type="password"
-                value={draft.authToken}
-                onChange={(event) =>
-                  onDraftChange((current) => ({
-                    ...current,
-                    authToken: event.target.value,
-                  }))
-                }
-              />
-            </label>
+            {isLegacyInlineMode ? (
+              <>
+                <label className="field">
+                  <span>端点地址</span>
+                  <input
+                    value={draft.baseURL}
+                    placeholder="例如：https://api.example.com/v1"
+                    onChange={(event) =>
+                      onDraftChange((current) => ({
+                        ...current,
+                        baseURL: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+
+                <label className="field">
+                  <span>认证 Token</span>
+                  <input
+                    autoComplete="new-password"
+                    placeholder="输入认证 Token"
+                    type="password"
+                    value={draft.authToken}
+                    onChange={(event) =>
+                      onDraftChange((current) => ({
+                        ...current,
+                        authToken: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              </>
+            ) : null}
 
             <div className="form-grid-span-2">
               <ModelComboInput
                 action={
-                  <DiscoverModelsButton
-                    disabled={actionBusy === "save-claude-profile"}
-                    loading={discovering}
-                    onClick={onDiscover}
-                  />
+                  isProviderMode || isLegacyInlineMode ? (
+                    <DiscoverModelsButton
+                      disabled={actionBusy === "save-claude-profile"}
+                      loading={discovering}
+                      onClick={onDiscover}
+                    />
+                  ) : undefined
                 }
                 hint={
                   <ModelCardMatchHint
@@ -534,6 +632,8 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
 
 function createEmptyDraft(): ClaudeProfileDraft {
   return {
+    sourceMode: "provider",
+    providerId: "",
     name: "",
     baseURL: "",
     authToken: "",
@@ -552,7 +652,17 @@ function createDraftFromProfile(profile: ClaudeProfileSummary): ClaudeProfileDra
   const mode = contextMode(profile);
   const extended =
     mode === claudeContextModeExtended || (profile.contextWindow ?? 0) >= 1000000;
+  const providerID = profile.providerId?.trim() || "";
+  const rawAuthMode = profile.authMode?.trim() || "";
+  const sourceMode =
+    rawAuthMode === "inherit"
+      ? "inherit"
+      : providerID || rawAuthMode === "provider"
+        ? "provider"
+        : "auth_token";
   return {
+    sourceMode,
+    providerId: providerID,
     name: profileTitle(profile),
     baseURL: profile.baseURL?.trim() || "",
     authToken: "",
@@ -575,6 +685,15 @@ function validateDraft(draft: ClaudeProfileDraft, editorMode: string): string {
   if (nameError) {
     return nameError;
   }
+  if (draft.sourceMode === "provider") {
+    const providerError = requiredProfileFieldMessage(
+      draft.providerId,
+      "模型提供方",
+    );
+    if (providerError) {
+      return providerError;
+    }
+  }
   return "";
 }
 
@@ -587,8 +706,13 @@ function desiredClaudePreferenceMode(draft: ClaudeProfileDraft): string {
 function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteRequest {
   return {
     name: draft.name.trim(),
-    baseURL: draft.baseURL.trim(),
-    authToken: optionalString(draft.authToken),
+    authMode: draft.sourceMode,
+    providerId: draft.sourceMode === "provider" ? draft.providerId.trim() : "",
+    baseURL: draft.sourceMode === "auth_token" ? draft.baseURL.trim() : "",
+    authToken:
+      draft.sourceMode === "auth_token"
+        ? optionalString(draft.authToken)
+        : undefined,
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -602,7 +726,9 @@ function buildCreatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
 function buildUpdatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteRequest {
   const payload: ClaudeProfileWriteRequest = {
     name: draft.name.trim(),
-    baseURL: draft.baseURL.trim(),
+    authMode: draft.sourceMode,
+    providerId: draft.sourceMode === "provider" ? draft.providerId.trim() : "",
+    baseURL: draft.sourceMode === "auth_token" ? draft.baseURL.trim() : "",
     model: draft.model.trim(),
     smallModel: draft.smallModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -611,9 +737,11 @@ function buildUpdatePayload(draft: ClaudeProfileDraft): ClaudeProfileWriteReques
     contextWindow: draft.contextMode === claudeContextModeExtended ? 1000000 : 0,
     maxOutputTokens: draft.maxOutputTokens || 0,
   };
-  const authToken = optionalString(draft.authToken);
-  if (authToken) {
-    payload.authToken = authToken;
+  if (draft.sourceMode === "auth_token") {
+    const authToken = optionalString(draft.authToken);
+    if (authToken) {
+      payload.authToken = authToken;
+    }
   }
   return payload;
 }
@@ -649,8 +777,14 @@ function profileCardSummary(profile: ClaudeProfileSummary): string {
       ? "本机默认配置 · 1M"
       : "本机默认配置";
   }
+  const sourceLabel =
+    profile.authMode === "inherit"
+      ? "本机登录衍生"
+      : profile.providerName?.trim()
+        ? `${profile.providerName.trim()}${profile.providerProtocol ? ` (${modelProviderProtocolLabel(profile.providerProtocol)})` : ""}`
+        : profile.baseURL?.trim() || "自定义连接配置";
   return [
-    profile.baseURL?.trim() || "自定义连接配置",
+    sourceLabel,
     profile.model?.trim() ? `模型 ${profile.model.trim()}` : "",
     contextMode(profile) === claudeContextModeExtended ? "1M" : "",
   ]
@@ -659,10 +793,22 @@ function profileCardSummary(profile: ClaudeProfileSummary): string {
 }
 
 function describeClaudeProfileError(error: unknown): string {
+  const common = describeCommonProfileError(error);
+  if (common) {
+    return common;
+  }
   if (error instanceof APIRequestError) {
     switch (error.code) {
       case "claude_profile_in_use":
         return "这个配置仍被 AI 团队角色使用，请先切换相关角色的模型配置。";
+      case "duplicate_claude_profile_name":
+        return "已有同名配置，请换个名称。";
+      case "claude_profile_name_required":
+        return "请填写配置名称。";
+      case "claude_profile_read_only":
+        return "系统默认配置不能修改或删除。";
+      case "claude_profile_not_found":
+        return "当前配置已不存在，请刷新页面后再试。";
       case "profile_preference_revision_required":
         return "页面状态已过期，请重新读取后再保存。";
       case "profile_preference_revision_conflict":

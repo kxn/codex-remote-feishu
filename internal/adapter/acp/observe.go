@@ -115,11 +115,15 @@ func (t *Translator) observeSessionReady(pending pendingRPC, payload map[string]
 			events = append(events, catalogEvent)
 		}
 	}
-	if t.isDeepSeek() && pending.Kind == "session/resume" {
+	if pending.Kind == "session/resume" {
 		if t.initialModelApplied == nil {
 			t.initialModelApplied = map[string]bool{}
 		}
+		if t.initialEffortApplied == nil {
+			t.initialEffortApplied = map[string]bool{}
+		}
 		t.initialModelApplied[sessionID] = true
+		t.initialEffortApplied[sessionID] = true
 	}
 	if pending.Cancelled {
 		result.Events = append(result.Events, events...)
@@ -194,7 +198,7 @@ func (t *Translator) startPromptForSession(sessionID string, command agentproto.
 	return t.startPromptForSessionNow(sessionID, command)
 }
 
-func promptConfigSequence(command agentproto.Command) ([]configOptionSet, error) {
+func (t *Translator) buildOpenCodePromptConfigSequence(command agentproto.Command, session sessionState) ([]configOptionSet, error) {
 	sequence := []configOptionSet{}
 	if command.Target.Purpose == agentproto.PromptPurposeReview {
 		sequence = append(sequence, configOptionSet{ID: "mode", Value: "review"})
@@ -203,10 +207,32 @@ func promptConfigSequence(command agentproto.Command) ([]configOptionSet, error)
 	} else if ok {
 		sequence = append(sequence, configOptionSet{ID: "mode", Value: mode})
 	}
-	if effort, ok, err := opencodeACPEffortForReasoningOverride(command.Overrides.ReasoningEffort); err != nil {
-		return nil, err
+	explicitEffort := strings.TrimSpace(command.Overrides.ReasoningEffort)
+	fromInitialEffort := false
+	if explicitEffort == "" && strings.TrimSpace(t.initialEffort) != "" && !t.initialEffortApplied[session.ID] {
+		explicitEffort = strings.TrimSpace(t.initialEffort)
+		fromInitialEffort = true
+	}
+	if fromInitialEffort && t.initialEffortApplied != nil && session.ID != "" {
+		t.initialEffortApplied[session.ID] = true
+	}
+	if effort, ok, err := opencodeACPEffortForReasoningOverride(explicitEffort); err != nil {
+		if !fromInitialEffort {
+			return nil, err
+		}
 	} else if ok {
-		sequence = append(sequence, configOptionSet{ID: "effort", Value: effort})
+		skipForUnsupportedOption := false
+		if fromInitialEffort {
+			if len(session.ConfigOptions) > 0 && strings.TrimSpace(session.EffortConfigID) == "" {
+				skipForUnsupportedOption = true
+			} else if len(session.EffortOptions) > 0 && !containsEffortOption(session.EffortOptions, effort) {
+				skipForUnsupportedOption = true
+			}
+		}
+		if !skipForUnsupportedOption {
+			effortCfgID := xutil.FirstNonEmpty(session.EffortConfigID, "effort")
+			sequence = append(sequence, configOptionSet{ID: effortCfgID, Value: effort, FromInitial: fromInitialEffort})
+		}
 	}
 	return sequence, nil
 }
@@ -285,6 +311,10 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 		})
 		return result, nil
 	}
+	return t.advancePromptConfigSequence(sessionID, pending, result), nil
+}
+
+func (t *Translator) advancePromptConfigSequence(sessionID string, pending pendingRPC, result Result) Result {
 	nextIndex := pending.ConfigIndex + 1
 	for nextIndex < len(pending.ConfigSequence) && t.deepSeekShouldSkipNextConfigStep(sessionID, pending.ConfigSequence[nextIndex]) {
 		nextIndex++
@@ -294,21 +324,21 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 		if err != nil {
 			errRes := t.promptConfigErrorResult(sessionID, pending.Command, err)
 			result.Events = append(result.Events, errRes.Events...)
-			return result, nil
+			return result
 		}
 		result.Events = append(result.Events, nextResult.Events...)
 		result.OutboundToChild = append(result.OutboundToChild, nextResult.OutboundToChild...)
-		return result, nil
+		return result
 	}
 	promptResult, err := t.startPromptForSessionNow(sessionID, pending.Command)
 	if err != nil {
 		errRes := t.promptConfigErrorResult(sessionID, pending.Command, err)
 		result.Events = append(result.Events, errRes.Events...)
-		return result, nil
+		return result
 	}
 	result.Events = append(result.Events, promptResult.Events...)
 	result.OutboundToChild = append(result.OutboundToChild, promptResult.OutboundToChild...)
-	return result, nil
+	return result
 }
 
 func (t *Translator) startPromptForSessionNow(sessionID string, command agentproto.Command) (Result, error) {
@@ -413,6 +443,17 @@ func (t *Translator) observeSessionLoadResponse(pending pendingRPC, payload map[
 func (t *Translator) observeRPCError(pending pendingRPC, errorPayload any, result Result) Result {
 	if pending.Kind == "session/load" {
 		delete(t.historyHydrations, strings.TrimSpace(pending.Command.Target.ThreadID))
+	}
+	if pending.Kind == "session/set_config_option" &&
+		pending.ConfigIndex >= 0 &&
+		pending.ConfigIndex < len(pending.ConfigSequence) &&
+		pending.ConfigSequence[pending.ConfigIndex].FromInitial {
+		sessionID := xutil.FirstNonEmpty(strings.TrimSpace(pending.SessionID), strings.TrimSpace(pending.Command.Target.ThreadID))
+		if sessionID != "" {
+			t.Debugf("%s initial config option failed (non-fatal fallback): session=%s configId=%s err=%s",
+				t.dialectPrefix(), sessionID, pending.ConfigSequence[pending.ConfigIndex].ID, xutil.CompactJSON(errorPayload))
+			return t.advancePromptConfigSequence(sessionID, pending, result)
+		}
 	}
 	problem := normalizeACPRPCError(t.dialect, errorPayload, agentproto.ErrorInfo{
 		Layer:            "wrapper",

@@ -156,6 +156,12 @@ func TestGeminiProvider(t *testing.T) {
 		if r.URL.Path != "/models/gemini-vision:generateContent" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
+		if got := r.Header.Get("x-goog-api-key"); got != "test-key" {
+			t.Fatalf("x-goog-api-key = %q, want test-key", got)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Fatalf("unexpected Authorization header %q for gemini provider", got)
+		}
 		payload := decodeRequestBody(t, r)
 		contents := payload["contents"].([]any)
 		parts := contents[0].(map[string]any)["parts"].([]any)

@@ -40,20 +40,23 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	codexProfileID := record.CodexProfileID
 	claudeProfileID := NormalizeDesiredClaudeProfileID(record.ClaudeProfileID)
 	openCodeProfileID := NormalizeDesiredOpenCodeProfileID(record.OpenCodeProfileID)
+	antigravityProfileID := NormalizeDesiredAntigravityProfileID(record.AntigravityProfileID)
 	deepSeekProfileID := NormalizeDesiredDeepSeekProfileID(record.DeepSeekProfileID)
 	contract := NormalizeSurfaceBackendContract(SurfaceBackendContract{
-		ProductMode:       record.ProductMode,
-		Backend:           record.Backend,
-		CodexProfileID:    codexProfileID,
-		ClaudeProfileID:   claudeProfileID,
-		OpenCodeProfileID: openCodeProfileID,
-		DeepSeekProfileID: deepSeekProfileID,
+		ProductMode:          record.ProductMode,
+		Backend:              record.Backend,
+		CodexProfileID:       codexProfileID,
+		ClaudeProfileID:      claudeProfileID,
+		OpenCodeProfileID:    openCodeProfileID,
+		AntigravityProfileID: antigravityProfileID,
+		DeepSeekProfileID:    deepSeekProfileID,
 	})
 	record.ProductMode = contract.ProductMode
 	record.Backend = contract.Backend
 	record.CodexProfileID = codexProfileID
 	record.ClaudeProfileID = claudeProfileID
 	record.OpenCodeProfileID = openCodeProfileID
+	record.AntigravityProfileID = antigravityProfileID
 	record.DeepSeekProfileID = deepSeekProfileID
 	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
@@ -199,12 +202,13 @@ func BotCapabilitySettingsContract(record BotCapabilitySettingsRecord) SurfaceBa
 		return HeadlessCodexSurfaceBackendContract("")
 	}
 	return NormalizeSurfaceBackendContract(SurfaceBackendContract{
-		ProductMode:       normalized.ProductMode,
-		Backend:           normalized.Backend,
-		CodexProfileID:    normalized.CodexProfileID,
-		ClaudeProfileID:   normalized.ClaudeProfileID,
-		OpenCodeProfileID: normalized.OpenCodeProfileID,
-		DeepSeekProfileID: normalized.DeepSeekProfileID,
+		ProductMode:          normalized.ProductMode,
+		Backend:              normalized.Backend,
+		CodexProfileID:       normalized.CodexProfileID,
+		ClaudeProfileID:      normalized.ClaudeProfileID,
+		OpenCodeProfileID:    normalized.OpenCodeProfileID,
+		AntigravityProfileID: normalized.AntigravityProfileID,
+		DeepSeekProfileID:    normalized.DeepSeekProfileID,
 	})
 }
 

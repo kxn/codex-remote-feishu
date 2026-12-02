@@ -286,3 +286,140 @@ func TestAdminModelsDiscoverGeminiAndValidationErrors(t *testing.T) {
 	}
 	assertAdminAPIErrorCode(t, notFoundRec, "discover_endpoint_not_found")
 }
+
+func TestAdminModelsDiscoverByProviderProtocolAndNoCrossProviderKeyLeak(t *testing.T) {
+	geminiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1beta/models" && r.URL.Query().Get("key") == "gem-secret" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer geminiServer.Close()
+
+	anthropicServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" && r.Header.Get("x-api-key") == "anth-secret" && r.Header.Get("anthropic-version") == "2023-06-01" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-5"}]}`))
+			return
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer anthropicServer.Close()
+
+	var localSawAuth string
+	localServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localSawAuth = r.Header.Get("Authorization")
+		if r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"local-qwen"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer localServer.Close()
+
+	cfg := config.DefaultAppConfig()
+	cfg.ModelProviders = []config.ModelProviderConfig{
+		{
+			ID:                   "mp_gemini",
+			Revision:             1,
+			CredentialGeneration: 1,
+			ConnectionGeneration: 1,
+			Name:                 "Gemini Provider",
+			Protocol:             config.ModelProviderProtocolGoogleGemini,
+			BaseURL:              geminiServer.URL,
+			APIKey:               "gem-secret",
+		},
+		{
+			ID:                   "mp_anth",
+			Revision:             1,
+			CredentialGeneration: 1,
+			ConnectionGeneration: 1,
+			Name:                 "Anthropic Provider",
+			Protocol:             config.ModelProviderProtocolAnthropicMessages,
+			BaseURL:              anthropicServer.URL,
+			APIKey:               "anth-secret",
+		},
+		{
+			ID:                   "mp_local_keyless",
+			Revision:             1,
+			CredentialGeneration: 1,
+			ConnectionGeneration: 1,
+			Name:                 "Local Ollama",
+			Protocol:             config.ModelProviderProtocolOpenAIChat,
+			BaseURL:              localServer.URL,
+			APIKey:               "",
+		},
+	}
+	cfg.DeepSeek.Profiles = []config.DeepSeekProfileConfig{
+		{
+			ID:           "dsp_other",
+			Name:         "Other DeepSeek",
+			ProviderType: config.DeepSeekProviderOpenAICompatible,
+			BaseURL:      localServer.URL,
+			APIKey:       "leaked-profile-secret",
+			Model:        "m1",
+		},
+	}
+
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+	app.modelDiscoverClient = geminiServer.Client()
+
+	// 1. OpenCode + Google Gemini provider must force gemini discovery path even when backend="opencode" is passed.
+	gemRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/models/discover", `{
+		"backend": "opencode",
+		"providerId": "mp_gemini"
+	}`)
+	if gemRec.Code != http.StatusOK {
+		t.Fatalf("opencode gemini provider discover status = %d body=%s", gemRec.Code, gemRec.Body.String())
+	}
+	var gemResp modelDiscoverResponse
+	if err := json.NewDecoder(gemRec.Body).Decode(&gemResp); err != nil {
+		t.Fatalf("decode gemResp: %v", err)
+	}
+	if len(gemResp.Models) != 1 || gemResp.Models[0].ID != "gemini-2.5-flash" {
+		t.Fatalf("unexpected gemini provider models: %#v", gemResp.Models)
+	}
+
+	// 2. DeepSeek + Anthropic provider must probe /v1/models with Anthropic headers even when backend="deepseek" is passed.
+	anthRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/models/discover", `{
+		"backend": "deepseek",
+		"providerId": "mp_anth"
+	}`)
+	if anthRec.Code != http.StatusOK {
+		t.Fatalf("deepseek anthropic provider discover status = %d body=%s", anthRec.Code, anthRec.Body.String())
+	}
+	var anthResp modelDiscoverResponse
+	if err := json.NewDecoder(anthRec.Body).Decode(&anthResp); err != nil {
+		t.Fatalf("decode anthResp: %v", err)
+	}
+	if len(anthResp.Models) != 1 || anthResp.Models[0].ID != "claude-sonnet-4-5" {
+		t.Fatalf("unexpected anthropic provider models: %#v", anthResp.Models)
+	}
+
+	// 3. Keyless provider with stale profileId must NOT leak profileId's API key.
+	localRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/models/discover", `{
+		"backend": "deepseek",
+		"providerId": "mp_local_keyless",
+		"profileId": "dsp_other"
+	}`)
+	if localRec.Code != http.StatusOK {
+		t.Fatalf("keyless local provider discover status = %d body=%s", localRec.Code, localRec.Body.String())
+	}
+	if localSawAuth != "" {
+		t.Fatalf("expected no Authorization header for keyless provider, leaked %q", localSawAuth)
+	}
+
+	// 4. Unknown providerId returns 404 instead of silently probing with fallback profile token.
+	missingRec := performAdminRequest(t, app, http.MethodPost, "/api/admin/models/discover", `{
+		"backend": "deepseek",
+		"providerId": "mp_missing",
+		"profileId": "dsp_other"
+	}`)
+	if missingRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown providerId, got %d body=%s", missingRec.Code, missingRec.Body.String())
+	}
+	assertAdminAPIErrorCode(t, missingRec, "model_provider_not_found")
+}

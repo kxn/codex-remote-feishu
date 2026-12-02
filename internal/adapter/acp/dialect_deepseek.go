@@ -213,7 +213,7 @@ func (t *Translator) buildDeepSeekPromptConfigSequence(session sessionState, com
 		explicitModel = strings.TrimSpace(t.initialModel)
 		fromInitialModel = true
 	}
-	if explicitEffort == "" && strings.TrimSpace(t.initialEffort) != "" && !t.initialModelApplied[session.ID] {
+	if explicitEffort == "" && strings.TrimSpace(t.initialEffort) != "" && !t.initialEffortApplied[session.ID] {
 		explicitEffort = strings.TrimSpace(t.initialEffort)
 		fromInitialEffort = true
 	}
@@ -255,8 +255,17 @@ func (t *Translator) buildDeepSeekPromptConfigSequence(session sessionState, com
 			})
 		}
 	}
-	if (fromInitialModel || fromInitialEffort) && t.initialModelApplied != nil && session.ID != "" {
+	if fromInitialModel && session.ID != "" {
+		if t.initialModelApplied == nil {
+			t.initialModelApplied = map[string]bool{}
+		}
 		t.initialModelApplied[session.ID] = true
+	}
+	if fromInitialEffort && session.ID != "" {
+		if t.initialEffortApplied == nil {
+			t.initialEffortApplied = map[string]bool{}
+		}
+		t.initialEffortApplied[session.ID] = true
 	}
 	return sequence, nil
 }

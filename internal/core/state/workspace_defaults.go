@@ -27,7 +27,7 @@ func WorkspaceDefaultsIdentity(contract InstanceBackendContract) string {
 	case agentproto.BackendOpenCode:
 		return NormalizeOpenCodeProfileID(contract.OpenCodeProfileID)
 	case agentproto.BackendAntigravity:
-		return "default"
+		return NormalizeAntigravityProfileID(contract.AntigravityProfileID)
 	default:
 		return NormalizeCodexProfileID(contract.CodexProfileID)
 	}

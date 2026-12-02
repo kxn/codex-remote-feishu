@@ -237,6 +237,9 @@ func openCodeProfileDisplayName(profile state.OpenCodeProfileSummary) string {
 }
 
 func openCodeProfileUnavailableReasonText(profile state.OpenCodeProfileSummary) string {
+	if text, handled := providerUnavailableReasonText(profile.StatusCode); handled {
+		return text
+	}
 	switch strings.TrimSpace(profile.StatusCode) {
 	case "opencode_native_unconfigured":
 		return "未检测到本机 OpenCode 登录或配置（环境变量、opencode.json / auth.json）。请先完成本机配置，或使用自定义 OpenCode Profile。"

@@ -526,3 +526,46 @@ func TestCodexProfileCommandRejectedInVSCodeMode(t *testing.T) {
 		t.Fatalf("expected guidance to switch to codex mode, got %#v", events[0].Notice)
 	}
 }
+
+func TestCodexProfileCommandPreservesOverridesOnCurrentAndOrthogonalSwitch(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeCodexProfiles([]state.CodexProfileSummary{
+		{ID: state.NativeCodexProfileID, Kind: state.CodexProfileKindNative, Name: "本机默认", Available: true},
+		{ID: "cp_model_only", Kind: state.CodexProfileKindNative, Name: "Model Only", Model: "gpt-5.4", Available: true},
+		{ID: "cp_effort_only", Kind: state.CodexProfileKindNative, Name: "Effort Only", ReasoningEffort: "low", Available: true},
+	})
+	svc.MaterializeSurfaceResumeWithCodexProfile(
+		"feishu:app-1:user:ou_user", "app-1", "ou_user", "ou_user",
+		state.ProductModeNormal, agentproto.BackendCodex, "cp_model_only", "", state.SurfaceVerbosityNormal, state.PlanModeSettingOff,
+	)
+	surface := svc.root.Surfaces["feishu:app-1:user:ou_user"]
+	surface.PromptOverride = state.ModelConfigRecord{Model: "gpt-5.5", ReasoningEffort: "high"}
+	botKey := state.BotCapabilitySettingsKey("app-1")
+	svc.root.BotCapabilitySettings[botKey] = state.BotCapabilitySettingsRecord{
+		GatewayID: "app-1", ProductMode: state.ProductModeNormal, Backend: agentproto.BackendCodex,
+		CodexProfileID: "cp_model_only",
+		PromptOverride: state.ModelConfigRecord{Model: "gpt-5.5", ReasoningEffort: "high"},
+	}
+
+	// 1. Re-selecting current profile keeps existing PromptOverride intact.
+	svc.ApplySurfaceAction(control.Action{
+		Kind: control.ActionCodexProfileCommand, SurfaceSessionID: "feishu:app-1:user:ou_user",
+		GatewayID: "app-1", ChatID: "ou_user", ActorUserID: "ou_user", Text: "/codexprofile cp_model_only",
+	})
+	if surface.PromptOverride.Model != "gpt-5.5" || surface.PromptOverride.ReasoningEffort != "high" {
+		t.Fatalf("expected re-selecting current profile to keep PromptOverride, got %#v", surface.PromptOverride)
+	}
+	if rec := svc.root.BotCapabilitySettings[botKey]; rec.PromptOverride.Model != "gpt-5.5" || rec.PromptOverride.ReasoningEffort != "high" {
+		t.Fatalf("expected bot record PromptOverride kept on current selection, got %#v", rec.PromptOverride)
+	}
+
+	// 2. Switching to profile with ReasoningEffort only clears PromptOverride.ReasoningEffort while preserving PromptOverride.Model.
+	svc.ApplySurfaceAction(control.Action{
+		Kind: control.ActionCodexProfileCommand, SurfaceSessionID: "feishu:app-1:user:ou_user",
+		GatewayID: "app-1", ChatID: "ou_user", ActorUserID: "ou_user", Text: "/codexprofile cp_effort_only",
+	})
+	if surface.PromptOverride.Model != "gpt-5.5" || surface.PromptOverride.ReasoningEffort != "" {
+		t.Fatalf("expected Model override preserved and ReasoningEffort cleared, got %#v", surface.PromptOverride)
+	}
+}

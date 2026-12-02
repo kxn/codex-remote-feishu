@@ -9,8 +9,9 @@ import (
 
 const visionAssistImagePathPromptHeader = "附带参考图片（图片内容未直接注入上下文；如需理解图片，请调用 describe_image 并使用以下本地路径）："
 
+// prepareAgentCommandForDispatch assumes the caller already holds a.mu.
 func (a *App) prepareAgentCommandForDispatch(instanceID string, command agentproto.Command) agentproto.Command {
-	if !commandHasPromptInputs(command.Kind) || !a.callerInstanceNeedsVisionAssist(instanceID) {
+	if !commandHasPromptInputs(command.Kind) || !a.callerInstanceNeedsVisionAssistLocked(instanceID) {
 		return command
 	}
 	command.Prompt.Inputs = visionAssistPromptInputs(command.Prompt.Inputs)

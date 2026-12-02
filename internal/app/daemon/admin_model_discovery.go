@@ -40,6 +40,7 @@ type adminModelCardsRefreshResponse struct {
 type modelDiscoverRequest struct {
 	Backend      string `json:"backend"`
 	ProviderType string `json:"providerType,omitempty"`
+	ProviderID   string `json:"providerId,omitempty"`
 	BaseURL      string `json:"baseURL"`
 	Token        string `json:"token"`
 	ProfileID    string `json:"profileID,omitempty"`
@@ -194,18 +195,50 @@ func (a *App) handleModelsDiscover(w http.ResponseWriter, r *http.Request) {
 	}
 	backend := strings.ToLower(strings.TrimSpace(req.Backend))
 	providerType := strings.ToLower(strings.TrimSpace(req.ProviderType))
+	baseURL := strings.TrimSpace(req.BaseURL)
 	token := strings.TrimSpace(req.Token)
-	if token == "" && strings.TrimSpace(req.ProfileID) != "" {
+	protocol := ""
+	if providerID := strings.TrimSpace(req.ProviderID); providerID != "" {
+		a.adminConfigMu.Lock()
+		loaded, loadErr := a.loadAdminConfig()
+		a.adminConfigMu.Unlock()
+		if loadErr != nil {
+			writeAPIError(w, http.StatusInternalServerError, apiError{
+				Code:    "config_unavailable",
+				Message: "failed to load config",
+				Details: loadErr.Error(),
+			})
+			return
+		}
+		provider, ok := config.FindModelProvider(loaded.Config.ModelProviders, providerID)
+		if !ok {
+			writeAPIError(w, http.StatusNotFound, apiError{
+				Code:    "model_provider_not_found",
+				Message: "model provider not found",
+			})
+			return
+		}
+		protocol = provider.Protocol
+		if baseURL == "" {
+			baseURL = provider.BaseURL
+		}
+		if token == "" {
+			token = provider.APIKey
+		}
+		backend, providerType = discoveryParamsForProviderProtocol(provider.Protocol)
+	} else if token == "" && strings.TrimSpace(req.ProfileID) != "" {
 		token = a.lookupPersistedProfileToken(backend, strings.TrimSpace(req.ProfileID))
 	}
-	if token == "" {
-		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "discover_token_required",
-			Message: "请先填写认证 Token / API Key",
-		})
-		return
-	}
-	baseURL := strings.TrimSpace(req.BaseURL)
+	a.executeModelDiscoveryResponse(w, r.Context(), backend, providerType, protocol, baseURL, token)
+}
+
+func (a *App) executeModelDiscoveryResponse(w http.ResponseWriter, ctx context.Context, backend, providerType, protocol, rawBaseURL, token string) {
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	providerType = strings.ToLower(strings.TrimSpace(providerType))
+	protocol = config.NormalizeModelProviderProtocol(protocol)
+	token = strings.TrimSpace(token)
+	explicitBaseURL := strings.TrimSpace(rawBaseURL)
+	baseURL := explicitBaseURL
 	if baseURL == "" {
 		baseURL = defaultDiscoveryBaseURL(backend, providerType)
 		if baseURL == "" {
@@ -216,6 +249,16 @@ func (a *App) handleModelsDiscover(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	requireToken := explicitBaseURL == "" ||
+		protocol == config.ModelProviderProtocolLegacyDeepSeekOfficial ||
+		(backend == "deepseek" && (providerType == "" || config.NormalizeDeepSeekProviderType(providerType) == config.DeepSeekProviderDeepSeekOfficial))
+	if token == "" && requireToken {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "discover_token_required",
+			Message: "请先填写认证 Token / API Key",
+		})
+		return
+	}
 	targets, err := buildModelDiscoveryTargets(backend, providerType, baseURL, token)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, apiError{
@@ -225,7 +268,7 @@ func (a *App) handleModelsDiscover(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	rawModels, usedEndpoint, probeErr := a.probeModelDiscoveryTargets(r.Context(), targets)
+	rawModels, usedEndpoint, probeErr := a.probeModelDiscoveryTargets(ctx, targets)
 	if probeErr != nil {
 		status, code, msg := classifyDiscoveryProbeError(probeErr, token)
 		writeAPIError(w, status, apiError{
@@ -268,14 +311,20 @@ func (a *App) lookupPersistedProfileToken(backend, profileID string) string {
 	case "claude":
 		idx := config.IndexOfClaudeProfile(loaded.Config.Claude.Profiles, profileID)
 		if idx >= 0 {
-			return strings.TrimSpace(loaded.Config.Claude.Profiles[idx].AuthToken)
+			expanded, _, status := config.ExpandClaudeProfile(loaded.Config, loaded.Config.Claude.Profiles[idx])
+			if status == "" {
+				return strings.TrimSpace(expanded.AuthToken)
+			}
 		}
 	case "codex":
 		records := config.NormalizeCodexAPIProfileRecords(loaded.Config.Codex.Profiles)
 		idx := config.IndexOfCodexAPIProfile(records, profileID)
 		if idx >= 0 {
 			if cur, ok := config.CurrentCodexAPIProfile(records[idx]); ok {
-				return strings.TrimSpace(cur.APIKey)
+				resolved, _, status := config.ResolveCodexProfileSecret(loaded.Config, cur)
+				if status == "" {
+					return strings.TrimSpace(resolved.APIKey)
+				}
 			}
 		}
 	case "opencode":
@@ -283,21 +332,27 @@ func (a *App) lookupPersistedProfileToken(backend, profileID string) string {
 		idx := config.IndexOfOpenCodeAPIProfile(records, profileID)
 		if idx >= 0 {
 			if cur, ok := config.CurrentOpenCodeAPIProfile(records[idx]); ok {
-				return strings.TrimSpace(cur.APIKey)
+				expanded, _, status := config.ExpandOpenCodeProfile(loaded.Config, cur)
+				if status == "" {
+					return strings.TrimSpace(expanded.APIKey)
+				}
 			}
 		}
 	case "deepseek":
 		records := config.NormalizeDeepSeekProfiles(loaded.Config.DeepSeek.Profiles)
 		idx := config.IndexOfDeepSeekProfile(records, profileID)
 		if idx >= 0 {
-			return strings.TrimSpace(records[idx].APIKey)
+			expanded, _, status := config.ExpandDeepSeekProfile(loaded.Config, records[idx])
+			if status == "" {
+				return strings.TrimSpace(expanded.APIKey)
+			}
 		}
 	}
 	return ""
 }
 
 func isGeminiProviderType(providerType string) bool {
-	return providerType == config.OpenCodeProviderTypeGoogleGemini || providerType == "google-gemini"
+	return providerType == config.OpenCodeProviderTypeGoogleGemini || providerType == "google-gemini" || providerType == "gemini"
 }
 
 func defaultDiscoveryBaseURL(backend, providerType string) string {
@@ -343,7 +398,10 @@ func buildModelDiscoveryTargets(backend, providerType, rawBaseURL, token string)
 		}
 		targets := make([]discoveryTarget, 0, len(paths))
 		for _, suffix := range paths {
-			u := baseNoTrail + suffix + "?key=" + url.QueryEscape(token)
+			u := baseNoTrail + suffix
+			if token != "" {
+				u += "?key=" + url.QueryEscape(token)
+			}
 			targets = append(targets, discoveryTarget{URL: u, Headers: []http.Header{{}}})
 		}
 		return targets, nil
@@ -353,30 +411,37 @@ func buildModelDiscoveryTargets(backend, providerType, rawBaseURL, token string)
 		if strings.HasSuffix(lowerPath, "/v1") {
 			paths = []string{"/models"}
 		}
-		dualHeader := http.Header{
-			"x-api-key":         {token},
-			"Authorization":     {"Bearer " + token},
-			"anthropic-version": {"2023-06-01"},
-		}
-		keyOnlyHeader := http.Header{
-			"x-api-key":         {token},
-			"anthropic-version": {"2023-06-01"},
-		}
-		bearerOnlyHeader := http.Header{
-			"Authorization":     {"Bearer " + token},
-			"anthropic-version": {"2023-06-01"},
+		headers := []http.Header{{}}
+		if token != "" {
+			dualHeader := http.Header{
+				"x-api-key":         {token},
+				"Authorization":     {"Bearer " + token},
+				"anthropic-version": {"2023-06-01"},
+			}
+			keyOnlyHeader := http.Header{
+				"x-api-key":         {token},
+				"anthropic-version": {"2023-06-01"},
+			}
+			bearerOnlyHeader := http.Header{
+				"Authorization":     {"Bearer " + token},
+				"anthropic-version": {"2023-06-01"},
+			}
+			headers = []http.Header{dualHeader, keyOnlyHeader, bearerOnlyHeader}
 		}
 		targets := make([]discoveryTarget, 0, len(paths))
 		for _, suffix := range paths {
 			targets = append(targets, discoveryTarget{
 				URL:     baseNoTrail + suffix,
-				Headers: []http.Header{dualHeader, keyOnlyHeader, bearerOnlyHeader},
+				Headers: headers,
 			})
 		}
 		return targets, nil
 
 	default:
-		bearer := http.Header{"Authorization": {"Bearer " + token}}
+		headers := []http.Header{{}}
+		if token != "" {
+			headers = []http.Header{{"Authorization": {"Bearer " + token}}}
+		}
 		var paths []string
 		switch {
 		case strings.HasSuffix(lowerPath, "/v1") || strings.HasSuffix(lowerPath, "/v1beta") || strings.HasSuffix(lowerPath, "/v1alpha"):
@@ -390,7 +455,7 @@ func buildModelDiscoveryTargets(backend, providerType, rawBaseURL, token string)
 		for _, suffix := range paths {
 			targets = append(targets, discoveryTarget{
 				URL:     baseNoTrail + suffix,
-				Headers: []http.Header{bearer},
+				Headers: headers,
 			})
 		}
 		return targets, nil

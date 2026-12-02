@@ -115,6 +115,10 @@ func writeProfileServiceError(w http.ResponseWriter, spec profileServiceErrorSpe
 	switch {
 	case strings.Contains(message, "profile_not_found"):
 		writeAPIError(w, http.StatusNotFound, apiError{Code: spec.NotFoundCode, Message: spec.NotFoundMsg})
+	case strings.Contains(message, "model_provider_not_found"):
+		writeAPIError(w, http.StatusNotFound, apiError{Code: "model_provider_not_found", Message: "model provider not found", Details: message})
+	case strings.Contains(message, "model_provider_protocol_incompatible"):
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: "model_provider_protocol_incompatible", Message: "model provider protocol is incompatible", Details: message})
 	case spec.DuplicateCode != "" && strings.Contains(message, "already exists"):
 		writeAPIError(w, http.StatusConflict, apiError{Code: spec.DuplicateCode, Message: spec.DuplicateMsg})
 	case spec.LimitCode != "" && strings.Contains(message, "catalog limit"):

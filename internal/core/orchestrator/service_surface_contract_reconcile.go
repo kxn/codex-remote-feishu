@@ -24,6 +24,10 @@ func (s *Service) reconcileGatewayHeadlessSurfacesAfterDeepSeekProfileChange(cur
 	return s.reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current, true)
 }
 
+func (s *Service) reconcileGatewayHeadlessSurfacesAfterAntigravityProfileChange(current *state.SurfaceConsoleRecord) []eventcontract.Event {
+	return s.reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current, true)
+}
+
 func (s *Service) reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions(current *state.SurfaceConsoleRecord, prepareNewOpenCodeThread bool) []eventcontract.Event {
 	if s == nil || s.root == nil || current == nil {
 		return nil
@@ -45,6 +49,16 @@ func (s *Service) reconcileGatewayHeadlessSurfacesAfterContractChangeWithOptions
 	return events
 }
 
+func (s *Service) surfaceInstanceNeedsContractRefresh(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {
+	if surface == nil || inst == nil || !surface.ContractRefreshPending {
+		return false
+	}
+	if staleID := strings.TrimSpace(surface.ContractRefreshInstanceID); staleID != "" && staleID == strings.TrimSpace(inst.InstanceID) {
+		return true
+	}
+	return !s.surfaceInstanceCompatibleForAttach(surface, inst)
+}
+
 func (s *Service) reconcileHeadlessSurfaceContract(surface *state.SurfaceConsoleRecord) []eventcontract.Event {
 	return s.reconcileHeadlessSurfaceContractWithOptions(surface, false)
 }
@@ -57,8 +71,12 @@ func (s *Service) reconcileHeadlessSurfaceContractWithOptions(surface *state.Sur
 	if inst == nil || !isHeadlessInstance(inst) || !inst.Online {
 		return nil
 	}
-	if s.surfaceInstanceCompatibleForAttach(surface, inst) {
+	forcedRefresh := surface.ContractRefreshPending &&
+		strings.TrimSpace(surface.ContractRefreshInstanceID) != "" &&
+		strings.TrimSpace(surface.ContractRefreshInstanceID) == strings.TrimSpace(inst.InstanceID)
+	if !forcedRefresh && s.surfaceInstanceCompatibleForAttach(surface, inst) {
 		surface.ContractRefreshPending = false
+		surface.ContractRefreshInstanceID = ""
 		return nil
 	}
 	if surface.PendingHeadless != nil || s.surfaceHasLiveRemoteWork(surface) || s.surfaceNeedsDelayedDetach(surface, inst) {
@@ -66,6 +84,7 @@ func (s *Service) reconcileHeadlessSurfaceContractWithOptions(surface *state.Sur
 		return nil
 	}
 	surface.ContractRefreshPending = false
+	surface.ContractRefreshInstanceID = ""
 
 	workspaceKey := s.surfaceCurrentWorkspaceKey(surface)
 	if workspaceKey == "" {
@@ -78,6 +97,9 @@ func (s *Service) reconcileHeadlessSurfaceContractWithOptions(surface *state.Sur
 	} else if s.surfaceBackend(surface) == agentproto.BackendDeepSeek &&
 		(prepareNewOpenCodeThread || deepSeekProfileContractChanged(surface, inst)) {
 		continuation = s.deepSeekProfileSwitchNewThreadContinuation(surface, workspaceKey, continuation)
+	} else if s.surfaceBackend(surface) == agentproto.BackendAntigravity &&
+		(prepareNewOpenCodeThread || antigravityProfileContractChanged(surface, inst)) {
+		continuation = s.antigravityProfileSwitchNewThreadContinuation(surface, workspaceKey, continuation)
 	}
 	if normalizeWorkspaceClaimKey(continuation.Attempt.WorkspaceKey) == "" && strings.TrimSpace(continuation.RestartInstanceID) == "" {
 		return nil
@@ -93,6 +115,14 @@ func deepSeekProfileContractChanged(surface *state.SurfaceConsoleRecord, inst *s
 	}
 	desiredProfileID := state.EffectiveSurfaceDeepSeekProfileID(state.SurfaceDesiredBackendContract(surface))
 	return state.NormalizeDeepSeekProfileID(inst.DeepSeekProfileID) != desiredProfileID
+}
+
+func antigravityProfileContractChanged(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {
+	if surface == nil || inst == nil {
+		return false
+	}
+	desiredProfileID := state.EffectiveSurfaceAntigravityProfileID(state.SurfaceDesiredBackendContract(surface))
+	return state.NormalizeAntigravityProfileID(inst.AntigravityProfileID) != desiredProfileID
 }
 
 func openCodeProfileContractChanged(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {

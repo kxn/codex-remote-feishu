@@ -40,6 +40,15 @@ func (s codexOAuthProfileRuntimeState) current() (state.CodexOAuthProfileState, 
 	return s.store.Current()
 }
 
+func (a *App) currentCodexOAuthProfile() (state.CodexOAuthProfileState, bool) {
+	if a == nil {
+		return state.CodexOAuthProfileState{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.codexOAuthProfileState.current()
+}
+
 func (a *App) configureCodexOAuthProfileStateLocked(stateDir string) {
 	store, err := codexoauthstate.LoadStore(codexoauthstate.StatePath(stateDir))
 	a.codexOAuthProfileState = codexOAuthProfileRuntimeState{store: store, err: err}

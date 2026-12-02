@@ -18,6 +18,7 @@ const (
 	AntigravityPromptInjectionModeEnv = "CODEX_REMOTE_ANTIGRAVITY_PROMPT_INJECTION_MODE"
 	AntigravityModelEnv               = "CODEX_REMOTE_ANTIGRAVITY_MODEL"
 	AntigravityEffortEnv              = "CODEX_REMOTE_ANTIGRAVITY_EFFORT"
+	AntigravityRuntimeProfileIDEnv    = "CODEX_REMOTE_ANTIGRAVITY_PROFILE_ID"
 	AntigravityRuntimeAccessModeEnv   = "CODEX_REMOTE_ANTIGRAVITY_RUNTIME_ACCESS_MODE"
 
 	AntigravityPromptInjectionRuleFile = "rule_file"
@@ -25,9 +26,10 @@ const (
 )
 
 type AntigravitySettings struct {
-	BinaryPath          string `json:"binaryPath,omitempty"`
-	StateDBPath         string `json:"stateDbPath,omitempty"`
-	PromptInjectionMode string `json:"promptInjectionMode,omitempty"`
+	BinaryPath          string                     `json:"binaryPath,omitempty"`
+	StateDBPath         string                     `json:"stateDbPath,omitempty"`
+	PromptInjectionMode string                     `json:"promptInjectionMode,omitempty"`
+	Profiles            []AntigravityProfileConfig `json:"profiles,omitempty"`
 }
 
 // NormalizeAntigravityPromptInjectionMode normalizes Antigravity role/system

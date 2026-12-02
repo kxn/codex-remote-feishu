@@ -127,10 +127,45 @@ func CompileLaunchMaterial(input CompileInput) (LaunchMaterial, error) {
 	if status := config.OpenCodeAPIProfileStatus(profile.OpenCodeAPIProfileSecretConfig); status != "" {
 		return LaunchMaterial{}, fmt.Errorf("%s", status)
 	}
+	if strings.EqualFold(strings.TrimSpace(profile.SourceKind), config.OpenCodeSourceKindNative) {
+		model := strings.TrimSpace(profile.Model)
+		if model == "" {
+			model = systemOpenCodeRecentModelForACP(env)
+		}
+		overlay := configOverlay{
+			Model:        model,
+			SmallModel:   strings.TrimSpace(profile.SmallModel),
+			Agent:        openCodeAgentOverrides("", profile.ReviewModel, profile.SubagentModel),
+			Instructions: "",
+			Permission:   openCodePermissionMode(input.RuntimeAccessMode),
+		}
+		configRaw, err := json.Marshal(overlay)
+		if err != nil {
+			return LaunchMaterial{}, err
+		}
+		env = config.UpsertEnvValue(env, config.OpenCodeConfigContentEnv, string(configRaw))
+		if profile.ProjectConfigMode == config.OpenCodeProjectConfigDisable {
+			env = config.UpsertEnvValue(env, config.OpenCodeDisableProjectConfigEnv, "1")
+		}
+		if effort := strings.ToLower(strings.TrimSpace(profile.ReasoningEffort)); effort != "" {
+			env = config.UpsertEnvValue(env, config.OpenCodeEffortEnv, effort)
+		}
+		material.Env = env
+		material.RedactedSummary = "opencode profile " + profile.ID + " native"
+		if model != "" {
+			material.RedactedSummary += " model=" + model
+		}
+		return material, nil
+	}
 	providerID := generatedProviderID(profile.ID)
 	providerNPM := openCodeProviderNPM(profile.ProviderType)
 	if providerNPM == "" {
 		return LaunchMaterial{}, fmt.Errorf("opencode profile providerType is invalid")
+	}
+	if strings.TrimSpace(profile.Model) == "" ||
+		(profile.ProviderType == config.OpenCodeProviderTypeOpenAICompatibleChat && strings.TrimSpace(profile.BaseURL) == "") ||
+		strings.TrimSpace(profile.APIKey) == "" {
+		return LaunchMaterial{}, fmt.Errorf("opencode profile is incomplete or missing expanded credentials")
 	}
 	providerOptions := openCodeProviderOptions(profile.BaseURL)
 	models := make(map[string]modelOverlay)
@@ -183,6 +218,9 @@ func CompileLaunchMaterial(input CompileInput) (LaunchMaterial, error) {
 		env = config.UpsertEnvValue(env, "XDG_STATE_HOME", filepath.Join(runtimeDir, "state"))
 		env = config.UpsertEnvValue(env, "XDG_CACHE_HOME", filepath.Join(runtimeDir, "cache"))
 	}
+	if effort := strings.ToLower(strings.TrimSpace(profile.ReasoningEffort)); effort != "" {
+		env = config.UpsertEnvValue(env, config.OpenCodeEffortEnv, effort)
+	}
 	material.Env = env
 	material.RedactedSummary = "opencode profile " + profile.ID + " provider=" + providerID + " apiKey=<redacted>"
 	return material, nil
@@ -212,6 +250,7 @@ func removeOpenCodeOverlayEnv(env []string) []string {
 		config.OpenCodeConfigContentEnv:        {},
 		config.OpenCodeAuthContentEnv:          {},
 		config.OpenCodeDisableProjectConfigEnv: {},
+		config.OpenCodeEffortEnv:               {},
 	}
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
@@ -300,6 +339,9 @@ func prefixedModel(providerID, model string) string {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return ""
+	}
+	if strings.TrimSpace(providerID) == "" {
+		return model
 	}
 	return providerID + "/" + model
 }

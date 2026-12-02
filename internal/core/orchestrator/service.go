@@ -480,6 +480,8 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = s.handleClaudeProfileCommand(surface, action)
 	case control.ActionOpenCodeProfileCommand:
 		events = s.handleOpenCodeProfileCommand(surface, action)
+	case control.ActionAntigravityProfileCommand:
+		events = s.handleAntigravityProfileCommand(surface, action)
 	case control.ActionDeepSeekProfileCommand:
 		events = s.handleDeepSeekProfileCommand(surface, action)
 	case control.ActionGoalCommand:

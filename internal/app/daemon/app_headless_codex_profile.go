@@ -73,7 +73,7 @@ func (a *App) applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs []string, 
 		return nil, nil, nil, err
 	}
 	profileID = state.NormalizeCodexProfileID(profileID)
-	profileRevision := uint64(1)
+	var profileRevision uint64
 	ref := state.NormalizeCodexAdmissionRef(admissionRef)
 	if ref != nil {
 		if state.NormalizeCodexProfileID(ref.ProfileRef.ID) == profileID {
@@ -85,19 +85,39 @@ func (a *App) applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs []string, 
 		}
 	}
 	var oauthState *state.CodexOAuthProfileState
+	needsOAuth := profileID == config.CodexOAuthProfileID
 	if profileID != config.CodexNativeProfileID && profileID != config.CodexOAuthProfileID {
 		index := config.IndexOfCodexAPIProfile(loaded.Config.Codex.Profiles, profileID)
 		if index < 0 {
 			return nil, nil, nil, &codexprofile.RuntimeError{Code: codexprofile.ErrorProfileRevisionUnavailable}
 		}
-		if ref == nil {
-			profile, ok := config.CurrentCodexAPIProfile(loaded.Config.Codex.Profiles[index])
-			if !ok {
+		var targetRev config.CodexAPIProfileSecretConfig
+		foundRev := false
+		if ref != nil {
+			for _, rev := range loaded.Config.Codex.Profiles[index].Revisions {
+				if rev.Revision == profileRevision && rev.ID == loaded.Config.Codex.Profiles[index].ID {
+					targetRev = rev
+					foundRev = true
+					break
+				}
+			}
+		}
+		if !foundRev {
+			targetRev, foundRev = config.CurrentCodexAPIProfile(loaded.Config.Codex.Profiles[index])
+			if !foundRev {
 				return nil, nil, nil, &codexprofile.RuntimeError{Code: codexprofile.ErrorProfileRevisionUnavailable}
 			}
-			profileRevision = profile.Revision
+			if ref == nil {
+				profileRevision = targetRev.Revision
+			}
 		}
-	} else if profileID == config.CodexOAuthProfileID {
+		if targetRev.Kind == config.CodexProfileKindOAuth {
+			needsOAuth = true
+		}
+	} else if ref == nil {
+		profileRevision = 1
+	}
+	if needsOAuth {
 		if err := a.ensureCodexOAuthProfileForLaunchLocked(context.Background()); err != nil {
 			return nil, nil, nil, err
 		}
@@ -105,12 +125,12 @@ func (a *App) applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs []string, 
 	capabilitySet := a.effectiveCodexRuntimeCapabilitySetLocked()
 	capabilityErrorCode := a.effectiveCodexRuntimeCapabilityErrorCodeLocked()
 	capabilityErrorStage := a.effectiveCodexRuntimeCapabilityErrorStageLocked()
-	if profileID == config.CodexOAuthProfileID {
+	if needsOAuth {
 		profile, ok := a.codexOAuthProfileState.current()
 		if !ok {
 			return nil, nil, nil, &codexprofile.RuntimeError{Code: codexprofile.ErrorOAuthProbeUnknown}
 		}
-		if ref == nil {
+		if profileID == config.CodexOAuthProfileID && ref == nil {
 			profileRevision = profile.Revision
 		}
 		oauthState = &profile
@@ -133,7 +153,8 @@ func (a *App) applyCodexHeadlessProfileConfigLocked(baseEnv, baseArgs []string, 
 	}
 	nativeEvidence, reservedProviderIDs, nativeProviderEnvKeys, nativeConfigProbeFailed := a.effectiveCodexNativeConnectionLocked()
 	resolver := codexprofile.RuntimeResolver{
-		APIProfiles: loaded.Config.Codex.Profiles,
+		ModelProviders: loaded.Config.ModelProviders,
+		APIProfiles:    loaded.Config.Codex.Profiles,
 		Preference: func(requested state.CodexContextPreferenceRef) (state.ProfileContextPreference, bool) {
 			return preferenceStore.CodexRevision(requested.ProfileID, requested.Revision)
 		},

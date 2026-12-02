@@ -62,6 +62,8 @@ type Config struct {
 	ClaudeReasoningEffort          string
 	OpenCodeProfileID              string
 	OpenCodeRuntimeAccessMode      string
+	OpenCodeEffort                 string
+	AntigravityProfileID           string
 	AntigravityRuntimeAccessMode   string
 	AntigravityModel               string
 	AntigravityEffort              string
@@ -184,6 +186,8 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 		ClaudeReasoningEffort:          state.NormalizeClaudeReasoningEffort(os.Getenv(config.ClaudeEffortLevelEnv)),
 		OpenCodeProfileID:              state.NormalizeOpenCodeProfileID(os.Getenv(config.OpenCodeRuntimeProfileIDEnv)),
 		OpenCodeRuntimeAccessMode:      state.NormalizeOpenCodeRuntimeAccessMode(os.Getenv(config.OpenCodeRuntimeAccessModeEnv)),
+		OpenCodeEffort:                 strings.TrimSpace(os.Getenv(config.OpenCodeEffortEnv)),
+		AntigravityProfileID:           state.NormalizeAntigravityProfileID(os.Getenv(config.AntigravityRuntimeProfileIDEnv)),
 		AntigravityRuntimeAccessMode:   state.NormalizeAntigravityRuntimeAccessMode(os.Getenv(config.AntigravityRuntimeAccessModeEnv)),
 		AntigravityModel:               strings.TrimSpace(os.Getenv(config.AntigravityModelEnv)),
 		AntigravityEffort:              state.NormalizeAntigravityReasoningEffort(os.Getenv(config.AntigravityEffortEnv)),
@@ -573,6 +577,7 @@ func (a *App) relayHello() agentproto.Hello {
 		instance.OpenCodeProfileID = strings.TrimSpace(a.config.OpenCodeProfileID)
 		instance.OpenCodeRuntimeAccessMode = state.NormalizeOpenCodeRuntimeAccessMode(a.config.OpenCodeRuntimeAccessMode)
 	case agentproto.BackendAntigravity:
+		instance.AntigravityProfileID = state.NormalizeAntigravityProfileID(a.config.AntigravityProfileID)
 		instance.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(a.config.AntigravityRuntimeAccessMode)
 	case agentproto.BackendDeepSeek:
 		instance.DeepSeekProfileID = state.NormalizeDeepSeekProfileID(a.config.DeepSeekProfileID)

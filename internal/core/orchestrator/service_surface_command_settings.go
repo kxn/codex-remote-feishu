@@ -275,8 +275,11 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
 			record.Backend = agentproto.BackendAntigravity
+			if candidate := xutil.FirstNonEmpty(strings.TrimSpace(record.AntigravityProfileID), strings.TrimSpace(surface.AntigravityProfileID)); candidate != "" {
+				record.AntigravityProfileID = state.NormalizeDesiredAntigravityProfileID(candidate)
+			}
 		}, func(local *state.SurfaceConsoleRecord) {
-			s.setSurfaceDesiredContract(local, state.HeadlessAntigravitySurfaceBackendContract())
+			s.setSurfaceDesiredContract(local, state.HeadlessAntigravitySurfaceBackendContract(local.AntigravityProfileID))
 		})
 	case target.Backend == agentproto.BackendDeepSeek:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
@@ -635,12 +638,15 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
+	backend := s.surfaceBackend(surface)
 	fixedProfileModel := ""
 	fixedProfileReasoning := ""
-	if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
-		if model, fixed := fixedCodexAPIProfileModel(profile); fixed {
-			fixedProfileModel = model
-			fixedProfileReasoning = fixedCodexAPIProfileReasoning(profile)
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
+		if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
+			if model, fixed := fixedCodexAPIProfileModel(profile); fixed {
+				fixedProfileModel = model
+				fixedProfileReasoning = fixedCodexAPIProfileReasoning(profile)
+			}
 		}
 	}
 	if fixedProfileModel != "" && !strings.EqualFold(strings.TrimSpace(parts[1]), fixedProfileModel) {
@@ -678,7 +684,6 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			}
 		})
 	}
-	backend := s.surfaceBackend(surface)
 	effort := ""
 	modelReasoningWarning := ""
 	if len(parts) == 3 {
@@ -757,33 +762,35 @@ func (s *Service) handleReasoningCommand(surface *state.SurfaceConsoleRecord, ac
 		})
 	}
 	backend := s.surfaceBackend(surface)
-	if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
-		if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
-			fixedReasoning := fixedCodexAPIProfileReasoning(profile)
-			if fixedReasoning == "" {
-				return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-					StatusKind:       "error",
-					StatusText:       "当前 Codex Profile 使用固定模型 " + fixedModel + "；未配置固定推理强度时请保持自动。",
-					FormDefaultValue: actionCommandArgumentText(action),
-				})
-			}
-			if normalizeModelReasoningEffort(parts[1]) != fixedReasoning {
-				return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-					StatusKind:       "error",
-					StatusText:       "当前 Codex Profile 使用固定推理强度 " + fixedReasoning + "，不能切换到其它推理强度。",
-					FormDefaultValue: actionCommandArgumentText(action),
-				})
-			}
-			return s.applyPromptOverrideChange(surface, action, inst, func(override *state.ModelConfigRecord) {
-				override.ReasoningEffort = ""
-			}, func(control.PromptRouteSummary) surfaceSettingFeedback {
-				text := "已恢复使用当前 Codex Profile 的固定推理强度：" + fixedReasoning + "。"
-				return surfaceSettingFeedback{
-					NoticeCode:     "surface_fixed_profile_reasoning_restored",
-					NoticeText:     text,
-					CardStatusText: text,
+	if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
+		if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
+			if fixedModel, fixed := fixedCodexAPIProfileModel(profile); fixed {
+				fixedReasoning := fixedCodexAPIProfileReasoning(profile)
+				if fixedReasoning == "" {
+					return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+						StatusKind:       "error",
+						StatusText:       "当前 Codex Profile 使用固定模型 " + fixedModel + "；未配置固定推理强度时请保持自动。",
+						FormDefaultValue: actionCommandArgumentText(action),
+					})
 				}
-			})
+				if normalizeModelReasoningEffort(parts[1]) != fixedReasoning {
+					return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+						StatusKind:       "error",
+						StatusText:       "当前 Codex Profile 使用固定推理强度 " + fixedReasoning + "，不能切换到其它推理强度。",
+						FormDefaultValue: actionCommandArgumentText(action),
+					})
+				}
+				return s.applyPromptOverrideChange(surface, action, inst, func(override *state.ModelConfigRecord) {
+					override.ReasoningEffort = ""
+				}, func(control.PromptRouteSummary) surfaceSettingFeedback {
+					text := "已恢复使用当前 Codex Profile 的固定推理强度：" + fixedReasoning + "。"
+					return surfaceSettingFeedback{
+						NoticeCode:     "surface_fixed_profile_reasoning_restored",
+						NoticeText:     text,
+						CardStatusText: text,
+					}
+				})
+			}
 		}
 	}
 	effort := ""

@@ -48,6 +48,7 @@ const (
 	ActionModeCommand                 ActionKind = "surface.command.mode"
 	ActionClaudeProfileCommand        ActionKind = "surface.command.claude_profile"
 	ActionOpenCodeProfileCommand      ActionKind = "surface.command.opencode_profile"
+	ActionAntigravityProfileCommand   ActionKind = "surface.command.antigravity_profile"
 	ActionDeepSeekProfileCommand      ActionKind = "surface.command.deepseek_profile"
 	ActionSendFile                    ActionKind = "surface.command.send_file"
 	ActionRespondRequest              ActionKind = "surface.request.respond"
@@ -295,6 +296,7 @@ type PendingHeadlessSummary struct {
 	ClaudeReasoningEffort   string
 	OpenCodeProfileID       string
 	OpenCodeAdmissionRef    *state.OpenCodeAdmissionRef
+	AntigravityProfileID    string
 	DeepSeekProfileID       string
 	Status                  string
 	PID                     int
@@ -711,6 +713,7 @@ type DaemonCommand struct {
 	OpenCodeProfileID            string
 	OpenCodeAdmissionRef         *state.OpenCodeAdmissionRef
 	OpenCodeRuntimeAccessMode    string
+	AntigravityProfileID         string
 	AntigravityRuntimeAccessMode string
 	DeepSeekProfileID            string
 	DeepSeekRuntimeAccessMode    string

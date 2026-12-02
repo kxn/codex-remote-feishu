@@ -78,6 +78,7 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportVisible(FeishuCommandMenu),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 	),
 	"claude": newFeishuCommandDisplayProfile("claude", false,
@@ -119,6 +120,7 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, claudeDefaultRejectNote),
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, claudeDefaultRejectNote),
 	),
@@ -155,6 +157,7 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportVisible(FeishuCommandMenu),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 	),
 }
@@ -213,6 +216,7 @@ func newDeepSeekFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
+		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, deepSeekDefaultRejectNote),
 	)
 	profile.DefaultRejectNote = deepSeekDefaultRejectNote
@@ -231,6 +235,7 @@ func newAntigravityFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 		commandSupportVisible(FeishuCommandAccess),
 		commandSupportVisible(FeishuCommandPlan),
 		commandSupportVisible(FeishuCommandVerbose),
+		commandSupportVisible(FeishuCommandAntigravityProfile),
 		commandSupportVisible(FeishuCommandWorkspace),
 		commandSupportVisibleAs(FeishuCommandWorkspaceList, FeishuCommandSupportApproximation, antigravityApproxNote),
 		commandSupportVisible(FeishuCommandWorkspaceNew),
@@ -306,6 +311,7 @@ func newOpenCodeFeishuCommandDisplayProfile() FeishuCommandDisplayProfile {
 		commandSupportHiddenReject(FeishuCommandAutoContinue, FeishuCommandSupportReject, opencodeDefaultRejectNote),
 		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "当前不在 Codex 模式，暂时不能切换 Codex Profile。请先 `/mode codex`。"),
 		commandSupportHiddenReject(FeishuCommandClaudeProfile, FeishuCommandSupportReject, "当前不在 Claude 模式，暂时不能切换 Claude 配置。请先 `/mode claude`。"),
+		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
 		commandSupportHiddenReject(FeishuCommandFollow, FeishuCommandSupportReject, opencodeDefaultRejectNote),
 	)
@@ -477,6 +483,7 @@ var BotCapabilitySettingsCommandIDs = []string{
 	FeishuCommandCodexProfile,
 	FeishuCommandClaudeProfile,
 	FeishuCommandOpenCodeProfile,
+	FeishuCommandAntigravityProfile,
 	FeishuCommandDeepSeekProfile,
 	FeishuCommandModel,
 	FeishuCommandReasoning,
@@ -490,6 +497,7 @@ func IsBotCapabilitySettingsAction(kind ActionKind) bool {
 		ActionCodexProfileCommand,
 		ActionClaudeProfileCommand,
 		ActionOpenCodeProfileCommand,
+		ActionAntigravityProfileCommand,
 		ActionDeepSeekProfileCommand,
 		ActionModelCommand,
 		ActionReasoningCommand:

@@ -36,24 +36,28 @@ type deepSeekSettingsUpdateRequest struct {
 }
 
 type adminDeepSeekProfileView struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name,omitempty"`
-	ProviderType    string   `json:"providerType,omitempty"`
-	BaseURL         string   `json:"baseURL,omitempty"`
-	HasAPIKey       bool     `json:"hasAPIKey"`
-	Model           string   `json:"model,omitempty"`
-	ExtraModels     []string `json:"extraModels,omitempty"`
-	ThinkingFormat  string   `json:"thinkingFormat,omitempty"`
-	Instruction     string   `json:"instruction,omitempty"`
-	ReasoningEffort string   `json:"reasoningEffort,omitempty"`
-	VisionSupported bool     `json:"visionSupported,omitempty"`
-	ContextWindow   int      `json:"contextWindow,omitempty"`
-	MaxOutputTokens int      `json:"maxOutputTokens,omitempty"`
-	Available       bool     `json:"available"`
-	StatusCode      string   `json:"statusCode,omitempty"`
-	BuiltIn         bool     `json:"builtIn,omitempty"`
-	Persisted       bool     `json:"persisted"`
-	ReadOnly        bool     `json:"readOnly,omitempty"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name,omitempty"`
+	SourceKind       string   `json:"sourceKind,omitempty"`
+	ProviderID       string   `json:"providerId,omitempty"`
+	ProviderName     string   `json:"providerName,omitempty"`
+	ProviderProtocol string   `json:"providerProtocol,omitempty"`
+	ProviderType     string   `json:"providerType,omitempty"`
+	BaseURL          string   `json:"baseURL,omitempty"`
+	HasAPIKey        bool     `json:"hasAPIKey"`
+	Model            string   `json:"model,omitempty"`
+	ExtraModels      []string `json:"extraModels,omitempty"`
+	ThinkingFormat   string   `json:"thinkingFormat,omitempty"`
+	Instruction      string   `json:"instruction,omitempty"`
+	ReasoningEffort  string   `json:"reasoningEffort,omitempty"`
+	VisionSupported  bool     `json:"visionSupported,omitempty"`
+	ContextWindow    int      `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int      `json:"maxOutputTokens,omitempty"`
+	Available        bool     `json:"available"`
+	StatusCode       string   `json:"statusCode,omitempty"`
+	BuiltIn          bool     `json:"builtIn,omitempty"`
+	Persisted        bool     `json:"persisted"`
+	ReadOnly         bool     `json:"readOnly,omitempty"`
 }
 
 type deepSeekProfilesResponse struct {
@@ -66,6 +70,8 @@ type deepSeekProfileResponse struct {
 
 type deepSeekProfileWriteRequest struct {
 	Name            *string   `json:"name"`
+	SourceKind      *string   `json:"sourceKind"`
+	ProviderID      *string   `json:"providerId"`
 	ProviderType    *string   `json:"providerType"`
 	BaseURL         *string   `json:"baseURL"`
 	APIKey          *string   `json:"apiKey"`
@@ -294,6 +300,9 @@ func (a *App) handleDeepSeekProfileUpdate(w http.ResponseWriter, r *http.Request
 	}
 	a.syncDeepSeekProfilesCatalogFromConfig()
 	a.evictIdleDeepSeekRuntimes()
+	a.markNonCodexSurfacesRefreshPendingForProfiles(map[agentproto.Backend]map[string]bool{
+		agentproto.BackendDeepSeek: {canonicalBackendProfileID(agentproto.BackendDeepSeek, profile.ID): true},
+	})
 	writeJSON(w, http.StatusOK, deepSeekProfileResponse{Profile: profile})
 }
 
@@ -346,10 +355,27 @@ func (a *App) createDeepSeekProfileLocked(baseEnv []string, req deepSeekProfileW
 	if config.IsBuiltInDeepSeekProfileID(name) || strings.EqualFold(name, config.DeepSeekDefaultProfileName) {
 		return adminDeepSeekProfileView{}, fmt.Errorf("deepseek_profile_read_only")
 	}
-	rawProviderType := optionalStringValue(req.ProviderType)
-	providerType := config.NormalizeDeepSeekProviderType(rawProviderType)
-	if providerType == "" {
-		return adminDeepSeekProfileView{}, fmt.Errorf("unsupported deepseek providerType %q", rawProviderType)
+	sourceKind := config.DeepSeekSourceKindProvider
+	if req.SourceKind != nil {
+		sourceKind = config.NormalizeDeepSeekSourceKind(*req.SourceKind)
+	}
+	providerID := optionalStringValue(req.ProviderID)
+	if req.SourceKind == nil && providerID != "" {
+		sourceKind = config.DeepSeekSourceKindProvider
+	}
+	var providerType string
+	if sourceKind != config.DeepSeekSourceKindNative {
+		if providerID != "" {
+			if err := validateDeepSeekProviderReference(loaded.Config, providerID); err != nil {
+				return adminDeepSeekProfileView{}, err
+			}
+		} else {
+			rawProviderType := optionalStringValue(req.ProviderType)
+			providerType = config.NormalizeDeepSeekProviderType(rawProviderType)
+			if rawProviderType == "" || providerType == "" || providerType == config.DeepSeekProviderDeepSeekOfficial {
+				return adminDeepSeekProfileView{}, fmt.Errorf("unsupported deepseek providerType %q", rawProviderType)
+			}
+		}
 	}
 	var extras []string
 	if req.ExtraModels != nil {
@@ -358,6 +384,8 @@ func (a *App) createDeepSeekProfileLocked(baseEnv []string, req deepSeekProfileW
 	candidate := config.NormalizeDeepSeekProfileConfig(config.DeepSeekProfileConfig{
 		ID:              config.DeepSeekProfileIDFromName(name),
 		Name:            name,
+		SourceKind:      sourceKind,
+		ProviderID:      providerID,
 		ProviderType:    providerType,
 		BaseURL:         optionalStringValue(req.BaseURL),
 		APIKey:          optionalStringValue(req.APIKey),
@@ -408,7 +436,7 @@ func (a *App) createDeepSeekProfileLocked(baseEnv []string, req deepSeekProfileW
 	if !ok {
 		created = config.DeepSeekProfile{DeepSeekProfileConfig: candidate}
 	}
-	return adminDeepSeekProfileViewFromProfile(baseEnv, updated.DeepSeek, created), nil
+	return adminDeepSeekProfileViewFromProfile(baseEnv, updated, created), nil
 }
 
 func (a *App) updateDeepSeekProfileLocked(baseEnv []string, rawID string, req deepSeekProfileWriteRequest) (adminDeepSeekProfileView, error) {
@@ -435,20 +463,48 @@ func (a *App) updateDeepSeekProfileLocked(baseEnv []string, rawID string, req de
 		}
 		current.Name = name
 	}
-	if req.ProviderType != nil {
-		pt := config.NormalizeDeepSeekProviderType(*req.ProviderType)
-		if pt == "" {
+	if req.SourceKind != nil {
+		current.SourceKind = config.NormalizeDeepSeekSourceKind(*req.SourceKind)
+	}
+	if req.ProviderID != nil {
+		current.ProviderID = optionalStringValue(req.ProviderID)
+		if req.SourceKind == nil && current.ProviderID != "" {
+			current.SourceKind = config.DeepSeekSourceKindProvider
+		}
+	}
+	if current.SourceKind != config.DeepSeekSourceKindNative && current.ProviderID != "" {
+		if err := validateDeepSeekProviderReference(loaded.Config, current.ProviderID); err != nil {
+			return adminDeepSeekProfileView{}, err
+		}
+		current.ProviderType = ""
+		current.BaseURL = ""
+		current.APIKey = ""
+	}
+	if current.SourceKind != config.DeepSeekSourceKindNative && current.ProviderID == "" && req.ProviderType != nil {
+		rawPT := strings.TrimSpace(*req.ProviderType)
+		pt := config.NormalizeDeepSeekProviderType(rawPT)
+		if rawPT == "" || pt == "" || (pt == config.DeepSeekProviderDeepSeekOfficial && current.ProviderType != config.DeepSeekProviderDeepSeekOfficial) {
 			return adminDeepSeekProfileView{}, fmt.Errorf("unsupported deepseek providerType %q", *req.ProviderType)
 		}
 		current.ProviderType = pt
 	}
-	if req.BaseURL != nil {
+	if current.SourceKind != config.DeepSeekSourceKindNative && current.ProviderID == "" && strings.TrimSpace(current.ProviderType) == "" {
+		return adminDeepSeekProfileView{}, fmt.Errorf("unsupported deepseek providerType %q", "")
+	}
+	if current.SourceKind == config.DeepSeekSourceKindNative || current.ProviderID != "" {
+		current.ProviderType = ""
+		current.BaseURL = ""
+		current.APIKey = ""
+	}
+	if req.BaseURL != nil && current.SourceKind != config.DeepSeekSourceKindNative && current.ProviderID == "" {
 		current.BaseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	if req.ClearAPIKey != nil && *req.ClearAPIKey {
-		current.APIKey = ""
-	} else if req.APIKey != nil && strings.TrimSpace(*req.APIKey) != "" {
-		current.APIKey = strings.TrimSpace(*req.APIKey)
+	if current.SourceKind != config.DeepSeekSourceKindNative && current.ProviderID == "" {
+		if req.ClearAPIKey != nil && *req.ClearAPIKey {
+			current.APIKey = ""
+		} else if req.APIKey != nil && strings.TrimSpace(*req.APIKey) != "" {
+			current.APIKey = strings.TrimSpace(*req.APIKey)
+		}
 	}
 	if req.Model != nil {
 		current.Model = strings.TrimSpace(*req.Model)
@@ -493,7 +549,7 @@ func (a *App) updateDeepSeekProfileLocked(baseEnv []string, rawID string, req de
 	if !ok {
 		saved = config.DeepSeekProfile{DeepSeekProfileConfig: current}
 	}
-	return adminDeepSeekProfileViewFromProfile(baseEnv, updated.DeepSeek, saved), nil
+	return adminDeepSeekProfileViewFromProfile(baseEnv, updated, saved), nil
 }
 
 func (a *App) deleteDeepSeekProfileLocked(rawID string) error {
@@ -529,37 +585,66 @@ func adminDeepSeekProfileViews(cfg config.AppConfig, baseEnv []string) []adminDe
 	profiles := config.ListDeepSeekProfiles(cfg)
 	views := make([]adminDeepSeekProfileView, 0, len(profiles))
 	for _, profile := range profiles {
-		views = append(views, adminDeepSeekProfileViewFromProfile(baseEnv, cfg.DeepSeek, profile))
+		views = append(views, adminDeepSeekProfileViewFromProfile(baseEnv, cfg, profile))
 	}
 	return views
 }
 
-func adminDeepSeekProfileViewFromProfile(baseEnv []string, settings config.DeepSeekSettings, profile config.DeepSeekProfile) adminDeepSeekProfileView {
-	available, statusCode := deepSeekProfileStatus(baseEnv, settings, profile)
+func adminDeepSeekProfileViewFromProfile(baseEnv []string, cfg config.AppConfig, profile config.DeepSeekProfile) adminDeepSeekProfileView {
+	expanded := profile.DeepSeekProfileConfig
+	var provider *config.ModelProviderConfig
+	if !profile.BuiltIn {
+		expanded, provider, _ = config.ExpandDeepSeekProfile(cfg, profile.DeepSeekProfileConfig)
+	}
+	available, statusCode := deepSeekProfileStatus(baseEnv, cfg, profile)
 	var extraModels []string
-	if len(profile.ExtraModels) > 0 {
-		extraModels = append([]string(nil), profile.ExtraModels...)
+	if len(expanded.ExtraModels) > 0 {
+		extraModels = append([]string(nil), expanded.ExtraModels...)
+	}
+	var providerName, providerProtocol string
+	if provider != nil {
+		providerName = provider.Name
+		providerProtocol = provider.Protocol
 	}
 	return adminDeepSeekProfileView{
-		ID:              profile.ID,
-		Name:            profile.Name,
-		ProviderType:    profile.ProviderType,
-		BaseURL:         profile.BaseURL,
-		HasAPIKey:       strings.TrimSpace(profile.APIKey) != "",
-		Model:           profile.Model,
-		ExtraModels:     extraModels,
-		ThinkingFormat:  profile.ThinkingFormat,
-		Instruction:     profile.Instruction,
-		ReasoningEffort: profile.ReasoningEffort,
-		VisionSupported: profile.VisionSupported,
-		ContextWindow:   profile.ContextWindow,
-		MaxOutputTokens: profile.MaxOutputTokens,
-		Available:       available,
-		StatusCode:      statusCode,
-		BuiltIn:         profile.BuiltIn,
-		Persisted:       !profile.BuiltIn,
-		ReadOnly:        profile.BuiltIn,
+		ID:               expanded.ID,
+		Name:             expanded.Name,
+		SourceKind:       expanded.SourceKind,
+		ProviderID:       expanded.ProviderID,
+		ProviderName:     providerName,
+		ProviderProtocol: providerProtocol,
+		ProviderType:     expanded.ProviderType,
+		BaseURL:          expanded.BaseURL,
+		HasAPIKey:        strings.TrimSpace(expanded.APIKey) != "",
+		Model:            expanded.Model,
+		ExtraModels:      extraModels,
+		ThinkingFormat:   expanded.ThinkingFormat,
+		Instruction:      expanded.Instruction,
+		ReasoningEffort:  expanded.ReasoningEffort,
+		VisionSupported:  expanded.VisionSupported,
+		ContextWindow:    expanded.ContextWindow,
+		MaxOutputTokens:  expanded.MaxOutputTokens,
+		Available:        available,
+		StatusCode:       statusCode,
+		BuiltIn:          profile.BuiltIn,
+		Persisted:        !profile.BuiltIn,
+		ReadOnly:         profile.BuiltIn,
 	}
+}
+
+func validateDeepSeekProviderReference(cfg config.AppConfig, providerID string) error {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return nil
+	}
+	provider, ok := config.FindModelProvider(cfg.ModelProviders, providerID)
+	if !ok {
+		return fmt.Errorf("model_provider_not_found: %s", providerID)
+	}
+	if !config.ModelProviderSupportsBackend(provider.Protocol, "deepseek") {
+		return fmt.Errorf("model_provider_protocol_incompatible: %s", provider.Protocol)
+	}
+	return nil
 }
 
 func findDeepSeekProfileView(profiles []adminDeepSeekProfileView, profileID string) (adminDeepSeekProfileView, bool) {
@@ -573,7 +658,7 @@ func findDeepSeekProfileView(profiles []adminDeepSeekProfileView, profileID stri
 }
 
 func matchesDeepSeekProfileReference(profileID string, backend agentproto.Backend, storedProfileID string) bool {
-	if state.NormalizeDeepSeekProfileID(storedProfileID) != profileID {
+	if canonicalBackendProfileID(agentproto.BackendDeepSeek, storedProfileID) != canonicalBackendProfileID(agentproto.BackendDeepSeek, profileID) {
 		return false
 	}
 	if config.IsBuiltInDeepSeekProfileID(profileID) {
@@ -583,7 +668,7 @@ func matchesDeepSeekProfileReference(profileID string, backend agentproto.Backen
 }
 
 func (a *App) deepSeekProfileReferencesLocked(profileID string) []profileReference {
-	profileID = state.NormalizeDeepSeekProfileID(profileID)
+	profileID = canonicalBackendProfileID(agentproto.BackendDeepSeek, profileID)
 	references := append([]profileReference(nil), a.teamRoleProfileReferences(agentproto.BackendDeepSeek, profileID)...)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -622,7 +707,7 @@ func (a *App) deepSeekProfileReferencesLocked(profileID string) []profileReferen
 		}
 		if pending := surface.PendingHeadless; pending != nil &&
 			agentproto.NormalizeBackend(pending.Backend) == agentproto.BackendDeepSeek &&
-			state.NormalizeDeepSeekProfileID(pending.DeepSeekProfileID) == profileID {
+			canonicalBackendProfileID(agentproto.BackendDeepSeek, pending.DeepSeekProfileID) == profileID {
 			references = append(references, profileReference{Kind: "pending_headless", Name: xutil.FirstNonEmpty(pending.InstanceID, surface.SurfaceSessionID), Reason: "pending headless launch"})
 		}
 	}
@@ -630,7 +715,7 @@ func (a *App) deepSeekProfileReferencesLocked(profileID string) []profileReferen
 		if inst == nil {
 			continue
 		}
-		if agentproto.NormalizeBackend(inst.Backend) == agentproto.BackendDeepSeek && state.NormalizeDeepSeekProfileID(inst.DeepSeekProfileID) == profileID {
+		if agentproto.NormalizeBackend(inst.Backend) == agentproto.BackendDeepSeek && canonicalBackendProfileID(agentproto.BackendDeepSeek, inst.DeepSeekProfileID) == profileID {
 			references = append(references, profileReference{Kind: "active_instance", Name: inst.InstanceID, Reason: "observed instance profile"})
 		}
 	}

@@ -102,7 +102,7 @@ func (a *App) buildDeepSeekChildLaunch() ([]string, []string, string, deepseekpr
 		}
 	} else {
 		profileID := state.NormalizeDeepSeekProfileID(a.config.DeepSeekProfileID)
-		resolved, ok := config.ResolveDeepSeekProfile(loadedAppCfg, profileID)
+		resolved, status, ok := config.ResolveDeepSeekProfileWithStatus(loadedAppCfg, profileID)
 		if !ok {
 			return nil, nil, "", deepseekprofile.LaunchMaterial{}, nil, agentproto.ErrorInfo{
 				Code:      "deepseek_profile_not_found",
@@ -110,6 +110,16 @@ func (a *App) buildDeepSeekChildLaunch() ([]string, []string, string, deepseekpr
 				Stage:     "launch",
 				Operation: "deepseek_acp",
 				Message:   fmt.Sprintf("找不到 DeepSeek Profile %q。", profileID),
+				Retryable: false,
+			}.Normalize()
+		}
+		if status != "" {
+			return nil, nil, "", deepseekprofile.LaunchMaterial{}, nil, agentproto.ErrorInfo{
+				Code:      "deepseek_profile_prepare_failed",
+				Layer:     "wrapper",
+				Stage:     "launch",
+				Operation: "deepseek_acp",
+				Message:   fmt.Sprintf("DeepSeek Profile %q 不可用（%s）。", profileID, status),
 				Retryable: false,
 			}.Normalize()
 		}

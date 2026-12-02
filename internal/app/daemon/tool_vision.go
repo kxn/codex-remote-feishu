@@ -68,23 +68,49 @@ func (a *App) callerInstanceProfileVisionSupported(instanceID string) bool {
 	return a.callerInstanceProfileVisionSupportedWithConfig(loaded.Config, instanceID)
 }
 
-func (a *App) callerInstanceNeedsVisionAssist(instanceID string) bool {
+func (a *App) callerInstanceSnapshot(instanceID string) *state.InstanceRecord {
 	instanceID = strings.TrimSpace(instanceID)
-	if instanceID == "" {
+	if a == nil || a.service == nil || instanceID == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return copyInstanceRecord(a.service.Instance(instanceID))
+}
+
+func copyInstanceRecord(inst *state.InstanceRecord) *state.InstanceRecord {
+	if inst == nil {
+		return nil
+	}
+	copyRec := *inst
+	return &copyRec
+}
+
+// callerInstanceNeedsVisionAssistLocked assumes the caller already holds a.mu.
+func (a *App) callerInstanceNeedsVisionAssistLocked(instanceID string) bool {
+	instanceID = strings.TrimSpace(instanceID)
+	if a == nil || a.service == nil || instanceID == "" {
 		return false
 	}
-	inst := a.service.Instance(instanceID)
-	if inst == nil {
+	return a.callerInstanceNeedsVisionAssistWithSnapshot(copyInstanceRecord(a.service.Instance(instanceID)))
+}
+
+func (a *App) callerInstanceNeedsVisionAssist(instanceID string) bool {
+	return a.callerInstanceNeedsVisionAssistWithSnapshot(a.callerInstanceSnapshot(instanceID))
+}
+
+func (a *App) callerInstanceNeedsVisionAssistWithSnapshot(snapshot *state.InstanceRecord) bool {
+	if snapshot == nil {
 		return false
 	}
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
 		return false
 	}
-	if !visionAssistConfigured(loaded.Config.VisionAssist) {
+	if !visionAssistConfigured(loaded.Config) {
 		return false
 	}
-	return !instanceProfileVisionSupported(loaded.Config, inst)
+	return !instanceProfileVisionSupported(loaded.Config, snapshot)
 }
 
 func (a *App) callerRequestNeedsVisionAssist(req *http.Request) bool {
@@ -95,15 +121,11 @@ func (a *App) callerRequestNeedsVisionAssist(req *http.Request) bool {
 }
 
 func (a *App) callerInstanceProfileVisionSupportedWithConfig(cfg config.AppConfig, instanceID string) bool {
-	instanceID = strings.TrimSpace(instanceID)
-	if instanceID == "" {
+	snapshot := a.callerInstanceSnapshot(instanceID)
+	if snapshot == nil {
 		return false
 	}
-	inst := a.service.Instance(instanceID)
-	if inst == nil {
-		return false
-	}
-	return instanceProfileVisionSupported(cfg, inst)
+	return instanceProfileVisionSupported(cfg, snapshot)
 }
 
 func instanceProfileVisionSupported(cfg config.AppConfig, inst *state.InstanceRecord) bool {
@@ -139,31 +161,23 @@ func codexProfileVisionSupported(cfg config.AppConfig, profileID string) bool {
 		return false
 	}
 	profile, ok := config.CurrentCodexAPIProfile(cfg.Codex.Profiles[index])
-	return ok && profile.VisionSupported
+	if !ok {
+		return false
+	}
+	if profile.Kind == state.CodexProfileKindOAuth {
+		return true
+	}
+	return profile.VisionSupported
 }
 
 func claudeProfileVisionSupported(cfg config.AppConfig, profileID string) bool {
-	profileID = state.NormalizeClaudeProfileID(profileID)
-	for _, profile := range cfg.Claude.Profiles {
-		if state.NormalizeClaudeProfileID(profile.ID) == profileID {
-			return profile.VisionSupported
-		}
-	}
-	return false
+	profile, status, ok := config.ResolveClaudeProfileWithStatus(cfg, profileID)
+	return ok && status == "" && !profile.BuiltIn && profile.VisionSupported
 }
 
 func openCodeProfileVisionSupported(cfg config.AppConfig, profileID string) bool {
-	profileID = state.NormalizeOpenCodeProfileID(profileID)
-	if profileID == state.DefaultOpenCodeProfileID {
-		return false
-	}
-	for _, record := range config.NormalizeOpenCodeAPIProfileRecords(cfg.OpenCode.Profiles) {
-		profile, ok := config.CurrentOpenCodeAPIProfile(record)
-		if ok && state.NormalizeOpenCodeProfileID(profile.ID) == profileID {
-			return profile.VisionSupported
-		}
-	}
-	return false
+	profile, status, ok := config.ResolveOpenCodeProfileWithStatus(cfg, profileID)
+	return ok && status == "" && !profile.BuiltIn && profile.VisionSupported
 }
 
 func deepSeekProfileVisionSupported(cfg config.AppConfig, profileID string) bool {
@@ -171,8 +185,8 @@ func deepSeekProfileVisionSupported(cfg config.AppConfig, profileID string) bool
 	if config.IsBuiltInDeepSeekProfileID(profileID) {
 		return false
 	}
-	profile, ok := config.ResolveDeepSeekProfile(cfg, profileID)
-	return ok && !profile.BuiltIn && profile.VisionSupported
+	profile, status, ok := config.ResolveDeepSeekProfileWithStatus(cfg, profileID)
+	return ok && status == "" && !profile.BuiltIn && profile.VisionSupported
 }
 
 func (a *App) describeImageTool(ctx context.Context, arguments map[string]any) (any, *toolError) {
@@ -187,7 +201,13 @@ func (a *App) describeImageTool(ctx context.Context, arguments map[string]any) (
 	if err != nil {
 		return nil, &toolError{Code: "config_unavailable", Message: "无法读取配置：" + err.Error()}
 	}
-	settings := loaded.Config.VisionAssist
+	settings, resolveErr := config.ResolveVisionAssistSettings(loaded.Config)
+	if resolveErr != "" {
+		return nil, &toolError{
+			Code:    "vision_assist_not_configured",
+			Message: "视觉辅助模型引用的供应商不可用，请在管理页「对话后端 → 辅助模型」中重新配置。",
+		}
+	}
 	protocol := strings.TrimSpace(settings.Protocol)
 	if protocol == "" {
 		protocol = string(singleturn.ProtocolOpenAIChat)

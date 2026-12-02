@@ -139,16 +139,17 @@ type adminConfigResponse struct {
 }
 
 type adminConfigView struct {
-	Version int                     `json:"version"`
-	Relay   config.RelaySettings    `json:"relay"`
-	Admin   config.AdminSettings    `json:"admin"`
-	Tool    config.ToolSettings     `json:"tool,omitempty"`
-	Wrapper config.WrapperSettings  `json:"wrapper"`
-	Codex   adminCodexSettingsView  `json:"codex,omitempty"`
-	Claude  adminClaudeSettingsView `json:"claude,omitempty"`
-	Feishu  adminFeishuSettingsView `json:"feishu"`
-	Debug   config.DebugSettings    `json:"debug"`
-	Storage config.StorageSettings  `json:"storage,omitempty"`
+	Version        int                      `json:"version"`
+	Relay          config.RelaySettings     `json:"relay"`
+	Admin          config.AdminSettings     `json:"admin"`
+	Tool           config.ToolSettings      `json:"tool,omitempty"`
+	Wrapper        config.WrapperSettings   `json:"wrapper"`
+	ModelProviders []adminModelProviderView `json:"modelProviders,omitempty"`
+	Codex          adminCodexSettingsView   `json:"codex,omitempty"`
+	Claude         adminClaudeSettingsView  `json:"claude,omitempty"`
+	Feishu         adminFeishuSettingsView  `json:"feishu"`
+	Debug          config.DebugSettings     `json:"debug"`
+	Storage        config.StorageSettings   `json:"storage,omitempty"`
 }
 
 type adminFeishuSettingsView struct {
@@ -219,6 +220,12 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/desktop-session/quit", a.requireAdmin(a.handleDesktopSessionQuit))
 	mux.HandleFunc("GET /api/admin/runtime-status", a.requireAdmin(a.handleRuntimeStatus))
 	mux.HandleFunc("GET /api/admin/config", a.requireAdmin(a.handleAdminConfig))
+	mux.HandleFunc("GET /api/admin/model-providers", a.requireAdmin(a.handleModelProvidersList))
+	mux.HandleFunc("POST /api/admin/model-providers", a.requireAdmin(a.handleModelProviderCreate))
+	mux.HandleFunc("POST /api/admin/model-providers/discover-models", a.requireAdmin(a.handleModelProviderDiscoverModels))
+	mux.HandleFunc("PUT /api/admin/model-providers/{id}", a.requireAdmin(a.handleModelProviderUpdate))
+	mux.HandleFunc("DELETE /api/admin/model-providers/{id}", a.requireAdmin(a.handleModelProviderDelete))
+	mux.HandleFunc("GET /api/admin/model-providers/{id}/references", a.requireAdmin(a.handleModelProviderReferences))
 	mux.HandleFunc("GET /api/admin/codex/profiles", a.requireAdmin(a.handleCodexProfilesList))
 	mux.HandleFunc("POST /api/admin/codex/profiles", a.requireAdmin(a.handleCodexProfileCreate))
 	mux.HandleFunc("PUT /api/admin/codex/profiles/{id}", a.requireAdmin(a.handleCodexProfileUpdate))
@@ -236,6 +243,11 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/opencode/profiles/{id}", a.requireAdmin(a.handleOpenCodeProfileDelete))
 	mux.HandleFunc("GET /api/admin/opencode/profiles/{id}/references", a.requireAdmin(a.handleOpenCodeProfileReferences))
 	mux.HandleFunc("GET /api/admin/antigravity/models", a.requireAdmin(a.handleAntigravityModelsList))
+	mux.HandleFunc("GET /api/admin/antigravity/profiles", a.requireAdmin(a.handleAntigravityProfilesList))
+	mux.HandleFunc("POST /api/admin/antigravity/profiles", a.requireAdmin(a.handleAntigravityProfileCreate))
+	mux.HandleFunc("PUT /api/admin/antigravity/profiles/{id}", a.requireAdmin(a.handleAntigravityProfileUpdate))
+	mux.HandleFunc("DELETE /api/admin/antigravity/profiles/{id}", a.requireAdmin(a.handleAntigravityProfileDelete))
+	mux.HandleFunc("GET /api/admin/antigravity/profiles/{id}/references", a.requireAdmin(a.handleAntigravityProfileReferences))
 	mux.HandleFunc("GET /api/admin/antigravity/settings", a.requireAdmin(a.handleAntigravitySettingsGet))
 	mux.HandleFunc("PUT /api/admin/antigravity/settings", a.requireAdmin(a.handleAntigravitySettingsPut))
 	mux.HandleFunc("GET /api/admin/deepseek/settings", a.requireAdmin(a.handleDeepSeekSettingsGet))
@@ -701,6 +713,9 @@ func redactAdminConfig(cfg config.AppConfig) adminConfigView {
 		Feishu: adminFeishuSettingsView{
 			UseSystemProxy: cfg.Feishu.UseSystemProxy,
 		},
+	}
+	for _, provider := range config.NormalizeModelProviders(cfg.ModelProviders) {
+		view.ModelProviders = append(view.ModelProviders, adminModelProviderViewFromConfig(cfg, provider))
 	}
 	for _, app := range cfg.Feishu.Apps {
 		view.Feishu.Apps = append(view.Feishu.Apps, adminFeishuAppView{

@@ -319,7 +319,7 @@ func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, in
 			s.setSurfaceDesiredContract(surface, state.HeadlessOpenCodeSurfaceBackendContract(pendingContract.OpenCodeProfileID))
 			surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(pendingContract.OpenCodeAdmissionRef)
 		case agentproto.BackendAntigravity:
-			s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract())
+			s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract(pendingContract.AntigravityProfileID))
 		case agentproto.BackendDeepSeek:
 			s.setSurfaceDesiredContract(surface, state.HeadlessDeepSeekSurfaceBackendContract(pendingContract.DeepSeekProfileID))
 		default:
@@ -393,7 +393,7 @@ func (s *Service) attachHeadlessWorkspaceRouteRestart(surface *state.SurfaceCons
 		s.setSurfaceDesiredContract(surface, state.HeadlessOpenCodeSurfaceBackendContract(pendingContract.OpenCodeProfileID))
 		surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(pendingContract.OpenCodeAdmissionRef)
 	case agentproto.BackendAntigravity:
-		s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract())
+		s.setSurfaceDesiredContract(surface, state.HeadlessAntigravitySurfaceBackendContract(pendingContract.AntigravityProfileID))
 	case agentproto.BackendDeepSeek:
 		s.setSurfaceDesiredContract(surface, state.HeadlessDeepSeekSurfaceBackendContract(pendingContract.DeepSeekProfileID))
 	default:
@@ -473,6 +473,7 @@ func (s *Service) applyPendingHeadlessRuntimeToInstance(surface *state.SurfaceCo
 		inst.OpenCodeRuntimeAccessMode = state.NormalizeOpenCodeRuntimeAccessMode(pending.OpenCodeRuntimeAccessMode)
 		surface.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(admissionRef)
 	case agentproto.BackendAntigravity:
+		inst.AntigravityProfileID = state.NormalizeAntigravityProfileID(pending.AntigravityProfileID)
 		inst.AntigravityRuntimeAccessMode = state.NormalizeAntigravityRuntimeAccessMode(pending.AntigravityRuntimeAccessMode)
 	case agentproto.BackendDeepSeek:
 		inst.DeepSeekProfileID = state.NormalizeDeepSeekProfileID(pending.DeepSeekProfileID)

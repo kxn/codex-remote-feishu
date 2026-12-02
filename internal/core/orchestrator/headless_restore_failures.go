@@ -182,6 +182,19 @@ var headlessRestoreFailureSpecs = []headlessRestoreFailureSpec{
 		RepairProfileBackend:    agentproto.BackendDeepSeek,
 	},
 	{
+		Code: "headless_restore_antigravity_profile_unavailable",
+		LaunchAliases: []string{
+			"antigravity_profile_not_found",
+			"antigravity_profile_prepare_failed",
+		},
+		Title:                   "恢复失败",
+		Text:                    "当前 Antigravity Profile 配置不可用，暂时无法恢复之前会话。请检查 Profile 设置后重试。",
+		Terminal:                true,
+		Specificity:             3,
+		IsHeadlessRestoreNotice: true,
+		RepairProfileBackend:    agentproto.BackendAntigravity,
+	},
+	{
 		Code: "headless_restore_runtime_unavailable",
 		LaunchAliases: []string{
 			"headless_binary_missing",

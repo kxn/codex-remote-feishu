@@ -102,7 +102,8 @@ func CompileLaunchMaterial(opts CompileOptions) (LaunchMaterial, error) {
 	}
 
 	isDefault := opts.Profile.BuiltIn || config.IsBuiltInDeepSeekProfileID(opts.Profile.ID)
-	if isDefault {
+	prof := config.NormalizeDeepSeekProfileConfig(opts.Profile.DeepSeekProfileConfig)
+	if isDefault || prof.SourceKind == config.DeepSeekSourceKindNative {
 		acpHasProviderConfig := homeDir != "" && fileContainsProviderConfig(filepath.Join(homeDir, "profiles", "acp", "cordis.patch.yml"))
 		if !acpHasProviderConfig && homeDir != "" {
 			webPatchPath := filepath.Join(homeDir, "profiles", "web", "cordis.patch.yml")
@@ -125,8 +126,16 @@ func CompileLaunchMaterial(opts CompileOptions) (LaunchMaterial, error) {
 				}
 			}
 		}
+		if !isDefault {
+			if prof.Model != "" {
+				mat.InitialModel = prof.Model
+			}
+			if prof.ReasoningEffort != "" {
+				mat.InitialReasoningEffort = prof.ReasoningEffort
+			}
+			mat.VisionSupported = prof.VisionSupported
+		}
 	} else {
-		prof := config.NormalizeDeepSeekProfileConfig(opts.Profile.DeepSeekProfileConfig)
 		if prof.APIKey != "" {
 			env[config.DeepSeekProfileAPIKeyEnv] = prof.APIKey
 		}

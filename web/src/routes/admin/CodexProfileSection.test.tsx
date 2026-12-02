@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { CodexProfileSection } from "./CodexProfileSection";
-import { makeCodexProfile } from "../../test/fixtures";
+import { makeCodexProfile, makeModelProvider } from "../../test/fixtures";
 import { installMockFetch } from "../../test/http";
 
 describe("CodexProfileSection", () => {
@@ -122,6 +122,8 @@ describe("CodexProfileSection", () => {
       '"codex-profile-definition:team-proxy:7"',
     );
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
+      kind: "api",
+      providerId: "",
       name: "Team Proxy 2",
       baseURL: "https://proxy.second/v1",
       apiKey: "updated-secret",
@@ -242,6 +244,8 @@ describe("CodexProfileSection", () => {
     );
     expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
+      kind: "api",
+      providerId: "",
       name: "Team Proxy 2",
       baseURL: "https://api.example.com/v1",
       model: "gpt-5.5",
@@ -526,6 +530,13 @@ describe("CodexProfileSection", () => {
       <CodexProfileSection
         profiles={[makeCodexProfile()]}
         loadError=""
+        modelProviders={[
+          makeModelProvider({
+            id: "mp_codex_1",
+            name: "OpenAI Resp",
+            protocol: "openai_responses",
+          }),
+        ]}
         setProfiles={() => {}}
         onReload={async () => {}}
       />,
@@ -534,8 +545,7 @@ describe("CodexProfileSection", () => {
     await user.click(await screen.findByRole("button", { name: /新增配置/ }));
     expect(screen.queryByLabelText(/指令/)).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/名称/), "新代理");
-    await user.type(screen.getByLabelText(/端点地址/), "https://proxy.new/v1");
-    await user.type(screen.getByLabelText(/API Key/), "new-secret");
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_codex_1");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
     expect(await screen.findByText("请填写主模型。")).toBeInTheDocument();
 
@@ -558,12 +568,68 @@ describe("CodexProfileSection", () => {
       (call) => call.method === "POST" && call.path === "/api/admin/codex/profiles",
     );
     expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      kind: "api",
+      providerId: "mp_codex_1",
       name: "新代理",
       model: "group/deepseek-v4.1-flash",
       reasoningEffort: "",
       visionSupported: true,
       contextWindow: 500000,
       maxOutputTokens: 131072,
+    });
+  });
+
+  it("supports creating derived native profiles without endpoint or API key", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/codex/profiles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          status: 201,
+          body: {
+            profile: makeCodexProfile({
+              id: "cp_derived",
+              kind: body.kind,
+              name: body.name,
+              builtIn: false,
+              editable: true,
+              deletable: true,
+              contextEditable: true,
+              model: body.model,
+              reasoningEffort: body.reasoningEffort,
+            }),
+          },
+        };
+      },
+    });
+    render(
+      <CodexProfileSection
+        profiles={[makeCodexProfile()]}
+        loadError=""
+        setProfiles={() => {}}
+        onReload={async () => {}}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    await user.type(screen.getByLabelText(/名称/), "本机高思考");
+    await user.selectOptions(screen.getByLabelText("来源方式"), "native");
+    expect(screen.queryByLabelText("模型提供方")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("主模型"), "gpt-5.4");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
+    await user.selectOptions(screen.getByLabelText("推理强度"), "high");
+    await user.click(screen.getByRole("button", { name: "保存配置" }));
+
+    expect(await screen.findByText("Codex 配置已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/admin/codex/profiles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      kind: "native",
+      providerId: "",
+      name: "本机高思考",
+      model: "gpt-5.4",
+      reasoningEffort: "high",
     });
   });
 
@@ -653,5 +719,113 @@ describe("CodexProfileSection", () => {
     expect(JSON.parse(String(updateCall?.init?.body))).toMatchObject({
       subagentModel: "gpt-5.5-nano-2",
     });
+  });
+
+  it("syncs updated profile before context preference failure, hydrates 412 conflicts, and closes delete modal on error", async () => {
+    const user = userEvent.setup();
+    const initial = makeCodexProfile({
+      id: "team-proxy",
+      name: "Team Proxy",
+      kind: "api",
+      etag: '"def-rev-1"',
+      baseURL: "https://old.example/v1",
+      model: "gpt-5.4",
+      editable: true,
+      deletable: true,
+      contextEditable: true,
+      contextPreference: {
+        profileID: "team-proxy",
+        revision: 1,
+        etag: '"pref-rev-1"',
+        mode: "codex_default",
+      },
+    });
+    let putCount = 0;
+    installMockFetch({
+      "/api/admin/codex/profiles/team-proxy": (call) => {
+        if (call.method === "DELETE") {
+          return {
+            status: 409,
+            body: {
+              error: {
+                code: "codex_profile_in_use",
+                message: "in use",
+                details: { references: [] },
+              },
+            },
+          };
+        }
+        putCount++;
+        if (putCount === 1) {
+          return {
+            status: 200,
+            body: {
+              profile: makeCodexProfile({
+                ...initial,
+                etag: '"def-rev-2"',
+                model: "gpt-5.5",
+              }),
+            },
+          };
+        }
+        return {
+          status: 412,
+          body: {
+            error: {
+              code: "codex_profile_revision_conflict",
+              message: "stale etag",
+              details: {
+                profile: makeCodexProfile({
+                  ...initial,
+                  etag: '"def-rev-3"',
+                  model: "gpt-5.6-remote",
+                }),
+              },
+            },
+          },
+        };
+      },
+      "/api/admin/codex/profiles/team-proxy/context-preference": {
+        status: 500,
+        body: { error: { code: "pref_failed", message: "preference write failed" } },
+      },
+      "/api/admin/codex/profiles/team-proxy/references": {
+        body: { profileID: "team-proxy", references: [] },
+      },
+    });
+
+    function Harness() {
+      const [profiles, setProfiles] = useState([initial]);
+      return (
+        <CodexProfileSection
+          profiles={profiles}
+          loadError=""
+          setProfiles={setProfiles}
+          onReload={async () => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: /Team Proxy/ }));
+    await user.clear(screen.getByLabelText("主模型"));
+    await user.type(screen.getByLabelText("主模型"), "gpt-5.5");
+    await user.click(screen.getByRole("button", { name: /高级设置/ }));
+    await user.selectOptions(screen.getByLabelText("上下文长度"), "price_guard_272k");
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+
+    // Preference PUT failed, yet profile PUT result (model=gpt-5.5, etag="def-rev-2") was already synced!
+    expect(await screen.findByText(/保存没有完成/)).toBeInTheDocument();
+    expect(screen.getByLabelText("主模型")).toHaveValue("gpt-5.5");
+
+    // Trigger 412 on second save -> hydrates latest profile model ("gpt-5.6-remote").
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(await screen.findByLabelText("主模型")).toHaveValue("gpt-5.6-remote");
+
+    // Failed delete closes confirmation dialog so detailNotice is unblocked.
+    await user.click(screen.getByRole("button", { name: "删除配置" }));
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(await screen.findByText(/删除没有完成/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

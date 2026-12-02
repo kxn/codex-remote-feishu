@@ -36,12 +36,16 @@ type codexProfileReference = profileReference
 type codexProfileReferencesResponse = profileReferencesResponse
 
 type codexProfileWriteRequest struct {
+	Kind            *string `json:"kind"`
+	ProviderID      *string `json:"providerId"`
 	Name            *string `json:"name"`
 	BaseURL         *string `json:"baseURL"`
 	APIKey          *string `json:"apiKey"`
+	ClearAPIKey     *bool   `json:"clearAPIKey"`
 	Model           *string `json:"model"`
 	ReviewModel     *string `json:"reviewModel"`
 	SubagentModel   *string `json:"subagentModel"`
+	Instruction     *string `json:"instruction"`
 	ReasoningEffort *string `json:"reasoningEffort"`
 	VisionSupported *bool   `json:"visionSupported"`
 	ContextWindow   *int    `json:"contextWindow"`
@@ -70,7 +74,7 @@ func (a *App) handleCodexProfileCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.adminConfigMu.Lock()
-	profile, err := a.createCodexProfileLocked(codexAPIProfileInputFromRequest(req))
+	profile, err := a.createCodexProfileLocked(codexAPIProfileInputFromRequest(req, nil))
 	a.adminConfigMu.Unlock()
 	if err != nil {
 		writeCodexProfileServiceError(w, err)
@@ -96,7 +100,7 @@ func (a *App) handleCodexProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.adminConfigMu.Lock()
-	profile, currentETag, err := a.updateCodexProfileLocked(profileID, r.Header.Get("If-Match"), codexAPIProfileInputFromRequest(req))
+	profile, currentETag, err := a.updateCodexProfileLocked(profileID, r.Header.Get("If-Match"), req)
 	a.adminConfigMu.Unlock()
 	if currentETag != "" {
 		w.Header().Set("ETag", currentETag)
@@ -112,6 +116,9 @@ func (a *App) handleCodexProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		writeCodexProfileServiceError(w, err)
 		return
 	}
+	a.evictIdleRuntimesForProfiles(map[agentproto.Backend]map[string]bool{
+		agentproto.BackendCodex: {canonicalBackendProfileID(agentproto.BackendCodex, profile.ID): true},
+	})
 	w.Header().Set("ETag", profile.ETag)
 	writeJSON(w, http.StatusOK, codexProfileResponse{Profile: profile})
 }
@@ -180,7 +187,7 @@ func (a *App) handleCodexContextPreferenceUpdate(w http.ResponseWriter, r *http.
 		return
 	}
 	a.adminConfigMu.Lock()
-	preference, currentETag, err := a.updateCodexContextPreferenceLocked(strings.TrimSpace(r.PathValue("id")), req.Mode, r.Header.Get("If-Match"))
+	preference, currentETag, refreshedCfg, err := a.updateCodexContextPreferenceLocked(strings.TrimSpace(r.PathValue("id")), req.Mode, r.Header.Get("If-Match"))
 	a.adminConfigMu.Unlock()
 	if currentETag != "" {
 		w.Header().Set("ETag", currentETag)
@@ -196,6 +203,14 @@ func (a *App) handleCodexContextPreferenceUpdate(w http.ResponseWriter, r *http.
 		writeCodexProfileServiceError(w, err)
 		return
 	}
+	if refreshedCfg != nil {
+		a.mu.Lock()
+		a.refreshCodexSurfaceRuntimeContractsLocked(*refreshedCfg)
+		a.mu.Unlock()
+		a.evictIdleRuntimesForProfiles(map[agentproto.Backend]map[string]bool{
+			agentproto.BackendCodex: {canonicalBackendProfileID(agentproto.BackendCodex, preference.ProfileID): true},
+		})
+	}
 	w.Header().Set("ETag", preference.ETag)
 	writeJSON(w, http.StatusOK, codexContextPreferenceResponse{ContextPreference: preference})
 }
@@ -204,6 +219,7 @@ func (a *App) codexProfileSummariesLocked() ([]state.CodexProfileSummary, error)
 	a.mu.Lock()
 	migrationErr := a.profileCatalogMigrationErr
 	oauth, hasOAuth := a.codexOAuthProfileState.current()
+	nativeAvailable, nativeStatusCode := a.probeCodexNativeAvailabilityLocked()
 	a.mu.Unlock()
 	if migrationErr != nil {
 		return nil, fmt.Errorf("profile_catalog_degraded: %w", migrationErr)
@@ -224,7 +240,9 @@ func (a *App) codexProfileSummariesLocked() ([]state.CodexProfileSummary, error)
 		ID:                config.CodexNativeProfileID,
 		Kind:              state.CodexProfileKindNative,
 		Name:              "本机默认",
-		Available:         true,
+		BuiltIn:           true,
+		StatusCode:        strings.TrimSpace(nativeStatusCode),
+		Available:         nativeAvailable,
 		ContextEditable:   true,
 		ContextPreference: nativePreference,
 	}}
@@ -244,16 +262,18 @@ func (a *App) codexProfileSummariesLocked() ([]state.CodexProfileSummary, error)
 		if !ok {
 			return nil, fmt.Errorf("profile_catalog_degraded: context preference missing for %s", record.ID)
 		}
-		profiles = append(profiles, codexAPIProfileSummary(current, preference))
+		profiles = append(profiles, codexAPIProfileSummaryWithRuntime(loaded.Config, current, preference, nativeAvailable, nativeStatusCode, oauth, hasOAuth))
 	}
 	a.applyCodexProfileObservedContext(profiles)
 	return profiles, nil
 }
 
 func (a *App) applyCodexProfileObservedContext(profiles []state.CodexProfileSummary) {
-	if a == nil || a.service == nil {
+	if a == nil || a.service == nil || len(profiles) == 0 {
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	for index := range profiles {
 		requested, effective, status, ok := a.service.CodexProfileContextEvidence(profiles[index].ID, profiles[index].ContextPreference.Revision)
 		if !ok {
@@ -272,6 +292,9 @@ func (a *App) createCodexProfileLocked(input config.CodexAPIProfileInput) (state
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
 		return state.CodexProfileSummary{}, fmt.Errorf("config_unavailable: %w", err)
+	}
+	if err := validateCodexProviderReference(loaded.Config, input); err != nil {
+		return state.CodexProfileSummary{}, err
 	}
 	record, err := config.PrepareCodexAPIProfileCreate(loaded.Config.Codex.Profiles, input)
 	if err != nil {
@@ -298,10 +321,10 @@ func (a *App) createCodexProfileLocked(input config.CodexAPIProfileInput) (state
 	current, _ := config.CurrentCodexAPIProfile(record)
 	preference, _ := preferenceStore.CodexCurrent(record.ID)
 	a.syncCodexProfilesAfterMutation(updated)
-	return codexAPIProfileSummary(current, preference), nil
+	return a.buildCodexProfileSummary(updated, current, preference), nil
 }
 
-func (a *App) updateCodexProfileLocked(profileID, expectedETag string, input config.CodexAPIProfileInput) (state.CodexProfileSummary, string, error) {
+func (a *App) updateCodexProfileLocked(profileID, expectedETag string, req codexProfileWriteRequest) (state.CodexProfileSummary, string, error) {
 	if err := a.profileCatalogMutationError(); err != nil {
 		return state.CodexProfileSummary{}, "", err
 	}
@@ -327,9 +350,13 @@ func (a *App) updateCodexProfileLocked(profileID, expectedETag string, input con
 	if !ok {
 		return state.CodexProfileSummary{}, currentETag, fmt.Errorf("profile_catalog_degraded: context preference missing")
 	}
-	currentSummary := codexAPIProfileSummary(current, preference)
+	currentSummary := a.buildCodexProfileSummary(loaded.Config, current, preference)
 	if expectedETag != currentETag {
 		return currentSummary, currentETag, profilecontextstate.ErrETagMismatch
+	}
+	input := codexAPIProfileInputFromRequest(req, &current)
+	if err := validateCodexProviderReference(loaded.Config, input); err != nil {
+		return state.CodexProfileSummary{}, currentETag, err
 	}
 	if err := config.ValidateCodexAPIProfileNameUnique(loaded.Config.Codex.Profiles, profileID, input.Name); err != nil {
 		return state.CodexProfileSummary{}, currentETag, err
@@ -346,10 +373,11 @@ func (a *App) updateCodexProfileLocked(profileID, expectedETag string, input con
 			return state.CodexProfileSummary{}, currentETag, fmt.Errorf("config_write_failed: %w", err)
 		}
 		record = updated.Codex.Profiles[index]
+		loaded.Config = updated
 		a.syncCodexProfilesAfterMutation(updated)
 	}
 	current, _ = config.CurrentCodexAPIProfile(record)
-	return codexAPIProfileSummary(current, preference), state.CodexProfileDefinitionETag(profileID, current.Revision), nil
+	return a.buildCodexProfileSummary(loaded.Config, current, preference), state.CodexProfileDefinitionETag(profileID, current.Revision), nil
 }
 
 func (a *App) deleteCodexProfileLocked(profileID, expectedETag string) (state.CodexProfileSummary, string, error) {
@@ -377,7 +405,7 @@ func (a *App) deleteCodexProfileLocked(profileID, expectedETag string) (state.Co
 	if !ok {
 		return state.CodexProfileSummary{}, currentETag, fmt.Errorf("profile_catalog_degraded: context preference missing")
 	}
-	currentSummary := codexAPIProfileSummary(current, preference)
+	currentSummary := a.buildCodexProfileSummary(loaded.Config, current, preference)
 	if expectedETag != currentETag {
 		return currentSummary, currentETag, profilecontextstate.ErrETagMismatch
 	}
@@ -426,8 +454,12 @@ func (a *App) codexProfileReferencesLocked(profileID string) []profileReference 
 		}
 		if codexAdmissionRefProfileID(surface.CodexAdmissionRef) == profileID {
 			references = append(references, codexProfileReference{Kind: "surface_actual", Name: surface.SurfaceSessionID, Reason: "active route admission"})
+		} else if strings.TrimSpace(surface.CodexProfileID) == profileID {
+			references = append(references, codexProfileReference{Kind: "surface_desired", Name: surface.SurfaceSessionID, Reason: "selected for surface"})
 		}
-		if pending := surface.PendingHeadless; pending != nil && codexAdmissionRefProfileID(pending.CodexAdmissionRef) == profileID {
+		if pending := surface.PendingHeadless; pending != nil &&
+			(codexAdmissionRefProfileID(pending.CodexAdmissionRef) == profileID ||
+				strings.TrimSpace(pending.CodexProfileID) == profileID) {
 			references = append(references, codexProfileReference{Kind: "pending_headless", Name: xutil.FirstNonEmpty(pending.InstanceID, surface.SurfaceSessionID), Reason: "pending headless launch"})
 		}
 		for _, item := range surface.QueueItems {
@@ -442,7 +474,9 @@ func (a *App) codexProfileReferencesLocked(profileID string) []profileReference 
 		}
 	}
 	for _, inst := range a.service.Instances() {
-		if inst == nil || codexAdmissionRefProfileID(inst.CodexAdmissionRef) != profileID {
+		if inst == nil ||
+			(codexAdmissionRefProfileID(inst.CodexAdmissionRef) != profileID &&
+				strings.TrimSpace(inst.CodexProfileID) != profileID) {
 			continue
 		}
 		references = append(references, codexProfileReference{Kind: "active_instance", Name: inst.InstanceID, Reason: "observed instance admission"})
@@ -471,6 +505,8 @@ func (a *App) visitCodexAdmissionRefsLocked(profileID string, visit func(state.C
 	if profileID == "" || visit == nil {
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	visitRef := func(ref *state.CodexAdmissionRef) {
 		ref = state.NormalizeCodexAdmissionRef(ref)
 		if ref == nil || ref.ProfileRef.ID != profileID {
@@ -512,13 +548,13 @@ func codexAdmissionRefProfileID(ref *state.CodexAdmissionRef) string {
 	return ref.ProfileRef.ID
 }
 
-func (a *App) updateCodexContextPreferenceLocked(profileID, mode, expectedETag string) (state.ProfileContextPreference, string, error) {
+func (a *App) updateCodexContextPreferenceLocked(profileID, mode, expectedETag string) (state.ProfileContextPreference, string, *config.AppConfig, error) {
 	if err := a.profileCatalogMutationError(); err != nil {
-		return state.ProfileContextPreference{}, "", err
+		return state.ProfileContextPreference{}, "", nil, err
 	}
 	profiles, err := a.codexProfileSummariesLocked()
 	if err != nil {
-		return state.ProfileContextPreference{}, "", err
+		return state.ProfileContextPreference{}, "", nil, err
 	}
 	found := false
 	for _, profile := range profiles {
@@ -528,47 +564,89 @@ func (a *App) updateCodexContextPreferenceLocked(profileID, mode, expectedETag s
 		}
 	}
 	if !found {
-		return state.ProfileContextPreference{}, "", fmt.Errorf("profile_not_found")
+		return state.ProfileContextPreference{}, "", nil, fmt.Errorf("profile_not_found")
 	}
 	preferenceStore, err := a.profileContextPreferenceStore()
 	if err != nil {
-		return state.ProfileContextPreference{}, "", fmt.Errorf("profile_catalog_degraded: %w", err)
+		return state.ProfileContextPreference{}, "", nil, fmt.Errorf("profile_catalog_degraded: %w", err)
 	}
 	current, _ := preferenceStore.CodexCurrent(profileID)
 	updated, _, err := preferenceStore.UpdateCodex(profileID, mode, expectedETag)
 	if err != nil {
-		return current, current.ETag, err
+		return current, current.ETag, nil, err
 	}
 	if err := preferenceStore.PruneCodexHistory(profileID, a.codexProfileRetainedPreferenceRevisionsLocked(profileID)); err != nil {
-		return updated, updated.ETag, err
+		return updated, updated.ETag, nil, err
 	}
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
-		return updated, updated.ETag, err
+		return updated, updated.ETag, nil, err
 	}
-	a.refreshCodexSurfaceRuntimeContractsLocked(loaded.Config)
-	return updated, updated.ETag, nil
+	return updated, updated.ETag, &loaded.Config, nil
 }
 
-func codexAPIProfileSummary(profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference) state.CodexProfileSummary {
-	statusCode := config.CodexAPIProfileStatus(profile)
+func (a *App) buildCodexProfileSummary(cfg config.AppConfig, profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference) state.CodexProfileSummary {
+	var (
+		nativeAvailable  bool
+		nativeStatusCode string
+		oauth            state.CodexOAuthProfileState
+		hasOAuth         bool
+	)
+	if a != nil {
+		a.mu.Lock()
+		oauth, hasOAuth = a.codexOAuthProfileState.current()
+		nativeAvailable, nativeStatusCode = a.probeCodexNativeAvailabilityLocked()
+		a.mu.Unlock()
+	}
+	return codexAPIProfileSummaryWithRuntime(cfg, profile, preference, nativeAvailable, nativeStatusCode, oauth, hasOAuth)
+}
+
+func codexAPIProfileSummaryWithRuntime(cfg config.AppConfig, profile config.CodexAPIProfileSecretConfig, preference state.ProfileContextPreference, nativeAvailable bool, nativeStatusCode string, oauth state.CodexOAuthProfileState, hasOAuth bool) state.CodexProfileSummary {
+	resolved, provider, statusCode := config.ResolveCodexProfileSecret(cfg, profile)
+	kind := state.CodexProfileKind(resolved.Kind)
+	if kind == "" {
+		kind = state.CodexProfileKindAPI
+	}
+	var providerName, providerProtocol string
+	if provider != nil {
+		providerName = provider.Name
+		providerProtocol = provider.Protocol
+	}
+	available := statusCode == "" && resolved.APIKey != ""
+	switch kind {
+	case state.CodexProfileKindNative:
+		statusCode = strings.TrimSpace(nativeStatusCode)
+		available = nativeAvailable
+	case state.CodexProfileKindOAuth:
+		if hasOAuth {
+			statusCode = strings.TrimSpace(xutil.FirstNonEmpty(oauth.AvailabilityCode, oauth.LastProbeErrorCode, oauth.Status))
+			available = strings.TrimSpace(oauth.Status) == "detected" && strings.TrimSpace(oauth.AvailabilityCode) == ""
+		} else {
+			statusCode = codexprofile.ErrorOAuthProbeUnknown
+			available = false
+		}
+	}
 	return state.CodexProfileSummary{
-		ID:                profile.ID,
-		Revision:          profile.Revision,
-		ETag:              state.CodexProfileDefinitionETag(profile.ID, profile.Revision),
-		Kind:              state.CodexProfileKindAPI,
-		Name:              profile.Name,
-		BaseURL:           config.PublicCodexAPIProfileBaseURL(profile),
-		Model:             profile.Model,
-		ReviewModel:       profile.ReviewModel,
-		SubagentModel:     profile.SubagentModel,
-		ReasoningEffort:   profile.ReasoningEffort,
-		VisionSupported:   profile.VisionSupported,
-		ContextWindow:     profile.ContextWindow,
-		MaxOutputTokens:   profile.MaxOutputTokens,
+		ID:                resolved.ID,
+		Revision:          resolved.Revision,
+		ETag:              state.CodexProfileDefinitionETag(resolved.ID, resolved.Revision),
+		Kind:              kind,
+		Name:              resolved.Name,
+		BuiltIn:           false,
+		ProviderID:        resolved.ProviderID,
+		ProviderName:      providerName,
+		ProviderProtocol:  providerProtocol,
+		BaseURL:           config.PublicCodexAPIProfileBaseURL(resolved),
+		Model:             resolved.Model,
+		ReviewModel:       resolved.ReviewModel,
+		SubagentModel:     resolved.SubagentModel,
+		ReasoningEffort:   resolved.ReasoningEffort,
+		VisionSupported:   resolved.VisionSupported,
+		ContextWindow:     resolved.ContextWindow,
+		MaxOutputTokens:   resolved.MaxOutputTokens,
 		StatusCode:        statusCode,
-		Available:         statusCode == "" && profile.APIKey != "",
-		HasAPIKey:         profile.APIKey != "",
+		Available:         available,
+		HasAPIKey:         resolved.APIKey != "",
 		Editable:          true,
 		Deletable:         true,
 		ContextEditable:   true,
@@ -576,19 +654,79 @@ func codexAPIProfileSummary(profile config.CodexAPIProfileSecretConfig, preferen
 	}
 }
 
-func codexAPIProfileInputFromRequest(req codexProfileWriteRequest) config.CodexAPIProfileInput {
-	return config.CodexAPIProfileInput{
-		Name:            optionalStringValue(req.Name),
-		BaseURL:         optionalStringValue(req.BaseURL),
-		APIKey:          rawOptionalStringValue(req.APIKey),
-		Model:           optionalStringValue(req.Model),
-		ReviewModel:     optionalStringValue(req.ReviewModel),
-		SubagentModel:   optionalStringValue(req.SubagentModel),
-		ReasoningEffort: optionalStringValue(req.ReasoningEffort),
-		VisionSupported: optionalBoolValue(req.VisionSupported),
-		ContextWindow:   optionalIntValue(req.ContextWindow),
-		MaxOutputTokens: optionalIntValue(req.MaxOutputTokens),
+func validateCodexProviderReference(cfg config.AppConfig, input config.CodexAPIProfileInput) error {
+	if input.Kind != config.CodexProfileKindAPI && input.Kind != "" {
+		return nil
 	}
+	providerID := strings.TrimSpace(input.ProviderID)
+	if providerID == "" {
+		return nil
+	}
+	provider, ok := config.FindModelProvider(cfg.ModelProviders, providerID)
+	if !ok {
+		return fmt.Errorf("model_provider_not_found: %s", providerID)
+	}
+	if !config.ModelProviderSupportsBackend(provider.Protocol, "codex") {
+		return fmt.Errorf("model_provider_protocol_incompatible: %s", provider.Protocol)
+	}
+	return nil
+}
+
+func codexAPIProfileInputFromRequest(req codexProfileWriteRequest, current *config.CodexAPIProfileSecretConfig) config.CodexAPIProfileInput {
+	input := config.CodexAPIProfileInput{}
+	if current != nil {
+		input.Kind = current.Kind
+		input.ProviderID = current.ProviderID
+		input.Name = current.Name
+		input.BaseURL = current.BaseURL
+		input.Model = current.Model
+		input.ReviewModel = current.ReviewModel
+		input.SubagentModel = current.SubagentModel
+		input.Instruction = current.Instruction
+		input.ReasoningEffort = current.ReasoningEffort
+		input.VisionSupported = current.VisionSupported
+		input.ContextWindow = current.ContextWindow
+		input.MaxOutputTokens = current.MaxOutputTokens
+	}
+	if req.Kind != nil {
+		input.Kind = config.CodexProfileKind(strings.TrimSpace(*req.Kind))
+	}
+	if req.ProviderID != nil {
+		input.ProviderID = strings.TrimSpace(*req.ProviderID)
+	}
+	if req.Name != nil {
+		input.Name = optionalStringValue(req.Name)
+	}
+	if req.BaseURL != nil {
+		input.BaseURL = optionalStringValue(req.BaseURL)
+	}
+	if req.ClearAPIKey != nil && *req.ClearAPIKey {
+		input.APIKey = ""
+	} else if req.APIKey != nil && *req.APIKey != "" {
+		input.APIKey = rawOptionalStringValue(req.APIKey)
+	}
+	if req.Model != nil {
+		input.Model = optionalStringValue(req.Model)
+	}
+	if req.ReviewModel != nil {
+		input.ReviewModel = optionalStringValue(req.ReviewModel)
+	}
+	if req.SubagentModel != nil {
+		input.SubagentModel = optionalStringValue(req.SubagentModel)
+	}
+	if req.ReasoningEffort != nil {
+		input.ReasoningEffort = optionalStringValue(req.ReasoningEffort)
+	}
+	if req.VisionSupported != nil {
+		input.VisionSupported = optionalBoolValue(req.VisionSupported)
+	}
+	if req.ContextWindow != nil {
+		input.ContextWindow = optionalIntValue(req.ContextWindow)
+	}
+	if req.MaxOutputTokens != nil {
+		input.MaxOutputTokens = optionalIntValue(req.MaxOutputTokens)
+	}
+	return input
 }
 
 func adminPersistedCodexSettingsView(cfg config.AppConfig) adminCodexSettingsView {
@@ -601,7 +739,7 @@ func adminPersistedCodexSettingsView(cfg config.AppConfig) adminCodexSettingsVie
 		if !ok {
 			continue
 		}
-		profiles = append(profiles, codexAPIProfileSummary(profile, state.ProfileContextPreference{}))
+		profiles = append(profiles, codexAPIProfileSummaryWithRuntime(cfg, profile, state.ProfileContextPreference{}, false, "", state.CodexOAuthProfileState{}, false))
 	}
 	return adminCodexSettingsView{Profiles: profiles}
 }
@@ -637,7 +775,8 @@ func (a *App) refreshCodexSurfaceRuntimeContractsLocked(cfg config.AppConfig) {
 	}
 	nativeEvidence, reservedProviderIDs, nativeProviderEnvKeys, nativeConfigProbeFailed := a.effectiveCodexNativeConnectionLocked()
 	resolver := codexprofile.RuntimeResolver{
-		APIProfiles: cfg.Codex.Profiles,
+		ModelProviders: cfg.ModelProviders,
+		APIProfiles:    cfg.Codex.Profiles,
 		Preference: func(ref state.CodexContextPreferenceRef) (state.ProfileContextPreference, bool) {
 			return preferenceStore.CodexRevision(ref.ProfileID, ref.Revision)
 		},
@@ -666,8 +805,15 @@ func (a *App) refreshCodexSurfaceRuntimeContractsLocked(cfg config.AppConfig) {
 			continue
 		}
 		profileID := state.EffectiveSurfaceCodexProfileID(contract)
+		prevContractID := ""
+		if surface.CodexConnectionContract != nil {
+			prevContractID = strings.TrimSpace(surface.CodexConnectionContract.ConnectionContractID)
+		}
 		ref, ok := a.currentCodexAdmissionRefForProfileLocked(cfg, preferenceStore, nativeEvidence, profileID)
 		if !ok {
+			if prevContractID != "" {
+				surface.ContractRefreshPending = true
+			}
 			surface.CodexAdmissionRef = nil
 			surface.CodexConnectionContract = nil
 			surface.CodexThreadPolicy = nil
@@ -676,9 +822,15 @@ func (a *App) refreshCodexSurfaceRuntimeContractsLocked(cfg config.AppConfig) {
 		surface.CodexAdmissionRef = state.NormalizeCodexAdmissionRef(&ref)
 		projection, err := resolver.Resolve(ref)
 		if err != nil {
+			if prevContractID != "" {
+				surface.ContractRefreshPending = true
+			}
 			surface.CodexConnectionContract = nil
 			surface.CodexThreadPolicy = nil
 			continue
+		}
+		if prevContractID != "" && prevContractID != strings.TrimSpace(projection.Connection.ConnectionContractID) {
+			surface.ContractRefreshPending = true
 		}
 		surface.CodexConnectionContract = state.CloneCodexConnectionContract(&projection.Connection)
 		surface.CodexThreadPolicy = state.CloneCodexThreadPolicy(&projection.Thread)

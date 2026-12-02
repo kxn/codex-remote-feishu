@@ -50,12 +50,18 @@ export function useModelDiscovery(resetKey: string) {
     }
   }
 
+  function fail(message: string) {
+    setDiscoverError(message);
+    setDiscoverNotice("");
+  }
+
   return {
     discovering,
     discoverError,
     discoverNotice,
     discoveredOptions,
     discover,
+    fail,
   };
 }
 

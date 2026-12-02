@@ -53,10 +53,10 @@ func TestAdminOpenCodeProfilesCRUDRevisionAndRedaction(t *testing.T) {
 	created := createPayload.Profile
 	if !strings.HasPrefix(created.ID, "op_") || created.Name != "Team OpenCode" ||
 		created.ProviderType != config.OpenCodeProviderTypeGoogleGemini || created.BaseURL != "" ||
-		!created.HasAPIKey || created.APIKey != "" {
+		!created.HasAPIKey {
 		t.Fatalf("unexpected created profile view: %#v", created)
 	}
-	if strings.Contains(rec.Body.String(), "secret-v1") {
+	if strings.Contains(rec.Body.String(), `"apiKey"`) || strings.Contains(rec.Body.String(), "secret-v1") {
 		t.Fatalf("create response leaked secret: %s", rec.Body.String())
 	}
 	if profile, ok := findOpenCodeProfileSummary(app.service.OpenCodeProfiles(), created.ID); !ok ||
@@ -282,5 +282,82 @@ func TestAdminOpenCodeProfileTeamRoleReferenceBlocksDeleteAndDuplicateReturns409
 	deleted := performAdminRequestWithIfMatch(t, app, http.MethodDelete, "/api/admin/opencode/profiles/"+created.Profile.ID, "", created.Profile.ETag)
 	if deleted.Code != http.StatusConflict || !strings.Contains(deleted.Body.String(), `"team_role"`) {
 		t.Fatalf("expected 409 team_role conflict, got status=%d body=%s", deleted.Code, deleted.Body.String())
+	}
+}
+
+func TestAdminOpenCodeAndCodexProfileReferencesCoverRememberedAndPending(t *testing.T) {
+	ocRec, err := config.PrepareOpenCodeAPIProfileCreate(nil, config.OpenCodeAPIProfileInput{
+		Name: "Remembered OC", BaseURL: "https://proxy.example/v1", APIKey: "secret", Model: "kimi-k2",
+	})
+	if err != nil {
+		t.Fatalf("PrepareOpenCodeAPIProfileCreate: %v", err)
+	}
+	codexRec, err := config.PrepareCodexAPIProfileCreate(nil, config.CodexAPIProfileInput{
+		Kind: config.CodexProfileKindAPI, Name: "NilRef Codex", BaseURL: "https://cx.example/v1", APIKey: "sk-cx", Model: "gpt-5.4",
+	})
+	if err != nil {
+		t.Fatalf("PrepareCodexAPIProfileCreate: %v", err)
+	}
+	cfg := config.DefaultAppConfig()
+	cfg.OpenCode.Profiles = []config.OpenCodeAPIProfileRecord{ocRec}
+	cfg.Codex.Profiles = []config.CodexAPIProfileRecord{codexRec}
+	app, _ := newFeishuAdminTestApp(t, cfg, defaultFeishuServices(), &fakeAdminGatewayController{}, false, "")
+
+	// OpenCode profile remembered on a surface currently running Codex + PendingHeadless.OpenCodeProfileID
+	app.service.MaterializeSurfaceResume("surface-remembered", "", "chat-rem", "user-rem", state.ProductModeNormal, agentproto.BackendCodex, "", "", "")
+	app.mu.Lock()
+	sRem := app.service.Surface("surface-remembered")
+	sRem.OpenCodeProfileID = ocRec.ID
+	app.service.MaterializeSurfaceResume("surface-pending-oc", "", "chat-poc", "user-poc", state.ProductModeNormal, agentproto.BackendCodex, "", "", "")
+	sPoc := app.service.Surface("surface-pending-oc")
+	sPoc.PendingHeadless = &state.HeadlessLaunchRecord{
+		InstanceID:        "inst-pending-oc",
+		OpenCodeProfileID: ocRec.ID,
+	}
+
+	// Codex references with nil CodexAdmissionRef
+	app.service.MaterializeSurfaceResume("surface-codex-nilref", "", "chat-cx1", "user-cx1", state.ProductModeNormal, agentproto.BackendCodex, "", "", "")
+	sCx := app.service.Surface("surface-codex-nilref")
+	sCx.CodexProfileID = codexRec.ID
+	sCx.CodexAdmissionRef = nil
+	sCx.PendingHeadless = &state.HeadlessLaunchRecord{
+		InstanceID:     "inst-pending-cx",
+		CodexProfileID: codexRec.ID,
+	}
+	app.service.UpsertInstance(&state.InstanceRecord{
+		InstanceID:     "inst-cx-nilref",
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: codexRec.ID,
+	})
+	app.mu.Unlock()
+
+	listOC := performAdminRequest(t, app, http.MethodGet, "/api/admin/opencode/profiles", "")
+	var listResp opencodeProfilesResponse
+	if err := json.NewDecoder(listOC.Body).Decode(&listResp); err != nil {
+		t.Fatalf("decode opencode profiles: %v", err)
+	}
+	ocETag := ""
+	for _, p := range listResp.Profiles {
+		if p.ID == ocRec.ID {
+			ocETag = p.ETag
+			break
+		}
+	}
+	delOC := performAdminRequestWithIfMatch(t, app, http.MethodDelete, "/api/admin/opencode/profiles/"+ocRec.ID, "", ocETag)
+	if delOC.Code != http.StatusConflict || !strings.Contains(delOC.Body.String(), "profile_in_use") {
+		t.Fatalf("expected 409 profile_in_use for remembered/pending OpenCode profile, got %d body=%s", delOC.Code, delOC.Body.String())
+	}
+
+	cxRefs := app.codexProfileReferencesLocked(codexRec.ID)
+	hasKind := func(kind string) bool {
+		for _, r := range cxRefs {
+			if r.Kind == kind {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasKind("surface_desired") || !hasKind("pending_headless") || !hasKind("active_instance") {
+		t.Fatalf("expected surface_desired, pending_headless, active_instance refs for Codex with nil admission ref, got %#v", cxRefs)
 	}
 }

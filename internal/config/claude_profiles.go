@@ -15,6 +15,7 @@ const (
 
 	ClaudeAuthModeInherit   = "inherit"
 	ClaudeAuthModeAuthToken = "auth_token"
+	ClaudeAuthModeProvider  = "provider"
 
 	ClaudeBinaryEnv              = "CLAUDE_BIN"
 	ClaudeConfigDirEnv           = "CLAUDE_CONFIG_DIR"
@@ -33,15 +34,18 @@ const (
 	ClaudeAdditionalDirsEnv      = "CODEX_REMOTE_CLAUDE_ADD_DIRS"
 )
 
-var claudeProfileLaunchEnvKeys = []string{
-	ClaudeBaseURLEnv,
-	ClaudeAuthTokenEnv,
+var claudeProfileNonAuthLaunchEnvKeys = []string{
 	ClaudeModelEnv,
 	ClaudeDefaultHaikuModelEnv,
 	ClaudeSubagentModelEnv,
 	ClaudeMaxOutputTokensEnv,
 	ClaudeAppendSystemPromptEnv,
 }
+
+var claudeProfileLaunchEnvKeys = append([]string{
+	ClaudeBaseURLEnv,
+	ClaudeAuthTokenEnv,
+}, claudeProfileNonAuthLaunchEnvKeys...)
 
 type ClaudeSettings struct {
 	BinaryPath string                `json:"binaryPath,omitempty"`
@@ -52,6 +56,7 @@ type ClaudeProfileConfig struct {
 	ID              string `json:"id,omitempty"`
 	Name            string `json:"name,omitempty"`
 	AuthMode        string `json:"authMode,omitempty"`
+	ProviderID      string `json:"providerId,omitempty"`
 	BaseURL         string `json:"baseURL,omitempty"`
 	AuthToken       string `json:"authToken,omitempty"`
 	Model           string `json:"model,omitempty"`
@@ -84,6 +89,8 @@ func NormalizeClaudeAuthMode(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", ClaudeAuthModeInherit:
 		return ClaudeAuthModeInherit
+	case ClaudeAuthModeProvider:
+		return ClaudeAuthModeProvider
 	case "auth-token", "auth token", ClaudeAuthModeAuthToken, "token":
 		return ClaudeAuthModeAuthToken
 	default:
@@ -134,12 +141,28 @@ func NormalizeClaudeProfiles(profiles []ClaudeProfileConfig) []ClaudeProfileConf
 		ClaudeDefaultProfileID: {},
 	}
 	for _, profile := range profiles {
+		authMode := NormalizeClaudeAuthMode(profile.AuthMode)
+		providerID := strings.TrimSpace(profile.ProviderID)
+		if strings.TrimSpace(profile.AuthMode) == "" && providerID != "" {
+			authMode = ClaudeAuthModeProvider
+		}
+		baseURL := strings.TrimSpace(profile.BaseURL)
+		authToken := strings.TrimSpace(profile.AuthToken)
+		if authMode == ClaudeAuthModeInherit {
+			providerID = ""
+			baseURL = ""
+			authToken = ""
+		} else if providerID != "" {
+			baseURL = ""
+			authToken = ""
+		}
 		current := ClaudeProfileConfig{
 			ID:              strings.TrimSpace(profile.ID),
 			Name:            strings.TrimSpace(profile.Name),
-			AuthMode:        NormalizeClaudeAuthMode(profile.AuthMode),
-			BaseURL:         strings.TrimSpace(profile.BaseURL),
-			AuthToken:       strings.TrimSpace(profile.AuthToken),
+			AuthMode:        authMode,
+			ProviderID:      providerID,
+			BaseURL:         baseURL,
+			AuthToken:       authToken,
 			Model:           strings.TrimSpace(profile.Model),
 			SmallModel:      strings.TrimSpace(profile.SmallModel),
 			SubagentModel:   strings.TrimSpace(profile.SubagentModel),
@@ -158,10 +181,38 @@ func NormalizeClaudeProfiles(profiles []ClaudeProfileConfig) []ClaudeProfileConf
 	return normalized
 }
 
+// ExpandClaudeProfile expands a stored Claude profile against cfg.ModelProviders.
+func ExpandClaudeProfile(cfg AppConfig, profile ClaudeProfileConfig) (ClaudeProfileConfig, *ModelProviderConfig, string) {
+	profile.AuthMode = NormalizeClaudeAuthMode(profile.AuthMode)
+	profile.ProviderID = strings.TrimSpace(profile.ProviderID)
+	if profile.AuthMode == ClaudeAuthModeInherit {
+		profile.ProviderID = ""
+		profile.BaseURL = ""
+		profile.AuthToken = ""
+		return profile, nil, ""
+	}
+	if profile.ProviderID == "" {
+		return profile, nil, ""
+	}
+	profile.BaseURL = ""
+	profile.AuthToken = ""
+	provider, ok := FindModelProvider(cfg.ModelProviders, profile.ProviderID)
+	if !ok {
+		return profile, nil, "provider_not_found"
+	}
+	if !ModelProviderSupportsBackend(provider.Protocol, "claude") {
+		return profile, &provider, "provider_protocol_incompatible"
+	}
+	profile.BaseURL = provider.BaseURL
+	profile.AuthToken = provider.APIKey
+	return profile, &provider, ""
+}
+
 func ListClaudeProfiles(cfg AppConfig) []ClaudeProfile {
 	profiles := []ClaudeProfile{BuiltInClaudeProfile()}
 	for _, profile := range NormalizeClaudeProfiles(cfg.Claude.Profiles) {
-		profiles = append(profiles, ClaudeProfile{ClaudeProfileConfig: profile})
+		expanded, _, _ := ExpandClaudeProfile(cfg, profile)
+		profiles = append(profiles, ClaudeProfile{ClaudeProfileConfig: expanded})
 	}
 	return profiles
 }
@@ -180,16 +231,22 @@ func IndexOfClaudeProfile(profiles []ClaudeProfileConfig, profileID string) int 
 }
 
 func ResolveClaudeProfile(cfg AppConfig, profileID string) (ClaudeProfile, bool) {
+	profile, _, ok := ResolveClaudeProfileWithStatus(cfg, profileID)
+	return profile, ok
+}
+
+func ResolveClaudeProfileWithStatus(cfg AppConfig, profileID string) (ClaudeProfile, string, bool) {
 	profileID = CanonicalClaudeProfileID(profileID)
 	if profileID == "" || profileID == ClaudeDefaultProfileID {
-		return BuiltInClaudeProfile(), true
+		return BuiltInClaudeProfile(), "", true
 	}
 	for _, profile := range NormalizeClaudeProfiles(cfg.Claude.Profiles) {
 		if profile.ID == profileID {
-			return ClaudeProfile{ClaudeProfileConfig: profile}, true
+			expanded, _, status := ExpandClaudeProfile(cfg, profile)
+			return ClaudeProfile{ClaudeProfileConfig: expanded}, status, true
 		}
 	}
-	return ClaudeProfile{}, false
+	return ClaudeProfile{}, "", false
 }
 
 func ApplyClaudeProfileLaunchEnv(baseEnv []string, profile ClaudeProfile) ([]string, error) {
@@ -197,7 +254,11 @@ func ApplyClaudeProfileLaunchEnv(baseEnv []string, profile ClaudeProfile) ([]str
 	if profile.BuiltIn {
 		return env, nil
 	}
-	env = envutil.Remove(env, claudeProfileLaunchEnvKeys...)
+	if NormalizeClaudeAuthMode(profile.AuthMode) == ClaudeAuthModeInherit {
+		env = envutil.Remove(env, claudeProfileNonAuthLaunchEnvKeys...)
+	} else {
+		env = envutil.Remove(env, claudeProfileLaunchEnvKeys...)
+	}
 	env = ApplyClaudeRuntimeSettingsEnv(env, ClaudeProfileRuntimeSettings(profile))
 	return env, nil
 }

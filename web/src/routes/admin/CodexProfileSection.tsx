@@ -24,6 +24,7 @@ import type {
   CodexProfileSummary,
   CodexProfileWriteRequest,
   ModelCard,
+  ModelProviderSummary,
 } from "../../lib/types";
 import {
   ConfigDeleteConfirmModal,
@@ -35,9 +36,12 @@ import {
 } from "./ConfigEditorShared";
 import { ModelComboInput, type ModelOption } from "./ModelComboInput";
 import { ProfileAdvancedSection } from "./ProfileAdvancedSection";
+import { ProfileSourceSelector } from "./ProfileSourceSelector";
 import {
   appendOrReplaceProfileItem,
+  describeCommonProfileError,
   formatProfileReferenceLabel,
+  modelProviderProtocolLabel,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
@@ -48,6 +52,8 @@ import {
 } from "./profileModelUtils";
 
 type CodexProfileDraft = {
+  sourceMode: string;
+  providerId: string;
   name: string;
   baseURL: string;
   apiKey: string;
@@ -67,6 +73,8 @@ type CodexProfileSectionProps = {
   setProfiles: Dispatch<SetStateAction<CodexProfileSummary[]>>;
   onReload: () => Promise<void>;
   modelCards?: ModelCard[];
+  modelProviders?: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
 };
 
 const newCodexProfileID = "new-codex-profile";
@@ -79,6 +87,8 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
     setProfiles,
     onReload,
     modelCards = defaultFallbackModelCards,
+    modelProviders = [],
+    onNavigateToProviders,
   } = props;
   const [deleteReferences, setDeleteReferences] = useState<CodexProfileReference[]>([]);
   const editor = useConfigEditorSection<CodexProfileSummary, CodexProfileDraft>({
@@ -128,11 +138,13 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
           buildCreatePayload(draft),
         );
         let nextProfile = response.profile;
-        if (desiredPrefMode !== codexContextModeDefault) {
-          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
-        }
         setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
         selectPersistedItem(nextProfile);
+        if (desiredPrefMode !== codexContextModeDefault) {
+          nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
+          setProfiles((current) => appendOrReplaceProfileItem(current, nextProfile));
+          selectPersistedItem(nextProfile);
+        }
         setDetailNotice({ tone: "good", message: "Codex 配置已创建。" });
         return;
       }
@@ -146,7 +158,7 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
       }
 
       let nextProfile = activeProfile;
-      const connectionEditable = activeProfile.kind === "api" && activeProfile.editable;
+      const connectionEditable = Boolean(activeProfile.editable);
       if (connectionEditable) {
         nextProfile = (
           await sendJSONWithHeaders<CodexProfileResponse>(
@@ -156,19 +168,34 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
             { "If-Match": activeProfile.etag ?? "" },
           )
         ).profile;
+        setProfiles((current) =>
+          appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
+        );
+        selectPersistedItem(nextProfile);
       }
       if (activeProfile.contextEditable && desiredPrefMode !== contextMode(activeProfile)) {
         nextProfile = await saveContextPreference(nextProfile, desiredPrefMode);
+        setProfiles((current) =>
+          appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
+        );
+        selectPersistedItem(nextProfile);
       }
-      setProfiles((current) =>
-        appendOrReplaceProfileItem(current, nextProfile, activeProfile.id),
-      );
-      selectPersistedItem(nextProfile);
       setDetailNotice({
         tone: "good",
         message: connectionEditable ? "Codex 配置已保存。" : "上下文偏好已保存。",
       });
     } catch (error) {
+      if (error instanceof APIRequestError && error.status === 412) {
+        const latest = (error.details as { profile?: CodexProfileSummary } | undefined)?.profile;
+        if (latest?.id) {
+          setProfiles((current) =>
+            appendOrReplaceProfileItem(current, latest, activeProfile?.id ?? latest.id),
+          );
+          selectPersistedItem(latest);
+        } else {
+          await onReload();
+        }
+      }
       setDetailNotice({
         tone: "danger",
         message: `保存没有完成：${describeCodexProfileError(error)}`,
@@ -230,16 +257,10 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
       applyNextItems(nextProfiles);
       setDetailNotice({ tone: "good", message: "Codex 配置已删除。" });
     } catch (error) {
-      if (
-        error instanceof APIRequestError &&
-        error.code === "codex_profile_in_use"
-      ) {
-        const details = error.details as
-          | { references?: CodexProfileReference[] }
-          | undefined;
-        if (details?.references) {
-          setDeleteReferences(details.references);
-        }
+      setDeleteTargetID(null);
+      setDeleteReferences([]);
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
       }
       setDetailNotice({
         tone: "danger",
@@ -267,7 +288,7 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
         getItemSummary={profileCardSummary}
         getItemTag={profileKindLabel}
         newItemTitle="新增配置"
-        newItemSummary="新建 API 配置"
+        newItemSummary="新建 Codex 配置（模型提供方 / 本机登录衍生）"
         detailCard={renderCodexProfileDetailCard({
           actionBusy,
           activeProfile,
@@ -276,19 +297,34 @@ export function CodexProfileSection(props: CodexProfileSectionProps) {
           draft,
           editorMode,
           modelCards,
+          modelProviders,
+          onNavigateToProviders,
           discoveredOptions: discovery.discoveredOptions,
           discovering: discovery.discovering,
           discoverError: discovery.discoverError,
           discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (value) => void handleStartDelete(value),
-          onDiscover: () =>
+          onDiscover: () => {
+            if (draft.sourceMode === "provider") {
+              const providerId = draft.providerId.trim();
+              if (!providerId) {
+                discovery.fail("请先选择模型提供方");
+                return;
+              }
+              void discovery.discover({
+                backend: "codex",
+                providerId,
+              });
+              return;
+            }
             void discovery.discover({
               backend: "codex",
-              baseURL: draft.baseURL,
-              token: draft.apiKey,
+              baseURL: draft.sourceMode === "api" ? draft.baseURL : "",
+              token: draft.sourceMode === "api" ? draft.apiKey : "",
               profileID: editorMode === "edit" ? activeProfile?.id : undefined,
-            }),
+            });
+          },
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
         })}
@@ -346,6 +382,8 @@ type CodexDetailCardProps = Pick<
 > & {
   activeProfile: CodexProfileSummary | null;
   modelCards: ModelCard[];
+  modelProviders: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
   discoveredOptions: ModelOption[];
   discovering: boolean;
   discoverError: string;
@@ -366,6 +404,8 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
     draft,
     editorMode,
     modelCards,
+    modelProviders,
+    onNavigateToProviders,
     discoveredOptions,
     discovering,
     discoverError,
@@ -386,7 +426,43 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
         ? `新增配置：${draft.name.trim()}`
         : "新增 Codex 配置"
       : profileTitle(activeProfile);
-  const description = editorMode === "create" ? "填写 API 连接与主模型信息" : "";
+  const description = editorMode === "create" ? "选择来源方式，并设置主模型与推理参数" : "";
+  const isProviderMode = draft.sourceMode === "provider";
+  const isLegacyInlineMode = draft.sourceMode === "api";
+  const isDerivedHostMode =
+    draft.sourceMode === "native" || draft.sourceMode === "oauth";
+  const codexSourceOptions = [
+    {
+      value: "provider",
+      label: "模型提供方（OpenAI Responses）",
+      description: "复用在「模型提供方」配置的端点与 API Key",
+    },
+    {
+      value: "native",
+      label: "本机 Codex 登录衍生",
+      description: "沿用宿主机 Codex 登录态，固定此配置的主模型与思考强度",
+    },
+    {
+      value: "oauth",
+      label: "ChatGPT OAuth 登录衍生",
+      description: "沿用 ChatGPT OAuth 登录态，固定此配置的主模型与思考强度",
+    },
+    ...(editorMode === "edit" &&
+    (isLegacyInlineMode ||
+      Boolean(
+        activeProfile &&
+          activeProfile.kind === "api" &&
+          !activeProfile.providerId?.trim(),
+      ))
+      ? [
+          {
+            value: "api",
+            label: "旧版内联端点（兼容）",
+            description: "保留内联端点与 Key，或改选模型提供方集中管理",
+          },
+        ]
+      : []),
+  ];
 
   return (
     <ConfigFormDetailCard
@@ -444,52 +520,78 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
               />
             </label>
 
-            <label className="field">
-              <span>
-                端点地址 <em className="field-required">*</em>
-              </span>
-              <input
-                required
-                value={draft.baseURL}
-                placeholder="例如：https://api.example.com/v1"
-                onChange={(event) =>
-                  onDraftChange((current) => ({
-                    ...current,
-                    baseURL: event.target.value,
-                  }))
-                }
-              />
-            </label>
+            <ProfileSourceSelector
+              backend="codex"
+              disabled={actionBusy === "save-codex-profile"}
+              modeOptions={codexSourceOptions}
+              providerId={draft.providerId}
+              providers={modelProviders}
+              sourceMode={draft.sourceMode}
+              onNavigateToProviders={onNavigateToProviders}
+              onProviderIdChange={(providerId) =>
+                onDraftChange((current) => ({ ...current, providerId }))
+              }
+              onSourceModeChange={(sourceMode) =>
+                onDraftChange((current) => ({
+                  ...current,
+                  sourceMode,
+                  providerId: sourceMode === "provider" ? current.providerId : "",
+                }))
+              }
+            />
 
-            <label className="field">
-              <span>
-                API Key{" "}
-                {editorMode === "create" ? (
-                  <em className="field-required">*</em>
-                ) : null}
-              </span>
-              <input
-                autoComplete="new-password"
-                placeholder="输入新的 API Key"
-                type="password"
-                value={draft.apiKey}
-                onChange={(event) =>
-                  onDraftChange((current) => ({
-                    ...current,
-                    apiKey: event.target.value,
-                  }))
-                }
-              />
-            </label>
+            {isLegacyInlineMode ? (
+              <>
+                <label className="field">
+                  <span>
+                    端点地址 <em className="field-required">*</em>
+                  </span>
+                  <input
+                    required
+                    value={draft.baseURL}
+                    placeholder="例如：https://api.example.com/v1"
+                    onChange={(event) =>
+                      onDraftChange((current) => ({
+                        ...current,
+                        baseURL: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+
+                <label className="field">
+                  <span>
+                    API Key{" "}
+                    {editorMode === "create" ? (
+                      <em className="field-required">*</em>
+                    ) : null}
+                  </span>
+                  <input
+                    autoComplete="new-password"
+                    placeholder="输入新的 API Key"
+                    type="password"
+                    value={draft.apiKey}
+                    onChange={(event) =>
+                      onDraftChange((current) => ({
+                        ...current,
+                        apiKey: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              </>
+            ) : null}
 
             <div className="form-grid-span-2">
               <ModelComboInput
                 action={
-                  <DiscoverModelsButton
-                    disabled={actionBusy === "save-codex-profile"}
-                    loading={discovering}
-                    onClick={onDiscover}
-                  />
+                  isProviderMode || isLegacyInlineMode ? (
+                    <DiscoverModelsButton
+                      disabled={actionBusy === "save-codex-profile"}
+                      loading={discovering}
+                      onClick={onDiscover}
+                    />
+                  ) : undefined
                 }
                 hint={
                   <ModelCardMatchHint
@@ -503,8 +605,12 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
                 label="主模型"
                 modelCards={modelCards}
                 options={discoveredOptions}
-                placeholder="例如：gpt-5.6-luna 或下拉选择/手填"
-                required
+                placeholder={
+                  isDerivedHostMode
+                    ? "可留空沿用登录默认模型，或指定固定模型"
+                    : "例如：gpt-5.6-luna 或下拉选择/手填"
+                }
+                required={!isDerivedHostMode}
                 value={draft.model}
                 onChange={(nextModel) =>
                   onDraftChange((current) => {
@@ -596,6 +702,8 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
 
 function createEmptyDraft(): CodexProfileDraft {
   return {
+    sourceMode: "provider",
+    providerId: "",
     name: "",
     baseURL: "",
     apiKey: "",
@@ -612,7 +720,16 @@ function createEmptyDraft(): CodexProfileDraft {
 
 function createDraftFromProfile(profile: CodexProfileSummary): CodexProfileDraft {
   const rawWindow = profile.contextWindow ?? 0;
+  const providerID = profile.providerId?.trim() || "";
+  const sourceMode =
+    profile.kind === "native" || profile.kind === "oauth"
+      ? profile.kind
+      : providerID
+        ? "provider"
+        : "api";
   return {
+    sourceMode,
+    providerId: providerID,
     name: profileTitle(profile),
     baseURL: profile.baseURL?.trim() || "",
     apiKey: "",
@@ -639,18 +756,29 @@ function validateDraft(
   if (nameError) {
     return nameError;
   }
-  const baseURLError = requiredProfileFieldMessage(draft.baseURL, "端点地址");
-  if (baseURLError) {
-    return baseURLError;
-  }
-  const apiKeyError =
-    editorMode === "create" ? requiredProfileFieldMessage(draft.apiKey, "API Key") : "";
-  if (apiKeyError) {
-    return apiKeyError;
-  }
-  const modelError = requiredProfileFieldMessage(draft.model, "主模型");
-  if (modelError) {
-    return modelError;
+  if (draft.sourceMode === "provider") {
+    const providerErr = requiredProfileFieldMessage(draft.providerId, "模型提供方");
+    if (providerErr) {
+      return providerErr;
+    }
+    const modelError = requiredProfileFieldMessage(draft.model, "主模型");
+    if (modelError) {
+      return modelError;
+    }
+  } else if (draft.sourceMode === "api") {
+    const baseURLError = requiredProfileFieldMessage(draft.baseURL, "端点地址");
+    if (baseURLError) {
+      return baseURLError;
+    }
+    const apiKeyError =
+      editorMode === "create" ? requiredProfileFieldMessage(draft.apiKey, "API Key") : "";
+    if (apiKeyError) {
+      return apiKeyError;
+    }
+    const modelError = requiredProfileFieldMessage(draft.model, "主模型");
+    if (modelError) {
+      return modelError;
+    }
   }
   if (draft.contextMode === "custom" && draft.contextWindow <= 0) {
     return "请填写有效的自定义上下文长度。";
@@ -659,10 +787,14 @@ function validateDraft(
 }
 
 function buildCreatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest {
+  const isDerived = draft.sourceMode === "native" || draft.sourceMode === "oauth";
+  const isProvider = draft.sourceMode === "provider";
   return {
+    kind: isDerived ? draft.sourceMode : "api",
+    providerId: isProvider ? draft.providerId.trim() : "",
     name: draft.name.trim(),
-    baseURL: draft.baseURL.trim(),
-    apiKey: draft.apiKey,
+    baseURL: isDerived || isProvider ? "" : draft.baseURL.trim(),
+    apiKey: isDerived || isProvider ? "" : draft.apiKey,
     model: draft.model.trim(),
     reviewModel: draft.reviewModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -674,9 +806,13 @@ function buildCreatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest 
 }
 
 function buildUpdatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest {
+  const isDerived = draft.sourceMode === "native" || draft.sourceMode === "oauth";
+  const isProvider = draft.sourceMode === "provider";
   const payload: CodexProfileWriteRequest = {
+    kind: isDerived ? draft.sourceMode : "api",
+    providerId: isProvider ? draft.providerId.trim() : "",
     name: draft.name.trim(),
-    baseURL: draft.baseURL.trim(),
+    baseURL: isDerived || isProvider ? "" : draft.baseURL.trim(),
     model: draft.model.trim(),
     reviewModel: draft.reviewModel.trim(),
     subagentModel: draft.subagentModel.trim(),
@@ -685,7 +821,7 @@ function buildUpdatePayload(draft: CodexProfileDraft): CodexProfileWriteRequest 
     contextWindow: draft.contextMode === "custom" ? draft.contextWindow : 0,
     maxOutputTokens: draft.maxOutputTokens || 0,
   };
-  if (draft.apiKey) {
+  if (draft.sourceMode === "api" && draft.apiKey) {
     payload.apiKey = draft.apiKey;
   }
   return payload;
@@ -702,7 +838,9 @@ function profileCardSummary(profile: CodexProfileSummary): string {
   const parts = [
     profileKindLabel(profile),
     profile.available ? "" : statusLabel(profile.statusCode),
-    profile.baseURL?.trim() || "",
+    profile.providerName?.trim()
+      ? `${profile.providerName.trim()}${profile.providerProtocol ? ` (${modelProviderProtocolLabel(profile.providerProtocol)})` : ""}`
+      : profile.baseURL?.trim() || "",
     profile.model?.trim() ? `模型 ${profile.model.trim()}` : "",
     normalizeCodexReasoningEffort(profile.reasoningEffort)
       ? `推理 ${normalizeCodexReasoningEffort(profile.reasoningEffort)}`
@@ -715,6 +853,15 @@ function profileCardSummary(profile: CodexProfileSummary): string {
 }
 
 function profileKindLabel(profile: CodexProfileSummary | null): string {
+  if (profile && !profile.builtIn && profile.editable && profile.kind === "native") {
+    return "本机衍生";
+  }
+  if (profile && !profile.builtIn && profile.editable && profile.kind === "oauth") {
+    return "OAuth 衍生";
+  }
+  if (profile?.providerId?.trim()) {
+    return "提供方";
+  }
   switch (profile?.kind) {
     case "native":
       return "本机默认";
@@ -801,6 +948,10 @@ function formatContextWindow(value: number): string {
 }
 
 function describeCodexProfileError(error: unknown): string {
+  const common = describeCommonProfileError(error);
+  if (common) {
+    return common;
+  }
   if (error instanceof APIRequestError) {
     switch (error.code) {
       case "codex_profile_name_required":
@@ -815,6 +966,8 @@ function describeCodexProfileError(error: unknown): string {
         return "这个名称不能使用，请换一个名字。";
       case "duplicate_codex_profile_name":
         return "这个名称已经存在，请换一个名字。";
+      case "codex_profile_limit_reached":
+        return "Codex 配置数量已达上限，请先删除不需要的配置。";
       case "codex_profile_read_only":
         return "这个配置的连接身份不能直接修改。";
       case "codex_profile_not_found":

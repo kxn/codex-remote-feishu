@@ -64,6 +64,10 @@ func (s *Service) surfaceInstanceCompatibility(surface *state.SurfaceConsoleReco
 		desiredAccess := state.NormalizeOpenCodeRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
 		result.Compatible = state.NormalizeOpenCodeRuntimeAccessMode(inst.OpenCodeRuntimeAccessMode) == desiredAccess
 	case agentproto.BackendAntigravity:
+		result.Compatible = state.NormalizeAntigravityProfileID(observed.AntigravityProfileID) == state.EffectiveSurfaceAntigravityProfileID(desired)
+		if !result.Compatible {
+			break
+		}
 		desiredAccess := state.NormalizeAntigravityRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
 		result.Compatible = state.AntigravityLaunchUsesSkipPermissions(inst.AntigravityRuntimeAccessMode) ==
 			state.AntigravityLaunchUsesSkipPermissions(desiredAccess)

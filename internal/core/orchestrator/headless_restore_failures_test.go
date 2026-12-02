@@ -59,6 +59,14 @@ func TestHeadlessRestoreLaunchFailureTaxonomyCoversAllBackends(t *testing.T) {
 			wantRepairRef: agentproto.BackendOpenCode,
 		},
 		{
+			launchCode:    "antigravity_profile_not_found",
+			wantCode:      "headless_restore_antigravity_profile_unavailable",
+			wantTerminal:  true,
+			wantNotice:    true,
+			wantSpecific:  3,
+			wantRepairRef: agentproto.BackendAntigravity,
+		},
+		{
 			launchCode:   agentproto.ErrCodeAntigravityBinaryNotFound,
 			wantCode:     "headless_restore_runtime_unavailable",
 			wantTerminal: true,

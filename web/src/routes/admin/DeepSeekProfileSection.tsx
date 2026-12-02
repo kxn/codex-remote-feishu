@@ -15,6 +15,7 @@ import {
 import {
   computeModelCardCapabilitySync,
   defaultFallbackModelCards,
+  parseTokenCountInput,
 } from "../../lib/modelCards";
 import type {
   DeepSeekProfileReference,
@@ -24,6 +25,7 @@ import type {
   DeepSeekProfileWriteRequest,
   DeepSeekSettingsResponse,
   ModelCard,
+  ModelProviderSummary,
 } from "../../lib/types";
 import {
   ConfigBuiltInDetailCard,
@@ -35,9 +37,12 @@ import {
   useConfigEditorSection,
 } from "./ConfigEditorShared";
 import { ModelComboInput, type ModelOption } from "./ModelComboInput";
+import { ProfileSourceSelector } from "./ProfileSourceSelector";
 import {
   appendOrReplaceProfileItem,
+  describeCommonProfileError,
   formatProfileReferenceLabel,
+  modelProviderProtocolLabel,
   removeProfileItem,
   requiredProfileFieldMessage,
 } from "./ProfileEditorShared";
@@ -48,6 +53,8 @@ import {
 } from "./profileModelUtils";
 
 type DeepSeekProfileDraft = {
+  sourceMode: string;
+  providerId: string;
   name: string;
   providerType: string;
   baseURL: string;
@@ -75,6 +82,8 @@ type DeepSeekProfileSectionProps = {
   onReloadSettings: () => void;
   onSaveSettings: (patch: { homeDir?: string }) => void;
   modelCards?: ModelCard[];
+  modelProviders?: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
 };
 
 const newDeepSeekProfileID = "new-deepseek-profile";
@@ -95,6 +104,8 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
     onReloadSettings,
     onSaveSettings,
     modelCards = defaultFallbackModelCards,
+    modelProviders = [],
+    onNavigateToProviders,
   } = props;
 
   const [draftHomeDir, setDraftHomeDir] = useState(
@@ -193,6 +204,9 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
       selectPersistedItem(response.profile);
       setDetailNotice({ tone: "good", message: "DeepSeek 配置已保存。" });
     } catch (error) {
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
+      }
       setDetailNotice({
         tone: "danger",
         message: `保存没有完成：${describeDeepSeekProfileError(error)}`,
@@ -250,6 +264,11 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
       applyNextItems(nextProfiles);
       setDetailNotice({ tone: "good", message: "DeepSeek 配置已删除。" });
     } catch (error) {
+      setDeleteTargetID(null);
+      setDeleteReferences([]);
+      if (error instanceof APIRequestError && error.status === 412) {
+        await onReload();
+      }
       setDetailNotice({
         tone: "danger",
         message: `删除没有完成：${describeDeepSeekProfileError(error)}`,
@@ -388,7 +407,7 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
         getItemSummary={profileCardSummary}
         getItemTag={profileTag}
         newItemTitle="新增配置"
-        newItemSummary="新建 API 配置"
+        newItemSummary="新建 DeepSeek 配置（模型提供方 / 本机登录衍生）"
         detailCard={renderDeepSeekProfileDetailCard({
           actionBusy,
           activeProfile,
@@ -398,6 +417,8 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
           draft,
           editorMode,
           modelCards,
+          modelProviders,
+          onNavigateToProviders,
           nativeConfigured: Boolean(settings?.nativeConfigured),
           discoveredOptions: discovery.discoveredOptions,
           discovering: discovery.discovering,
@@ -405,7 +426,19 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
           discoverNotice: discovery.discoverNotice,
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (value) => void handleStartDelete(value),
-          onDiscover: () =>
+          onDiscover: () => {
+            if (draft.sourceMode === "provider") {
+              const providerId = draft.providerId.trim();
+              if (!providerId) {
+                discovery.fail("请先选择模型提供方");
+                return;
+              }
+              void discovery.discover({
+                backend: "deepseek",
+                providerId,
+              });
+              return;
+            }
             void discovery.discover({
               backend: "deepseek",
               providerType: normalizeProviderType(draft.providerType),
@@ -416,7 +449,8 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
                 !(draft.clearAPIKey && !draft.apiKey.trim())
                   ? activeProfile?.id
                   : undefined,
-            }),
+            });
+          },
           onDraftChange: setDraft,
           onSave: (event) => void handleSave(event),
           onStartCreate: startCreateBlank,
@@ -460,6 +494,8 @@ type DeepSeekDetailCardProps = Pick<
   activeProfile: DeepSeekProfileSummary | null;
   advancedOpen: boolean;
   modelCards: ModelCard[];
+  modelProviders: ModelProviderSummary[];
+  onNavigateToProviders?: () => void;
   nativeConfigured: boolean;
   discoveredOptions: ModelOption[];
   discovering: boolean;
@@ -484,6 +520,8 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
     draft,
     editorMode,
     modelCards,
+    modelProviders,
+    onNavigateToProviders,
     nativeConfigured,
     discoveredOptions,
     discovering,
@@ -516,17 +554,51 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
     );
   }
 
+  const isProviderMode = draft.sourceMode === "provider";
+  const isNativeDerivedMode = draft.sourceMode === "native";
+  const isLegacyInlineMode = draft.sourceMode === "inline";
   const providerType = normalizeProviderType(draft.providerType);
   const requiresCustomEndpoint =
-    providerType === deepSeekProviderOpenAICompat ||
-    providerType === deepSeekProviderAnthropicCompat;
+    isLegacyInlineMode &&
+    (providerType === deepSeekProviderOpenAICompat ||
+      providerType === deepSeekProviderAnthropicCompat);
+  const isLegacyDeepSeekOfficial =
+    isLegacyInlineMode && providerType === deepSeekProviderOfficial;
   const title =
     editorMode === "create"
       ? draft.name.trim()
         ? `新增配置：${draft.name.trim()}`
         : "新增 DeepSeek 配置"
       : profileTitle(activeProfile);
-  const description = editorMode === "create" ? "填写接入方式、连接与模型信息" : "";
+  const description = editorMode === "create" ? "选择来源方式、模型与思考参数" : "";
+  const deepSeekSourceOptions = [
+    {
+      value: "provider",
+      label: "模型提供方（OpenAI Chat / Anthropic Messages）",
+      description: "复用在「模型提供方」配置的端点与 API Key",
+    },
+    {
+      value: "native",
+      label: "本机 dsh 登录衍生",
+      description: "沿用宿主机 dsh 登录态，可独立配置模型、推理强度与系统提示词",
+    },
+    ...(editorMode === "edit" &&
+    (isLegacyInlineMode ||
+      Boolean(
+        activeProfile &&
+          !activeProfile.builtIn &&
+          !activeProfile.providerId?.trim() &&
+          activeProfile.sourceKind !== "native",
+      ))
+      ? [
+          {
+            value: "inline",
+            label: "旧版内联端点（兼容）",
+            description: "保留内联连接参数，或改选模型提供方集中管理",
+          },
+        ]
+      : []),
+  ];
 
   return (
     <ConfigFormDetailCard
@@ -559,7 +631,7 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
       }
     >
       <div className="form-grid stack-top">
-        <label className="field">
+        <label className="field form-grid-span-2">
           <span>
             名称 <em className="field-required">*</em>
           </span>
@@ -576,101 +648,121 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
           />
         </label>
 
-        <label className="field">
-          <span>
-            接入方式 <em className="field-required">*</em>
-          </span>
-          <select
-            aria-label="接入方式"
-            value={providerType}
-            onChange={(event) =>
-              onDraftChange((current) => {
-                const nextType = event.target.value;
-                const nextEffort =
-                  nextType === deepSeekProviderOfficial &&
-                  (current.reasoningEffort === "medium" ||
-                    current.reasoningEffort === "xhigh")
-                    ? ""
-                    : current.reasoningEffort;
-                return {
-                  ...current,
-                  providerType: nextType,
-                  reasoningEffort: nextEffort,
-                };
-              })
-            }
-          >
-            <option value={deepSeekProviderOfficial}>DeepSeek 官方 API</option>
-            <option value={deepSeekProviderOpenAICompat}>OpenAI 兼容接口</option>
-            <option value={deepSeekProviderAnthropicCompat}>
-              Anthropic 兼容接口
-            </option>
-          </select>
-        </label>
+        <ProfileSourceSelector
+          backend="deepseek"
+          disabled={actionBusy === "save-deepseek-profile"}
+          modeOptions={deepSeekSourceOptions}
+          providerId={draft.providerId}
+          providers={modelProviders}
+          sourceMode={draft.sourceMode}
+          onNavigateToProviders={onNavigateToProviders}
+          onProviderIdChange={(providerId) =>
+            onDraftChange((current) => ({ ...current, providerId }))
+          }
+          onSourceModeChange={(sourceMode) =>
+            onDraftChange((current) => ({
+              ...current,
+              sourceMode,
+              providerId: sourceMode === "provider" ? current.providerId : "",
+            }))
+          }
+        />
 
-        <label className="field">
-          <span>
-            端点地址{" "}
-            {requiresCustomEndpoint ? <em className="field-required">*</em> : null}
-          </span>
-          <input
-            placeholder="https://api.deepseek.com"
-            required={requiresCustomEndpoint}
-            value={draft.baseURL}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                baseURL: event.target.value,
-              }))
-            }
-          />
-        </label>
-
-        <label className="field">
-          <span>API Key</span>
-          <input
-            autoComplete="new-password"
-            placeholder={
-              editorMode === "edit" && activeProfile?.hasAPIKey
-                ? "已保存，留空表示保持不变"
-                : "输入 API Key"
-            }
-            type="password"
-            value={draft.apiKey}
-            onChange={(event) =>
-              onDraftChange((current) => ({
-                ...current,
-                apiKey: event.target.value,
-                clearAPIKey: event.target.value ? false : current.clearAPIKey,
-              }))
-            }
-          />
-          {editorMode === "edit" && activeProfile?.hasAPIKey ? (
-            <label className="checkbox-line">
-              <input
-                checked={draft.clearAPIKey}
-                type="checkbox"
+        {isLegacyInlineMode ? (
+          <>
+            <label className="field">
+              <span>
+                接入方式 <em className="field-required">*</em>
+              </span>
+              <select
+                aria-label="接入方式"
+                value={providerType}
                 onChange={(event) =>
                   onDraftChange((current) => ({
                     ...current,
-                    clearAPIKey: event.target.checked,
-                    apiKey: event.target.checked ? "" : current.apiKey,
+                    providerType: event.target.value,
+                  }))
+                }
+              >
+                {providerType === deepSeekProviderOfficial ? (
+                  <option disabled value={deepSeekProviderOfficial}>
+                    DeepSeek 官方（旧版兼容，不可新建）
+                  </option>
+                ) : null}
+                <option value={deepSeekProviderOpenAICompat}>OpenAI 兼容接口</option>
+                <option value={deepSeekProviderAnthropicCompat}>
+                  Anthropic 兼容接口
+                </option>
+              </select>
+            </label>
+
+            <label className="field">
+              <span>
+                端点地址{" "}
+                {requiresCustomEndpoint ? <em className="field-required">*</em> : null}
+              </span>
+              <input
+                placeholder="https://api.example.com/v1"
+                required={isProviderMode || requiresCustomEndpoint}
+                value={draft.baseURL}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    baseURL: event.target.value,
                   }))
                 }
               />
-              <span>清除已保存的 API Key</span>
             </label>
-          ) : null}
-        </label>
+
+            <label className="field">
+              <span>API Key</span>
+              <input
+                autoComplete="new-password"
+                placeholder={
+                  editorMode === "edit" && activeProfile?.hasAPIKey
+                    ? "已保存，留空表示保持不变"
+                    : "输入 API Key"
+                }
+                type="password"
+                value={draft.apiKey}
+                onChange={(event) =>
+                  onDraftChange((current) => ({
+                    ...current,
+                    apiKey: event.target.value,
+                    clearAPIKey: event.target.value ? false : current.clearAPIKey,
+                  }))
+                }
+              />
+              {editorMode === "edit" && activeProfile?.hasAPIKey ? (
+                <label className="checkbox-line">
+                  <input
+                    checked={draft.clearAPIKey}
+                    type="checkbox"
+                    onChange={(event) =>
+                      onDraftChange((current) => ({
+                        ...current,
+                        clearAPIKey: event.target.checked,
+                        apiKey: event.target.checked ? "" : current.apiKey,
+                      }))
+                    }
+                  />
+                  <span>清除已保存的 API Key</span>
+                </label>
+              ) : null}
+            </label>
+          </>
+        ) : null}
 
         <div className="form-grid-span-2">
           <ModelComboInput
             action={
-              <DiscoverModelsButton
-                disabled={actionBusy === "save-deepseek-profile"}
-                loading={discovering}
-                onClick={onDiscover}
-              />
+              isProviderMode || isLegacyInlineMode ? (
+                <DiscoverModelsButton
+                  disabled={actionBusy === "save-deepseek-profile"}
+                  loading={discovering}
+                  onClick={onDiscover}
+                />
+              ) : undefined
             }
             hint={
               <ModelCardMatchHint
@@ -684,8 +776,12 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
             label="主模型"
             modelCards={modelCards}
             options={discoveredOptions}
-            placeholder="例如：deepseek-v4-flash 或下拉选择/手填"
-            required={requiresCustomEndpoint}
+            placeholder={
+              isNativeDerivedMode
+                ? "可留空沿用 dsh 默认模型，或指定固定模型"
+                : "例如：deepseek-v4-flash 或下拉选择/手填"
+            }
+            required={isProviderMode || requiresCustomEndpoint}
             value={draft.model}
             onChange={(nextModel) =>
               onDraftChange((current) => {
@@ -747,11 +843,11 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
                   <option value="">默认 / 不指定</option>
                   <option value="off">关闭思考 (off)</option>
                   <option value="low">low</option>
-                  {providerType !== deepSeekProviderOfficial ? (
+                  {!isLegacyDeepSeekOfficial ? (
                     <option value="medium">medium</option>
                   ) : null}
                   <option value="high">high</option>
-                  {providerType !== deepSeekProviderOfficial ? (
+                  {!isLegacyDeepSeekOfficial ? (
                     <option value="xhigh">xhigh</option>
                   ) : null}
                   <option value="max">max</option>
@@ -862,8 +958,10 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
 
 function createEmptyDraft(): DeepSeekProfileDraft {
   return {
+    sourceMode: "provider",
+    providerId: "",
     name: "",
-    providerType: deepSeekProviderOfficial,
+    providerType: deepSeekProviderOpenAICompat,
     baseURL: "",
     apiKey: "",
     clearAPIKey: false,
@@ -881,7 +979,17 @@ function createEmptyDraft(): DeepSeekProfileDraft {
 function createDraftFromProfile(
   profile: DeepSeekProfileSummary,
 ): DeepSeekProfileDraft {
+  const providerID = profile.providerId?.trim() || "";
+  const sourceKind = profile.sourceKind?.trim() || "";
+  const sourceMode =
+    sourceKind === "native"
+      ? "native"
+      : providerID
+        ? "provider"
+        : "inline";
   return {
+    sourceMode,
+    providerId: providerID,
     name: profileTitle(profile),
     providerType: normalizeProviderType(profile.providerType),
     baseURL: profile.baseURL?.trim() || "",
@@ -911,7 +1019,7 @@ function normalizeProviderType(value?: string): string {
     case deepSeekProviderOfficial:
       return value.trim();
     default:
-      return deepSeekProviderOfficial;
+      return deepSeekProviderOpenAICompat;
   }
 }
 
@@ -926,15 +1034,29 @@ function validateDraft(
   if (nameErr) {
     return nameErr;
   }
-  const pt = normalizeProviderType(draft.providerType);
-  if (pt === deepSeekProviderOpenAICompat || pt === deepSeekProviderAnthropicCompat) {
-    const baseErr = requiredProfileFieldMessage(draft.baseURL, "端点地址");
-    if (baseErr) {
-      return baseErr;
+  if (draft.sourceMode === "provider") {
+    const providerErr = requiredProfileFieldMessage(
+      draft.providerId,
+      "模型提供方",
+    );
+    if (providerErr) {
+      return providerErr;
     }
     const modelErr = requiredProfileFieldMessage(draft.model, "主模型");
     if (modelErr) {
       return modelErr;
+    }
+  } else if (draft.sourceMode === "inline") {
+    const pt = normalizeProviderType(draft.providerType);
+    if (pt === deepSeekProviderOpenAICompat || pt === deepSeekProviderAnthropicCompat) {
+      const baseErr = requiredProfileFieldMessage(draft.baseURL, "端点地址");
+      if (baseErr) {
+        return baseErr;
+      }
+      const modelErr = requiredProfileFieldMessage(draft.model, "主模型");
+      if (modelErr) {
+        return modelErr;
+      }
     }
   }
   return "";
@@ -948,18 +1070,23 @@ function parseExtraModels(raw: string): string[] {
 }
 
 function parseOptionalInt(raw: string): number {
-  const num = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(num) && num > 0 ? num : 0;
+  const num = parseTokenCountInput(raw.trim());
+  return num !== null && num > 0 ? num : 0;
 }
 
 function buildCreatePayload(
   draft: DeepSeekProfileDraft,
 ): DeepSeekProfileWriteRequest {
-  return {
+  const isNative = draft.sourceMode === "native";
+  const isProvider = draft.sourceMode === "provider";
+  const payload: DeepSeekProfileWriteRequest = {
     name: draft.name.trim(),
-    providerType: normalizeProviderType(draft.providerType),
-    baseURL: draft.baseURL.trim(),
-    apiKey: draft.apiKey.trim() || undefined,
+    sourceKind: isNative ? "native" : "provider",
+    providerId: isProvider ? draft.providerId.trim() : "",
+    providerType:
+      isNative || isProvider ? undefined : normalizeProviderType(draft.providerType),
+    baseURL: isNative || isProvider ? "" : draft.baseURL.trim(),
+    apiKey: isNative || isProvider ? undefined : draft.apiKey.trim() || undefined,
     model: draft.model.trim(),
     extraModels: parseExtraModels(draft.extraModelsText),
     thinkingFormat: draft.thinkingFormat.trim(),
@@ -969,15 +1096,21 @@ function buildCreatePayload(
     contextWindow: parseOptionalInt(draft.contextWindowText),
     maxOutputTokens: parseOptionalInt(draft.maxOutputTokensText),
   };
+  return payload;
 }
 
 function buildUpdatePayload(
   draft: DeepSeekProfileDraft,
 ): DeepSeekProfileWriteRequest {
+  const isNative = draft.sourceMode === "native";
+  const isProvider = draft.sourceMode === "provider";
   const payload: DeepSeekProfileWriteRequest = {
     name: draft.name.trim(),
-    providerType: normalizeProviderType(draft.providerType),
-    baseURL: draft.baseURL.trim(),
+    sourceKind: isNative ? "native" : "provider",
+    providerId: isProvider ? draft.providerId.trim() : "",
+    providerType:
+      isNative || isProvider ? undefined : normalizeProviderType(draft.providerType),
+    baseURL: isNative || isProvider ? "" : draft.baseURL.trim(),
     model: draft.model.trim(),
     extraModels: parseExtraModels(draft.extraModelsText),
     thinkingFormat: draft.thinkingFormat.trim(),
@@ -987,10 +1120,12 @@ function buildUpdatePayload(
     contextWindow: parseOptionalInt(draft.contextWindowText),
     maxOutputTokens: parseOptionalInt(draft.maxOutputTokensText),
   };
-  if (draft.clearAPIKey) {
-    payload.clearAPIKey = true;
-  } else if (draft.apiKey.trim()) {
-    payload.apiKey = draft.apiKey.trim();
+  if (draft.sourceMode === "inline") {
+    if (draft.clearAPIKey) {
+      payload.clearAPIKey = true;
+    } else if (draft.apiKey.trim()) {
+      payload.apiKey = draft.apiKey.trim();
+    }
   }
   return payload;
 }
@@ -1006,22 +1141,44 @@ function profileCardSummary(profile: DeepSeekProfileSummary): string {
   if (profile.builtIn) {
     return "使用本机默认 dsh 配置";
   }
-  return profile.model?.trim() || profile.baseURL?.trim() || "DeepSeek API 配置";
+  const source =
+    profile.sourceKind === "native"
+      ? "本机登录衍生"
+      : profile.providerName?.trim()
+        ? `${profile.providerName.trim()}${profile.providerProtocol ? ` (${modelProviderProtocolLabel(profile.providerProtocol)})` : ""}`
+        : profile.baseURL?.trim() || "DeepSeek API 配置";
+  return [source, profile.model?.trim() ? `模型 ${profile.model.trim()}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function profileTag(profile: DeepSeekProfileSummary): string {
-  return profile.builtIn ? "默认" : "自定义";
+  if (profile.builtIn) {
+    return "默认";
+  }
+  if (profile.sourceKind === "native") {
+    return "本机衍生";
+  }
+  return profile.providerId?.trim() ? "提供方" : "自定义";
 }
 
 function describeDeepSeekProfileError(error: unknown): string {
+  const common = describeCommonProfileError(error);
+  if (common) {
+    return common;
+  }
   if (error instanceof APIRequestError) {
     switch (error.code) {
       case "duplicate_deepseek_profile_name":
         return "已有同名配置，请换个名称。";
+      case "deepseek_profile_limit_reached":
+        return "DeepSeek 配置数量已达上限，请先删除不需要的配置。";
       case "profile_in_use":
         return "当前仍有会话或角色正在使用此配置，请先切换后再删除。";
       case "deepseek_profile_read_only":
         return "系统默认配置不能修改或删除。";
+      case "profile_not_found":
+        return "当前配置已不存在，请刷新页面后再试。";
     }
   }
   return formatError(error);

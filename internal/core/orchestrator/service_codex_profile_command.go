@@ -41,18 +41,30 @@ func (s *Service) handleCodexProfileCommand(surface *state.SurfaceConsoleRecord,
 				return profileSwitchTarget{}, false
 			}
 			label := codexProfileDisplayName(target)
+			isCurrent := target.ID == s.surfaceCodexProfileID(surface)
 			_, targetFixedModel := fixedCodexAPIProfileModel(target)
+			sourceFixedModel := false
+			if curProfile, hasCur := s.surfaceCodexProfileSummary(surface); hasCur {
+				_, sourceFixedModel = fixedCodexAPIProfileModel(curProfile)
+			}
+			clearModelOverride := !isCurrent && (targetFixedModel || sourceFixedModel || strings.TrimSpace(target.Model) != "")
+			clearReasoningOverride := !isCurrent && (targetFixedModel || sourceFixedModel || strings.TrimSpace(target.ReasoningEffort) != "")
 			applySelection := func(localSurface *state.SurfaceConsoleRecord, _ string) {
 				s.applySurfaceCapabilitySettingsMutation(localSurface, func(record *state.BotCapabilitySettingsRecord) {
 					record.CodexProfileID = target.ID
-					if targetFixedModel {
+					if clearModelOverride {
 						record.PromptOverride.Model = ""
+					}
+					if clearReasoningOverride {
 						record.PromptOverride.ReasoningEffort = ""
 					}
 				}, func(local *state.SurfaceConsoleRecord) {
+					s.setSurfaceDesiredContract(local, state.HeadlessCodexSurfaceBackendContract(target.ID))
 					s.setSurfaceCodexProfileID(local, target.ID)
-					if targetFixedModel {
+					if clearModelOverride {
 						local.PromptOverride.Model = ""
+					}
+					if clearReasoningOverride {
 						local.PromptOverride.ReasoningEffort = ""
 					}
 				})
@@ -62,7 +74,7 @@ func (s *Service) handleCodexProfileCommand(surface *state.SurfaceConsoleRecord,
 				Label:           label,
 				Available:       target.Available,
 				UnavailableText: fmt.Sprintf("Codex Profile %s 当前不可用：%s", label, codexProfileUnavailableReasonText(target)),
-				IsCurrent:       target.ID == s.surfaceCodexProfileID(surface),
+				IsCurrent:       isCurrent,
 				ApplyOnCurrent:  true,
 				ApplySelection:  applySelection,
 				CustomizeContinue: func(localSurface *state.SurfaceConsoleRecord, workspaceKey string, prev headlessContractSwitchContinuation) (headlessContractSwitchContinuation, []eventcontract.Event, string) {

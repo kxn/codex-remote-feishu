@@ -187,19 +187,29 @@ func resolveDeepSeekAvailability(baseEnv []string, settings config.DeepSeekSetti
 	return avail
 }
 
-func deepSeekProfileStatus(baseEnv []string, settings config.DeepSeekSettings, profile config.DeepSeekProfile) (bool, string) {
+func deepSeekProfileStatus(baseEnv []string, cfg config.AppConfig, profile config.DeepSeekProfile) (bool, string) {
 	if profile.BuiltIn {
-		if !probeDeepSeekNativeConfigured(baseEnv, settings.HomeDir) {
+		if !probeDeepSeekNativeConfigured(baseEnv, cfg.DeepSeek.HomeDir) {
 			return false, "deepseek_native_unconfigured"
 		}
 		return true, ""
 	}
-	providerType := config.NormalizeDeepSeekProviderType(profile.ProviderType)
+	expanded, _, providerStatus := config.ExpandDeepSeekProfile(cfg, profile.DeepSeekProfileConfig)
+	if config.NormalizeDeepSeekSourceKind(expanded.SourceKind) == config.DeepSeekSourceKindNative {
+		if !probeDeepSeekNativeConfigured(baseEnv, cfg.DeepSeek.HomeDir) {
+			return false, "deepseek_native_unconfigured"
+		}
+		return true, ""
+	}
+	if providerStatus != "" {
+		return false, providerStatus
+	}
+	providerType := config.NormalizeDeepSeekProviderType(expanded.ProviderType)
 	if providerType == "" {
 		return false, "profile_definition_incomplete"
 	}
 	if (providerType == config.DeepSeekProviderOpenAICompatible || providerType == config.DeepSeekProviderAnthropicCompatible) &&
-		(strings.TrimSpace(profile.BaseURL) == "" || strings.TrimSpace(profile.Model) == "") {
+		(strings.TrimSpace(expanded.BaseURL) == "" || strings.TrimSpace(expanded.Model) == "") {
 		return false, "profile_definition_incomplete"
 	}
 	return true, ""
@@ -209,23 +219,37 @@ func buildDeepSeekProfileSummaries(cfg config.AppConfig, baseEnv []string) []sta
 	profiles := config.ListDeepSeekProfiles(cfg)
 	out := make([]state.DeepSeekProfileSummary, 0, len(profiles))
 	for _, profile := range profiles {
-		available, statusCode := deepSeekProfileStatus(baseEnv, cfg.DeepSeek, profile)
+		expanded := profile.DeepSeekProfileConfig
+		var provider *config.ModelProviderConfig
+		if !profile.BuiltIn {
+			expanded, provider, _ = config.ExpandDeepSeekProfile(cfg, profile.DeepSeekProfileConfig)
+		}
+		var providerName, providerProtocol string
+		if provider != nil {
+			providerName = provider.Name
+			providerProtocol = provider.Protocol
+		}
+		available, statusCode := deepSeekProfileStatus(baseEnv, cfg, profile)
 		out = append(out, state.DeepSeekProfileSummary{
-			ID:              strings.TrimSpace(profile.ID),
-			Name:            strings.TrimSpace(profile.Name),
-			ProviderType:    strings.TrimSpace(profile.ProviderType),
-			BaseURL:         strings.TrimSpace(profile.BaseURL),
-			Model:           strings.TrimSpace(profile.Model),
-			ReasoningEffort: strings.TrimSpace(profile.ReasoningEffort),
-			VisionSupported: profile.VisionSupported,
-			ContextWindow:   profile.ContextWindow,
-			MaxOutputTokens: profile.MaxOutputTokens,
-			StatusCode:      statusCode,
-			Available:       available,
-			BuiltIn:         profile.BuiltIn,
-			Editable:        !profile.BuiltIn,
-			Deletable:       !profile.BuiltIn,
-			HasAPIKey:       strings.TrimSpace(profile.APIKey) != "",
+			ID:               strings.TrimSpace(expanded.ID),
+			Name:             strings.TrimSpace(expanded.Name),
+			SourceKind:       strings.TrimSpace(expanded.SourceKind),
+			ProviderID:       strings.TrimSpace(expanded.ProviderID),
+			ProviderName:     providerName,
+			ProviderProtocol: providerProtocol,
+			ProviderType:     strings.TrimSpace(expanded.ProviderType),
+			BaseURL:          strings.TrimSpace(expanded.BaseURL),
+			Model:            strings.TrimSpace(expanded.Model),
+			ReasoningEffort:  strings.TrimSpace(expanded.ReasoningEffort),
+			VisionSupported:  expanded.VisionSupported,
+			ContextWindow:    expanded.ContextWindow,
+			MaxOutputTokens:  expanded.MaxOutputTokens,
+			StatusCode:       statusCode,
+			Available:        available,
+			BuiltIn:          profile.BuiltIn,
+			Editable:         !profile.BuiltIn,
+			Deletable:        !profile.BuiltIn,
+			HasAPIKey:        strings.TrimSpace(expanded.APIKey) != "",
 		})
 	}
 	return out
@@ -274,8 +298,10 @@ func (a *App) applyDeepSeekHeadlessLaunchEnv(baseEnv []string, command control.D
 				env = config.UpsertEnvValue(env, config.DeepSeekConfiguredHomeDirEnv, homeDir)
 			}
 			if !config.IsBuiltInDeepSeekProfileID(profileID) {
-				if _, ok := config.ResolveDeepSeekProfile(loaded.Config, profileID); !ok {
+				if _, status, ok := config.ResolveDeepSeekProfileWithStatus(loaded.Config, profileID); !ok {
 					return nil, fmt.Errorf("%w: %s", errDeepSeekProfileNotFound, profileID)
+				} else if status != "" {
+					return nil, fmt.Errorf("deepseek_profile_prepare_failed: profile %s unavailable (%s)", profileID, status)
 				}
 			}
 		} else if !config.IsBuiltInDeepSeekProfileID(profileID) && agentproto.NormalizeBackend(command.Backend) == agentproto.BackendDeepSeek {

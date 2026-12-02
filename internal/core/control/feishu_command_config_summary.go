@@ -70,6 +70,11 @@ func commandConfigBaseSummarySections(view FeishuCatalogConfigView) []FeishuCard
 			singleValueCardSection("当前 Profile", commandCatalogOptionLabel(view.FormOptions, view.CurrentValue, commandDisplayValue(view.CurrentValue, "本机默认"))),
 			singleValueCardSection("切换方式", "切换后会重启当前工作区，并按新的 DeepSeek Profile 重新准备当前会话。"),
 		}
+	case FeishuCommandAntigravityProfile:
+		return []FeishuCardTextSection{
+			singleValueCardSection("当前 Profile", commandCatalogOptionLabel(view.FormOptions, view.CurrentValue, commandDisplayValue(view.CurrentValue, "默认"))),
+			singleValueCardSection("切换方式", "切换后会重启当前工作区，并按新的 Antigravity Profile 重新准备当前会话。"),
+		}
 	case FeishuCommandAutoWhip:
 		return []FeishuCardTextSection{singleValueCardSection("当前", autoWhipDisplayValue(view.CurrentValue))}
 	case FeishuCommandAutoContinue:

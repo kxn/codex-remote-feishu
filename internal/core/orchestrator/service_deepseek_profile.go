@@ -80,6 +80,28 @@ func normalizeDeepSeekProfileSummary(value state.DeepSeekProfileSummary) state.D
 	return value
 }
 
+func (s *Service) deepSeekProfileSummaryByID(profileID string) (state.DeepSeekProfileSummary, bool) {
+	profileID = state.NormalizeDeepSeekProfileID(profileID)
+	if s == nil || s.root == nil {
+		return state.DeepSeekProfileSummary{}, false
+	}
+	if s.root.DeepSeekProfiles != nil {
+		if profile, ok := s.root.DeepSeekProfiles[profileID]; ok {
+			return normalizeDeepSeekProfileSummary(profile), true
+		}
+	}
+	for _, profile := range s.DeepSeekProfiles() {
+		if strings.EqualFold(strings.TrimSpace(profile.ID), profileID) {
+			return normalizeDeepSeekProfileSummary(profile), true
+		}
+	}
+	return state.DeepSeekProfileSummary{}, false
+}
+
+func (s *Service) surfaceDeepSeekProfileSummary(surface *state.SurfaceConsoleRecord) (state.DeepSeekProfileSummary, bool) {
+	return s.deepSeekProfileSummaryByID(s.surfaceDeepSeekProfileID(surface))
+}
+
 func (s *Service) resolveDeepSeekProfileSelection(value string) (state.DeepSeekProfileSummary, bool) {
 	targetID := state.NormalizeDeepSeekProfileID(value)
 	for _, profile := range s.DeepSeekProfiles() {
@@ -182,6 +204,9 @@ func deepSeekProfileDisplayName(profile state.DeepSeekProfileSummary) string {
 }
 
 func deepSeekProfileUnavailableReasonText(profile state.DeepSeekProfileSummary) string {
+	if text, handled := providerUnavailableReasonText(profile.StatusCode); handled {
+		return text
+	}
 	switch strings.TrimSpace(profile.StatusCode) {
 	case "deepseek_binary_not_found":
 		return "未检测到宿主机上的 DeepSeek Harness (`dsh`) 可执行文件，或 Node.js 版本不足 24.9.0。"
@@ -194,9 +219,6 @@ func deepSeekProfileUnavailableReasonText(profile state.DeepSeekProfileSummary) 
 	case "profile_catalog_degraded":
 		return "Profile 目录暂不可用，请稍后刷新。"
 	default:
-		if code := strings.TrimSpace(profile.StatusCode); code != "" {
-			return code
-		}
 		return "当前 Profile 不可用，请到 Web 管理界面检查配置。"
 	}
 }

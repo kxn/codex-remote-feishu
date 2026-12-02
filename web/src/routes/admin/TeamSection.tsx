@@ -6,8 +6,7 @@ import {
   sendJSON,
 } from "../../lib/api";
 import type {
-  AntigravityModelOption,
-  AntigravityModelsResponse,
+  AntigravityProfileSummary,
   ClaudeProfileSummary,
   CodexProfileSummary,
   DeepSeekProfileSummary,
@@ -35,6 +34,7 @@ type TeamSectionProps = {
   claudeProfiles: ClaudeProfileSummary[];
   openCodeProfiles: OpenCodeProfileSummary[];
   deepSeekProfiles?: DeepSeekProfileSummary[];
+  antigravityProfiles?: AntigravityProfileSummary[];
 };
 
 type TeamSubTab = "roles" | "projects";
@@ -71,6 +71,7 @@ export function TeamSection(props: TeamSectionProps) {
     claudeProfiles,
     openCodeProfiles,
     deepSeekProfiles = [],
+    antigravityProfiles = [],
   } = props;
   const [subTab, setSubTab] = useState<TeamSubTab>("roles");
   const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
@@ -81,23 +82,7 @@ export function TeamSection(props: TeamSectionProps) {
   const [loadError, setLoadError] = useState("");
   const [projectNotice, setProjectNotice] = useState<DetailNotice | null>(null);
   const [projectBusy, setProjectBusy] = useState("");
-  const [antigravityModelsState, setAntigravityModelsState] = useState<{
-    loaded: boolean;
-    loading: boolean;
-    available: boolean;
-    defaultModel: string;
-    models: AntigravityModelOption[];
-    error: string;
-  }>({
-    loaded: false,
-    loading: false,
-    available: false,
-    defaultModel: "",
-    models: [],
-    error: "",
-  });
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const antigravityFetchStartedRef = useRef(false);
   const mountedRef = useRef(true);
 
   const createEmptyDraft = useCallback((): RoleDraft => ({
@@ -196,41 +181,6 @@ export function TeamSection(props: TeamSectionProps) {
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (draft.backend !== "antigravity" || antigravityFetchStartedRef.current) {
-      return;
-    }
-    antigravityFetchStartedRef.current = true;
-    setAntigravityModelsState((prev) => ({ ...prev, loading: true, error: "" }));
-    void requestJSON<AntigravityModelsResponse>("/api/admin/antigravity/models")
-      .then((data) => {
-        if (!mountedRef.current) {
-          return;
-        }
-        setAntigravityModelsState({
-          loaded: true,
-          loading: false,
-          available: Boolean(data.available),
-          defaultModel: data.defaultModel ?? "",
-          models: Array.isArray(data.models) ? data.models : [],
-          error: data.error ?? "",
-        });
-      })
-      .catch((error) => {
-        if (!mountedRef.current) {
-          return;
-        }
-        setAntigravityModelsState({
-          loaded: true,
-          loading: false,
-          available: false,
-          defaultModel: "",
-          models: [],
-          error: formatError(error),
-        });
-      });
-  }, [draft.backend]);
 
   async function handleSaveRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -381,9 +331,15 @@ export function TeamSection(props: TeamSectionProps) {
     claudeProfiles,
     openCodeProfiles,
     deepSeekProfiles,
-    antigravityModelsState.models,
+    antigravityProfiles,
     draft.modelProfile,
   );
+  const isLegacyAntigravityRawModel =
+    draft.backend === "antigravity" &&
+    Boolean(draft.modelProfile.trim()) &&
+    draft.modelProfile.trim() !== "default" &&
+    !draft.modelProfile.trim().startsWith("agp_") &&
+    !antigravityProfiles.some((item) => item.id === draft.modelProfile.trim());
 
   const detailTitle =
     editorMode === "create"
@@ -515,9 +471,7 @@ export function TeamSection(props: TeamSectionProps) {
                     >
                       <option value="">
                         {draft.backend === "antigravity"
-                          ? antigravityModelsState.defaultModel
-                            ? `默认模型（${antigravityModelsState.defaultModel}）`
-                            : "默认模型（宿主机 agy 登录账号）"
+                          ? "默认配置（宿主机 agy 登录账号）"
                           : "默认配置"}
                       </option>
                       {availableModelProfiles.map((profile) => (
@@ -526,30 +480,12 @@ export function TeamSection(props: TeamSectionProps) {
                         </option>
                       ))}
                     </select>
+                    {isLegacyAntigravityRawModel ? (
+                      <small className="field-hint">
+                        当前使用历史模型 ID 兼容配置，推荐在「对话后端 → Antigravity」新建具名配置后切换。
+                      </small>
+                    ) : null}
                   </label>
-
-                  {draft.backend === "antigravity" &&
-                  (antigravityModelsState.loading ||
-                    !antigravityModelsState.available ||
-                    antigravityModelsState.models.length === 0) ? (
-                    <label className="field form-grid-span-2">
-                      <span>Antigravity 自定义模型 ID</span>
-                      <input
-                        placeholder="留空用默认，或手动输入模型 ID（如 gemini-4-neon）"
-                        value={draft.modelProfile}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, modelProfile: event.target.value }))
-                        }
-                      />
-                      {antigravityModelsState.loading ? (
-                        <small className="field-hint">正在探测宿主机 agy 可用模型列表…</small>
-                      ) : antigravityModelsState.error ? (
-                        <small className="field-hint">
-                          未自动获取到模型列表（{antigravityModelsState.error}），可直接输入模型 ID 或留空使用默认。
-                        </small>
-                      ) : null}
-                    </label>
-                  ) : null}
 
                   <label className="field form-grid-span-2">
                     <span>快捷角色模板</span>
@@ -630,7 +566,7 @@ export function TeamSection(props: TeamSectionProps) {
                     />
                   </label>
 
-                  <label className="checkbox-field form-grid-span-2">
+                  <label className="checkbox-line form-grid-span-2">
                     <input
                       checked={draft.isLeader}
                       type="checkbox"
@@ -647,7 +583,7 @@ export function TeamSection(props: TeamSectionProps) {
                     </small>
                   ) : null}
 
-                  <label className="checkbox-field form-grid-span-2">
+                  <label className="checkbox-line form-grid-span-2">
                     <input
                       checked={draft.reviewerIsolation}
                       type="checkbox"
@@ -658,7 +594,7 @@ export function TeamSection(props: TeamSectionProps) {
                     <span>独立验收视角（验收时隔离实现者过程对话，依据事实独立判断）</span>
                   </label>
 
-                  <label className="checkbox-field form-grid-span-2">
+                  <label className="checkbox-line form-grid-span-2">
                     <input
                       checked={draft.directChatEnabled}
                       type="checkbox"
@@ -861,29 +797,74 @@ function profilesForBackend(
   claudeProfiles: ClaudeProfileSummary[],
   openCodeProfiles: OpenCodeProfileSummary[],
   deepSeekProfiles: DeepSeekProfileSummary[],
-  antigravityModels: AntigravityModelOption[],
+  antigravityProfiles: AntigravityProfileSummary[],
   currentModelProfile: string,
 ): Array<{ id: string; name: string }> {
+  const withMissingFallback = (
+    items: Array<{ id: string; name: string }>,
+    builtInIDs: string[],
+  ) => {
+    const trimmed = currentModelProfile.trim();
+    if (
+      trimmed &&
+      !builtInIDs.includes(trimmed) &&
+      !items.some((item) => item.id === trimmed)
+    ) {
+      return [{ id: trimmed, name: `已删除的配置（${trimmed}）` }, ...items];
+    }
+    return items;
+  };
   switch (backend) {
     case "claude":
-      return claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+      return withMissingFallback(
+        claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
+        ["default"],
+      );
     case "opencode":
-      return openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+      return withMissingFallback(
+        openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
+        ["default", "op_default"],
+      );
     case "deepseek":
-      return deepSeekProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+      return withMissingFallback(
+        deepSeekProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
+        ["default"],
+      );
     case "antigravity": {
-      const items = antigravityModels.map((item) => ({
-        id: item.id,
-        name: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id,
-      }));
+      const items = antigravityProfiles
+        .filter((item) => !item.builtIn && item.id !== "default")
+        .map((item) => ({
+          id: item.id,
+          name: item.model?.trim()
+            ? `${item.name || item.id}（${item.model.trim()}）`
+            : item.name || item.id,
+        }));
       const trimmed = currentModelProfile.trim();
       if (trimmed && !items.some((item) => item.id === trimmed)) {
-        items.unshift({ id: trimmed, name: trimmed });
+        if (trimmed === "default") {
+          items.unshift({
+            id: trimmed,
+            name: "本机默认",
+          });
+        } else if (trimmed.startsWith("agp_")) {
+          items.unshift({
+            id: trimmed,
+            name: `已删除的 Antigravity 配置（${trimmed}）`,
+          });
+        } else {
+          items.unshift({
+            id: trimmed,
+            name: `历史模型 ID：${trimmed}（兼容保留）`,
+          });
+        }
       }
       return items;
     }
     default:
-      return codexProfiles.map((item) => ({ id: item.id, name: item.name || item.id }));
+      return withMissingFallback(
+        codexProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
+        ["default", "native", "cp_native", "cp_oauth", "oauth"],
+      );
   }
 }
 

@@ -430,6 +430,17 @@ a:hover {
   font-size: 13px;
 }
 
+.inline-status-row > select,
+.inline-status-row > input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.inline-status-row > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .status-line {
   margin-top: 12px;
 }
@@ -1188,6 +1199,7 @@ a:hover {
 
 .tab-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 16px;
@@ -1202,6 +1214,7 @@ a:hover {
   padding: 8px 16px;
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .tab-bar button.on {
@@ -1407,7 +1420,8 @@ a:hover {
 
   .model-combo-row,
   .token-limit-row,
-  .backend-header-row {
+  .backend-header-row,
+  .inline-status-row {
     flex-direction: column;
     align-items: stretch;
   }

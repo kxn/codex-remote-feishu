@@ -27,9 +27,10 @@ type CodexAPIProfileSecretConfig struct {
 	CredentialGeneration uint64           `json:"credentialGeneration"`
 	ConnectionGeneration uint64           `json:"connectionGeneration"`
 	Kind                 CodexProfileKind `json:"kind"`
+	ProviderID           string           `json:"providerId,omitempty"`
 	Name                 string           `json:"name"`
-	BaseURL              string           `json:"baseURL"`
-	APIKey               string           `json:"apiKey"`
+	BaseURL              string           `json:"baseURL,omitempty"`
+	APIKey               string           `json:"apiKey,omitempty"`
 	Model                string           `json:"model,omitempty"`
 	ReviewModel          string           `json:"reviewModel,omitempty"`
 	SubagentModel        string           `json:"subagentModel,omitempty"`
@@ -47,6 +48,8 @@ type CodexAPIProfileRecord struct {
 }
 
 type CodexAPIProfileInput struct {
+	Kind            CodexProfileKind
+	ProviderID      string
 	Name            string
 	BaseURL         string
 	APIKey          string
@@ -75,6 +78,15 @@ func CurrentCodexAPIProfile(record CodexAPIProfileRecord) (CodexAPIProfileSecret
 }
 
 func CodexAPIProfileStatus(profile CodexAPIProfileSecretConfig) string {
+	if profile.Kind == CodexProfileKindNative || profile.Kind == CodexProfileKindOAuth {
+		return ""
+	}
+	if strings.TrimSpace(profile.ProviderID) != "" {
+		if strings.TrimSpace(profile.Model) == "" {
+			return "profile_definition_incomplete"
+		}
+		return ""
+	}
 	if strings.TrimSpace(profile.BaseURL) == "" || validateProfileBaseURL(strings.TrimSpace(profile.BaseURL)) != nil ||
 		strings.TrimSpace(profile.Model) == "" {
 		return "profile_definition_incomplete"
@@ -83,6 +95,48 @@ func CodexAPIProfileStatus(profile CodexAPIProfileSecretConfig) string {
 		return "profile_secret_missing"
 	}
 	return ""
+}
+
+// ResolveCodexProfileSecret expands a persisted Codex profile against cfg.ModelProviders.
+func ResolveCodexProfileSecret(cfg AppConfig, profile CodexAPIProfileSecretConfig) (CodexAPIProfileSecretConfig, *ModelProviderConfig, string) {
+	profile.Kind = normalizeCodexPersistedProfileKind(profile.Kind)
+	profile.ProviderID = strings.TrimSpace(profile.ProviderID)
+	if profile.Kind != CodexProfileKindAPI {
+		profile.ProviderID = ""
+		profile.BaseURL = ""
+		profile.APIKey = ""
+		return profile, nil, ""
+	}
+	if profile.ProviderID == "" {
+		return profile, nil, CodexAPIProfileStatus(profile)
+	}
+	provider, ok := FindModelProvider(cfg.ModelProviders, profile.ProviderID)
+	if !ok {
+		profile.BaseURL = ""
+		profile.APIKey = ""
+		return profile, nil, "provider_not_found"
+	}
+	if !ModelProviderSupportsBackend(provider.Protocol, "codex") {
+		profile.BaseURL = ""
+		profile.APIKey = ""
+		return profile, &provider, "provider_protocol_incompatible"
+	}
+	profile.BaseURL = provider.BaseURL
+	profile.APIKey = provider.APIKey
+	if strings.TrimSpace(profile.BaseURL) == "" || validateProfileBaseURL(strings.TrimSpace(profile.BaseURL)) != nil ||
+		strings.TrimSpace(profile.Model) == "" {
+		return profile, &provider, "profile_definition_incomplete"
+	}
+	if profile.APIKey == "" {
+		return profile, &provider, "profile_secret_missing"
+	}
+	return profile, &provider, ""
+}
+
+// CodexProfileStatusWithConfig returns the availability status code for profile resolved against cfg.
+func CodexProfileStatusWithConfig(cfg AppConfig, profile CodexAPIProfileSecretConfig) string {
+	_, _, status := ResolveCodexProfileSecret(cfg, profile)
+	return status
 }
 
 func PublicCodexAPIProfileBaseURL(profile CodexAPIProfileSecretConfig) string {
@@ -153,7 +207,8 @@ func PrepareCodexAPIProfileCreate(existing []CodexAPIProfileRecord, input CodexA
 		Revision:             1,
 		CredentialGeneration: 1,
 		ConnectionGeneration: 1,
-		Kind:                 CodexProfileKindAPI,
+		Kind:                 input.Kind,
+		ProviderID:           input.ProviderID,
 		Name:                 input.Name,
 		BaseURL:              input.BaseURL,
 		APIKey:               input.APIKey,
@@ -174,14 +229,18 @@ func PrepareCodexAPIProfileUpdate(record CodexAPIProfileRecord, input CodexAPIPr
 	if !ok {
 		return record, false, fmt.Errorf("codex profile current revision is missing")
 	}
-	if input.APIKey == "" {
+	if input.Kind == "" {
+		input.Kind = current.Kind
+	}
+	if input.Kind == CodexProfileKindAPI && strings.TrimSpace(input.ProviderID) == "" && input.APIKey == "" && current.ProviderID == "" {
 		input.APIKey = current.APIKey
 	}
 	input, err := validateCodexAPIProfileInput(input, true)
 	if err != nil {
 		return record, false, err
 	}
-	if current.Name == input.Name && current.BaseURL == input.BaseURL && current.APIKey == input.APIKey &&
+	if current.Kind == input.Kind && current.ProviderID == input.ProviderID &&
+		current.Name == input.Name && current.BaseURL == input.BaseURL && current.APIKey == input.APIKey &&
 		current.Model == input.Model && current.ReviewModel == input.ReviewModel && current.SubagentModel == input.SubagentModel &&
 		current.Instruction == input.Instruction && current.ReasoningEffort == input.ReasoningEffort &&
 		current.VisionSupported == input.VisionSupported &&
@@ -190,8 +249,11 @@ func PrepareCodexAPIProfileUpdate(record CodexAPIProfileRecord, input CodexAPIPr
 	}
 	next := current
 	next.Revision = current.Revision + 1
+	next.Kind = input.Kind
+	next.ProviderID = input.ProviderID
 	next.Name = input.Name
 	next.BaseURL = input.BaseURL
+	next.APIKey = input.APIKey
 	next.Model = input.Model
 	next.ReviewModel = input.ReviewModel
 	next.SubagentModel = input.SubagentModel
@@ -200,11 +262,12 @@ func PrepareCodexAPIProfileUpdate(record CodexAPIProfileRecord, input CodexAPIPr
 	next.VisionSupported = input.VisionSupported
 	next.ContextWindow = input.ContextWindow
 	next.MaxOutputTokens = input.MaxOutputTokens
-	if current.APIKey != input.APIKey {
-		next.APIKey = input.APIKey
+	credChanged := codexGenerationAccessors.APIKeyOf(next) != codexGenerationAccessors.APIKeyOf(current)
+	connChanged := codexGenerationAccessors.BaseURLOf(next) != codexGenerationAccessors.BaseURLOf(current)
+	if credChanged {
 		next.CredentialGeneration++
 	}
-	if current.BaseURL != input.BaseURL || current.APIKey != input.APIKey {
+	if credChanged || connChanged {
 		next.ConnectionGeneration++
 	}
 	record.CurrentRevision = next.Revision
@@ -226,6 +289,19 @@ func ValidateCodexAPIProfileNameUnique(records []CodexAPIProfileRecord, exceptID
 	return validateCodexProfileNameUnique(records, strings.TrimSpace(exceptID), name)
 }
 
+func normalizeCodexPersistedProfileKind(kind CodexProfileKind) CodexProfileKind {
+	switch strings.ToLower(strings.TrimSpace(string(kind))) {
+	case string(CodexProfileKindNative):
+		return CodexProfileKindNative
+	case string(CodexProfileKindOAuth):
+		return CodexProfileKindOAuth
+	case "", string(CodexProfileKindAPI):
+		return CodexProfileKindAPI
+	default:
+		return ""
+	}
+}
+
 func NormalizeCodexAPIProfileRecords(records []CodexAPIProfileRecord) []CodexAPIProfileRecord {
 	if len(records) == 0 {
 		return nil
@@ -238,10 +314,13 @@ func NormalizeCodexAPIProfileRecords(records []CodexAPIProfileRecord) []CodexAPI
 		}
 		revisions := make([]CodexAPIProfileSecretConfig, 0, len(record.Revisions))
 		for _, revision := range record.Revisions {
-			if strings.TrimSpace(revision.ID) != record.ID || revision.Revision == 0 || revision.Kind != CodexProfileKindAPI {
+			kind := normalizeCodexPersistedProfileKind(revision.Kind)
+			if strings.TrimSpace(revision.ID) != record.ID || revision.Revision == 0 || kind == "" {
 				continue
 			}
 			revision.ID = record.ID
+			revision.Kind = kind
+			revision.ProviderID = strings.TrimSpace(revision.ProviderID)
 			revision.Name = strings.TrimSpace(revision.Name)
 			revision.BaseURL = strings.TrimSpace(revision.BaseURL)
 			revision.Model = strings.TrimSpace(revision.Model)
@@ -278,10 +357,12 @@ func ValidateCodexAPIProfileRecords(records []CodexAPIProfileRecord) error {
 		var current CodexAPIProfileSecretConfig
 		maxRevision := uint64(0)
 		for _, revision := range record.Revisions {
-			if strings.TrimSpace(revision.ID) != record.ID || revision.Revision == 0 || revision.Kind != CodexProfileKindAPI ||
+			kind := normalizeCodexPersistedProfileKind(revision.Kind)
+			if strings.TrimSpace(revision.ID) != record.ID || revision.Revision == 0 || kind == "" ||
 				revision.CredentialGeneration == 0 || revision.ConnectionGeneration == 0 {
 				return fmt.Errorf("invalid codex profile revision for %q", record.ID)
 			}
+			revision.Kind = kind
 			if err := validateStoredCodexAPIProfileRevision(revision); err != nil {
 				return fmt.Errorf("invalid codex profile revision for %q: %w", record.ID, err)
 			}
@@ -339,6 +420,11 @@ func validateCodexProfileNameUnique(records []CodexAPIProfileRecord, exceptID, n
 }
 
 func validateCodexAPIProfileInput(input CodexAPIProfileInput, requireKey bool) (CodexAPIProfileInput, error) {
+	input.Kind = normalizeCodexPersistedProfileKind(input.Kind)
+	if input.Kind == "" {
+		return input, fmt.Errorf("codex profile kind is invalid")
+	}
+	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.Name = strings.TrimSpace(input.Name)
 	input.BaseURL = strings.TrimSpace(input.BaseURL)
 	input.Model = strings.TrimSpace(input.Model)
@@ -349,13 +435,37 @@ func validateCodexAPIProfileInput(input CodexAPIProfileInput, requireKey bool) (
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 64 || hasUnsafeProfileText(input.Name) {
 		return input, fmt.Errorf("codex profile name is invalid")
 	}
-	if input.BaseURL == "" || len(input.BaseURL) > 2048 {
-		return input, fmt.Errorf("codex profile baseURL is invalid")
+	switch input.Kind {
+	case CodexProfileKindNative, CodexProfileKindOAuth:
+		input.ProviderID = ""
+		input.BaseURL = ""
+		input.APIKey = ""
+	case CodexProfileKindAPI:
+		if input.ProviderID != "" {
+			if len(input.ProviderID) > 128 || hasUnsafeProfileText(input.ProviderID) {
+				return input, fmt.Errorf("codex profile providerId is invalid")
+			}
+			input.BaseURL = ""
+			input.APIKey = ""
+		} else {
+			if input.BaseURL == "" || len(input.BaseURL) > 2048 {
+				return input, fmt.Errorf("codex profile baseURL is invalid")
+			}
+			if err := validateProfileBaseURL(input.BaseURL); err != nil {
+				return input, fmt.Errorf("codex profile baseURL is invalid: %w", err)
+			}
+			if requireKey && input.APIKey == "" {
+				return input, fmt.Errorf("codex profile apiKey is required")
+			}
+			if len(input.APIKey) > 16*1024 || strings.ContainsAny(input.APIKey, "\x00\r\n") {
+				return input, fmt.Errorf("codex profile apiKey is invalid")
+			}
+		}
+		if input.Model == "" {
+			return input, fmt.Errorf("codex profile model is invalid")
+		}
 	}
-	if err := validateProfileBaseURL(input.BaseURL); err != nil {
-		return input, fmt.Errorf("codex profile baseURL is invalid: %w", err)
-	}
-	if input.Model == "" || len(input.Model) > 256 || hasUnsafeProfileText(input.Model) {
+	if len(input.Model) > 256 || hasUnsafeProfileText(input.Model) {
 		return input, fmt.Errorf("codex profile model is invalid")
 	}
 	if len(input.ReviewModel) > 256 || hasUnsafeProfileText(input.ReviewModel) {
@@ -373,12 +483,6 @@ func validateCodexAPIProfileInput(input CodexAPIProfileInput, requireKey bool) (
 	if err := ValidateProfileTokenLimits(input.ContextWindow, input.MaxOutputTokens); err != nil {
 		return input, fmt.Errorf("codex profile token limit is invalid: %w", err)
 	}
-	if requireKey && input.APIKey == "" {
-		return input, fmt.Errorf("codex profile apiKey is required")
-	}
-	if len(input.APIKey) > 16*1024 || strings.ContainsAny(input.APIKey, "\x00\r\n") {
-		return input, fmt.Errorf("codex profile apiKey is invalid")
-	}
 	return input, nil
 }
 
@@ -387,7 +491,16 @@ func validateStoredCodexAPIProfileRevision(revision CodexAPIProfileSecretConfig)
 	if name == "" || utf8.RuneCountInString(name) > 64 || hasUnsafeProfileText(revision.Name) {
 		return fmt.Errorf("invalid name")
 	}
-	if len(revision.BaseURL) > 2048 || hasUnsafeProfileText(revision.BaseURL) ||
+	kind := normalizeCodexPersistedProfileKind(revision.Kind)
+	if kind == "" {
+		return fmt.Errorf("invalid kind")
+	}
+	if (kind == CodexProfileKindNative || kind == CodexProfileKindOAuth) &&
+		(strings.TrimSpace(revision.ProviderID) != "" || strings.TrimSpace(revision.BaseURL) != "" || revision.APIKey != "") {
+		return fmt.Errorf("derived native/oauth profile cannot carry provider or inline credentials")
+	}
+	if len(revision.ProviderID) > 128 || hasUnsafeProfileText(revision.ProviderID) ||
+		len(revision.BaseURL) > 2048 || hasUnsafeProfileText(revision.BaseURL) ||
 		len(revision.Model) > 256 || hasUnsafeProfileText(revision.Model) ||
 		len(revision.ReviewModel) > 256 || hasUnsafeProfileText(revision.ReviewModel) ||
 		len(revision.SubagentModel) > 256 || hasUnsafeProfileText(revision.SubagentModel) ||

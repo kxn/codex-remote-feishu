@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AdminRoute } from "./AdminRoute";
 import {
+  makeAntigravityProfile,
   makeApp,
   makeAutoConfigPlan,
   makeAutoConfigPlanResponse,
@@ -13,6 +14,7 @@ import {
   makeDeepSeekSettings,
   makeImageStagingStatus,
   makeLogsStorageStatus,
+  makeModelProvider,
   makeOpenCodeProfile,
   makePreviewDriveStatus,
 } from "../test/fixtures";
@@ -23,6 +25,38 @@ function withClaudeProfiles(
   profiles = [makeClaudeProfile()],
 ) {
   return {
+    "/api/admin/model-providers": {
+      body: {
+        providers: [
+          makeModelProvider({
+            id: "mp_anth",
+            name: "Anthropic GW",
+            protocol: "anthropic_messages",
+          }),
+        ],
+      },
+    },
+    "/g/demo/api/admin/model-providers": {
+      body: {
+        providers: [
+          makeModelProvider({
+            id: "mp_anth",
+            name: "Anthropic GW",
+            protocol: "anthropic_messages",
+          }),
+        ],
+      },
+    },
+    "/api/admin/antigravity/profiles": {
+      body: {
+        profiles: [makeAntigravityProfile()],
+      },
+    },
+    "/g/demo/api/admin/antigravity/profiles": {
+      body: {
+        profiles: [makeAntigravityProfile()],
+      },
+    },
     "/api/admin/codex/profiles": {
       body: { profiles: [makeCodexProfile()] },
     },
@@ -1237,6 +1271,8 @@ describe("AdminRoute", () => {
     );
     expect(updateCall).toBeDefined();
     expect(JSON.parse(String(updateCall?.init?.body))).toEqual({
+      authMode: "auth_token",
+      providerId: "",
       name: "DevSeek Updated",
       baseURL: "https://proxy.updated/v1",
       model: "mimo-v2.5-pro",
@@ -1262,7 +1298,7 @@ describe("AdminRoute", () => {
     expect(await screen.findByText("请填写名称。")).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/名称/), "测试配置");
-    await user.type(screen.getByLabelText("认证 Token"), "new-token");
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_anth");
     await user.click(screen.getByRole("button", { name: /高级设置/ }));
     await user.selectOptions(screen.getByLabelText("推理强度"), "high");
     await user.click(screen.getByRole("button", { name: "保存配置" }));
@@ -1272,9 +1308,10 @@ describe("AdminRoute", () => {
     );
     expect(createCall).toBeDefined();
     expect(JSON.parse(String(createCall?.init?.body))).toEqual({
+      authMode: "provider",
+      providerId: "mp_anth",
       name: "测试配置",
       baseURL: "",
-      authToken: "new-token",
       model: "",
       smallModel: "",
       subagentModel: "",
@@ -1609,5 +1646,88 @@ describe("AdminRoute", () => {
     } finally {
       window.history.replaceState({}, "", "/");
     }
+  });
+
+  it("handles incompatible vision provider, switching back to inline without fake key state, and preserves form inputs on save error", async () => {
+    const user = userEvent.setup();
+    installMockFetch(
+      makeSingleRobotAdminRoutes(undefined, {
+        "/api/admin/model-providers": {
+          body: {
+            providers: [
+              makeModelProvider({
+                id: "mp_legacy_ds",
+                name: "Legacy DS",
+                protocol: "deepseek_official",
+              }),
+              makeModelProvider({
+                id: "mp_openai",
+                name: "OpenAI Vision",
+                protocol: "openai_chat",
+                baseURL: "https://provider.example/v1",
+                hasAPIKey: true,
+              }),
+            ],
+          },
+        },
+        "/api/admin/vision-assist": (init?: RequestInit) => {
+          if (init?.method === "PUT") {
+            return {
+              status: 400,
+              body: {
+                error: {
+                  code: "invalid_vision_assist",
+                  message: "baseURL is required",
+                },
+              },
+            };
+          }
+          return {
+            body: {
+              configured: true,
+              hasAPIKey: true,
+              hasInlineAPIKey: false,
+              statusCode: "provider_protocol_incompatible",
+              settings: {
+                providerId: "mp_legacy_ds",
+                protocol: "openai_chat",
+                baseURL: "https://provider.example/v1",
+                model: "gpt-4.1-mini",
+              },
+            },
+          };
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "对话后端");
+    await user.click(await screen.findByRole("button", { name: "辅助模型" }));
+
+    const providerSelect = (await screen.findByLabelText("模型提供方")) as HTMLSelectElement;
+    // 1. Incompatible provider renders disabled fallback option instead of snapping to ""
+    expect(providerSelect.value).toBe("mp_legacy_ds");
+    const incompatibleOption = screen.getByRole("option", {
+      name: /不兼容的提供方 \(Legacy DS\)/,
+    }) as HTMLOptionElement;
+    expect(incompatibleOption.disabled).toBe(true);
+
+    // 2. Switching from provider back to inline "" clears provider-prefilled URL and shows empty key placeholder
+    await user.selectOptions(providerSelect, "");
+    const baseUrlInput = await screen.findByLabelText("Base URL") as HTMLInputElement;
+    expect(baseUrlInput.value).toBe("");
+    const apiKeyInput = screen.getByLabelText("API Key") as HTMLInputElement;
+    expect(apiKeyInput.placeholder).toBe("输入 API Key");
+
+    // 3. Failed PUT preserves unsaved model input inside the form instead of unmounting it
+    const modelInput = screen.getByLabelText("模型名") as HTMLInputElement;
+    await user.clear(modelInput);
+    await user.type(modelInput, "unsaved-vision-model");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText(/baseURL is required/)).toBeInTheDocument();
+    expect((screen.getByLabelText("模型名") as HTMLInputElement).value).toBe(
+      "unsaved-vision-model",
+    );
   });
 });
