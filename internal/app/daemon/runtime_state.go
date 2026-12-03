@@ -67,6 +67,7 @@ type feishuRuntimeState struct {
 	mu                   sync.RWMutex
 	permissionMu         sync.RWMutex
 	primaryGatewayByChat atomic.Value
+	activeFreeRooms      atomic.Value
 	runtimeApply         map[string]feishuRuntimeApplyPendingState
 	attentionRequests    map[string]time.Time
 	permissionGaps       map[string]map[string]*feishuPermissionGapRecord

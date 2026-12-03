@@ -206,8 +206,8 @@ func (a *App) HandleGatewayAction(ctx context.Context, action control.Action) *f
 
 func (a *App) handleAction(ctx context.Context, action control.Action) *feishu.ActionResult {
 	if isGroupAction(action) {
-		if handler := a.groupActionHandler(); handler != nil {
-			return handler.HandleGroupAction(ctx, action)
+		if res, handled := a.tryRouteGroupAction(ctx, action); handled {
+			return res
 		}
 	}
 	if handler := a.roleDMActionHandler(); handler != nil {

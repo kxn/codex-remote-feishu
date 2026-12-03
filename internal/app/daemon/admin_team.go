@@ -285,29 +285,28 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 			})
 			return
 		}
-		// Require explicit confirmation when binding a bot that previously held free single-chat state.
+		// Require explicit confirmation when binding a bot that previously held free single-chat state,
+		// and always clear any orphan room primary / capability state even when sessionCount == 0.
 		if existing == nil || canonicalGatewayID(existing.GatewayID) != canonicalGatewayID(gatewayID) {
 			sessionCount, workspaces := a.inspectSingleChatGatewayState(gatewayID)
-			if sessionCount > 0 {
-				if !req.ConfirmResetSingleChat {
-					writeAPIError(w, http.StatusConflict, apiError{
-						Code:    "confirm_reset_single_chat_required",
-						Message: "该机器人曾运行过传统自由单聊模式。将其绑定为团队角色后，将清理并作废原有的飞书单聊会话绑定、选型缓存与旧交互卡片（磁盘上的 CLI 原始会话文件会保留不删除），并永久禁用自由单聊模式切回。请确认继续。",
-						Details: map[string]any{
-							"sessionCount": sessionCount,
-							"workspaces":   workspaces,
-						},
-					})
-					return
-				}
-				if err := a.resetSingleChatGatewayState(gatewayID); err != nil {
-					writeAPIError(w, http.StatusInternalServerError, apiError{
-						Code:    "single_chat_reset_failed",
-						Message: "清理旧单聊绑定状态失败。",
-						Details: err.Error(),
-					})
-					return
-				}
+			if sessionCount > 0 && !req.ConfirmResetSingleChat {
+				writeAPIError(w, http.StatusConflict, apiError{
+					Code:    "confirm_reset_single_chat_required",
+					Message: "该机器人曾运行过传统自由单聊模式。将其绑定为团队角色后，将清理并作废原有的飞书单聊会话绑定、选型缓存与旧交互卡片（磁盘上的 CLI 原始会话文件会保留不删除），并永久禁用自由单聊模式切回。请确认继续。",
+					Details: map[string]any{
+						"sessionCount": sessionCount,
+						"workspaces":   workspaces,
+					},
+				})
+				return
+			}
+			if err := a.resetSingleChatGatewayState(gatewayID); err != nil {
+				writeAPIError(w, http.StatusInternalServerError, apiError{
+					Code:    "single_chat_reset_failed",
+					Message: "清理旧单聊绑定状态失败。",
+					Details: err.Error(),
+				})
+				return
 			}
 		}
 	}

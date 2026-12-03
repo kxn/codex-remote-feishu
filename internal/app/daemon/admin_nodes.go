@@ -380,6 +380,25 @@ func (a *App) handleAdminExchangeGC(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
+func surfaceHasActiveFreeSessionState(surface *state.SurfaceConsoleRecord) bool {
+	if surface == nil {
+		return false
+	}
+	return strings.TrimSpace(surface.ClaimedWorkspaceKey) != "" ||
+		strings.TrimSpace(surface.AttachedInstanceID) != "" ||
+		strings.TrimSpace(surface.SelectedThreadID) != "" ||
+		strings.TrimSpace(surface.PreparedThreadCWD) != "" ||
+		strings.TrimSpace(surface.ActiveQueueItemID) != "" ||
+		len(surface.QueuedQueueItemIDs) > 0 ||
+		len(surface.QueueItems) > 0 ||
+		len(surface.StagedImages) > 0 ||
+		len(surface.StagedFiles) > 0 ||
+		surface.PendingHeadless != nil ||
+		surface.PendingTextInput != nil ||
+		len(surface.PendingRequests) > 0 ||
+		surface.ReviewSession != nil
+}
+
 func (a *App) inspectSingleChatGatewayState(gatewayID string) (int, []string) {
 	gatewayID = canonicalGatewayID(gatewayID)
 	if a == nil || gatewayID == "" {
@@ -404,7 +423,13 @@ func (a *App) inspectSingleChatGatewayState(gatewayID string) (int, []string) {
 	}
 	if a.service != nil {
 		for _, surfaceID := range a.service.GatewaySurfaceIDs(gatewayID) {
-			surfaces[surfaceID] = true
+			surface := a.service.Surface(surfaceID)
+			if surfaceHasActiveFreeSessionState(surface) {
+				surfaces[surfaceID] = true
+				if ws := strings.TrimSpace(surface.ClaimedWorkspaceKey); ws != "" {
+					workspacesSet[ws] = true
+				}
+			}
 		}
 	}
 	workspaces := make([]string, 0, len(workspacesSet))

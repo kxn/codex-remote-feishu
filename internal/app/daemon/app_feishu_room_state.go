@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"log"
 	"sort"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/feishuroomstate"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/surfaceresume"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
@@ -65,7 +68,65 @@ func (a *App) refreshFeishuPrimaryGatewaySnapshotLocked() {
 	if a == nil {
 		return
 	}
-	a.feishuRuntime.primaryGatewayByChat.Store(buildFeishuPrimaryGatewayIndex(a.service.FeishuRoomState()))
+	var records []state.FeishuRoomStateRecord
+	if a.service != nil {
+		records = a.service.FeishuRoomState()
+	}
+	a.feishuRuntime.primaryGatewayByChat.Store(buildFeishuPrimaryGatewayIndex(records))
+	a.feishuRuntime.activeFreeRooms.Store(a.buildActiveFreeRoomsIndexLocked(records))
+}
+
+func (a *App) buildActiveFreeRoomsIndexLocked(records []state.FeishuRoomStateRecord) map[string]bool {
+	index := map[string]bool{}
+	markRoomRecord := func(record state.FeishuRoomStateRecord) {
+		normalized, ok := state.NormalizeFeishuRoomStateRecord(record)
+		if !ok {
+			return
+		}
+		if strings.TrimSpace(normalized.WorkspaceKey) == "" && canonicalGatewayID(normalized.PrimaryGatewayID) == "" {
+			return
+		}
+		if key := state.FeishuRoomKey(normalized.ChatID); key != "" {
+			index[key] = true
+		}
+	}
+	for _, record := range records {
+		markRoomRecord(record)
+	}
+	if a.feishuRoomState.store != nil {
+		for _, record := range a.feishuRoomState.store.Entries() {
+			markRoomRecord(record)
+		}
+	}
+	for roomID, conflicted := range a.feishuRoomState.workspaceConflicts {
+		if conflicted {
+			if key := state.FeishuRoomKey(roomID); key != "" {
+				index[key] = true
+			}
+		}
+	}
+	if a.service != nil {
+		for _, surface := range a.service.Surfaces() {
+			if surface == nil {
+				continue
+			}
+			if ref, ok := feishuidentity.ParseSurfaceRef(surface.SurfaceSessionID); ok && ref.IsChat() {
+				if key := state.FeishuRoomKey(ref.ScopeID); key != "" {
+					index[key] = true
+				}
+			}
+		}
+	}
+	if a.surfaceResumeRuntime.store != nil {
+		for surfaceID := range a.surfaceResumeRuntime.store.Entries() {
+			if ref, ok := feishuidentity.ParseSurfaceRef(surfaceID); ok && ref.IsChat() {
+				if key := state.FeishuRoomKey(ref.ScopeID); key != "" {
+					index[key] = true
+				}
+			}
+		}
+	}
+	return index
 }
 
 func buildFeishuPrimaryGatewayIndex(records []state.FeishuRoomStateRecord) map[string]string {
@@ -90,23 +151,46 @@ func (a *App) feishuPrimaryGatewayForChat(chatID string) string {
 	if a == nil {
 		return ""
 	}
-	a.teamRuntimeMu.Lock()
-	teamFn := a.teamPrimaryGatewayFn
-	a.teamRuntimeMu.Unlock()
-	if teamFn != nil {
-		if gw := strings.TrimSpace(teamFn(chatID)); gw != "" {
-			return gw
-		}
-	}
-	key := state.FeishuRoomKey(chatID)
+	key := state.FeishuRoomKey(strings.TrimSpace(chatID))
 	if key == "" {
 		return ""
 	}
+	rawChatID := strings.TrimPrefix(key, "feishu:chat:")
+
+	a.teamRuntimeMu.Lock()
+	tr := a.teamRuntime
+	teamFn := a.teamPrimaryGatewayFn
+	a.teamRuntimeMu.Unlock()
+
+	if tr != nil && tr.Store != nil {
+		if project, err := tr.Store.GetProjectByChatID(context.Background(), rawChatID); err == nil {
+			if strings.TrimSpace(project.LeaderRoleID) != "" {
+				if role, rErr := tr.Store.GetRole(context.Background(), project.LeaderRoleID); rErr == nil {
+					return strings.TrimSpace(role.GatewayID)
+				}
+			}
+			return ""
+		}
+	}
+
 	snapshot, _ := a.feishuRuntime.primaryGatewayByChat.Load().(map[string]string)
-	if len(snapshot) == 0 {
+	if gw := strings.TrimSpace(snapshot[key]); gw != "" {
+		if tr == nil || tr.Store == nil {
+			return gw
+		}
+		if _, err := tr.Store.GetRoleByGatewayID(context.Background(), gw); errors.Is(err, team.ErrNotFound) {
+			return gw
+		}
+	}
+
+	freeRooms, _ := a.feishuRuntime.activeFreeRooms.Load().(map[string]bool)
+	if freeRooms[key] {
 		return ""
 	}
-	return snapshot[key]
+	if teamFn != nil {
+		return strings.TrimSpace(teamFn(rawChatID))
+	}
+	return ""
 }
 
 func (a *App) reconcileFeishuRoomWorkspaceStateLocked(entries map[string]surfaceresume.Entry) {

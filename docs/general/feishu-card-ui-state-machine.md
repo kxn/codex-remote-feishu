@@ -28,7 +28,7 @@ Goal 当前的回显约束：
 - 异步结果仍更新原会话的已确认状态；若触发操作的 surface 已改选其他会话或实例，则不再向该 surface 展示原操作的可操作结果卡。
 - 用户创建、编辑、暂停、恢复或清除操作成功后，撤销旧队列互锁的自动恢复权；处于 `pause_pending` / `quiescing` 时保留原 idle 屏障；通过 idle 屏障的旧 lease 可直接退役，后续输入重新建立暂停保护；早期保留的屏障在队列排空后清理。自动恢复前还必须确认 Goal 仍为 `paused`，不能重新激活已完成或被阻塞的 Goal；如果同目标还有尚未返回结果的用户控制请求，放弃这次自动恢复，其余调度机制不变。
 
-2026-12-03 补充（Bot 双身份切换与过期旧卡处理）：未绑定团队角色的自由单聊机器人完全保留既有飞书卡片 callback 协议、`inline replace` 边界与 `daemon_lifecycle_id` 校验语义。已绑定团队角色（`roles.gateway_id`）的机器人私聊由 `RoleDMController.TryHandleDirectAction` 在进入 `handleActionLocked` 前拦截（除 `/admin`、`/upgrade`、reaction/recall 外）：历史遗留单聊交互卡在 cutover 或重连后点击触发 `InboundLifecycleOldCard` 时，会明确回复「卡片已过期 + 当前机器人已绑定团队角色」提示卡（不再静默无响应），而旧文本/菜单重放（`InboundLifecycleOld`）继续静默忽略。
+2026-12-03 补充（Bot 双身份切换与过期旧卡处理）：未绑定团队角色的自由单聊机器人完全保留既有飞书卡片 callback 协议、`inline replace` 边界与 `daemon_lifecycle_id` 校验语义。已绑定团队角色（`roles.gateway_id`）的机器人私聊由 `RoleDMController.TryHandleDirectAction` 在进入 `handleActionLocked` 前拦截（除 `/admin`、`/upgrade`、reaction/recall 外）：历史遗留单聊交互卡在 cutover 或重连后点击触发 `InboundLifecycleOldCard` 时，会明确回复「卡片已过期 + 当前机器人已绑定团队角色」提示卡（不再静默无响应），而旧文本/菜单重放（`InboundLifecycleOld`）继续静默忽略。群聊方面，当未绑定角色的机器人落在已建团队项目的群内（`ℹ️ 本群已处于 AI 团队协作模式`），或已绑定角色的机器人进入仍存在自由群状态的群聊并触发 Option A1 保护时（`⚠️ 当前群存在自由群会话，未启动 AI 团队`），路由层通过独立 `OperationSendCard` 发出明确提示卡；同时抑制 bot 回声（`SenderType` 为 `app`/`bot` 或命中团队机器人 OpenID）、`ActionReactionCreated` / `ActionMessageRecalled` 以及 `InboundLifecycleOld` 旧消息的重复提示。
 
 它关注的是：
 
