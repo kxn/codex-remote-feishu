@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/app/installshim"
+	"github.com/kxn/codex-remote-feishu/internal/app/node"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
 )
@@ -36,6 +37,7 @@ type RunnerSet struct {
 	RunUpgradeHelper        func([]string, io.Reader, io.Writer, io.Writer, string) error
 	RunTeamctl              func(context.Context, []string, []string, io.Writer, io.Writer) error
 	RunTeamctlWithIO        func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) error
+	RunNode                 func(context.Context, []string, io.Reader, io.Writer, io.Writer, string) error
 	RunWrapper              func(context.Context, []string, io.Reader, io.Writer, io.Writer, string, string) (int, error)
 }
 
@@ -123,6 +125,12 @@ func Main(opts Options) int {
 			return 1
 		}
 		return 0
+	case RoleNode:
+		if err := opts.Runners.RunNode(ctx, decision.Args, opts.Stdin, opts.Stdout, opts.Stderr, opts.Version); err != nil && err != context.Canceled {
+			_, _ = fmt.Fprintf(opts.Stderr, "node error: %v\n", err)
+			return 1
+		}
+		return 0
 	case RoleWrapper:
 		exitCode, err := opts.Runners.RunWrapper(ctx, decision.Args, opts.Stdin, opts.Stdout, opts.Stderr, opts.Version, opts.Branch)
 		if err != nil && err != context.Canceled {
@@ -185,6 +193,9 @@ func withDefaults(opts Options) Options {
 	if opts.Runners.RunWrapper == nil {
 		opts.Runners.RunWrapper = wrapper.RunMain
 	}
+	if opts.Runners.RunNode == nil {
+		opts.Runners.RunNode = node.RunMain
+	}
 	return opts
 }
 
@@ -198,6 +209,7 @@ func usageText() string {
   codex-remote local-upgrade [flags]
   codex-remote service <subcommand> [flags]
   codex-remote teamctl <subcommand> [flags]
+  codex-remote node <subcommand> [flags]
   codex-remote app-server [codex app-server args...]
   codex-remote claude-app-server [claude app-server args...]
   codex-remote opencode-acp [opencode acp args...]

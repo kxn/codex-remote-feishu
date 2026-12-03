@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -536,26 +535,7 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("⏹ 已停止当前项目下的全部活跃执行（取消 %d 个未终结任务）。", n))
 
 	case "workspace":
-		targetPath := strings.TrimSpace(arg)
-		if targetPath == "" {
-			cur := project.WorkspaceRoot
-			if cur == "" {
-				cur = "(未绑定，使用团队默认隔离目录)"
-			}
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("当前工作区：%s\n用法：`/workspace <绝对目录路径>`", cur))
-			return
-		}
-		cleanPath := filepath.Clean(targetPath)
-		if vErr := ValidateWorkspacePath(ctx, cleanPath); vErr != nil {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, vErr.Error())
-			return
-		}
-		if _, err := g.store.UpdateProjectWorkspace(ctx, project.ID, cleanPath, ""); err != nil {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("绑定工作区失败：%v", err))
-			return
-		}
-		g.coord.ClearWorkspaceUnavailableNotice(project.ID)
-		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新项目工作区为：`%s`", cleanPath))
+		g.handleWorkspaceCommand(ctx, replyGW, chatID, project, action, arg)
 
 	case "update":
 		fields := strings.Fields(arg)

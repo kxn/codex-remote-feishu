@@ -27,6 +27,7 @@ type FeishuOutboxClient interface {
 type FeishuOutboxSender struct {
 	client              FeishuOutboxClient
 	previewer           previewpkg.FinalBlockPreviewService
+	remotePreviewStager RemotePreviewStager
 	store               *Store
 	workspaces          *WorkspaceManager
 	previewTimeout      time.Duration

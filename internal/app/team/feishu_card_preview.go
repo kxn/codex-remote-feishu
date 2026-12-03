@@ -25,10 +25,14 @@ const (
 	minTeamCardApplyReserve            = 5 * time.Second
 )
 
+// RemotePreviewStager fetches remote node preview files into an isolated Hub staging directory.
+type RemotePreviewStager func(ctx context.Context, nodeID, remoteBaseDir, body string) (stagedDir, stagedBody string, cleanup func(), err error)
+
 // FeishuOutboxPreviewOptions configures local file/doc preview rewriting and
 // CardKit markdown safety formatting for outbound team cards.
 type FeishuOutboxPreviewOptions struct {
 	Previewer           previewpkg.FinalBlockPreviewService
+	RemotePreviewStager RemotePreviewStager
 	Store               *Store
 	Workspaces          *WorkspaceManager
 	PreviewTimeout      time.Duration
@@ -43,6 +47,7 @@ func (s *FeishuOutboxSender) ConfigureCardPreview(opts FeishuOutboxPreviewOption
 		return nil
 	}
 	s.previewer = opts.Previewer
+	s.remotePreviewStager = opts.RemotePreviewStager
 	s.store = opts.Store
 	s.workspaces = opts.Workspaces
 	s.previewTimeout = opts.PreviewTimeout
@@ -89,8 +94,35 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 		previewReq previewpkg.FinalBlockPreviewRequest
 		rewriteErr error
 	)
-	if s.previewer != nil {
+	if s.previewer != nil || s.remotePreviewStager != nil {
 		actorUserID, threadCWD, workspaceRoot, extraRoots := resolveTeamCardPreviewContext(ctx, s.store, s.workspaces, item, payload)
+		budget := teamCardPreviewBudget(ctx, s.previewTimeout)
+		previewCtx, cancel := context.WithTimeout(ctx, budget)
+
+		blockText := rawBody
+		cleanupRemote := func() {}
+		if s.remotePreviewStager != nil {
+			if remoteNodeID, remoteBaseDir := resolveTeamCardRemoteTarget(ctx, s.store, item, payload); remoteNodeID != "" && remoteNodeID != LocalNodeID {
+				stagedDir, stagedBody, cl, stageErr := s.remotePreviewStager(previewCtx, remoteNodeID, remoteBaseDir, rawBody)
+				if cl != nil {
+					cleanupRemote = cl
+				}
+				if stageErr == nil {
+					if strings.TrimSpace(stagedBody) != "" {
+						blockText = stagedBody
+						rewrittenBody = stagedBody
+					}
+					if strings.TrimSpace(stagedDir) != "" {
+						threadCWD = stagedDir
+						if strings.TrimSpace(workspaceRoot) == "" {
+							workspaceRoot = stagedDir
+						}
+						extraRoots = append([]string{stagedDir}, extraRoots...)
+					}
+				}
+			}
+		}
+
 		previewReq = previewpkg.FinalBlockPreviewRequest{
 			GatewayID:        op.GatewayID,
 			SurfaceSessionID: op.SurfaceSessionID,
@@ -103,26 +135,27 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 			Block: render.Block{
 				Kind:  render.BlockAssistantMarkdown,
 				Final: true,
-				Text:  rawBody,
+				Text:  blockText,
 			},
 		}
-		budget := teamCardPreviewBudget(ctx, s.previewTimeout)
-		previewCtx, cancel := context.WithTimeout(ctx, budget)
-		result, err := s.previewer.RewriteFinalBlock(previewCtx, previewReq)
+		if s.previewer != nil {
+			result, err := s.previewer.RewriteFinalBlock(previewCtx, previewReq)
+			rewriteErr = err
+			if strings.TrimSpace(result.Block.Text) != "" {
+				rewrittenBody = result.Block.Text
+			}
+			if err != nil {
+				log.Printf(
+					"team card preview rewrite failed (continuing without full preview rewrite): outbox=%s gateway=%s chat=%s err=%v",
+					strings.TrimSpace(item.ID),
+					strings.TrimSpace(op.GatewayID),
+					strings.TrimSpace(op.ChatID),
+					err,
+				)
+			}
+		}
+		cleanupRemote()
 		cancel()
-		rewriteErr = err
-		if strings.TrimSpace(result.Block.Text) != "" {
-			rewrittenBody = result.Block.Text
-		}
-		if err != nil {
-			log.Printf(
-				"team card preview rewrite failed (continuing without full preview rewrite): outbox=%s gateway=%s chat=%s err=%v",
-				strings.TrimSpace(item.ID),
-				strings.TrimSpace(op.GatewayID),
-				strings.TrimSpace(op.ChatID),
-				err,
-			)
-		}
 	}
 
 	op.CardBody = feishu.FormatFinalCardMarkdown(rewrittenBody)
@@ -443,4 +476,62 @@ func teamCardPreviewBudget(ctx context.Context, configured time.Duration) time.D
 func isExistingDir(dir string) bool {
 	info, err := os.Stat(strings.TrimSpace(dir))
 	return err == nil && info.IsDir()
+}
+
+func resolveTeamCardRemoteTarget(ctx context.Context, store *Store, item OutboxItem, payload outboxCardPayload) (nodeID, baseDir string) {
+	if store == nil {
+		return "", ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	primaryRoleID := firstNonEmptyTrimmed(payload.RoleID, payload.OwnerRoleID)
+	if primaryRoleID == "" && strings.TrimSpace(item.GatewayID) != "" {
+		if role, err := store.GetRoleByGatewayID(ctx, item.GatewayID); err == nil {
+			primaryRoleID = strings.TrimSpace(role.ID)
+		}
+	}
+	primaryTaskID := firstNonEmptyTrimmed(payload.TaskID, payload.WorkroomTaskID)
+	var proj Project
+	hasProj := false
+	if strings.TrimSpace(item.ChatID) != "" {
+		if p, err := store.GetProjectByChatID(ctx, item.ChatID); err == nil {
+			proj = p
+			hasProj = true
+		}
+	}
+	if primaryTaskID != "" {
+		if t, err := store.GetTask(ctx, primaryTaskID); err == nil {
+			if nid := NormalizeNodeID(t.AssignedNodeID); nid != LocalNodeID {
+				baseDir = strings.TrimSpace(t.WorktreePath)
+				if baseDir == "" && hasProj {
+					baseDir = strings.TrimSpace(proj.WorkspaceRoot)
+				}
+				return nid, baseDir
+			}
+			if primaryRoleID == "" {
+				primaryRoleID = strings.TrimSpace(t.OwnerRoleID)
+			}
+		}
+	}
+	if primaryRoleID != "" {
+		if role, err := store.GetRole(ctx, primaryRoleID); err == nil {
+			if nid := NormalizeNodeID(role.NodeID); nid != LocalNodeID {
+				if hasProj {
+					if m, mErr := store.GetProjectMember(ctx, proj.ID, role.ID); mErr == nil && strings.TrimSpace(m.WorktreePath) != "" {
+						baseDir = strings.TrimSpace(m.WorktreePath)
+					} else {
+						baseDir = strings.TrimSpace(proj.WorkspaceRoot)
+					}
+				}
+				return nid, baseDir
+			}
+		}
+	}
+	if hasProj {
+		if nid := NormalizeNodeID(proj.PrimaryWorkspaceNodeID); nid != LocalNodeID {
+			return nid, strings.TrimSpace(proj.WorkspaceRoot)
+		}
+	}
+	return "", ""
 }

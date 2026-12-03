@@ -1,6 +1,6 @@
 package team
 
-// teamSchemaStatements defines the single SQLite database schema (strictly <= 12 tables).
+// teamSchemaStatements defines the single SQLite database schema (strictly <= 15 tables).
 var teamSchemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS roles (
 		id TEXT PRIMARY KEY,
@@ -170,4 +170,51 @@ var teamSchemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope, scope_id, key, status);`,
 	`CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(project_id, target, seq);`,
 	`CREATE INDEX IF NOT EXISTS idx_messages_short ON messages(project_id, short_id);`,
+	`CREATE TABLE IF NOT EXISTS nodes (
+		id TEXT PRIMARY KEY,
+		display_name TEXT NOT NULL DEFAULT '',
+		is_local INTEGER NOT NULL DEFAULT 0,
+		os TEXT NOT NULL DEFAULT '',
+		arch TEXT NOT NULL DEFAULT '',
+		hostname TEXT NOT NULL DEFAULT '',
+		agent_version TEXT NOT NULL DEFAULT '',
+		secret_hash TEXT NOT NULL DEFAULT '',
+		backends_json TEXT NOT NULL DEFAULT '[]',
+		local_profiles_json TEXT NOT NULL DEFAULT '{}',
+		status TEXT NOT NULL DEFAULT 'offline',
+		last_heartbeat_at TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);`,
+	`CREATE TABLE IF NOT EXISTS project_node_workspaces (
+		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+		workspace_kind TEXT NOT NULL DEFAULT 'git',
+		local_root_path TEXT NOT NULL DEFAULT '',
+		last_verified_sha TEXT NOT NULL DEFAULT '',
+		sync_status TEXT NOT NULL DEFAULT 'ready',
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (project_id, node_id)
+	);`,
+	`CREATE TABLE IF NOT EXISTS exchange_objects (
+		id TEXT PRIMARY KEY,
+		sha256 TEXT NOT NULL,
+		driver TEXT NOT NULL DEFAULT 'local',
+		storage_key TEXT NOT NULL,
+		project_id TEXT NOT NULL DEFAULT '',
+		task_id TEXT NOT NULL DEFAULT '',
+		uploader_node_id TEXT NOT NULL DEFAULT '',
+		uploader_role_id TEXT NOT NULL DEFAULT '',
+		filename TEXT NOT NULL DEFAULT '',
+		mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+		size_bytes INTEGER NOT NULL DEFAULT 0,
+		scope TEXT NOT NULL DEFAULT 'artifact',
+		pinned INTEGER NOT NULL DEFAULT 0,
+		expires_at TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		deleted_at TEXT NOT NULL DEFAULT ''
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_exchange_sha256 ON exchange_objects(sha256) WHERE deleted_at = '';`,
+	`CREATE INDEX IF NOT EXISTS idx_exchange_gc ON exchange_objects(pinned, expires_at) WHERE deleted_at = '';`,
+	`CREATE INDEX IF NOT EXISTS idx_exchange_proj ON exchange_objects(project_id, created_at) WHERE deleted_at = '';`,
 }

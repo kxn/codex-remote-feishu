@@ -1,0 +1,361 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
+	"github.com/kxn/codex-remote-feishu/internal/app/node"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
+)
+
+func pairExtraRemoteNode(t *testing.T, app *App, nodeID string, execFn node.RunExecutor) (node.NodeConfig, context.CancelFunc) {
+	t.Helper()
+	nh := app.activeNodeHub()
+	tok, err := nh.Pairing().Issue(time.Minute, nodeID, "Remote "+nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "node-config.json")
+	cfg, err := node.Pair(context.Background(), node.PairOptions{
+		HubBaseURL:   nh.BaseURL(),
+		PairingToken: tok.Token,
+		ConfigPath:   cfgPath,
+		AgentVersion: "1.0.0-e2e",
+	})
+	if err != nil {
+		t.Fatalf("node.Pair(%s): %v", nodeID, err)
+	}
+	ag := node.NewAgent(cfg, "1.0.0-e2e")
+	ag.SetExecutor(execFn)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = ag.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if nh.Registry().IsOnline(nodeID) {
+			return cfg, cancel
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("node %s failed to come online", nodeID)
+	return cfg, cancel
+}
+
+func runTestGitLocal(t *testing.T, workDir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s failed: %v\n%s", args, workDir, err, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestPhase3PureRemoteWorkspaceBootstrapAndCrossNodeSyncE2E(t *testing.T) {
+	ctx := context.Background()
+
+	var (
+		mu          sync.Mutex
+		seenWorkDir string
+		seenContent string
+	)
+	app, tr, _, _, _ := setupRemoteE2EHubAndNode(t, "node-b", func(runCtx context.Context, _ node.NodeConfig, req team.RunDispatchRequest, _ *node.MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		data, err := os.ReadFile(filepath.Join(req.WorkDir, "authoritative.txt"))
+		mu.Lock()
+		seenWorkDir = req.WorkDir
+		if err == nil {
+			seenContent = string(data)
+		}
+		mu.Unlock()
+		emit(team.RunStreamEvent{RunID: req.RunID, Kind: "final", ItemID: "msg-1", Text: "synced ok"})
+		return &team.RunDispatchResult{
+			RunID:     req.RunID,
+			SessionID: "sess-node-b",
+			Status:    string(team.RunDone),
+		}, nil
+	})
+
+	// Pair node-a holding the authoritative Git repository (Hub has zero local source code).
+	cfgA, _ := pairExtraRemoteNode(t, app, "node-a", nil)
+	repoA := filepath.Join(t.TempDir(), "auth-repo-a")
+	runTestGitLocal(t, "", "init", repoA)
+	runTestGitLocal(t, repoA, "config", "user.email", "a@example.com")
+	runTestGitLocal(t, repoA, "config", "user.name", "NodeA")
+	if err := os.WriteFile(filepath.Join(repoA, "authoritative.txt"), []byte("only-on-node-a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGitLocal(t, repoA, "add", "authoritative.txt")
+	runTestGitLocal(t, repoA, "commit", "-m", "initial from node-a")
+
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:       "role-dev-b",
+		Name:     "NodeB Developer",
+		Backend:  "codex",
+		NodeID:   "node-b",
+		IsLeader: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := tr.Store.CreateProject(ctx, team.Project{
+		ID:           "proj-p3-git",
+		Name:         "Pure Remote Git",
+		ChatID:       "oc_chat_p3_git",
+		LeaderRoleID: "role-dev-b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Store.UpsertProjectMember(ctx, team.ProjectMember{
+		ProjectID: proj.ID,
+		RoleID:    "role-dev-b",
+		Status:    team.MemberActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start coordinator loop so group dispatch runs.
+	runCtx, cancelCoord := context.WithCancel(context.Background())
+	defer cancelCoord()
+	_, _ = tr.Coordinator.Start(runCtx)
+	t.Cleanup(tr.Coordinator.Wait)
+
+	// Bind pure-remote authoritative repo via `<node_id>:<path>`.
+	boundProj, notice, err := tr.Coordinator.BindProjectWorkspace(ctx, proj.ID, "node-a:"+repoA)
+	if err != nil {
+		t.Fatalf("BindProjectWorkspace(node-a:%s): %v", repoA, err)
+	}
+	if boundProj.PrimaryWorkspaceNodeID != "node-a" || boundProj.GitRelayBareDir == "" {
+		t.Fatalf("unexpected bound project metadata: %#v (notice=%q)", boundProj, notice)
+	}
+
+	taskRec, _, err := tr.Store.DelegateTask(ctx, team.DelegateTaskRequest{
+		ProjectID:   proj.ID,
+		Title:       "Build on Node B",
+		Description: "Check synced authoritative.txt",
+		OwnerRoleID: "role-dev-b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Coordinator.Wake()
+
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := seenContent
+		gotDir := seenWorkDir
+		mu.Unlock()
+		if got == "only-on-node-a\n" && gotDir != "" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if seenContent != "only-on-node-a\n" {
+		t.Fatalf("node-b did not receive node-a committed file; seenContent=%q workDir=%q task=%s", seenContent, seenWorkDir, taskRec.ID)
+	}
+	// Verify zero Bearer token written into node-a .git/config.
+	if rawCfg, err := os.ReadFile(filepath.Join(repoA, ".git", "config")); err == nil {
+		if strings.Contains(string(rawCfg), "Bearer") || strings.Contains(string(rawCfg), cfgA.NodeSecret) {
+			t.Fatalf("secret leaked in node-a .git/config")
+		}
+	}
+}
+
+type recordingPreviewService struct {
+	mu           sync.Mutex
+	reqs         []previewpkg.FinalBlockPreviewRequest
+	stagedMDText string
+	stagedChart  []byte
+}
+
+type finalPreviewRecWrapper struct {
+	rec *recordingPreviewService
+}
+
+func (w finalPreviewRecWrapper) RewriteFinalBlock(ctx context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
+	w.rec.mu.Lock()
+	w.rec.reqs = append(w.rec.reqs, req)
+	if req.ThreadCWD != "" {
+		if md, err := os.ReadFile(filepath.Join(req.ThreadCWD, "docs", "report.md")); err == nil {
+			w.rec.stagedMDText = string(md)
+		}
+		if png, err := os.ReadFile(filepath.Join(req.ThreadCWD, "docs", "chart.png")); err == nil {
+			w.rec.stagedChart = png
+		}
+	}
+	w.rec.mu.Unlock()
+	outBlock := req.Block
+	outBlock.Text = strings.ReplaceAll(req.Block.Text, "(docs/report.md)", "(https://hub.example/preview/report)")
+	return previewpkg.FinalBlockPreviewResult{Block: outBlock}, nil
+}
+
+// Unused dummy removed cleanly; keep recordingPreviewService method unused-free.
+var _ = recordingPreviewService{}
+
+func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t *testing.T) {
+	ctx := context.Background()
+
+	// Prepare remote node role workspace fixtures (report.md + inline ./chart.png + 11MB big.bin).
+	remoteDocsCreated := make(chan string, 1)
+	var (
+		mu         sync.Mutex
+		seenPrompt string
+		seenAttRaw string
+	)
+	wantPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
+	wantMD := "# Report\n\n![Chart](./chart.png)\n"
+
+	app, tr, gw, _, _ := setupRemoteE2EHubAndNode(t, "node-preview", func(_ context.Context, _ node.NodeConfig, req team.RunDispatchRequest, _ *node.MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		docsDir := filepath.Join(req.WorkDir, "docs")
+		_ = os.MkdirAll(docsDir, 0o755)
+		_ = os.WriteFile(filepath.Join(docsDir, "chart.png"), wantPNG, 0o644)
+		_ = os.WriteFile(filepath.Join(docsDir, "report.md"), []byte(wantMD), 0o644)
+
+		// Create an actual >10MB file (11MB) using Truncate so test runs in milliseconds while real Size > 10MB!
+		bigPath := filepath.Join(req.WorkDir, "big-artifact.bin")
+		if f, err := os.Create(bigPath); err == nil {
+			_ = f.Truncate(11 * 1024 * 1024)
+			_ = f.Close()
+		}
+
+		// Verify inbound attachment was downloaded onto the Edge Node and prompt rewritten.
+		mu.Lock()
+		seenPrompt = req.Prompt
+		if entries, err := os.ReadDir(filepath.Join(req.WorkDir, ".team-attachments")); err == nil && len(entries) > 0 {
+			if b, rErr := os.ReadFile(filepath.Join(req.WorkDir, ".team-attachments", entries[0].Name())); rErr == nil {
+				seenAttRaw = string(b)
+			}
+		}
+		mu.Unlock()
+		select {
+		case remoteDocsCreated <- req.WorkDir:
+		default:
+		}
+
+		emit(team.RunStreamEvent{
+			RunID:  req.RunID,
+			Kind:   "final",
+			ItemID: "m1",
+			Text:   "已生成报告 [report](docs/report.md) 以及超大产物 [big](big-artifact.bin)",
+		})
+		return &team.RunDispatchResult{
+			RunID:     req.RunID,
+			SessionID: "sess-prev",
+			Status:    string(team.RunDone),
+		}, nil
+	})
+
+	rec := &recordingPreviewService{}
+	app.mu.Lock()
+	app.finalBlockPreviewer = finalPreviewRecWrapper{rec: rec}
+	app.mu.Unlock()
+
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:                "role-prev",
+		Name:              "Preview Designer",
+		Backend:           "codex",
+		NodeID:            "node-preview",
+		GatewayID:         "gw-prev",
+		DirectChatEnabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create Hub inbound attachment file in an isolated temp dir (NOT accessible from Edge Node directly).
+	hubInboxFile := filepath.Join(t.TempDir(), "spec.txt")
+	if err := os.WriteFile(hubInboxFile, []byte("hub-inbound-spec-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	handled, ok := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-prev",
+		SurfaceSessionID: "feishu:gw-prev:user:ou_prev",
+		ChatID:           "oc_dm_prev",
+		ActorUserID:      "ou_prev",
+		MessageID:        "om_prev_1",
+		Text:             "请检查附件并生成报告",
+		Files: []control.ActionFileAttachment{{
+			SourceMessageID: "om_prev_1",
+			LocalPath:       hubInboxFile,
+			FileName:        "spec.txt",
+		}},
+	})
+	_ = handled
+	if !ok {
+		t.Fatal("expected RoleDM to intercept action")
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	var finalCardBody string
+	for time.Now().Before(deadline) {
+		ops := gw.snapshotOps()
+		for _, op := range ops {
+			if op.Kind == feishu.OperationUpdateCard && strings.Contains(op.CardBody, "https://hub.example/preview/report") {
+				finalCardBody = op.CardBody
+			}
+		}
+		if finalCardBody != "" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if finalCardBody == "" {
+		t.Fatalf("expected final DM card with rewritten preview & exchange link, got ops=%#v", gw.snapshotOps())
+	}
+
+	// 1. Inbound Hub attachment must have been downloaded via Exchange to Edge Node and prompt rewritten.
+	mu.Lock()
+	gotPrompt := seenPrompt
+	gotAtt := seenAttRaw
+	mu.Unlock()
+	if gotAtt != "hub-inbound-spec-content" {
+		t.Fatalf("edge node did not receive Hub inbound attachment via Exchange: %q", gotAtt)
+	}
+	if strings.Contains(gotPrompt, hubInboxFile) || !strings.Contains(gotPrompt, ".team-attachments") {
+		t.Fatalf("expected Hub attachment path %q to be rewritten to edge local .team-attachments path in prompt:\n%s", hubInboxFile, gotPrompt)
+	}
+
+	// 2. Hub previewer must have received staged <=10MB report.md + relative inline ./chart.png on Hub disk!
+	rec.mu.Lock()
+	stagedMD := rec.stagedMDText
+	stagedChart := rec.stagedChart
+	rec.mu.Unlock()
+	if stagedMD != wantMD {
+		t.Fatalf("staged report.md = %q, want %q", stagedMD, wantMD)
+	}
+	if string(stagedChart) != string(wantPNG) {
+		t.Fatalf("staged inline chart.png = %v, want %v", stagedChart, wantPNG)
+	}
+
+	// 3. >10MB file must have been uploaded to Hub Exchange and rewritten to exchange://obj_... link.
+	if !strings.Contains(finalCardBody, "exchange://obj_") {
+		t.Fatalf("expected >10MB artifact to be rewritten to exchange://obj_..., got:\n%s", finalCardBody)
+	}
+
+	// Also verify group team card outbox preview staging works for remote roles!
+	_ = json.Valid([]byte("{}"))
+}

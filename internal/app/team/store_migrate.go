@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 )
 
@@ -18,6 +20,11 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "max_concurrency", def: "INTEGER NOT NULL DEFAULT 1"},
 		{col: "system_prompt", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "direct_chat_enabled", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},
+		{col: "model_source", def: "TEXT NOT NULL DEFAULT 'node_local'"},
+		{col: "local_profile_name", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "hub_provider_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "binding_generation", def: "INTEGER NOT NULL DEFAULT 1"},
 	}
 	for _, m := range roleMigrations {
 		if err := ensureColumnTx(ctx, tx, "roles", m.col, m.def); err != nil {
@@ -32,6 +39,7 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "session_turn_count", def: "INTEGER NOT NULL DEFAULT 0"},
 		{col: "session_started_at", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "last_active_at", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "session_node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},
 	}
 	for _, m := range memberMigrations {
 		if err := ensureColumnTx(ctx, tx, "project_members", m.col, m.def); err != nil {
@@ -61,6 +69,9 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "status_card_created_at", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "doc_tab_id", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "owner_open_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "primary_workspace_node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},
+		{col: "git_relay_bare_dir", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "seed_object_id", def: "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, m := range projectMigrations {
 		if err := ensureColumnTx(ctx, tx, "projects", m.col, m.def); err != nil {
@@ -81,13 +92,41 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "git_branch", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "native_session_id", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "reject_count", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "assigned_node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},
+		{col: "blocked_reason", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "artifact_refs_json", def: "TEXT NOT NULL DEFAULT '[]'"},
 	}
 	for _, m := range taskMigrations {
 		if err := ensureColumnTx(ctx, tx, "tasks", m.col, m.def); err != nil {
 			return err
 		}
 	}
+
+	if err := ensureColumnTx(ctx, tx, "agent_runs", "node_id", "TEXT NOT NULL DEFAULT 'node:local'"); err != nil {
+		return err
+	}
+	if err := ensureLocalNodeRowTx(ctx, tx, formatTime(s.nowUTC())); err != nil {
+		return err
+	}
 	return backfillTaskNumbersTx(ctx, tx)
+}
+
+func ensureLocalNodeRowTx(ctx context.Context, tx *sql.Tx, nowStr string) error {
+	hostname, _ := os.Hostname()
+	hostname = strings.TrimSpace(hostname)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO nodes (
+			id, display_name, is_local, os, arch, hostname, status, last_heartbeat_at, created_at, updated_at
+		) VALUES (?, '本机节点 (Hub)', 1, ?, ?, ?, 'online', ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			is_local = 1,
+			os = excluded.os,
+			arch = excluded.arch,
+			hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE nodes.hostname END,
+			status = 'online',
+			updated_at = excluded.updated_at
+	`, LocalNodeID, runtime.GOOS, runtime.GOARCH, hostname, nowStr, nowStr, nowStr)
+	return err
 }
 
 func backfillTaskNumbersTx(ctx context.Context, tx *sql.Tx) error {

@@ -133,30 +133,40 @@ func (s *Store) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, *I
 		if err != nil {
 			return err
 		}
+		assignedNodeID := LocalNodeID
+		if strings.TrimSpace(req.OwnerRoleID) != "" {
+			if rRow, rErr := getRoleTx(ctx, tx, req.OwnerRoleID); rErr == nil {
+				assignedNodeID = NormalizeNodeID(rRow.NodeID)
+			}
+		}
 		task = Task{
-			ID:              NewID("task"),
-			TaskNumber:      taskNum,
-			ProjectID:       req.ProjectID,
-			ParentTaskID:    strings.TrimSpace(req.ParentTaskID),
-			Title:           req.Title,
-			Description:     strings.TrimSpace(req.Description),
-			OwnerRoleID:     req.OwnerRoleID,
-			AssigneeReason:  strings.TrimSpace(req.AssigneeReason),
-			SourceMsgID:     strings.TrimSpace(req.SourceMsgID),
-			ThreadRootMsgID: strings.TrimSpace(req.ThreadRootMsgID),
-			SpecVersion:     1,
-			Revision:        1,
-			Status:          TaskPending,
-			CreatedAt:       now,
-			UpdatedAt:       now,
+			ID:               NewID("task"),
+			TaskNumber:       taskNum,
+			ProjectID:        req.ProjectID,
+			ParentTaskID:     strings.TrimSpace(req.ParentTaskID),
+			Title:            req.Title,
+			Description:      strings.TrimSpace(req.Description),
+			OwnerRoleID:      req.OwnerRoleID,
+			AssignedNodeID:   assignedNodeID,
+			ArtifactRefsJSON: "[]",
+			AssigneeReason:   strings.TrimSpace(req.AssigneeReason),
+			SourceMsgID:      strings.TrimSpace(req.SourceMsgID),
+			ThreadRootMsgID:  strings.TrimSpace(req.ThreadRootMsgID),
+			SpecVersion:      1,
+			Revision:         1,
+			Status:           TaskPending,
+			CreatedAt:        now,
+			UpdatedAt:        now,
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO tasks (
 				id, task_number, project_id, parent_task_id, title, description, owner_role_id,
+				assigned_node_id, blocked_reason, artifact_refs_json,
 				assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id,
 				spec_version, revision, status, result_summary, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', ?, ?, ?, '', ?, ?, ?, '', ?, ?)
 		`, task.ID, task.TaskNumber, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
+			task.AssignedNodeID,
 			task.AssigneeReason, task.SourceMsgID, task.ThreadRootMsgID,
 			task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
 			return err

@@ -130,7 +130,7 @@ func (c *RoleDMController) TryHandleDirectAction(ctx context.Context, action con
 	}
 
 	role, err := c.store.GetRoleByGatewayID(ctx, gatewayID)
-	if err != nil || !role.DirectChatEnabled {
+	if err != nil {
 		return nil, false
 	}
 
@@ -172,7 +172,21 @@ func (c *RoleDMController) TryHandleDirectAction(ctx context.Context, action con
 		sessionKey = actorOpenID
 	}
 
+	// Bound role bots are strictly locked to their team persona: if direct chat is
+	// turned off, never fall back to free single-chat orchestrator.
+	if !role.DirectChatEnabled {
+		c.replyDirectChatDisabledCard(ctx, role, chatID, actorOpenID, action)
+		return nil, true
+	}
+
+	targetNodeID := team.NormalizeNodeID(role.NodeID)
+	nodeOnline := c.isNodeOnline(ctx, targetNodeID)
+
 	if isWS, arg := parseRoleDMWorkspaceCommand(action); isWS {
+		if strings.TrimSpace(arg) != "" && !nodeOnline {
+			c.replyNodeOfflineCard(ctx, role, targetNodeID, chatID, actorOpenID, action)
+			return nil, true
+		}
 		c.handleWorkspaceCommand(ctx, role, sessionKey, chatID, actorOpenID, action, arg)
 		return nil, true
 	}
@@ -191,6 +205,10 @@ func (c *RoleDMController) TryHandleDirectAction(ctx context.Context, action con
 		c.handleHelpCommand(ctx, role, chatID, actorOpenID, action)
 		return nil, true
 	case control.ActionTextMessage, control.ActionImageMessage, control.ActionFileMessage:
+		if !nodeOnline {
+			c.replyNodeOfflineCard(ctx, role, targetNodeID, chatID, actorOpenID, action)
+			return nil, true
+		}
 		content, attachmentsJSON, extracted := team.ExtractInboundActionContent(action)
 		if !extracted {
 			return nil, true
@@ -347,6 +365,7 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 	if strings.EqualFold(arg, "reset") || strings.EqualFold(arg, "default") {
 		stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
 		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+			r.NodeID = team.NormalizeNodeID(role.NodeID)
 			r.WorkDir = ""
 			r.NativeSessionID = ""
 		})
@@ -373,6 +392,7 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 
 	stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
 	c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+		r.NodeID = team.NormalizeNodeID(role.NodeID)
 		r.WorkDir = target
 		r.NativeSessionID = ""
 	})
@@ -383,7 +403,7 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action) {
 	stateDir := c.resolveStateDir()
 	roleHome, _ := team.EnsureRoleKitDirs(stateDir, role.ID)
-	rec := c.loadSessionRecord(role.ID, sessionKey)
+	rec := c.loadEffectiveSessionRecord(role, sessionKey)
 	workDir := c.effectiveWorkDir(roleHome, rec)
 	kit := team.InspectRoleKit(stateDir, role.ID)
 
@@ -409,8 +429,14 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 		backendLabel += "/" + strings.TrimSpace(role.ModelProfile)
 	}
 
+	nodeLabel := team.NormalizeNodeID(role.NodeID)
+	nodeStateText := "离线"
+	if c.isNodeOnline(ctx, nodeLabel) {
+		nodeStateText = "在线"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "- 角色：`%s`（%s）\n", role.Name, role.ID)
+	fmt.Fprintf(&b, "- 运行节点：`%s`（%s）\n", nodeLabel, nodeStateText)
 	fmt.Fprintf(&b, "- 模型后端：`%s`\n", backendLabel)
 	fmt.Fprintf(&b, "- 运行状态：%s · 已累计对话 %d 轮\n", runState, rec.TurnCount)
 	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDir)
@@ -556,7 +582,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, fmt.Sprintf("❌ %s · 初始化失败", role.Name), err.Error(), "error")
 		return false
 	}
-	rec := c.loadSessionRecord(role.ID, sessionKey)
+	rec := c.loadEffectiveSessionRecord(role, sessionKey)
 	workDir := c.effectiveWorkDir(roleHome, rec)
 
 	isFresh := strings.TrimSpace(rec.NativeSessionID) == ""
@@ -629,19 +655,25 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	})
 
 	launchReq := team.CarrierLaunchRequest{
-		InstanceID:     instanceID,
-		ProjectID:      roleDMProjectKey(sessionKey),
-		RoleID:         role.ID,
-		RunID:          runID,
-		Backend:        backend,
-		ModelProfile:   role.ModelProfile,
-		WorktreePath:   workDir,
-		SessionID:      rec.NativeSessionID,
-		IsFreshSession: isFresh,
-		RoleHomeDir:    roleHome,
-		IsDirectChat:   true,
-		StandingPrompt: standingPrompt,
-		Prompt:         fullPrompt,
+		InstanceID:          instanceID,
+		ProjectID:           roleDMProjectKey(sessionKey),
+		RoleID:              role.ID,
+		RunID:               runID,
+		NodeID:              team.NormalizeNodeID(role.NodeID),
+		ModelSource:         team.NormalizeModelSource(role.ModelSource),
+		LocalProfileName:    role.LocalProfileName,
+		HubProviderID:       role.HubProviderID,
+		PreviousSessionNode: rec.NodeID,
+		Backend:             backend,
+		ModelProfile:        role.ModelProfile,
+		WorktreePath:        workDir,
+		SessionID:           rec.NativeSessionID,
+		IsFreshSession:      isFresh,
+		AttachmentsJSON:     item.attachmentsJSON,
+		RoleHomeDir:         roleHome,
+		IsDirectChat:        true,
+		StandingPrompt:      standingPrompt,
+		Prompt:              fullPrompt,
 	}
 	pid, err := c.carrier.LaunchWithSink(runCtx, launchReq, sink)
 	if err != nil {
@@ -651,6 +683,9 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		}
 		c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, team.RunFailed, err.Error(), "")
 		return false
+	}
+	if remoteWD := c.carrier.SlotWorkDir(instanceID); remoteWD != "" {
+		workDir = remoteWD
 	}
 	if _, err := c.carrier.SendPrompt(runCtx, instanceID, rec.NativeSessionID, workDir, fullPrompt); err != nil {
 		_ = c.carrier.Stop(context.Background(), instanceID, pid, time.Second)
@@ -681,6 +716,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		c.mu.Unlock()
 		if sameSessionGen {
 			c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+				r.NodeID = team.NormalizeNodeID(role.NodeID)
 				if result.sessionID != "" {
 					r.NativeSessionID = result.sessionID
 				}
@@ -746,33 +782,45 @@ func (c *RoleDMController) rewriteRoleDMFinalBody(role team.Role, item roleDMQue
 		previewer := c.app.finalBlockPreviewer
 		shuttingDown := c.app.shuttingDown
 		c.app.mu.Unlock()
-		if previewer != nil && !shuttingDown {
-			var extraRoots []string
-			if strings.TrimSpace(roleHome) != "" {
-				extraRoots = []string{roleHome}
-			}
-			previewCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			result, err := previewer.RewriteFinalBlock(previewCtx, previewpkg.FinalBlockPreviewRequest{
-				GatewayID:        strings.TrimSpace(role.GatewayID),
-				SurfaceSessionID: strings.TrimSpace(item.surfaceID),
-				ChatID:           strings.TrimSpace(item.chatID),
-				ActorUserID:      strings.TrimSpace(item.actorOpenID),
-				WorkspaceRoot:    workDir,
-				ThreadCWD:        workDir,
-				ExtraRoots:       extraRoots,
-				PreviewGrantKey:  "team|dm|" + strings.TrimSpace(role.ID) + "|" + strings.TrimSpace(runID),
-				Block: render.Block{
-					Kind:  render.BlockAssistantMarkdown,
-					Final: true,
-					Text:  body,
-				},
-			})
-			cancel()
-			if strings.TrimSpace(result.Block.Text) != "" {
-				body = result.Block.Text
-			}
-			if err != nil {
-				log.Printf("role dm final block preview rewrite failed (continuing): role=%s chat=%s err=%v", role.ID, item.chatID, err)
+		if !shuttingDown {
+			previewCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			stagedDir, stagedBody, cleanup := c.stageRemotePreviewForDM(previewCtx, role, workDir, body)
+			defer cleanup()
+			body = stagedBody
+
+			if previewer != nil {
+				wsRoot := workDir
+				threadCWD := workDir
+				var extraRoots []string
+				if stagedDir != "" {
+					wsRoot = stagedDir
+					threadCWD = stagedDir
+					extraRoots = append(extraRoots, stagedDir)
+				} else if strings.TrimSpace(roleHome) != "" {
+					extraRoots = []string{roleHome}
+				}
+				result, err := previewer.RewriteFinalBlock(previewCtx, previewpkg.FinalBlockPreviewRequest{
+					GatewayID:        strings.TrimSpace(role.GatewayID),
+					SurfaceSessionID: strings.TrimSpace(item.surfaceID),
+					ChatID:           strings.TrimSpace(item.chatID),
+					ActorUserID:      strings.TrimSpace(item.actorOpenID),
+					WorkspaceRoot:    wsRoot,
+					ThreadCWD:        threadCWD,
+					ExtraRoots:       extraRoots,
+					PreviewGrantKey:  "team|dm|" + strings.TrimSpace(role.ID) + "|" + strings.TrimSpace(runID),
+					Block: render.Block{
+						Kind:  render.BlockAssistantMarkdown,
+						Final: true,
+						Text:  body,
+					},
+				})
+				if strings.TrimSpace(result.Block.Text) != "" {
+					body = result.Block.Text
+				}
+				if err != nil {
+					log.Printf("role dm final block preview rewrite failed (continuing): role=%s chat=%s err=%v", role.ID, item.chatID, err)
+				}
 			}
 		}
 	}

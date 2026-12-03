@@ -15,6 +15,7 @@ func (s *Store) CreateRun(ctx context.Context, run AgentRun) (AgentRun, error) {
 	if run.ProjectID == "" || run.RoleID == "" {
 		return AgentRun{}, ErrInvalidArgument
 	}
+	run.NodeID = NormalizeNodeID(run.NodeID)
 	if run.ID == "" {
 		run.ID = NewID("run")
 	}
@@ -49,11 +50,11 @@ func (s *Store) CreateRun(ctx context.Context, run AgentRun) (AgentRun, error) {
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO agent_runs (
-				id, project_id, role_id, task_id, carrier_instance_id,
+				id, project_id, role_id, task_id, node_id, carrier_instance_id,
 				native_session_id, native_turn_id, worktree_path, spec_version,
 				status, exit_reason, started_at, ended_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
-		`, run.ID, run.ProjectID, run.RoleID, run.TaskID, run.CarrierInstanceID,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+		`, run.ID, run.ProjectID, run.RoleID, run.TaskID, run.NodeID, run.CarrierInstanceID,
 			run.NativeSessionID, run.NativeTurnID, run.WorktreePath, run.SpecVersion,
 			string(run.Status), run.ExitReason, formatTime(run.StartedAt)); err != nil {
 			return err
@@ -114,18 +115,14 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status RunStatus, s
 
 func (s *Store) GetRun(ctx context.Context, runID string) (AgentRun, error) {
 	return queryOne(ctx, s, scanAgentRun, `
-		SELECT id, project_id, role_id, task_id, carrier_instance_id,
-		       native_session_id, native_turn_id, worktree_path, spec_version,
-		       status, exit_reason, started_at, ended_at
+		SELECT `+agentRunSelectColumns+`
 		FROM agent_runs WHERE id = ?
 	`, strings.TrimSpace(runID))
 }
 
 func (s *Store) ListActiveRuns(ctx context.Context, projectID string) ([]AgentRun, error) {
 	query := `
-		SELECT id, project_id, role_id, task_id, carrier_instance_id,
-		       native_session_id, native_turn_id, worktree_path, spec_version,
-		       status, exit_reason, started_at, ended_at
+		SELECT ` + agentRunSelectColumns + `
 		FROM agent_runs
 		WHERE status IN ('starting', 'running', 'stopping')
 	`
@@ -142,13 +139,14 @@ func scanAgentRun(r rowScanner) (AgentRun, error) {
 	var run AgentRun
 	var status, startedAt, endedAt string
 	err := r.Scan(
-		&run.ID, &run.ProjectID, &run.RoleID, &run.TaskID, &run.CarrierInstanceID,
+		&run.ID, &run.ProjectID, &run.RoleID, &run.TaskID, &run.NodeID, &run.CarrierInstanceID,
 		&run.NativeSessionID, &run.NativeTurnID, &run.WorktreePath, &run.SpecVersion,
 		&status, &run.ExitReason, &startedAt, &endedAt,
 	)
 	if err != nil {
 		return AgentRun{}, err
 	}
+	run.NodeID = NormalizeNodeID(run.NodeID)
 	run.Status = RunStatus(status)
 	run.StartedAt = parseTime(startedAt)
 	run.EndedAt = parseTime(endedAt)
@@ -203,9 +201,7 @@ func (s *Store) updateTaskSpecWithDecisions(ctx context.Context, req UpdateTaskS
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, project_id, role_id, task_id, carrier_instance_id,
-			       native_session_id, native_turn_id, worktree_path, spec_version,
-			       status, exit_reason, started_at, ended_at
+			SELECT `+agentRunSelectColumns+`
 			FROM agent_runs
 			WHERE task_id = ? AND status IN ('starting', 'running', 'stopping')
 		`, t.ID)

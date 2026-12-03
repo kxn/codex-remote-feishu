@@ -358,6 +358,11 @@ func (a *App) stopIngressAndServers() {
 	if a.pprofServer != nil {
 		_ = a.pprofServer.Close()
 	}
+	if nh := a.activeNodeHub(); nh != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = nh.Shutdown(shutCtx)
+		cancel()
+	}
 	a.mu.Lock()
 	a.toolRuntime.RemoveStateLocked()
 	a.clearWorkspaceSurfaceContextFilesLocked()

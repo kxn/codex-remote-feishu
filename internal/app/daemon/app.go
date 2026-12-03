@@ -21,6 +21,7 @@ import (
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
+	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -111,6 +112,9 @@ type App struct {
 	teamRuntimeMu        sync.Mutex
 	teamRuntime          *TeamRuntime
 	teamPrimaryGatewayFn func(string) string
+
+	nodeHubMu sync.RWMutex
+	nodeHub   *nodehub.Server
 
 	relayServer *http.Server
 	apiServer   *http.Server
@@ -443,6 +447,24 @@ func (a *App) Bind() error {
 	}
 
 	a.bindPprofListenerLocked()
+	if nh := a.activeNodeHub(); nh != nil {
+		if err := nh.Bind(); err != nil {
+			if createdRelay {
+				_ = a.relayListener.Close()
+				a.relayListener = nil
+			}
+			if a.apiListener != nil {
+				_ = a.apiListener.Close()
+				a.apiListener = nil
+			}
+			if a.toolRuntime.Listener != nil {
+				_ = a.toolRuntime.Listener.Close()
+				a.toolRuntime.Listener = nil
+				a.toolRuntime.RemoveStateLocked()
+			}
+			return err
+		}
+	}
 	return nil
 }
 
@@ -460,7 +482,7 @@ func (a *App) Run(ctx context.Context) error {
 	toolServer := a.toolRuntime.Server
 	a.listenMu.Unlock()
 
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 5)
 	// The setup page is opened before Run reaches this point. Start the API
 	// server before startup probes so local setup does not wait for them.
 	go func() {
@@ -496,6 +518,13 @@ func (a *App) Run(ctx context.Context) error {
 		go func() {
 			if err := pprofServer.Serve(pprofListener); err != nil && err != http.ErrServerClosed {
 				log.Printf("pprof server stopped: %v", err)
+			}
+		}()
+	}
+	if nh := a.activeNodeHub(); nh != nil {
+		go func() {
+			if err := nh.Serve(ctx); err != nil && err != http.ErrServerClosed {
+				errCh <- err
 			}
 		}()
 	}

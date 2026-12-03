@@ -133,6 +133,11 @@ func TestDetect(t *testing.T) {
 			want: Decision{Role: RoleTeamctl, Args: []string{"msg", "send", "--to", "group", "--text", "hi"}},
 		},
 		{
+			name: "node role",
+			args: []string{"node", "doctor"},
+			want: Decision{Role: RoleNode, Args: []string{"doctor"}},
+		},
+		{
 			name: "version role",
 			args: []string{"version"},
 			want: Decision{Role: RoleVersion},
@@ -699,5 +704,26 @@ func TestMainReportsSignalSetupError(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "signal setup error: bridge setup failed") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestMainDispatchesNodeRole(t *testing.T) {
+	var called []string
+	code := Main(Options{
+		Args:   []string{"node", "status", "--config", "/tmp/n.json"},
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+		Runners: RunnerSet{
+			RunNode: func(_ context.Context, args []string, _ io.Reader, _, _ io.Writer, _ string) error {
+				called = append([]string(nil), args...)
+				return nil
+			},
+		},
+	})
+	if code != 0 {
+		t.Fatalf("Main exitCode = %d, want 0", code)
+	}
+	if len(called) != 3 || called[0] != "status" || called[1] != "--config" || called[2] != "/tmp/n.json" {
+		t.Fatalf("unexpected RunNode args: %v", called)
 	}
 }

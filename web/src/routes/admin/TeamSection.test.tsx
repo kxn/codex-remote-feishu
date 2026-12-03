@@ -118,6 +118,7 @@ describe("TeamSection", () => {
       directChatEnabled: false,
       backend: "claude",
       modelProfile: "claude-dev",
+      nodeId: "node:local",
       gatewayId: "bot-2",
     });
   });
@@ -197,6 +198,7 @@ describe("TeamSection", () => {
       directChatEnabled: true,
       backend: "opencode",
       modelProfile: "oc-kimi",
+      nodeId: "node:local",
       gatewayId: "bot-2",
     });
 
@@ -711,5 +713,144 @@ describe("TeamSection", () => {
     expect(
       screen.getByRole("option", { name: "已删除的配置（cp_gone）" }),
     ).toBeInTheDocument();
+  });
+
+  it("selects execution node and prompts cutover confirmation modal on 409", async () => {
+    const user = userEvent.setup();
+    let attempt = 0;
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [],
+          projects: [],
+          nodes: [
+            { id: "node:local", displayName: "本机节点 (Hub)", isLocal: true, status: "online", online: true },
+            { id: "win-dev-01", displayName: "Windows-VS2022", isLocal: false, status: "online", online: true },
+          ],
+        },
+      },
+      "/api/admin/team/roles": (call) => {
+        attempt++;
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        if (attempt === 1 && !body.confirmResetSingleChat) {
+          return {
+            status: 409,
+            body: {
+              error: {
+                code: "confirm_reset_single_chat_required",
+                message: "该机器人曾运行过传统自由单聊模式，确认切换到团队角色？",
+              },
+            },
+          };
+        }
+        return {
+          body: {
+            role: {
+              id: "role-win",
+              name: body.name,
+              isLeader: false,
+              responsibilities: body.responsibilities,
+              backend: body.backend,
+              modelProfile: body.modelProfile,
+              nodeId: body.nodeId,
+              bindingGeneration: 1,
+              gatewayId: body.gatewayId,
+            },
+          },
+        };
+      },
+    });
+
+    render(<TeamSection {...makeTeamTestProps()} />);
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.type(screen.getByLabelText(/角色名称/), "Windows 构建员");
+    await user.selectOptions(screen.getByLabelText("运行节点"), "win-dev-01");
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "确认切换机器人至团队角色" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "确认并切换" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const postCalls = calls.filter((call) => call.method === "POST" && call.path === "/api/admin/team/roles");
+    expect(postCalls).toHaveLength(2);
+    expect(JSON.parse(String(postCalls[1]?.init?.body))).toMatchObject({
+      nodeId: "win-dev-01",
+      confirmResetSingleChat: true,
+    });
+  });
+
+  it("enforces API-key-only hub_dispatch providers and locks antigravity to node_local on remote nodes", async () => {
+    const user = userEvent.setup();
+    installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [],
+          projects: [],
+          nodes: [
+            {
+              id: "node:local",
+              displayName: "本机节点 (Hub)",
+              isLocal: true,
+              status: "online",
+              online: true,
+            },
+            {
+              id: "mac-studio",
+              displayName: "Mac Studio",
+              isLocal: false,
+              status: "online",
+              online: true,
+              backends: ["codex", "antigravity"],
+              localProfiles: {
+                codex: ["mac-fast"],
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    render(
+      <TeamSection
+        {...makeTeamTestProps()}
+        modelProviders={[
+          {
+            id: "prov-keyed",
+            revision: 1,
+            name: "Hub OpenAI Keyed",
+            protocol: "openai",
+            supportedBackends: ["codex"],
+            hasAPIKey: true,
+            referenceCount: 0,
+          },
+          {
+            id: "prov-oauth",
+            revision: 1,
+            name: "Hidden OAuth Provider",
+            protocol: "openai",
+            supportedBackends: ["codex"],
+            hasAPIKey: false,
+            referenceCount: 0,
+          },
+        ]}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /新增 AI 同事/ }));
+    await user.selectOptions(screen.getByLabelText("运行节点"), "mac-studio");
+
+    // Default node_local lists remote zero-secret profile names.
+    expect(screen.getByRole("option", { name: "mac-fast" })).toBeInTheDocument();
+
+    // Switching to hub_dispatch lists ONLY hasAPIKey=true providers (never OAuth/keyless).
+    await user.selectOptions(screen.getByLabelText("模型来源"), "hub_dispatch");
+    expect(screen.getByRole("option", { name: /Hub OpenAI Keyed/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Hidden OAuth Provider/ })).not.toBeInTheDocument();
+
+    // Switching backend to antigravity locks modelSource to node_local.
+    await user.selectOptions(screen.getByLabelText("对话后端"), "antigravity");
+    expect(screen.getByLabelText(/^模型来源/)).toBeDisabled();
+    expect(screen.getByLabelText(/^模型来源/)).toHaveValue("node_local");
   });
 });

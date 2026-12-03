@@ -13,28 +13,35 @@ import (
 )
 
 type CarrierLaunchRequest struct {
-	InstanceID     string
-	ProjectID      string
-	RoleID         string
-	TaskID         string
-	TaskIsolated   bool
-	RunID          string
-	Backend        agentproto.Backend
-	ModelProfile   string
-	WorktreePath   string
-	SessionID      string
-	IsFreshSession bool
-	ToolBaseURL    string
-	ToolToken      string
-	TokenFilePath  string
-	TeamctlPath    string
-	TeamBinDir     string
-	TeamHomeDir    string
-	RoleHomeDir    string
-	IsDirectChat   bool
-	RecycleReason  string
-	StandingPrompt string
-	Prompt         string
+	InstanceID          string
+	ProjectID           string
+	RoleID              string
+	TaskID              string
+	TaskIsolated        bool
+	RunID               string
+	NodeID              string
+	ModelSource         string
+	LocalProfileName    string
+	HubProviderID       string
+	PreviousSessionNode string
+	Backend             agentproto.Backend
+	ModelProfile        string
+	WorktreePath        string
+	GitBranch           string
+	SessionID           string
+	IsFreshSession      bool
+	AttachmentsJSON     string
+	ToolBaseURL         string
+	ToolToken           string
+	TokenFilePath       string
+	TeamctlPath         string
+	TeamBinDir          string
+	TeamHomeDir         string
+	RoleHomeDir         string
+	IsDirectChat        bool
+	RecycleReason       string
+	StandingPrompt      string
+	Prompt              string
 }
 
 type CarrierRuntime interface {
@@ -136,6 +143,10 @@ type Coordinator struct {
 	lastStallCheck    time.Time
 	stallSeq          int64
 	workspaceNoticeAt map[string]time.Time
+	exchangeBackend   ExchangeBackend
+	nodeOnlineFn      func(string) bool
+	remoteProviderFn  func(string) NodeProvider
+	workspaceBinderFn WorkspaceBinder
 }
 
 func NewCoordinator(
@@ -326,6 +337,12 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
 			}
+			if !c.isNodeOnline(role.NodeID) {
+				deferredIDs = append(deferredIDs, msg.ID)
+				c.deferTaskForOfflineNode(ctx, *msg, role.NodeID)
+				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
+				continue
+			}
 		}
 		if allowed, _ := c.guards.IsMessageDispatchAllowed(msg.ProjectID, msg.TargetRoleID, InboxMsgGuardKey(*msg), now); !allowed {
 			deferredIDs = append(deferredIDs, msg.ID)
@@ -339,7 +356,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		}
 		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
-			if errors.Is(err, ErrBackendUpgradeInProgress) {
+			if errors.Is(err, ErrBackendUpgradeInProgress) || errors.Is(err, ErrNodeOffline) {
 				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
 			}
@@ -414,12 +431,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 
 	runID := NewID("run")
+	targetNodeID := NormalizeNodeID(role.NodeID)
 	instanceID := fmt.Sprintf("team-%s-%s-%s", sanitizePathToken(project.ID, "proj"), sanitizePathToken(role.ID, "role"), sanitizePathToken(runID, "r"))
 	run, err := c.store.CreateRun(ctx, AgentRun{
 		ID:                runID,
 		ProjectID:         project.ID,
 		RoleID:            role.ID,
 		TaskID:            msg.TaskID,
+		NodeID:            targetNodeID,
 		CarrierInstanceID: instanceID,
 		NativeSessionID:   sessionID,
 		WorktreePath:      worktreePath,
@@ -435,12 +454,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		return err
 	}
 
-	stateDir := c.resolveStateDir()
-	teamBinDir, _ := EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
-	var teamHomeDir, roleHomeDir string
-	if stateDir != "" {
-		teamHomeDir, _ = EnsureProjectRoleHome(stateDir, project.ID, role.ID)
-		roleHomeDir, _ = EnsureRoleKitDirs(stateDir, role.ID)
+	var stateDir, teamBinDir, teamHomeDir, roleHomeDir string
+	if targetNodeID == LocalNodeID {
+		stateDir = c.resolveStateDir()
+		teamBinDir, _ = EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
+		if stateDir != "" {
+			teamHomeDir, _ = EnsureProjectRoleHome(stateDir, project.ID, role.ID)
+			roleHomeDir, _ = EnsureRoleKitDirs(stateDir, role.ID)
+		}
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
 	var candidates []Role
@@ -541,7 +562,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		mainDirtyBaseline     map[string]string
 		mainDirtyGuardEnabled bool
 	)
-	if !role.IsLeader && isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) {
+	if targetNodeID == LocalNodeID && !role.IsLeader && isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) {
 		mainDirtyBaseline, mainDirtyGuardEnabled = CaptureGitStatusSnapshot(ctx, project.WorkspaceRoot)
 	}
 
@@ -575,30 +596,42 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	c.NotifyStatusCard(project.ID, true)
 
+	prevSessionNode := NormalizeNodeID(member.SessionNodeID)
 	pid, err := c.runtime.Launch(ctx, CarrierLaunchRequest{
-		InstanceID:     instanceID,
-		ProjectID:      project.ID,
-		RoleID:         role.ID,
-		TaskID:         msg.TaskID,
-		TaskIsolated:   execCtx.taskIsolated,
-		RunID:          run.ID,
-		Backend:        backend,
-		ModelProfile:   role.ModelProfile,
-		WorktreePath:   worktreePath,
-		SessionID:      sessionID,
-		IsFreshSession: isFreshSession,
-		ToolBaseURL:    c.toolBaseURL(),
-		ToolToken:      token,
-		TokenFilePath:  tokenFilePath,
-		TeamctlPath:    c.cfg.TeamctlPath,
-		TeamBinDir:     teamBinDir,
-		TeamHomeDir:    teamHomeDir,
-		RoleHomeDir:    roleHomeDir,
-		RecycleReason:  recycleReason,
-		StandingPrompt: standingPrompt,
-		Prompt:         prompt,
+		InstanceID:          instanceID,
+		ProjectID:           project.ID,
+		RoleID:              role.ID,
+		TaskID:              msg.TaskID,
+		TaskIsolated:        execCtx.taskIsolated,
+		RunID:               run.ID,
+		NodeID:              targetNodeID,
+		ModelSource:         NormalizeModelSource(role.ModelSource),
+		LocalProfileName:    role.LocalProfileName,
+		HubProviderID:       role.HubProviderID,
+		PreviousSessionNode: prevSessionNode,
+		Backend:             backend,
+		ModelProfile:        role.ModelProfile,
+		WorktreePath:        worktreePath,
+		GitBranch:           execCtx.gitBranch,
+		SessionID:           sessionID,
+		IsFreshSession:      isFreshSession,
+		AttachmentsJSON:     msg.AttachmentsJSON,
+		ToolBaseURL:         c.toolBaseURL(),
+		ToolToken:           token,
+		TokenFilePath:       tokenFilePath,
+		TeamctlPath:         c.cfg.TeamctlPath,
+		TeamBinDir:          teamBinDir,
+		TeamHomeDir:         teamHomeDir,
+		RoleHomeDir:         roleHomeDir,
+		RecycleReason:       recycleReason,
+		StandingPrompt:      standingPrompt,
+		Prompt:              prompt,
 	})
 	if err != nil {
+		if errors.Is(err, ErrNodeOffline) {
+			c.deferLaunchForOfflineNode(ctx, handle, pid, targetNodeID)
+			return err
+		}
 		if errors.Is(err, ErrBackendUpgradeInProgress) {
 			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
 			return err

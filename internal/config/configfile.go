@@ -42,6 +42,7 @@ type AppConfig struct {
 	Admin          AdminSettings          `json:"admin"`
 	Tool           ToolSettings           `json:"tool,omitempty"`
 	ExternalAccess ExternalAccessSettings `json:"externalAccess,omitempty"`
+	NodeHub        NodeHubSettings        `json:"nodeHub,omitempty"`
 	Wrapper        WrapperSettings        `json:"wrapper"`
 	Codex          CodexSettings          `json:"codex,omitempty"`
 	Claude         ClaudeSettings         `json:"claude,omitempty"`
@@ -200,6 +201,7 @@ func DefaultAppConfig() AppConfig {
 			CodexRealBinary: "codex",
 			NameMode:        "workspace_basename",
 		},
+		NodeHub: DefaultNodeHubSettings(),
 		Storage: StorageSettings{
 			PreviewRootFolderName: defaultPreviewRootName,
 		},
@@ -239,6 +241,9 @@ func WriteAppConfig(path string, cfg AppConfig) error {
 		return err
 	}
 	if err := ValidateDeepSeekProfiles(cfg.DeepSeek.Profiles); err != nil {
+		return err
+	}
+	if err := ValidateNodeHubSettings(cfg.NodeHub); err != nil {
 		return err
 	}
 	cfg = cfg.normalized()
@@ -311,6 +316,9 @@ func readConfigFile(path string) (AppConfig, error) {
 	}
 	if err := ValidateDeepSeekProfiles(cfg.DeepSeek.Profiles); err != nil {
 		return AppConfig{}, fmt.Errorf("validate deepseek profile catalog %s: %w", path, err)
+	}
+	if err := ValidateNodeHubSettings(cfg.NodeHub); err != nil {
+		return AppConfig{}, fmt.Errorf("validate node hub settings %s: %w", path, err)
 	}
 	return cfg.normalized(), nil
 }
@@ -476,6 +484,7 @@ func (cfg AppConfig) normalized() AppConfig {
 	if strings.TrimSpace(cfg.Storage.PreviewRootFolderName) == "" {
 		cfg.Storage.PreviewRootFolderName = defaults.Storage.PreviewRootFolderName
 	}
+	cfg.NodeHub = cfg.NodeHub.normalized()
 
 	return cfg
 }

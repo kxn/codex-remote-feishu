@@ -1,0 +1,462 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+)
+
+type PairOptions struct {
+	HubBaseURL            string
+	PairingToken          string
+	NodeID                string
+	DisplayName           string
+	ConfigPath            string
+	TLSInsecureSkipVerify bool
+	AgentVersion          string
+}
+
+func Pair(ctx context.Context, opts PairOptions) (NodeConfig, error) {
+	hubURL := strings.TrimRight(strings.TrimSpace(opts.HubBaseURL), "/")
+	token := strings.TrimSpace(opts.PairingToken)
+	nodeID := strings.TrimSpace(opts.NodeID)
+	if hubURL == "" || token == "" {
+		return NodeConfig{}, fmt.Errorf("hub URL and pairing token are required")
+	}
+	caps := DiscoverCapabilities(ctx, nodeID, opts.AgentVersion)
+	reqPayload := nodehub.PairRequest{
+		PairingToken:  token,
+		NodeID:        nodeID,
+		DisplayName:   strings.TrimSpace(opts.DisplayName),
+		OS:            caps.OS,
+		Arch:          caps.Arch,
+		Hostname:      caps.Hostname,
+		AgentVersion:  opts.AgentVersion,
+		Backends:      caps.Backends,
+		LocalProfiles: caps.LocalProfiles,
+	}
+	body, err := json.Marshal(reqPayload)
+	if err != nil {
+		return NodeConfig{}, err
+	}
+
+	httpClient := newHTTPClient(opts.TLSInsecureSkipVerify, 15*time.Second)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hubURL+nodehub.PairPath, bytes.NewReader(body))
+	if err != nil {
+		return NodeConfig{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return NodeConfig{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		var errBody map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		return NodeConfig{}, fmt.Errorf("pairing failed (%d): %v", resp.StatusCode, errBody)
+	}
+	var paired nodehub.PairResponse
+	if err := json.NewDecoder(resp.Body).Decode(&paired); err != nil {
+		return NodeConfig{}, fmt.Errorf("decode pairing response: %w", err)
+	}
+
+	cfg := NodeConfig{
+		NodeID:                paired.NodeID,
+		DisplayName:           strings.TrimSpace(opts.DisplayName),
+		HubBaseURL:            hubURL,
+		NodeSecret:            paired.NodeSecret,
+		TLSInsecureSkipVerify: opts.TLSInsecureSkipVerify,
+	}.Normalized(opts.ConfigPath)
+	if err := SaveNodeConfig(opts.ConfigPath, cfg); err != nil {
+		return NodeConfig{}, err
+	}
+	return cfg, nil
+}
+
+type Agent struct {
+	cfg             NodeConfig
+	agentVersion    string
+	runMgr          *RunManager
+	portAllowlist   *PortAllowlist
+	harnessUpgrader HarnessUpgrader
+	writeMu         sync.Mutex
+}
+
+func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
+	normalized := cfg.Normalized("")
+	return &Agent{
+		cfg:           normalized,
+		agentVersion:  strings.TrimSpace(agentVersion),
+		runMgr:        NewRunManager(normalized, nil),
+		portAllowlist: NewPortAllowlist(),
+	}
+}
+
+func (a *Agent) SetExecutor(exec RunExecutor) {
+	if a != nil && a.runMgr != nil {
+		a.runMgr.SetExecutor(exec)
+	}
+}
+
+func (a *Agent) PortAllowlist() *PortAllowlist {
+	if a == nil {
+		return nil
+	}
+	return a.portAllowlist
+}
+
+func (a *Agent) SetHarnessUpgrader(fn HarnessUpgrader) {
+	if a != nil {
+		a.harnessUpgrader = fn
+	}
+}
+
+func (a *Agent) RunManager() *RunManager {
+	if a == nil {
+		return nil
+	}
+	return a.runMgr
+}
+
+func (a *Agent) Run(ctx context.Context) error {
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := a.connectAndServeOnce(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_ = err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
+}
+
+func (a *Agent) connectAndServeOnce(ctx context.Context) error {
+	wsURL := hubWSURL(a.cfg.HubBaseURL) + nodehub.WSPath
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 15 * time.Second,
+	}
+	if a.cfg.TLSInsecureSkipVerify {
+		dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	headers := http.Header{}
+	headers.Set(nodehub.HeaderNodeID, a.cfg.NodeID)
+	headers.Set(nodehub.HeaderAuthorization, "Bearer "+a.cfg.NodeSecret)
+
+	conn, _, err := dialer.DialContext(ctx, wsURL, headers)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	connCtx, cancelConn := context.WithCancel(ctx)
+	defer cancelConn()
+
+	go func() {
+		<-connCtx.Done()
+		_ = conn.Close()
+	}()
+
+	caps := DiscoverCapabilities(connCtx, a.cfg.NodeID, a.agentVersion)
+	regEnv, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, "reg-initial", nodehub.MethodNodeRegister, a.cfg.NodeID, nodehub.RegisterPayload{
+		OS:            caps.OS,
+		Arch:          caps.Arch,
+		Hostname:      caps.Hostname,
+		AgentVersion:  a.agentVersion,
+		DisplayName:   a.cfg.DisplayName,
+		Backends:      caps.Backends,
+		LocalProfiles: caps.LocalProfiles,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if err := a.writeJSON(conn, regEnv); err != nil {
+		return err
+	}
+
+	hbSec := a.cfg.HeartbeatIntervalSec
+	if hbSec <= 0 {
+		hbSec = DefaultHeartbeatSec
+	}
+	go a.heartbeatLoop(connCtx, conn, time.Duration(hbSec)*time.Second)
+
+	for {
+		var env nodehub.Envelope
+		if err := conn.ReadJSON(&env); err != nil {
+			return err
+		}
+		switch env.Type {
+		case nodehub.EnvelopePing:
+			if pong, pErr := nodehub.NewEnvelope(nodehub.EnvelopePong, env.ID, "", a.cfg.NodeID, nil, nil); pErr == nil {
+				_ = a.writeJSON(conn, pong)
+			}
+		case nodehub.EnvelopeReq:
+			go a.handleRPCRequest(connCtx, conn, env)
+		}
+	}
+}
+
+func (a *Agent) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var seq int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			seq++
+			caps := DiscoverCapabilities(ctx, a.cfg.NodeID, a.agentVersion)
+			env, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, fmt.Sprintf("hb-%d", seq), nodehub.MethodNodeHeartbeat, a.cfg.NodeID, nodehub.HeartbeatPayload{
+				AgentVersion:  a.agentVersion,
+				Backends:      caps.Backends,
+				LocalProfiles: caps.LocalProfiles,
+				ActiveRuns:    a.runMgr.ActiveCount(),
+			}, nil)
+			if err != nil {
+				continue
+			}
+			if err := a.writeJSON(conn, env); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env nodehub.Envelope) {
+	var respPayload any
+	var rpcErr *nodehub.RPCError
+
+	switch env.Method {
+	case nodehub.MethodNodeDoctor:
+		rep := RunDoctor(ctx, a.cfg, a.agentVersion)
+		respPayload = rep
+	case nodehub.MethodWorkspaceValidate:
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			probe, pErr := ValidateWorkspaceLocal(ctx, req.Path)
+			if pErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "VALIDATE_FAILED", Message: pErr.Error()}
+			} else {
+				respPayload = probe
+			}
+		}
+	case nodehub.MethodProcs:
+		respPayload = a.runMgr.ListProcs()
+	case nodehub.MethodRunPrepare:
+		var req team.PrepareRunRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, pErr := PrepareRunContext(ctx, a.cfg, req)
+			if pErr != nil {
+				code := "PREPARE_FAILED"
+				if strings.Contains(pErr.Error(), ErrOAuthDispatchForbidden.Error()) {
+					code = ErrOAuthDispatchForbidden.Error()
+				}
+				rpcErr = &nodehub.RPCError{Code: code, Message: pErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodRunStart:
+		var req team.RunDispatchRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			_, _, sErr := a.runMgr.StartRun(ctx, req, func(ev team.RunStreamEvent) {
+				if frame, fErr := nodehub.NewEnvelope(nodehub.EnvelopeEvent, "", nodehub.MethodRunStream, a.cfg.NodeID, ev, nil); fErr == nil {
+					_ = a.writeJSON(conn, frame)
+				}
+			})
+			if sErr != nil {
+				code := "RUN_START_FAILED"
+				if strings.Contains(sErr.Error(), ErrOAuthDispatchForbidden.Error()) {
+					code = ErrOAuthDispatchForbidden.Error()
+				}
+				rpcErr = &nodehub.RPCError{Code: code, Message: sErr.Error()}
+			} else {
+				respPayload = map[string]any{"accepted": true, "run_id": req.RunID}
+			}
+		}
+	case nodehub.MethodRunCancel:
+		var req struct {
+			RunID  string `json:"run_id"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			canceled := a.runMgr.CancelRun(req.RunID, req.Reason)
+			respPayload = map[string]any{"canceled": canceled, "run_id": req.RunID}
+		}
+	case nodehub.MethodPreviewFetchRefs:
+		var req team.PreviewFetchRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, fErr := FetchPreviewRefs(ctx, a.cfg, req)
+			if fErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "PREVIEW_FETCH_FAILED", Message: fErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodGitVerify:
+		var req team.GitVerifyRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, vErr := RunGitVerify(ctx, req)
+			if vErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "GIT_VERIFY_FAILED", Message: vErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodGitBootstrap:
+		var req team.GitBootstrapRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, bErr := BootstrapRemoteGitRepo(ctx, a.cfg, req)
+			if bErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "GIT_BOOTSTRAP_FAILED", Message: bErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodSeedPackage:
+		var req team.SeedPackageRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, sErr := PackageAndUploadSeed(ctx, a.cfg, req)
+			if sErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "SEED_PACKAGE_FAILED", Message: sErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodLogsTail:
+		var req team.LogTailRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			lines, lErr := TailLogs(a.cfg, req)
+			if lErr != nil {
+				rpcErr = &nodehub.RPCError{Code: "LOGS_TAIL_FAILED", Message: lErr.Error()}
+			} else {
+				respPayload = map[string]any{"lines": lines}
+			}
+		}
+	case nodehub.MethodRunBundle:
+		var req struct {
+			RunID string `json:"run_id"`
+		}
+		if len(env.Payload) > 0 {
+			_ = json.Unmarshal(env.Payload, &req)
+		}
+		ref, bErr := ExportRunBundle(ctx, a.cfg, a.runMgr, a.agentVersion, req.RunID)
+		if bErr != nil {
+			rpcErr = &nodehub.RPCError{Code: "RUN_BUNDLE_FAILED", Message: bErr.Error()}
+		} else {
+			respPayload = ref
+		}
+	case nodehub.MethodHarnessUpgrade:
+		var req team.HarnessUpgradeRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, uErr := UpgradeHarness(ctx, a.cfg, a.runMgr, a.harnessUpgrader, req)
+			if uErr != nil {
+				code := "UPGRADE_FAILED"
+				if strings.Contains(uErr.Error(), ErrBackendBusy.Error()) {
+					code = ErrBackendBusy.Error()
+				}
+				rpcErr = &nodehub.RPCError{Code: code, Message: uErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	case nodehub.MethodHTTPProxy:
+		var req nodehub.HTTPProxyRequest
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
+		} else {
+			res, pErr := HandleHTTPProxy(ctx, a.portAllowlist, req)
+			if pErr != nil {
+				code := "HTTP_PROXY_FAILED"
+				if strings.Contains(pErr.Error(), ErrPortNotAllowed.Error()) {
+					code = ErrPortNotAllowed.Error()
+				}
+				rpcErr = &nodehub.RPCError{Code: code, Message: pErr.Error()}
+			} else {
+				respPayload = res
+			}
+		}
+	default:
+		rpcErr = &nodehub.RPCError{Code: "NOT_IMPLEMENTED", Message: "method not implemented on node yet: " + env.Method}
+	}
+
+	if env.ID != "" {
+		reply, err := nodehub.NewEnvelope(nodehub.EnvelopeResp, env.ID, env.Method, a.cfg.NodeID, respPayload, rpcErr)
+		if err == nil {
+			_ = a.writeJSON(conn, reply)
+		}
+	}
+}
+
+func (a *Agent) writeJSON(conn *websocket.Conn, v any) error {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+	return conn.WriteJSON(v)
+}
+
+func hubWSURL(httpBase string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(httpBase), "/")
+	switch {
+	case strings.HasPrefix(trimmed, "https://"):
+		return "wss://" + strings.TrimPrefix(trimmed, "https://")
+	case strings.HasPrefix(trimmed, "http://"):
+		return "ws://" + strings.TrimPrefix(trimmed, "http://")
+	default:
+		return trimmed
+	}
+}
+
+func newHTTPClient(insecure bool, timeout time.Duration) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if insecure {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}
+}

@@ -1,0 +1,488 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/surfaceresume"
+	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
+	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
+)
+
+type adminNodeSummary struct {
+	ID              string              `json:"id"`
+	DisplayName     string              `json:"displayName,omitempty"`
+	IsLocal         bool                `json:"isLocal"`
+	OS              string              `json:"os,omitempty"`
+	Arch            string              `json:"arch,omitempty"`
+	Hostname        string              `json:"hostname,omitempty"`
+	AgentVersion    string              `json:"agentVersion,omitempty"`
+	Backends        []string            `json:"backends,omitempty"`
+	LocalProfiles   map[string][]string `json:"localProfiles,omitempty"`
+	Status          team.NodeStatus     `json:"status"`
+	Online          bool                `json:"online"`
+	LastHeartbeatAt *time.Time          `json:"lastHeartbeatAt,omitempty"`
+	UpdatedAt       time.Time           `json:"updatedAt"`
+}
+
+type adminNodesListResponse struct {
+	NodeHubEnabled bool               `json:"nodeHubEnabled"`
+	ListenAddr     string             `json:"listenAddr,omitempty"`
+	BaseURL        string             `json:"baseURL,omitempty"`
+	Nodes          []adminNodeSummary `json:"nodes"`
+}
+
+type adminNodesPairingTokenRequest struct {
+	HintNodeID  string `json:"hintNodeId,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	TTLMinutes  int    `json:"ttlMinutes,omitempty"`
+}
+
+type adminNodesPairingTokenResponse struct {
+	Token      string    `json:"token"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	HubBaseURL string    `json:"hubBaseURL"`
+	Command    string    `json:"command"`
+}
+
+func (a *App) ConfigureNodeHub(cfg config.NodeHubSettings) error {
+	if a == nil {
+		return nil
+	}
+	if !cfg.Enabled {
+		a.nodeHubMu.Lock()
+		prev := a.nodeHub
+		a.nodeHub = nil
+		a.nodeHubMu.Unlock()
+		if prev != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = prev.Shutdown(shutCtx)
+			cancel()
+		}
+		return nil
+	}
+
+	var store *team.Store
+	tr := a.activeTeamRuntime()
+	if tr != nil {
+		store = tr.Store
+	}
+	srv, err := nodehub.NewServer(cfg, store, http.HandlerFunc(a.serveTeamToolHTTP))
+	if err != nil {
+		return err
+	}
+	a.nodeHubMu.Lock()
+	prev := a.nodeHub
+	a.nodeHub = srv
+	a.nodeHubMu.Unlock()
+	if tr != nil {
+		a.attachNodeHubToTeamRuntime(tr)
+	}
+	if prev != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = prev.Shutdown(shutCtx)
+		cancel()
+	}
+	return nil
+}
+
+func (a *App) attachNodeHubToTeamRuntime(tr *TeamRuntime) {
+	if a == nil || tr == nil {
+		return
+	}
+	nh := a.activeNodeHub()
+	if nh == nil {
+		return
+	}
+	if tr.Exchange != nil {
+		nh.AttachExchangeRoutes(func(mux *http.ServeMux, wrap func(http.HandlerFunc) http.HandlerFunc) {
+			exchange.MountNodeRoutes(mux, wrap, tr.Exchange)
+		})
+	}
+	stateDir := strings.TrimSpace(a.snapshotHeadlessRuntime().Paths.StateDir)
+	if stateDir == "" && tr.Workspaces != nil {
+		stateDir = strings.TrimSpace(tr.Workspaces.StateDir())
+	}
+	if stateDir != "" && (nh.Settings().GitRelay.Enabled == nil || *nh.Settings().GitRelay.Enabled) {
+		relay := nodehub.NewGitRelay(filepath.Join(stateDir, "git-relay"), false)
+		nh.AttachGitRelay(relay)
+	}
+	if tr.Carrier != nil {
+		nh.Registry().SetRunStreamHandler(tr.Carrier.HandleRemoteStreamEvent)
+	}
+	nh.Registry().SetNodeLifecycleHooks(
+		func(nodeID string) {
+			if tr.Coordinator != nil {
+				tr.Coordinator.WakeWaitingNode(context.Background(), nodeID)
+			}
+		},
+		func(nodeID string) {
+			if tr.Carrier != nil {
+				tr.Carrier.HandleRemoteNodeOffline(nodeID)
+			}
+		},
+	)
+	if tr.Coordinator != nil {
+		tr.Coordinator.SetNodeOnlineChecker(func(nodeID string) bool {
+			return nh.Registry().IsOnline(nodeID)
+		})
+		tr.Coordinator.SetRemoteProviderLookup(func(nodeID string) team.NodeProvider {
+			return nodehub.NewRemoteNodeProvider(nodeID, nh.Registry(), nh.BaseURL())
+		})
+		tr.Coordinator.SetWorkspaceBinder(a.bindProjectWorkspace)
+	}
+}
+
+func (a *App) activeNodeHub() *nodehub.Server {
+	if a == nil {
+		return nil
+	}
+	a.nodeHubMu.RLock()
+	defer a.nodeHubMu.RUnlock()
+	return a.nodeHub
+}
+
+func (a *App) buildAdminNodeSummaries(ctx context.Context, store *team.Store) ([]adminNodeSummary, error) {
+	if store == nil {
+		return []adminNodeSummary{}, nil
+	}
+	records, err := store.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nh := a.activeNodeHub()
+	out := make([]adminNodeSummary, 0, len(records))
+	for _, n := range records {
+		var backends []string
+		_ = json.Unmarshal([]byte(n.BackendsJSON), &backends)
+		var localProfiles map[string][]string
+		_ = json.Unmarshal([]byte(n.LocalProfilesJSON), &localProfiles)
+
+		online := n.IsLocal || n.ID == team.LocalNodeID
+		if !online && nh != nil {
+			online = nh.Registry().IsOnline(n.ID)
+		} else if !online && n.Status == team.NodeOnline {
+			online = true
+		}
+		status := n.Status
+		if online {
+			status = team.NodeOnline
+		} else if status == "" {
+			status = team.NodeOffline
+		}
+		var hbPtr *time.Time
+		if !n.LastHeartbeatAt.IsZero() {
+			t := n.LastHeartbeatAt
+			hbPtr = &t
+		}
+		out = append(out, adminNodeSummary{
+			ID:              n.ID,
+			DisplayName:     n.DisplayName,
+			IsLocal:         n.IsLocal || n.ID == team.LocalNodeID,
+			OS:              n.OS,
+			Arch:            n.Arch,
+			Hostname:        n.Hostname,
+			AgentVersion:    n.AgentVersion,
+			Backends:        backends,
+			LocalProfiles:   localProfiles,
+			Status:          status,
+			Online:          online,
+			LastHeartbeatAt: hbPtr,
+			UpdatedAt:       n.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *App) handleAdminNodesList(w http.ResponseWriter, r *http.Request) {
+	tr, ok := a.requireTeamRuntime(w)
+	if !ok {
+		return
+	}
+	nodes, err := a.buildAdminNodeSummaries(r.Context(), tr.Store)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "nodes_query_failed",
+			Message: "读取节点列表失败。",
+			Details: err.Error(),
+		})
+		return
+	}
+	nh := a.activeNodeHub()
+	resp := adminNodesListResponse{
+		NodeHubEnabled: nh != nil,
+		Nodes:          nodes,
+	}
+	if nh != nil {
+		resp.ListenAddr = nh.Addr()
+		resp.BaseURL = nh.BaseURL()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *App) handleAdminNodesPairingToken(w http.ResponseWriter, r *http.Request) {
+	nh := a.activeNodeHub()
+	if nh == nil {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "node_hub_disabled",
+			Message: "未启用 Hub 多机节点服务（请先在配置中开启 nodeHub.enabled）。",
+		})
+		return
+	}
+	var req adminNodesPairingTokenRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSONBody(r, &req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, apiError{
+				Code:    "invalid_request",
+				Message: "请求格式不正确。",
+				Details: err.Error(),
+			})
+			return
+		}
+	}
+	ttl := nodehub.DefaultPairingTokenTTL
+	if req.TTLMinutes > 0 {
+		ttl = time.Duration(req.TTLMinutes) * time.Minute
+	}
+	rec, err := nh.Pairing().Issue(ttl, req.HintNodeID, req.DisplayName)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "pairing_issue_failed",
+			Message: "生成节点配对令牌失败。",
+			Details: err.Error(),
+		})
+		return
+	}
+	baseURL := nh.BaseURL()
+	cmd := fmt.Sprintf("codex-remote node pair --hub %s --token %s", baseURL, rec.Token)
+	if rec.HintNodeID != "" {
+		cmd += fmt.Sprintf(" --node-id %s", rec.HintNodeID)
+	}
+	writeJSON(w, http.StatusOK, adminNodesPairingTokenResponse{
+		Token:      rec.Token,
+		ExpiresAt:  rec.ExpiresAt,
+		HubBaseURL: baseURL,
+		Command:    cmd,
+	})
+}
+
+func (a *App) handleAdminNodeDelete(w http.ResponseWriter, r *http.Request) {
+	tr, ok := a.requireTeamRuntime(w)
+	if !ok {
+		return
+	}
+	nodeID := strings.TrimSpace(r.PathValue("id"))
+	if nodeID == "" {
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_request", Message: "缺少节点 ID。"})
+		return
+	}
+	if nodeID == team.LocalNodeID {
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: "cannot_delete_local_node", Message: "内置本机节点 node:local 不可删除。"})
+		return
+	}
+	err := tr.Store.DeleteNode(r.Context(), nodeID)
+	switch {
+	case errors.Is(err, team.ErrConflict):
+		writeAPIError(w, http.StatusConflict, apiError{
+			Code:    "node_in_use",
+			Message: "该节点仍绑定了团队角色，请先解绑或迁移对应角色后再删除。",
+			Details: err.Error(),
+		})
+	case errors.Is(err, team.ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, apiError{Code: "node_not_found", Message: "未找到指定节点。"})
+	case errors.Is(err, team.ErrForbidden):
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: "cannot_delete_local_node", Message: err.Error()})
+	case err != nil:
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "node_delete_failed",
+			Message: "删除节点失败。",
+			Details: err.Error(),
+		})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}
+}
+
+func (a *App) handleAdminExchangeStats(w http.ResponseWriter, r *http.Request) {
+	tr, ok := a.requireTeamRuntime(w)
+	if !ok {
+		return
+	}
+	if tr.Exchange == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "exchange_unavailable", Message: "文件交换区尚未启用。"})
+		return
+	}
+	stats, err := tr.Exchange.UsageStats(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "exchange_stats_failed", Message: "获取存储用量失败。", Details: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (a *App) handleAdminExchangeGC(w http.ResponseWriter, r *http.Request) {
+	tr, ok := a.requireTeamRuntime(w)
+	if !ok {
+		return
+	}
+	if tr.Exchange == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "exchange_unavailable", Message: "文件交换区尚未启用。"})
+		return
+	}
+	rep, err := tr.Exchange.RunGC(r.Context(), time.Now().UTC())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "exchange_gc_failed", Message: "清理过期交换对象失败。", Details: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (a *App) inspectSingleChatGatewayState(gatewayID string) (int, []string) {
+	gatewayID = canonicalGatewayID(gatewayID)
+	if a == nil || gatewayID == "" {
+		return 0, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	surfaces := map[string]bool{}
+	workspacesSet := map[string]bool{}
+	if a.surfaceResumeRuntime.store != nil {
+		for surfaceID, entry := range a.surfaceResumeRuntime.store.Entries() {
+			if matchSurfaceGateway(entry.GatewayID, surfaceID, gatewayID) {
+				surfaces[surfaceID] = true
+				if cwd := strings.TrimSpace(entry.ResumeThreadCWD); cwd != "" {
+					workspacesSet[cwd] = true
+				} else if wk := strings.TrimSpace(entry.ResumeWorkspaceKey); wk != "" {
+					workspacesSet[wk] = true
+				}
+			}
+		}
+	}
+	if a.service != nil {
+		for _, surfaceID := range a.service.GatewaySurfaceIDs(gatewayID) {
+			surfaces[surfaceID] = true
+		}
+	}
+	workspaces := make([]string, 0, len(workspacesSet))
+	for ws := range workspacesSet {
+		workspaces = append(workspaces, ws)
+	}
+	sort.Strings(workspaces)
+	return len(surfaces), workspaces
+}
+
+func (a *App) resetSingleChatGatewayState(gatewayID string) error {
+	gatewayID = canonicalGatewayID(gatewayID)
+	if a == nil || gatewayID == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	removedSurfaceIDs := make([]string, 0)
+	if a.surfaceResumeRuntime.store != nil {
+		entries := a.surfaceResumeRuntime.store.Entries()
+		changed := false
+		for surfaceID, entry := range entries {
+			if matchSurfaceGateway(entry.GatewayID, surfaceID, gatewayID) {
+				removedSurfaceIDs = append(removedSurfaceIDs, surfaceID)
+				delete(entries, surfaceID)
+				changed = true
+			}
+		}
+		if changed {
+			if err := a.surfaceResumeRuntime.store.ReplaceAll(entries); err != nil {
+				return fmt.Errorf("clear surface resume state for gateway %s: %w", gatewayID, err)
+			}
+		}
+	}
+	if a.botCapabilitySettingsState.store != nil {
+		settings := a.botCapabilitySettingsState.store.Entries()
+		filtered := make([]state.BotCapabilitySettingsRecord, 0, len(settings))
+		for _, rec := range settings {
+			if state.BotCapabilitySettingsKey(rec.GatewayID) != state.BotCapabilitySettingsKey(gatewayID) {
+				filtered = append(filtered, rec)
+			}
+		}
+		if err := a.botCapabilitySettingsState.store.ReplaceAll(filtered); err != nil {
+			return fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
+		}
+	}
+	if a.service != nil {
+		removedSurfaceIDs = append(removedSurfaceIDs, a.service.PurgeGatewayIdentityState(gatewayID)...)
+	}
+	a.refreshFeishuPrimaryGatewaySnapshotLocked()
+	a.purgeSingleChatGatewayRuntimeStateLocked(gatewayID, removedSurfaceIDs)
+	return nil
+}
+
+func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surfaceIDs []string) {
+	surfaceSet := make(map[string]bool, len(surfaceIDs))
+	addSurface := func(surfaceID string) {
+		surfaceID = strings.TrimSpace(surfaceID)
+		if surfaceID == "" {
+			return
+		}
+		if matchSurfaceGateway("", surfaceID, gatewayID) {
+			surfaceSet[surfaceID] = true
+		}
+	}
+	for _, surfaceID := range surfaceIDs {
+		addSurface(surfaceID)
+	}
+	for surfaceID := range a.surfaceResumeRuntime.recovery {
+		addSurface(surfaceID)
+	}
+	for surfaceID := range a.surfaceResumeRuntime.vscodeResumeNotices {
+		addSurface(surfaceID)
+	}
+	for surfaceID := range a.pendingGlobalRuntimeNotices {
+		addSurface(surfaceID)
+	}
+	for surfaceID := range a.recentGlobalRuntimeNotices {
+		addSurface(surfaceID)
+	}
+	for surfaceID := range surfaceSet {
+		delete(a.surfaceResumeRuntime.recovery, surfaceID)
+		delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
+		a.purgeGlobalRuntimeNoticesLocked(surfaceID)
+	}
+	for key, pending := range a.pendingThreadHistoryReads {
+		if surfaceSet[strings.TrimSpace(pending.SurfaceSessionID)] {
+			delete(a.pendingThreadHistoryReads, key)
+		}
+	}
+	for key, pending := range a.pendingMCPOAuthLogins {
+		if surfaceSet[strings.TrimSpace(pending.SurfaceSessionID)] {
+			delete(a.pendingMCPOAuthLogins, key)
+		}
+	}
+	for workspaceRoot, surfaceID := range a.surfaceResumeRuntime.workspaceContextRoots {
+		if surfaceSet[strings.TrimSpace(surfaceID)] {
+			delete(a.surfaceResumeRuntime.workspaceContextRoots, workspaceRoot)
+		}
+	}
+}
+
+func matchSurfaceGateway(entryGatewayID, surfaceID, targetGatewayID string) bool {
+	if canonicalGatewayID(entryGatewayID) == targetGatewayID {
+		return true
+	}
+	ref, ok := feishuidentity.ParseSurfaceRef(surfaceID)
+	return ok && canonicalGatewayID(ref.GatewayID) == targetGatewayID
+}
+
+// Keep blank import check happy if surfaceresume type is referenced via store methods.
+var _ = (*surfaceresume.Store)(nil)

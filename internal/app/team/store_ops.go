@@ -17,6 +17,13 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	role.SystemPrompt = strings.TrimSpace(role.SystemPrompt)
 	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.Backend = strings.TrimSpace(role.Backend)
+	role.NodeID = NormalizeNodeID(role.NodeID)
+	role.ModelSource = NormalizeModelSource(role.ModelSource)
+	role.LocalProfileName = strings.TrimSpace(role.LocalProfileName)
+	role.HubProviderID = strings.TrimSpace(role.HubProviderID)
+	if role.BindingGeneration <= 0 {
+		role.BindingGeneration = 1
+	}
 	if role.ID == "" || role.Name == "" || role.Backend == "" {
 		return Role{}, ErrInvalidArgument
 	}
@@ -29,8 +36,10 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
 				id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency,
-				responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, gateway_id, bot_app_id, bot_open_id, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				responsibilities, system_prompt, direct_chat_enabled, backend, model_profile,
+				node_id, model_source, local_profile_name, hub_provider_id, binding_generation,
+				gateway_id, bot_app_id, bot_open_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name = excluded.name,
 				archetype = excluded.archetype,
@@ -43,6 +52,11 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				direct_chat_enabled = excluded.direct_chat_enabled,
 				backend = excluded.backend,
 				model_profile = excluded.model_profile,
+				node_id = excluded.node_id,
+				model_source = excluded.model_source,
+				local_profile_name = excluded.local_profile_name,
+				hub_provider_id = excluded.hub_provider_id,
+				binding_generation = excluded.binding_generation,
 				gateway_id = excluded.gateway_id,
 				bot_app_id = CASE WHEN excluded.bot_app_id != '' THEN excluded.bot_app_id ELSE roles.bot_app_id END,
 				bot_open_id = CASE WHEN excluded.bot_open_id != '' THEN excluded.bot_open_id ELSE roles.bot_open_id END,
@@ -50,6 +64,7 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
 			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.SystemPrompt, boolToInt(role.DirectChatEnabled),
 			role.Backend, role.ModelProfile,
+			role.NodeID, role.ModelSource, role.LocalProfileName, role.HubProviderID, role.BindingGeneration,
 			role.GatewayID, role.BotAppID, role.BotOpenID,
 			formatTime(role.CreatedAt), formatTime(role.UpdatedAt))
 		return err
@@ -104,6 +119,9 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 	if p.Status == "" {
 		p.Status = ProjectActive
 	}
+	p.PrimaryWorkspaceNodeID = NormalizeNodeID(p.PrimaryWorkspaceNodeID)
+	p.GitRelayBareDir = strings.TrimSpace(p.GitRelayBareDir)
+	p.SeedObjectID = strings.TrimSpace(p.SeedObjectID)
 	now := s.nowUTC()
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = now
@@ -113,11 +131,13 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO projects (
 				id, name, chat_id, leader_role_id, workspace_root, repo_origin,
+				primary_workspace_node_id, git_relay_bare_dir, seed_object_id,
 				participation_mode, doc_home_token, wiki_space_id,
 				status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id,
 				status, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, p.ID, p.Name, p.ChatID, p.LeaderRoleID, p.WorkspaceRoot, p.RepoOrigin,
+			p.PrimaryWorkspaceNodeID, p.GitRelayBareDir, p.SeedObjectID,
 			p.ParticipationMode, p.DocHomeToken, p.WikiSpaceID,
 			p.StatusCardMsgID, formatTime(p.StatusCardCreatedAt), p.DocTabID, p.OwnerOpenID,
 			string(p.Status), formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
@@ -152,6 +172,7 @@ func scanProject(r rowScanner) (Project, error) {
 	var statusCardCreatedAt, status, c, u string
 	err := r.Scan(
 		&p.ID, &p.Name, &p.ChatID, &p.LeaderRoleID, &p.WorkspaceRoot, &p.RepoOrigin,
+		&p.PrimaryWorkspaceNodeID, &p.GitRelayBareDir, &p.SeedObjectID,
 		&p.ParticipationMode, &p.DocHomeToken, &p.WikiSpaceID,
 		&p.StatusCardMsgID, &statusCardCreatedAt, &p.DocTabID, &p.OwnerOpenID,
 		&status, &c, &u,
@@ -159,6 +180,7 @@ func scanProject(r rowScanner) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
+	p.PrimaryWorkspaceNodeID = NormalizeNodeID(p.PrimaryWorkspaceNodeID)
 	p.StatusCardCreatedAt = parseTime(statusCardCreatedAt)
 	p.Status = ProjectStatus(status)
 	p.CreatedAt = parseTime(c)
@@ -239,6 +261,7 @@ func (s *Store) UpdateProjectStatus(ctx context.Context, projectID string, statu
 func (s *Store) UpsertProjectMember(ctx context.Context, m ProjectMember) (ProjectMember, error) {
 	m.ProjectID = strings.TrimSpace(m.ProjectID)
 	m.RoleID = strings.TrimSpace(m.RoleID)
+	m.SessionNodeID = NormalizeNodeID(m.SessionNodeID)
 	if m.ProjectID == "" || m.RoleID == "" {
 		return ProjectMember{}, ErrInvalidArgument
 	}
@@ -250,13 +273,14 @@ func (s *Store) UpsertProjectMember(ctx context.Context, m ProjectMember) (Proje
 	}
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO project_members (project_id, role_id, worktree_path, native_session_id, status, joined_at)
-			VALUES (?, ?, ?, ?, ?, ?)
+			INSERT INTO project_members (project_id, role_id, worktree_path, native_session_id, session_node_id, status, joined_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(project_id, role_id) DO UPDATE SET
 				worktree_path = CASE WHEN excluded.worktree_path != '' THEN excluded.worktree_path ELSE project_members.worktree_path END,
 				native_session_id = CASE WHEN excluded.native_session_id != '' THEN excluded.native_session_id ELSE project_members.native_session_id END,
+				session_node_id = excluded.session_node_id,
 				status = excluded.status
-		`, m.ProjectID, m.RoleID, m.WorktreePath, m.NativeSessionID, string(m.Status), formatTime(m.JoinedAt))
+		`, m.ProjectID, m.RoleID, m.WorktreePath, m.NativeSessionID, m.SessionNodeID, string(m.Status), formatTime(m.JoinedAt))
 		return err
 	})
 	return m, err
@@ -370,30 +394,38 @@ func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task
 		if err != nil {
 			return err
 		}
+		assignedNodeID := LocalNodeID
+		if rRow, rErr := getRoleTx(ctx, tx, req.OwnerRoleID); rErr == nil {
+			assignedNodeID = NormalizeNodeID(rRow.NodeID)
+		}
 		task = Task{
-			ID:              NewID("task"),
-			TaskNumber:      taskNum,
-			ProjectID:       req.ProjectID,
-			ParentTaskID:    strings.TrimSpace(req.ParentTaskID),
-			Title:           req.Title,
-			Description:     strings.TrimSpace(req.Description),
-			OwnerRoleID:     req.OwnerRoleID,
-			AssigneeReason:  strings.TrimSpace(req.AssigneeReason),
-			SourceMsgID:     strings.TrimSpace(req.SourceMsgID),
-			ThreadRootMsgID: strings.TrimSpace(req.ThreadRootMsgID),
-			SpecVersion:     1,
-			Revision:        1,
-			Status:          TaskPending,
-			CreatedAt:       now,
-			UpdatedAt:       now,
+			ID:               NewID("task"),
+			TaskNumber:       taskNum,
+			ProjectID:        req.ProjectID,
+			ParentTaskID:     strings.TrimSpace(req.ParentTaskID),
+			Title:            req.Title,
+			Description:      strings.TrimSpace(req.Description),
+			OwnerRoleID:      req.OwnerRoleID,
+			AssignedNodeID:   assignedNodeID,
+			ArtifactRefsJSON: "[]",
+			AssigneeReason:   strings.TrimSpace(req.AssigneeReason),
+			SourceMsgID:      strings.TrimSpace(req.SourceMsgID),
+			ThreadRootMsgID:  strings.TrimSpace(req.ThreadRootMsgID),
+			SpecVersion:      1,
+			Revision:         1,
+			Status:           TaskPending,
+			CreatedAt:        now,
+			UpdatedAt:        now,
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO tasks (
 				id, task_number, project_id, parent_task_id, title, description, owner_role_id,
+				assigned_node_id, blocked_reason, artifact_refs_json,
 				assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id,
 				spec_version, revision, status, result_summary, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', ?, ?, ?, '', ?, ?, ?, '', ?, ?)
 		`, task.ID, task.TaskNumber, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
+			task.AssignedNodeID,
 			task.AssigneeReason, task.SourceMsgID, task.ThreadRootMsgID,
 			task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
 			return err

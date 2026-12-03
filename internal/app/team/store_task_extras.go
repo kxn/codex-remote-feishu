@@ -201,9 +201,7 @@ func (s *Store) GetTaskHistory(ctx context.Context, projectID, taskRef string, l
 			return err
 		}
 		runRows, err := tx.QueryContext(ctx, `
-			SELECT id, project_id, role_id, task_id, carrier_instance_id,
-			       native_session_id, native_turn_id, worktree_path, spec_version,
-			       status, exit_reason, started_at, ended_at
+			SELECT `+agentRunSelectColumns+`
 			FROM agent_runs
 			WHERE task_id = ?
 			ORDER BY started_at ASC LIMIT ?
@@ -213,16 +211,10 @@ func (s *Store) GetTaskHistory(ctx context.Context, projectID, taskRef string, l
 		}
 		defer runRows.Close()
 		for runRows.Next() {
-			var r AgentRun
-			var st, sa, ea string
-			if err := runRows.Scan(&r.ID, &r.ProjectID, &r.RoleID, &r.TaskID, &r.CarrierInstanceID,
-				&r.NativeSessionID, &r.NativeTurnID, &r.WorktreePath, &r.SpecVersion,
-				&st, &r.ExitReason, &sa, &ea); err != nil {
-				return err
+			r, scanErr := scanAgentRun(runRows)
+			if scanErr != nil {
+				return scanErr
 			}
-			r.Status = RunStatus(st)
-			r.StartedAt = parseTime(sa)
-			r.EndedAt = parseTime(ea)
 			runs = append(runs, r)
 		}
 		return runRows.Err()

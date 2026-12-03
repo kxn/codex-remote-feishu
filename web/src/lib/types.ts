@@ -904,6 +904,22 @@ export interface TeamArchetypePreset {
   responsibilities: string;
 }
 
+export interface TeamNodeSummary {
+  id: string;
+  displayName?: string;
+  isLocal: boolean;
+  os?: string;
+  arch?: string;
+  hostname?: string;
+  agentVersion?: string;
+  backends?: string[];
+  localProfiles?: Record<string, string[]>;
+  status: "online" | "offline" | "disabled" | string;
+  online: boolean;
+  lastHeartbeatAt?: string;
+  updatedAt?: string;
+}
+
 export interface TeamRoleSummary {
   id: string;
   name: string;
@@ -917,6 +933,11 @@ export interface TeamRoleSummary {
   directChatEnabled?: boolean;
   backend: "codex" | "claude" | "opencode" | "antigravity" | "deepseek" | string;
   modelProfile: string;
+  nodeId?: string;
+  modelSource?: string;
+  localProfileName?: string;
+  hubProviderId?: string;
+  bindingGeneration?: number;
   gatewayId: string;
   botAppId?: string;
   botOpenId?: string;
@@ -930,6 +951,9 @@ export interface TeamProjectSummary {
   chatId: string;
   leaderRoleId: string;
   workspaceRoot: string;
+  primaryWorkspaceNodeId?: string;
+  gitRelayBareDir?: string;
+  seedObjectId?: string;
   status: "active" | "paused" | "archived" | string;
   activeRuns: number;
   openTasks: number;
@@ -938,10 +962,58 @@ export interface TeamProjectSummary {
   updatedAt?: string;
 }
 
+export interface AdminNodesListResponse {
+  nodeHubEnabled: boolean;
+  listenAddr?: string;
+  baseURL?: string;
+  nodes: TeamNodeSummary[];
+}
+
+export interface NodePairingTokenResponse {
+  token: string;
+  expiresAt: string;
+  hubBaseURL: string;
+  command: string;
+}
+
+export interface NodeDoctorReport {
+  node_id: string;
+  os: string;
+  arch: string;
+  hostname: string;
+  agent_version?: string;
+  git_version?: string;
+  git_exec_path?: string;
+  state_dir?: string;
+  state_writable: boolean;
+  backends?: string[];
+  local_profiles?: Record<string, string[]>;
+  warnings?: string[];
+  checked_at?: string;
+}
+
+export interface ExchangeStatsResponse {
+  driver: string;
+  used_bytes: number;
+  physical_bytes: number;
+  object_count: number;
+  quota_bytes: number;
+  warn_percent: number;
+  warning: boolean;
+  percent_used: number;
+}
+
+export interface ExchangeGCResponse {
+  deletedObjects: number;
+  freedBytes: number;
+  removedBlobs: number;
+}
+
 export interface TeamOverviewResponse {
   roles: TeamRoleSummary[];
   projects: TeamProjectSummary[];
   archetypes?: TeamArchetypePreset[];
+  nodes?: TeamNodeSummary[];
 }
 
 export interface TeamRoleResponse {

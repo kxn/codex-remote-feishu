@@ -1254,6 +1254,7 @@ export function AdminRoute() {
             claudeProfiles={claudeProfiles}
             codexProfiles={codexProfiles}
             deepSeekProfiles={deepSeekProfiles}
+            modelProviders={modelProviders}
             openCodeProfiles={openCodeProfiles}
           />
         );

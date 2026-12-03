@@ -49,6 +49,7 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = withTeamctlNodeAuth(ctx, env)
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -101,6 +102,9 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 		return err
 	}
 	if handled, err := dispatchWaveCCLI(ctx, group, action, rest, baseURL, token, stdin, stdout, stderr); handled {
+		return err
+	}
+	if handled, err := dispatchExchangeCLI(ctx, group, action, rest, baseURL, token, stdout, stderr); handled {
 		return err
 	}
 
@@ -428,6 +432,7 @@ func callToolJSON(ctx context.Context, method, baseURL, token, path string, body
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	applyTeamctlNodeHeaders(ctx, req)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -511,5 +516,6 @@ func teamctlUsage() string {
   teamctl memory put --scope project|role|global [--scope-id <id>] --key <key> --content <text> [--source-msg <id>]
   teamctl memory get [--scope ...] [--scope-id ...] [--key ...]
   teamctl memory revoke [--id <mem_id>] [--scope ...] [--scope-id ...] [--key ...]
+  teamctl exchange put|get|ls|rm|pin|stats ...
 `
 }

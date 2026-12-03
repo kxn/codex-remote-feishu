@@ -127,6 +127,11 @@ func RunMainWithArgs(ctx context.Context, args []string, version, branch string)
 	}); err != nil {
 		return fmt.Errorf("enable team runtime: %w", err)
 	}
+	if loadedConfig.Config.NodeHub.Enabled {
+		if err := app.ConfigureNodeHub(loadedConfig.Config.NodeHub); err != nil {
+			return fmt.Errorf("configure node hub: %w", err)
+		}
+	}
 	app.SetExternalAccess(ExternalAccessRuntimeConfig{
 		Settings:      externalAccessSettingsViewFromConfig(loadedConfig.Config.ExternalAccess),
 		CurrentBinary: identity.BinaryPath,

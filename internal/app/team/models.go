@@ -26,10 +26,26 @@ const (
 	TaskPending      TaskStatus = "pending"
 	TaskRunning      TaskStatus = "running"
 	TaskWaitingHuman TaskStatus = "waiting_human"
+	TaskWaitingNode  TaskStatus = "waiting_node"
 	TaskReview       TaskStatus = "review"
 	TaskDone         TaskStatus = "done"
 	TaskCanceled     TaskStatus = "canceled"
 	TaskFailed       TaskStatus = "failed"
+)
+
+const (
+	LocalNodeID = "node:local"
+
+	ModelSourceNodeLocal   = "node_local"
+	ModelSourceHubDispatch = "hub_dispatch"
+)
+
+type NodeStatus string
+
+const (
+	NodeOnline   NodeStatus = "online"
+	NodeOffline  NodeStatus = "offline"
+	NodeDisabled NodeStatus = "disabled"
 )
 
 func IsTerminalTaskStatus(status TaskStatus) bool {
@@ -43,7 +59,7 @@ func IsTerminalTaskStatus(status TaskStatus) bool {
 
 func ValidTaskStatus(status TaskStatus) bool {
 	switch status {
-	case TaskPending, TaskRunning, TaskWaitingHuman, TaskReview, TaskDone, TaskCanceled, TaskFailed:
+	case TaskPending, TaskRunning, TaskWaitingHuman, TaskWaitingNode, TaskReview, TaskDone, TaskCanceled, TaskFailed:
 		return true
 	default:
 		return false
@@ -175,6 +191,11 @@ type Role struct {
 	DirectChatEnabled bool      `json:"directChatEnabled,omitempty"`
 	Backend           string    `json:"backend"`
 	ModelProfile      string    `json:"modelProfile"`
+	NodeID            string    `json:"nodeId,omitempty"`
+	ModelSource       string    `json:"modelSource,omitempty"`
+	LocalProfileName  string    `json:"localProfileName,omitempty"`
+	HubProviderID     string    `json:"hubProviderId,omitempty"`
+	BindingGeneration int       `json:"bindingGeneration,omitempty"`
 	GatewayID         string    `json:"gatewayId"`
 	BotAppID          string    `json:"botAppId"`
 	BotOpenID         string    `json:"botOpenId"`
@@ -188,22 +209,25 @@ func (r Role) EffectiveMaxConcurrency() int {
 }
 
 type Project struct {
-	ID                  string        `json:"id"`
-	Name                string        `json:"name"`
-	ChatID              string        `json:"chatId"`
-	LeaderRoleID        string        `json:"leaderRoleId"`
-	WorkspaceRoot       string        `json:"workspaceRoot"`
-	RepoOrigin          string        `json:"repoOrigin"`
-	ParticipationMode   string        `json:"participationMode"`
-	DocHomeToken        string        `json:"docHomeToken"`
-	WikiSpaceID         string        `json:"wikiSpaceId"`
-	StatusCardMsgID     string        `json:"statusCardMsgId,omitempty"`
-	StatusCardCreatedAt time.Time     `json:"statusCardCreatedAt,omitempty"`
-	DocTabID            string        `json:"docTabId,omitempty"`
-	OwnerOpenID         string        `json:"ownerOpenId,omitempty"`
-	Status              ProjectStatus `json:"status"`
-	CreatedAt           time.Time     `json:"createdAt"`
-	UpdatedAt           time.Time     `json:"updatedAt"`
+	ID                     string        `json:"id"`
+	Name                   string        `json:"name"`
+	ChatID                 string        `json:"chatId"`
+	LeaderRoleID           string        `json:"leaderRoleId"`
+	WorkspaceRoot          string        `json:"workspaceRoot"`
+	RepoOrigin             string        `json:"repoOrigin"`
+	PrimaryWorkspaceNodeID string        `json:"primaryWorkspaceNodeId,omitempty"`
+	GitRelayBareDir        string        `json:"gitRelayBareDir,omitempty"`
+	SeedObjectID           string        `json:"seedObjectId,omitempty"`
+	ParticipationMode      string        `json:"participationMode"`
+	DocHomeToken           string        `json:"docHomeToken"`
+	WikiSpaceID            string        `json:"wikiSpaceId"`
+	StatusCardMsgID        string        `json:"statusCardMsgId,omitempty"`
+	StatusCardCreatedAt    time.Time     `json:"statusCardCreatedAt,omitempty"`
+	DocTabID               string        `json:"docTabId,omitempty"`
+	OwnerOpenID            string        `json:"ownerOpenId,omitempty"`
+	Status                 ProjectStatus `json:"status"`
+	CreatedAt              time.Time     `json:"createdAt"`
+	UpdatedAt              time.Time     `json:"updatedAt"`
 }
 
 type ProjectMember struct {
@@ -211,6 +235,7 @@ type ProjectMember struct {
 	RoleID           string       `json:"roleId"`
 	WorktreePath     string       `json:"worktreePath"`
 	NativeSessionID  string       `json:"nativeSessionId"`
+	SessionNodeID    string       `json:"sessionNodeId,omitempty"`
 	Status           MemberStatus `json:"status"`
 	JoinedAt         time.Time    `json:"joinedAt"`
 	SessionTurnCount int          `json:"sessionTurnCount,omitempty"`
@@ -226,6 +251,9 @@ type Task struct {
 	Title             string     `json:"title"`
 	Description       string     `json:"description"`
 	OwnerRoleID       string     `json:"ownerRoleId"`
+	AssignedNodeID    string     `json:"assignedNodeId,omitempty"`
+	BlockedReason     string     `json:"blockedReason,omitempty"`
+	ArtifactRefsJSON  string     `json:"artifactRefsJson,omitempty"`
 	AssigneeReason    string     `json:"assigneeReason,omitempty"`
 	SourceMsgID       string     `json:"sourceMsgId,omitempty"`
 	ThreadRootMsgID   string     `json:"threadRootMsgId,omitempty"`
@@ -301,6 +329,7 @@ type AgentRun struct {
 	ProjectID         string    `json:"projectId"`
 	RoleID            string    `json:"roleId"`
 	TaskID            string    `json:"taskId,omitempty"`
+	NodeID            string    `json:"nodeId,omitempty"`
 	CarrierInstanceID string    `json:"carrierInstanceId,omitempty"`
 	NativeSessionID   string    `json:"nativeSessionId,omitempty"`
 	NativeTurnID      string    `json:"nativeTurnId,omitempty"`
@@ -310,6 +339,52 @@ type AgentRun struct {
 	ExitReason        string    `json:"exitReason,omitempty"`
 	StartedAt         time.Time `json:"startedAt"`
 	EndedAt           time.Time `json:"endedAt,omitempty"`
+}
+
+type NodeRecord struct {
+	ID                string     `json:"id"`
+	DisplayName       string     `json:"displayName,omitempty"`
+	IsLocal           bool       `json:"isLocal"`
+	OS                string     `json:"os,omitempty"`
+	Arch              string     `json:"arch,omitempty"`
+	Hostname          string     `json:"hostname,omitempty"`
+	AgentVersion      string     `json:"agentVersion,omitempty"`
+	SecretHash        string     `json:"-"`
+	BackendsJSON      string     `json:"backendsJson,omitempty"`
+	LocalProfilesJSON string     `json:"localProfilesJson,omitempty"`
+	Status            NodeStatus `json:"status"`
+	LastHeartbeatAt   time.Time  `json:"lastHeartbeatAt,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+type ProjectNodeWorkspace struct {
+	ProjectID       string    `json:"projectId"`
+	NodeID          string    `json:"nodeId"`
+	WorkspaceKind   string    `json:"workspaceKind"`
+	LocalRootPath   string    `json:"localRootPath"`
+	LastVerifiedSHA string    `json:"lastVerifiedSha,omitempty"`
+	SyncStatus      string    `json:"syncStatus"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+type ExchangeObject struct {
+	ID             string    `json:"id"`
+	SHA256         string    `json:"sha256"`
+	Driver         string    `json:"driver"`
+	StorageKey     string    `json:"storageKey"`
+	ProjectID      string    `json:"projectId,omitempty"`
+	TaskID         string    `json:"taskId,omitempty"`
+	UploaderNodeID string    `json:"uploaderNodeId,omitempty"`
+	UploaderRoleID string    `json:"uploaderRoleId,omitempty"`
+	Filename       string    `json:"filename,omitempty"`
+	MimeType       string    `json:"mimeType,omitempty"`
+	SizeBytes      int64     `json:"sizeBytes"`
+	Scope          string    `json:"scope"`
+	Pinned         bool      `json:"pinned"`
+	ExpiresAt      time.Time `json:"expiresAt,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	DeletedAt      time.Time `json:"deletedAt,omitempty"`
 }
 
 type Artifact struct {

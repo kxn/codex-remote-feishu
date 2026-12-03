@@ -21,6 +21,7 @@ const (
 	RoleService              Role = "service"
 	RoleUpgradeHelper        Role = "upgrade_helper"
 	RoleTeamctl              Role = "teamctl"
+	RoleNode                 Role = "node"
 	RoleWrapper              Role = "wrapper"
 )
 
@@ -62,6 +63,8 @@ func DetectWithArgv0(argv0 string, args []string) (Decision, error) {
 		return Decision{Role: RoleUpgradeHelper, Args: args[1:]}, nil
 	case "teamctl":
 		return Decision{Role: RoleTeamctl, Args: args[1:]}, nil
+	case "node":
+		return Decision{Role: RoleNode, Args: args[1:]}, nil
 	case "wrapper":
 		if len(args) < 2 {
 			return Decision{}, usageError("wrapper requires app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp arguments")

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  APIRequestError,
   formatError,
   requestJSON,
   requestVoid,
@@ -11,8 +12,10 @@ import type {
   CodexProfileSummary,
   DeepSeekProfileSummary,
   FeishuAppSummary,
+  ModelProviderSummary,
   OpenCodeProfileSummary,
   TeamArchetypePreset,
+  TeamNodeSummary,
   TeamOverviewResponse,
   TeamProjectResponse,
   TeamProjectSummary,
@@ -26,6 +29,7 @@ import {
   type DetailNotice,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
+import { TeamNodesPanel } from "./TeamNodesPanel";
 import { TeamRoleKitPanel } from "./TeamRoleKitPanel";
 
 type TeamSectionProps = {
@@ -35,9 +39,10 @@ type TeamSectionProps = {
   openCodeProfiles: OpenCodeProfileSummary[];
   deepSeekProfiles?: DeepSeekProfileSummary[];
   antigravityProfiles?: AntigravityProfileSummary[];
+  modelProviders?: ModelProviderSummary[];
 };
 
-type TeamSubTab = "roles" | "projects";
+type TeamSubTab = "roles" | "projects" | "nodes";
 
 type RoleDraft = {
   name: string;
@@ -51,7 +56,18 @@ type RoleDraft = {
   directChatEnabled: boolean;
   backend: string;
   modelProfile: string;
+  nodeId: string;
+  modelSource: "node_local" | "hub_dispatch";
+  localProfileName: string;
+  hubProviderId: string;
   gatewayId: string;
+};
+
+type CutoverConfirmState = {
+  mode: "create" | "edit" | "built-in";
+  roleId?: string;
+  payload: Record<string, unknown>;
+  message: string;
 };
 
 const newRoleItemID = "new-team-role";
@@ -72,11 +88,14 @@ export function TeamSection(props: TeamSectionProps) {
     openCodeProfiles,
     deepSeekProfiles = [],
     antigravityProfiles = [],
+    modelProviders = [],
   } = props;
   const [subTab, setSubTab] = useState<TeamSubTab>("roles");
   const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
   const [projects, setProjects] = useState<TeamProjectSummary[]>([]);
+  const [nodes, setNodes] = useState<TeamNodeSummary[]>([]);
   const [archetypes, setArchetypes] = useState<TeamArchetypePreset[]>([]);
+  const [cutoverConfirm, setCutoverConfirm] = useState<CutoverConfirmState | null>(null);
   const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -97,6 +116,10 @@ export function TeamSection(props: TeamSectionProps) {
     directChatEnabled: true,
     backend: "codex",
     modelProfile: "",
+    nodeId: "node:local",
+    modelSource: "node_local",
+    localProfileName: "",
+    hubProviderId: "",
     gatewayId: apps[0]?.id ?? "",
   }), [apps]);
 
@@ -112,6 +135,10 @@ export function TeamSection(props: TeamSectionProps) {
     directChatEnabled: Boolean(role.directChatEnabled),
     backend: role.backend || "codex",
     modelProfile: role.modelProfile ?? "",
+    nodeId: role.nodeId?.trim() || "node:local",
+    modelSource: role.modelSource === "hub_dispatch" ? "hub_dispatch" : "node_local",
+    localProfileName: role.localProfileName ?? "",
+    hubProviderId: role.hubProviderId ?? "",
     gatewayId: role.gatewayId ?? "",
   }), []);
 
@@ -150,6 +177,7 @@ export function TeamSection(props: TeamSectionProps) {
       const nextProjects = data.projects ?? [];
       setRoles(nextRoles);
       setProjects(nextProjects);
+      setNodes(data.nodes ?? []);
       if (data.archetypes && data.archetypes.length > 0) {
         setArchetypes(data.archetypes);
       }
@@ -182,6 +210,61 @@ export function TeamSection(props: TeamSectionProps) {
     };
   }, []);
 
+  async function submitRoleSave(
+    mode: "create" | "edit" | "built-in",
+    roleId: string | undefined,
+    payload: Record<string, unknown>,
+  ) {
+    setActionBusy("save-team-role");
+    setDetailNotice(null);
+    try {
+      if (mode === "create") {
+        const res = await sendJSON<TeamRoleResponse>(
+          "/api/admin/team/roles",
+          "POST",
+          payload,
+        );
+        setRoles((current) => [...current, res.role]);
+        selectPersistedItem(res.role);
+        setDetailNotice({ tone: "good", message: "AI 同事角色已创建。" });
+        return;
+      }
+      if (!roleId) {
+        setDetailNotice({ tone: "danger", message: "未选中可编辑的团队角色。" });
+        return;
+      }
+      const res = await sendJSON<TeamRoleResponse>(
+        `/api/admin/team/roles/${encodeURIComponent(roleId)}`,
+        "PUT",
+        payload,
+      );
+      setRoles((current) =>
+        current.map((item) => (item.id === res.role.id ? res.role : item)),
+      );
+      selectPersistedItem(res.role);
+      setDetailNotice({ tone: "good", message: "AI 同事角色已保存。" });
+    } catch (error) {
+      if (
+        error instanceof APIRequestError &&
+        error.status === 409 &&
+        error.code === "confirm_reset_single_chat_required"
+      ) {
+        setCutoverConfirm({
+          mode,
+          roleId,
+          payload,
+          message:
+            error.message ||
+            "该机器人曾运行过自由单聊模式。切换至团队角色将重置原有飞书单聊绑定与选型（保留磁盘原始会话）。",
+        });
+        return;
+      }
+      setDetailNotice({ tone: "danger", message: formatError(error) });
+    } finally {
+      setActionBusy("");
+    }
+  }
+
   async function handleSaveRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.name.trim()) {
@@ -189,9 +272,12 @@ export function TeamSection(props: TeamSectionProps) {
       return;
     }
 
-    setActionBusy("save-team-role");
-    setDetailNotice(null);
-    const payload = {
+    const normalizedNodeID = draft.nodeId.trim() || "node:local";
+    const effectiveModelSource =
+      normalizedNodeID === "node:local" || draft.backend === "antigravity"
+        ? "node_local"
+        : draft.modelSource;
+    const payload: Record<string, unknown> = {
       name: draft.name.trim(),
       archetype: draft.archetype.trim(),
       isLeader: draft.isLeader,
@@ -203,39 +289,31 @@ export function TeamSection(props: TeamSectionProps) {
       directChatEnabled: draft.directChatEnabled,
       backend: draft.backend,
       modelProfile: draft.modelProfile.trim(),
+      nodeId: normalizedNodeID,
       gatewayId: draft.gatewayId.trim(),
+      ...(normalizedNodeID !== "node:local"
+        ? {
+            modelSource: effectiveModelSource,
+            localProfileName:
+              effectiveModelSource === "node_local" ? draft.localProfileName.trim() : "",
+            hubProviderId:
+              effectiveModelSource === "hub_dispatch" ? draft.hubProviderId.trim() : "",
+          }
+        : {}),
     };
-    try {
-      if (editorMode === "create") {
-        const res = await sendJSON<TeamRoleResponse>(
-          "/api/admin/team/roles",
-          "POST",
-          payload,
-        );
-        setRoles((current) => [...current, res.role]);
-        selectPersistedItem(res.role);
-        setDetailNotice({ tone: "good", message: "AI 同事角色已创建。" });
-        return;
-      }
-      if (!activeRole) {
-        setDetailNotice({ tone: "danger", message: "未选中可编辑的团队角色。" });
-        return;
-      }
-      const res = await sendJSON<TeamRoleResponse>(
-        `/api/admin/team/roles/${encodeURIComponent(activeRole.id)}`,
-        "PUT",
-        payload,
-      );
-      setRoles((current) =>
-        current.map((item) => (item.id === res.role.id ? res.role : item)),
-      );
-      selectPersistedItem(res.role);
-      setDetailNotice({ tone: "good", message: "AI 同事角色已保存。" });
-    } catch (error) {
-      setDetailNotice({ tone: "danger", message: formatError(error) });
-    } finally {
-      setActionBusy("");
+    await submitRoleSave(editorMode, activeRole?.id, payload);
+  }
+
+  async function handleConfirmSingleChatCutover() {
+    if (!cutoverConfirm) {
+      return;
     }
+    const pending = cutoverConfirm;
+    setCutoverConfirm(null);
+    await submitRoleSave(pending.mode, pending.roleId, {
+      ...pending.payload,
+      confirmResetSingleChat: true,
+    });
   }
 
   async function handleConfirmDeleteRole() {
@@ -341,6 +419,14 @@ export function TeamSection(props: TeamSectionProps) {
     !draft.modelProfile.trim().startsWith("agp_") &&
     !antigravityProfiles.some((item) => item.id === draft.modelProfile.trim());
 
+  const selectedNode =
+    nodes.find((item) => item.id === (draft.nodeId.trim() || "node:local")) ?? null;
+  const isRemoteNode = (draft.nodeId.trim() || "node:local") !== "node:local";
+  const remoteLocalProfileOptions = selectedNode?.localProfiles?.[draft.backend] ?? [];
+  const hubAPIKeyProviders = modelProviders.filter((p) => p.hasAPIKey);
+  const effectiveRemoteModelSource =
+    draft.backend === "antigravity" ? "node_local" : draft.modelSource;
+
   const detailTitle =
     editorMode === "create"
       ? draft.name.trim()
@@ -365,6 +451,13 @@ export function TeamSection(props: TeamSectionProps) {
           onClick={() => setSubTab("projects")}
         >
           群协作项目 ({projects.length})
+        </button>
+        <button
+          className={subTab === "nodes" ? "on" : ""}
+          type="button"
+          onClick={() => setSubTab("nodes")}
+        >
+          执行节点与交换区 ({nodes.length})
         </button>
       </div>
 
@@ -442,16 +535,44 @@ export function TeamSection(props: TeamSectionProps) {
                   </label>
 
                   <label className="field">
+                    <span>运行节点</span>
+                    <select
+                      value={draft.nodeId}
+                      onChange={(event) => {
+                        const nextNode = event.target.value;
+                        setDraft((current) => ({
+                          ...current,
+                          nodeId: nextNode,
+                          modelSource: nextNode === "node:local" ? "node_local" : current.modelSource,
+                        }));
+                      }}
+                    >
+                      {(nodes.length > 0
+                        ? nodes
+                        : [{ id: "node:local", displayName: "本机节点 (Hub)", isLocal: true, status: "online", online: true }]
+                      ).map((node) => (
+                        <option key={node.id} value={node.id}>
+                          {(node.displayName?.trim() || node.id) + (node.online ? "（在线）" : "（离线）")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
                     <span>对话后端</span>
                     <select
                       value={draft.backend}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const nextBackend = event.target.value;
                         setDraft((current) => ({
                           ...current,
-                          backend: event.target.value,
+                          backend: nextBackend,
                           modelProfile: "",
-                        }))
-                      }
+                          localProfileName: "",
+                          modelSource:
+                            nextBackend === "antigravity" ? "node_local" : current.modelSource,
+                        }));
+                      }}
                     >
                       {backendOptions.map((item) => (
                         <option key={item.value} value={item.value}>
@@ -461,31 +582,104 @@ export function TeamSection(props: TeamSectionProps) {
                     </select>
                   </label>
 
-                  <label className="field">
-                    <span>模型配置</span>
-                    <select
-                      value={draft.modelProfile}
-                      onChange={(event) =>
-                        setDraft((current) => ({ ...current, modelProfile: event.target.value }))
-                      }
-                    >
-                      <option value="">
-                        {draft.backend === "antigravity"
-                          ? "默认配置（宿主机 agy 登录账号）"
-                          : "默认配置"}
-                      </option>
-                      {availableModelProfiles.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
+                  {isRemoteNode ? (
+                    <>
+                      <label className="field">
+                        <span>模型来源</span>
+                        <select
+                          disabled={draft.backend === "antigravity"}
+                          value={effectiveRemoteModelSource}
+                          onChange={(event) =>
+                            setDraft((current) => ({
+                              ...current,
+                              modelSource:
+                                event.target.value === "hub_dispatch"
+                                  ? "hub_dispatch"
+                                  : "node_local",
+                            }))
+                          }
+                        >
+                          <option value="node_local">使用远端节点本机配置</option>
+                          {draft.backend !== "antigravity" ? (
+                            <option value="hub_dispatch">由中心节点下发 API Key 模型</option>
+                          ) : null}
+                        </select>
+                        {draft.backend === "antigravity" ? (
+                          <small className="field-hint">
+                            Antigravity 仅支持节点本机登录，不可跨节点下发凭据。
+                          </small>
+                        ) : null}
+                      </label>
+
+                      {effectiveRemoteModelSource === "node_local" ? (
+                        <label className="field">
+                          <span>远端节点配置名</span>
+                          <select
+                            value={draft.localProfileName}
+                            onChange={(event) =>
+                              setDraft((current) => ({
+                                ...current,
+                                localProfileName: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">使用节点默认配置</option>
+                            {remoteLocalProfileOptions.map((profName) => (
+                              <option key={profName} value={profName}>
+                                {profName}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <label className="field">
+                          <span>中心 API 模型源</span>
+                          <select
+                            value={draft.hubProviderId}
+                            onChange={(event) =>
+                              setDraft((current) => ({
+                                ...current,
+                                hubProviderId: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">请选择已配置 API Key 的模型源</option>
+                            {hubAPIKeyProviders.map((prov) => (
+                              <option key={prov.id} value={prov.id}>
+                                {prov.name} ({prov.protocol})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </>
+                  ) : (
+                    <label className="field">
+                      <span>模型配置</span>
+                      <select
+                        value={draft.modelProfile}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, modelProfile: event.target.value }))
+                        }
+                      >
+                        <option value="">
+                          {draft.backend === "antigravity"
+                            ? "默认配置（宿主机 agy 登录账号）"
+                            : "默认配置"}
                         </option>
-                      ))}
-                    </select>
-                    {isLegacyAntigravityRawModel ? (
-                      <small className="field-hint">
-                        当前使用历史模型 ID 兼容配置，推荐在「对话后端 → Antigravity」新建具名配置后切换。
-                      </small>
-                    ) : null}
-                  </label>
+                        {availableModelProfiles.map((profile) => (
+                          <option key={profile.id} value={profile.id}>
+                            {profile.name}
+                          </option>
+                        ))}
+                      </select>
+                      {isLegacyAntigravityRawModel ? (
+                        <small className="field-hint">
+                          当前使用历史模型 ID 兼容配置，推荐在「对话后端 → Antigravity」新建具名配置后切换。
+                        </small>
+                      ) : null}
+                    </label>
+                  )}
 
                   <label className="field form-grid-span-2">
                     <span>快捷角色模板</span>
@@ -697,7 +891,40 @@ export function TeamSection(props: TeamSectionProps) {
             onCancel={() => setDeleteTargetID(null)}
             onConfirm={() => void handleConfirmDeleteRole()}
           />
+
+          {cutoverConfirm ? (
+            <div className="modal-backdrop" role="presentation">
+              <div
+                className="modal-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="cutover-confirm-title"
+              >
+                <h3 id="cutover-confirm-title">确认切换机器人至团队角色</h3>
+                <p className="modal-copy">{cutoverConfirm.message}</p>
+                <div className="modal-actions">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => setCutoverConfirm(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    className="primary-button"
+                    disabled={actionBusy === "save-team-role"}
+                    type="button"
+                    onClick={() => void handleConfirmSingleChatCutover()}
+                  >
+                    确认并切换
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </>
+      ) : subTab === "nodes" ? (
+        <TeamNodesPanel onNodesChanged={loadOverview} />
       ) : (
         <section className="card" aria-label="群协作项目">
           <div className="card-head">
@@ -757,10 +984,15 @@ export function TeamSection(props: TeamSectionProps) {
 
                     <div className="form-grid stack-top">
                       <label className="field form-grid-span-2">
-                        <span>工作目录</span>
+                        <span>
+                          工作目录
+                          {project.primaryWorkspaceNodeId && project.primaryWorkspaceNodeId !== "node:local"
+                            ? `（权威源：${project.primaryWorkspaceNodeId}）`
+                            : ""}
+                        </span>
                         <div className="inline-status-row">
                           <input
-                            placeholder="留空则使用默认团队隔离目录"
+                            placeholder="本机路径或 <node_id>:<绝对路径>，留空则使用默认团队隔离目录"
                             value={workspaceDrafts[project.id] ?? ""}
                             onChange={(event) =>
                               setWorkspaceDrafts((prev) => ({

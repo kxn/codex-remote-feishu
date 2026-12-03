@@ -12,7 +12,9 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
+	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/relayurl"
 )
 
@@ -52,6 +54,7 @@ type TeamRuntime struct {
 	Coordinator *team.Coordinator
 	Ingress     *team.GroupIngress
 	Carrier     *TeamCarrierRuntime
+	Exchange    *exchange.LocalCASStore
 	SideAsk     *ClaudeForkSideAskExecutor
 	RoleDM      *RoleDMController
 
@@ -85,9 +88,10 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	workspaces := team.NewWorkspaceManager(stateDir)
 	tokens := team.NewTokenRegistry()
 	outboxSender := team.NewFeishuOutboxSender(a.gateway).ConfigureCardPreview(team.FeishuOutboxPreviewOptions{
-		Previewer:  daemonTeamCardPreviewer{app: a},
-		Store:      store,
-		Workspaces: workspaces,
+		Previewer:           daemonTeamCardPreviewer{app: a},
+		RemotePreviewStager: a.makeRemotePreviewStager(),
+		Store:               store,
+		Workspaces:          workspaces,
 	})
 	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
 		SendTimeout: 25 * time.Second,
@@ -128,6 +132,16 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		MemberInviter:    memberInviter,
 		SideAskExecutor:  sideAskExec,
 	})
+	exchCfg := config.DefaultNodeHubSettings().Exchange
+	if loaded, cfgErr := a.loadAdminConfig(); cfgErr == nil {
+		exchCfg = loaded.Config.NodeHub.Exchange
+	}
+	exchStore, exchErr := exchange.NewLocalCASStore(store, filepath.Join(stateDir, "exchange"), exchCfg)
+	if exchErr != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("init exchange store: %w", exchErr)
+	}
+	coord.SetExchangeBackend(exchangeStoreAdapter{store: exchStore})
 	carrier.SetCoordinator(coord)
 	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)
@@ -144,6 +158,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		Coordinator: coord,
 		Ingress:     ingress,
 		Carrier:     carrier,
+		Exchange:    exchStore,
 		SideAsk:     sideAskExec,
 		RoleDM:      roleDM,
 	}
@@ -156,6 +171,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	a.teamRuntime = tr
 	a.teamPrimaryGatewayFn = ingress.PrimaryGatewayForChat
 	a.teamRuntimeMu.Unlock()
+	a.attachNodeHubToTeamRuntime(tr)
 	return tr, nil
 }
 
@@ -188,6 +204,9 @@ func (a *App) startTeamRuntimeIfConfigured(parent context.Context) error {
 	if _, err := tr.Coordinator.Start(runCtx); err != nil {
 		close(done)
 		return err
+	}
+	if tr.Exchange != nil {
+		go tr.Exchange.RunBackgroundGC(runCtx, 15*time.Minute)
 	}
 	a.backfillTeamRoleBotIdentities(runCtx, tr)
 	go func() {

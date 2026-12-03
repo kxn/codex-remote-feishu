@@ -30,7 +30,48 @@ func (c *Coordinator) prepareRunExecutionContext(
 	taskPtr *Task,
 	now time.Time,
 ) (preparedRunExec, error) {
+	targetNodeID := NormalizeNodeID(role.NodeID)
 	isolated := isTaskIsolatedRun(role, taskPtr)
+	if targetNodeID != LocalNodeID {
+		var sessionID, gitBranch string
+		if isolated {
+			if taskPtr != nil && NormalizeNodeID(taskPtr.AssignedNodeID) == targetNodeID {
+				sessionID = strings.TrimSpace(taskPtr.NativeSessionID)
+			}
+			if taskPtr != nil {
+				gitBranch = strings.TrimSpace(taskPtr.GitBranch)
+				if gitBranch == "" {
+					taskToken := sanitizePathToken(taskPtr.ID, "task")
+					if taskPtr.TaskNumber > 0 {
+						taskToken = fmt.Sprintf("task-%d", taskPtr.TaskNumber)
+					}
+					gitBranch = fmt.Sprintf("team/%s/%s", sanitizePathToken(project.ID, "project"), taskToken)
+				}
+			}
+			return preparedRunExec{
+				worktreePath:   strings.TrimSpace(project.WorkspaceRoot),
+				gitBranch:      gitBranch,
+				sessionID:      sessionID,
+				isFreshSession: sessionID == "",
+				taskIsolated:   true,
+			}, nil
+		}
+		if NormalizeNodeID(member.SessionNodeID) == targetNodeID {
+			sessionID = strings.TrimSpace(member.NativeSessionID)
+		}
+		gitBranch = fmt.Sprintf("team/%s/%s", sanitizePathToken(project.ID, "project"), sanitizePathToken(role.ID, "role"))
+		if taskPtr != nil && strings.TrimSpace(taskPtr.GitBranch) != "" {
+			gitBranch = strings.TrimSpace(taskPtr.GitBranch)
+		}
+		return preparedRunExec{
+			worktreePath:   strings.TrimSpace(project.WorkspaceRoot),
+			gitBranch:      gitBranch,
+			sessionID:      sessionID,
+			isFreshSession: sessionID == "",
+			taskIsolated:   false,
+		}, nil
+	}
+
 	if isolated {
 		worktreePath := strings.TrimSpace(taskPtr.WorktreePath)
 		gitBranch := strings.TrimSpace(taskPtr.GitBranch)

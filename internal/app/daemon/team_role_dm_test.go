@@ -62,7 +62,7 @@ func TestRoleDMRoutingAndCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. DirectChatEnabled=false must NOT intercept p2p.
+	// 1. Bound role with DirectChatEnabled=false MUST intercept p2p with notice card (never fall back to free single-chat).
 	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
 		Kind:             control.ActionTextMessage,
 		GatewayID:        "gw-pt",
@@ -70,8 +70,20 @@ func TestRoleDMRoutingAndCommands(t *testing.T) {
 		ChatID:           "oc_p2p_pt",
 		ActorUserID:      "ou_u1",
 		Text:             "hello",
+	}); !handled {
+		t.Fatal("bound role with DirectChatEnabled=false must intercept p2p instead of falling back to free single-chat")
+	}
+
+	// 1b. Unbound gateway must fall through to free single-chat orchestrator.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-unbound",
+		SurfaceSessionID: "feishu:gw-unbound:user:ou_u1",
+		ChatID:           "oc_p2p_free",
+		ActorUserID:      "ou_u1",
+		Text:             "hello",
 	}); handled {
-		t.Fatal("DirectChatEnabled=false role must not intercept p2p actions")
+		t.Fatal("unbound gateway must not be intercepted by RoleDM")
 	}
 
 	// 2. Group chat surface must NOT be handled by RoleDM even when DirectChatEnabled=true.
@@ -527,5 +539,67 @@ func TestRoleDMNewAndWorkspaceCancelActiveAndClearPending(t *testing.T) {
 	tr.RoleDM.mu.Unlock()
 	if cancelledCount != 2 || pendingAfterWS != 0 {
 		t.Fatalf("expected /workspace to cancel active and clear pending, got cancelled=%d pending=%d", cancelledCount, pendingAfterWS)
+	}
+}
+
+func TestRoleDMOfflineRemoteNodeRejectsWithoutQueueAndNodeReassignInvalidatesSession(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-node"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	if _, err := tr.Store.UpsertNode(ctx, team.NodeRecord{
+		ID: "win-offline", OS: "windows", Arch: "amd64", Status: team.NodeOffline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	role, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID: "role-win", Name: "Windows 专家", Backend: "codex", GatewayID: "gw-win", NodeID: "win-offline", DirectChatEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-win",
+		SurfaceSessionID: "feishu:gw-win:user:ou_u1",
+		ChatID:           "oc_p2p_win",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_off_1",
+		Text:             "build windows target",
+	}); !handled {
+		t.Fatal("expected offline remote role DM to be handled with rejection card")
+	}
+
+	tr.RoleDM.mu.Lock()
+	q := tr.RoleDM.chats[roleDMQueueKey(role.ID, "oc_p2p_win")]
+	tr.RoleDM.mu.Unlock()
+	if q != nil && (len(q.pending) > 0 || q.running) {
+		t.Fatalf("offline role DM must NOT enqueue or auto-run turns: %+v", q)
+	}
+
+	ops := gw.snapshotOps()
+	if len(ops) == 0 || !strings.Contains(ops[len(ops)-1].CardBody, "未执行且未入队") {
+		t.Fatalf("expected offline rejection card mentioning not executed/queued, got %+v", ops)
+	}
+
+	// Verify session invalidation when a role moves between nodes.
+	tr.RoleDM.updateSessionRecord(role.ID, "oc_p2p_win", func(r *roleDMSessionRecord) {
+		r.NodeID = team.LocalNodeID
+		r.NativeSessionID = "sess-linux-old"
+		r.WorkDir = "/tmp/linux-old"
+	})
+	eff := tr.RoleDM.loadEffectiveSessionRecord(role, "oc_p2p_win")
+	if eff.NativeSessionID != "" || eff.WorkDir != "" || eff.NodeID != "win-offline" {
+		t.Fatalf("expected stale session/workdir invalidated after node move, got %+v", eff)
 	}
 }

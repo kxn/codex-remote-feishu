@@ -5,48 +5,57 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type adminTeamProjectSummary struct {
-	ID               string             `json:"id"`
-	Name             string             `json:"name"`
-	ChatID           string             `json:"chatId"`
-	LeaderRoleID     string             `json:"leaderRoleId"`
-	WorkspaceRoot    string             `json:"workspaceRoot"`
-	Status           team.ProjectStatus `json:"status"`
-	ActiveRuns       int                `json:"activeRuns"`
-	OpenTasks        int                `json:"openTasks"`
-	PendingDecisions int                `json:"pendingDecisions"`
-	MembersCount     int                `json:"membersCount"`
-	UpdatedAt        time.Time          `json:"updatedAt"`
+	ID                     string             `json:"id"`
+	Name                   string             `json:"name"`
+	ChatID                 string             `json:"chatId"`
+	LeaderRoleID           string             `json:"leaderRoleId"`
+	WorkspaceRoot          string             `json:"workspaceRoot"`
+	PrimaryWorkspaceNodeID string             `json:"primaryWorkspaceNodeId,omitempty"`
+	GitRelayBareDir        string             `json:"gitRelayBareDir,omitempty"`
+	SeedObjectID           string             `json:"seedObjectId,omitempty"`
+	Status                 team.ProjectStatus `json:"status"`
+	ActiveRuns             int                `json:"activeRuns"`
+	OpenTasks              int                `json:"openTasks"`
+	PendingDecisions       int                `json:"pendingDecisions"`
+	MembersCount           int                `json:"membersCount"`
+	UpdatedAt              time.Time          `json:"updatedAt"`
 }
 
 type adminTeamOverviewResponse struct {
 	Roles      []team.Role               `json:"roles"`
 	Projects   []adminTeamProjectSummary `json:"projects"`
 	Archetypes []team.ArchetypePreset    `json:"archetypes"`
+	Nodes      []adminNodeSummary        `json:"nodes"`
 }
 
 type adminTeamRoleWriteRequest struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Archetype         string `json:"archetype"`
-	IsLeader          bool   `json:"isLeader"`
-	ReviewerIsolation bool   `json:"reviewerIsolation"`
-	Specialties       string `json:"specialties"`
-	MaxConcurrency    int    `json:"maxConcurrency"`
-	Responsibilities  string `json:"responsibilities"`
-	SystemPrompt      string `json:"systemPrompt"`
-	DirectChatEnabled bool   `json:"directChatEnabled"`
-	Backend           string `json:"backend"`
-	ModelProfile      string `json:"modelProfile"`
-	GatewayID         string `json:"gatewayId"`
+	ID                     string `json:"id"`
+	Name                   string `json:"name"`
+	Archetype              string `json:"archetype"`
+	IsLeader               bool   `json:"isLeader"`
+	ReviewerIsolation      bool   `json:"reviewerIsolation"`
+	Specialties            string `json:"specialties"`
+	MaxConcurrency         int    `json:"maxConcurrency"`
+	Responsibilities       string `json:"responsibilities"`
+	SystemPrompt           string `json:"systemPrompt"`
+	DirectChatEnabled      bool   `json:"directChatEnabled"`
+	Backend                string `json:"backend"`
+	ModelProfile           string `json:"modelProfile"`
+	NodeID                 string `json:"nodeId"`
+	ModelSource            string `json:"modelSource"`
+	LocalProfileName       string `json:"localProfileName"`
+	HubProviderID          string `json:"hubProviderId"`
+	ConfirmResetSingleChat bool   `json:"confirmResetSingleChat"`
+	GatewayID              string `json:"gatewayId"`
 }
 
 type adminTeamRoleResponse struct {
@@ -58,7 +67,8 @@ type adminTeamProjectResponse struct {
 }
 
 type adminTeamProjectWorkspaceRequest struct {
-	WorkspaceRoot string `json:"workspaceRoot"`
+	WorkspaceRoot          string `json:"workspaceRoot"`
+	PrimaryWorkspaceNodeID string `json:"primaryWorkspaceNodeId,omitempty"`
 }
 
 func (a *App) activeTeamRuntime() *TeamRuntime {
@@ -122,10 +132,20 @@ func (a *App) handleAdminTeamOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		summaries = append(summaries, summary)
 	}
+	nodes, nErr := a.buildAdminNodeSummaries(ctx, tr.Store)
+	if nErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "nodes_query_failed",
+			Message: "读取节点列表失败。",
+			Details: nErr.Error(),
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, adminTeamOverviewResponse{
 		Roles:      roles,
 		Projects:   summaries,
 		Archetypes: team.BuiltinArchetypes(),
+		Nodes:      nodes,
 	})
 }
 
@@ -207,6 +227,47 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 	}
 
 	gatewayID := strings.TrimSpace(req.GatewayID)
+	nodeID := team.NormalizeNodeID(req.NodeID)
+	if nodeID != team.LocalNodeID {
+		if _, err := tr.Store.GetNode(ctx, nodeID); err != nil {
+			if errors.Is(err, team.ErrNotFound) {
+				writeAPIError(w, http.StatusBadRequest, apiError{
+					Code:    "invalid_role_node",
+					Message: fmt.Sprintf("指定的执行节点 %q 不存在。", nodeID),
+				})
+				return
+			}
+			writeAPIError(w, http.StatusInternalServerError, apiError{
+				Code:    "node_lookup_failed",
+				Message: "读取节点信息失败。",
+				Details: err.Error(),
+			})
+			return
+		}
+	}
+
+	rawModelSource := strings.ToLower(strings.TrimSpace(req.ModelSource))
+	if rawModelSource != "" && rawModelSource != team.ModelSourceNodeLocal && rawModelSource != team.ModelSourceHubDispatch {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "invalid_model_source",
+			Message: "modelSource 仅支持 node_local 或 hub_dispatch。",
+		})
+		return
+	}
+	modelSource := team.NormalizeModelSource(rawModelSource)
+	hubProviderID := strings.TrimSpace(req.HubProviderID)
+	if modelSource == team.ModelSourceHubDispatch {
+		loaded, cfgErr := a.loadAdminConfig()
+		var cfg config.AppConfig
+		if cfgErr == nil {
+			cfg = loaded.Config
+		}
+		if code, msg := validateHubDispatchedProvider(cfg, backend, hubProviderID); code != "" {
+			writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg})
+			return
+		}
+	}
+
 	if gatewayID != "" {
 		other, err := tr.Store.GetRoleByGatewayID(ctx, gatewayID)
 		if err == nil && other.ID != roleID {
@@ -224,6 +285,31 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 			})
 			return
 		}
+		// Require explicit confirmation when binding a bot that previously held free single-chat state.
+		if existing == nil || canonicalGatewayID(existing.GatewayID) != canonicalGatewayID(gatewayID) {
+			sessionCount, workspaces := a.inspectSingleChatGatewayState(gatewayID)
+			if sessionCount > 0 {
+				if !req.ConfirmResetSingleChat {
+					writeAPIError(w, http.StatusConflict, apiError{
+						Code:    "confirm_reset_single_chat_required",
+						Message: "该机器人曾运行过传统自由单聊模式。将其绑定为团队角色后，将清理并作废原有的飞书单聊会话绑定、选型缓存与旧交互卡片（磁盘上的 CLI 原始会话文件会保留不删除），并永久禁用自由单聊模式切回。请确认继续。",
+						Details: map[string]any{
+							"sessionCount": sessionCount,
+							"workspaces":   workspaces,
+						},
+					})
+					return
+				}
+				if err := a.resetSingleChatGatewayState(gatewayID); err != nil {
+					writeAPIError(w, http.StatusInternalServerError, apiError{
+						Code:    "single_chat_reset_failed",
+						Message: "清理旧单聊绑定状态失败。",
+						Details: err.Error(),
+					})
+					return
+				}
+			}
+		}
 	}
 	botAppID, botOpenID := a.resolveTeamRoleBotIdentity(gatewayID)
 	if existing != nil && gatewayID == strings.TrimSpace(existing.GatewayID) {
@@ -232,6 +318,17 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		}
 		if botOpenID == "" {
 			botOpenID = existing.BotOpenID
+		}
+	}
+
+	bindingGeneration := 1
+	if existing != nil {
+		bindingGeneration = existing.BindingGeneration
+		if bindingGeneration <= 0 {
+			bindingGeneration = 1
+		}
+		if canonicalGatewayID(existing.GatewayID) != canonicalGatewayID(gatewayID) {
+			bindingGeneration++
 		}
 	}
 
@@ -256,6 +353,11 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		DirectChatEnabled: req.DirectChatEnabled,
 		Backend:           backend,
 		ModelProfile:      strings.TrimSpace(req.ModelProfile),
+		NodeID:            nodeID,
+		ModelSource:       modelSource,
+		LocalProfileName:  strings.TrimSpace(req.LocalProfileName),
+		HubProviderID:     hubProviderID,
+		BindingGeneration: bindingGeneration,
 		GatewayID:         gatewayID,
 		BotAppID:          botAppID,
 		BotOpenID:         botOpenID,
@@ -365,21 +467,24 @@ func (a *App) handleAdminTeamProjectWorkspaceUpdate(w http.ResponseWriter, r *ht
 		})
 		return
 	}
-	workspaceRoot := strings.TrimSpace(req.WorkspaceRoot)
-	ctx := r.Context()
-	if workspaceRoot != "" {
-		workspaceRoot = filepath.Clean(workspaceRoot)
-		if vErr := team.ValidateWorkspacePath(ctx, workspaceRoot); vErr != nil {
-			writeAPIError(w, http.StatusBadRequest, apiError{
-				Code:    "invalid_workspace_path",
-				Message: vErr.Error(),
-			})
-			return
+	workspaceSpec := strings.TrimSpace(req.WorkspaceRoot)
+	if workspaceSpec != "" && strings.TrimSpace(req.PrimaryWorkspaceNodeID) != "" {
+		nodePrefix, rawPath := team.ParseNodeWorkspaceSpec(workspaceSpec)
+		if nodePrefix == team.LocalNodeID && !strings.HasPrefix(workspaceSpec, team.LocalNodeID+":") {
+			workspaceSpec = team.FormatNodeWorkspaceSpec(req.PrimaryWorkspaceNodeID, rawPath)
 		}
 	}
-	proj, err := tr.Store.UpdateProjectWorkspace(ctx, projectID, workspaceRoot, "")
+	ctx := r.Context()
+	proj, _, err := a.bindProjectWorkspace(ctx, projectID, workspaceSpec)
 	if err != nil {
-		a.writeTeamProjectMutationError(w, "保存项目工作目录失败。", err)
+		if errors.Is(err, team.ErrNotFound) || errors.Is(err, team.ErrInvalidArgument) {
+			a.writeTeamProjectMutationError(w, "保存项目工作目录失败。", err)
+			return
+		}
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "invalid_workspace_path",
+			Message: err.Error(),
+		})
 		return
 	}
 	summary, err := buildAdminTeamProjectSummary(ctx, tr.Store, proj)
@@ -459,6 +564,24 @@ func normalizeTeamRoleBackend(backend string) (agentproto.Backend, bool) {
 	return agentproto.ParseBackend(agentproto.Backend(backend))
 }
 
+func validateHubDispatchedProvider(cfg config.AppConfig, backend, hubProviderID string) (string, string) {
+	if backend == string(agentproto.BackendAntigravity) {
+		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "Antigravity 依赖本地 OAuth 与网关环境，禁止跨节点下发凭据（仅支持 node_local）。"
+	}
+	if hubProviderID == "" {
+		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "请选择已配置 API Key 的 Hub ModelProvider；禁止下发本机或 OAuth 凭据。"
+	}
+	for _, p := range cfg.ModelProviders {
+		if strings.TrimSpace(p.ID) == hubProviderID {
+			if strings.TrimSpace(p.APIKey) == "" {
+				return "ERR_OAUTH_DISPATCH_FORBIDDEN", "所选 ModelProvider 未配置 API Key，禁止下发至远端节点。"
+			}
+			return "", ""
+		}
+	}
+	return "ERR_OAUTH_DISPATCH_FORBIDDEN", fmt.Sprintf("未找到可用于 API Key 下发的 ModelProvider %q（OAuth 账号禁止下发）。", hubProviderID)
+}
+
 func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj team.Project) (adminTeamProjectSummary, error) {
 	runs, err := store.ListActiveRuns(ctx, proj.ID)
 	if err != nil {
@@ -483,16 +606,19 @@ func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj t
 		return adminTeamProjectSummary{}, err
 	}
 	return adminTeamProjectSummary{
-		ID:               proj.ID,
-		Name:             proj.Name,
-		ChatID:           proj.ChatID,
-		LeaderRoleID:     proj.LeaderRoleID,
-		WorkspaceRoot:    proj.WorkspaceRoot,
-		Status:           proj.Status,
-		ActiveRuns:       len(runs),
-		OpenTasks:        openTasks,
-		PendingDecisions: len(decisions),
-		MembersCount:     len(members),
-		UpdatedAt:        proj.UpdatedAt,
+		ID:                     proj.ID,
+		Name:                   proj.Name,
+		ChatID:                 proj.ChatID,
+		LeaderRoleID:           proj.LeaderRoleID,
+		WorkspaceRoot:          proj.WorkspaceRoot,
+		PrimaryWorkspaceNodeID: team.NormalizeNodeID(proj.PrimaryWorkspaceNodeID),
+		GitRelayBareDir:        proj.GitRelayBareDir,
+		SeedObjectID:           proj.SeedObjectID,
+		Status:                 proj.Status,
+		ActiveRuns:             len(runs),
+		OpenTasks:              openTasks,
+		PendingDecisions:       len(decisions),
+		MembersCount:           len(members),
+		UpdatedAt:              proj.UpdatedAt,
 	}, nil
 }

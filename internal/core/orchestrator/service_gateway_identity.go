@@ -8,6 +8,25 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
+// GatewaySurfaceIDs returns sorted surface IDs currently tracked for gatewayID.
+func (s *Service) GatewaySurfaceIDs(gatewayID string) []string {
+	if s == nil || s.root == nil {
+		return nil
+	}
+	gatewayID = strings.TrimSpace(gatewayID)
+	if gatewayID == "" {
+		return nil
+	}
+	surfaceIDs := make([]string, 0)
+	for surfaceID, surface := range s.root.Surfaces {
+		if surface != nil && strings.TrimSpace(surface.GatewayID) == gatewayID {
+			surfaceIDs = append(surfaceIDs, surfaceID)
+		}
+	}
+	sort.Strings(surfaceIDs)
+	return surfaceIDs
+}
+
 // PurgeGatewayIdentityState removes state owned by one bot identity while
 // retaining room-owned workspace state.
 func (s *Service) PurgeGatewayIdentityState(gatewayID string) []string {

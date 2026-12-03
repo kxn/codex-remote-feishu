@@ -25,39 +25,46 @@ import (
 const defaultTeamCarrierLaunchTimeout = 20 * time.Second
 
 type teamCarrierSlot struct {
-	runID               string
-	projectID           string
-	roleID              string
-	taskID              string
-	taskIsolated        bool
-	instanceID          string
-	carrierInstanceID   string
-	backend             agentproto.Backend
-	modelProfile        string
-	profileFingerprint  string
-	worktreePath        string
-	worktreeInfo        os.FileInfo
-	sessionID           string
-	turnID              string
-	standingPrompt      string
-	promptInjectionMode string
-	roleHomeDir         string
-	isDirectChat        bool
-	dmSink              roleDMRunSink
-	tokenFilePath       string
-	pid                 int
-	connID              uint64
-	codexResumePolicy   *agentproto.CodexResumePolicy
-	helloCh             chan struct{}
-	helloOnce           sync.Once
-	idleTimer           *time.Timer
-	idle                bool
-	finished            bool
-	stopping            bool
-	awaitingPrompt      bool
-	relayBacked         bool
-	promptCommandID     string
-	assistantBuf        strings.Builder
+	runID                 string
+	projectID             string
+	roleID                string
+	taskID                string
+	taskIsolated          bool
+	instanceID            string
+	carrierInstanceID     string
+	backend               agentproto.Backend
+	modelProfile          string
+	profileFingerprint    string
+	worktreePath          string
+	worktreeInfo          os.FileInfo
+	sessionID             string
+	turnID                string
+	standingPrompt        string
+	promptInjectionMode   string
+	roleHomeDir           string
+	isDirectChat          bool
+	dmSink                roleDMRunSink
+	tokenFilePath         string
+	pid                   int
+	connID                uint64
+	codexResumePolicy     *agentproto.CodexResumePolicy
+	helloCh               chan struct{}
+	helloOnce             sync.Once
+	idleTimer             *time.Timer
+	idle                  bool
+	finished              bool
+	stopping              bool
+	awaitingPrompt        bool
+	relayBacked           bool
+	remoteBacked          bool
+	remoteNodeID          string
+	remoteRunID           string
+	remoteModelSource     string
+	remoteLocalProf       string
+	remoteHubProvider     *team.DispatchedModel
+	remoteAttachmentPaths map[string]string
+	promptCommandID       string
+	assistantBuf          strings.Builder
 }
 
 // TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
@@ -71,6 +78,7 @@ type TeamCarrierRuntime struct {
 	relayURL     string
 	slots        map[string]*teamCarrierSlot
 	carrierSlots map[string]*teamCarrierSlot
+	remoteRunIDs map[string]string
 	idleSlots    map[string]*teamCarrierSlot
 	warmIdleTTL  map[agentproto.Backend]time.Duration
 }
@@ -82,6 +90,7 @@ func NewTeamCarrierRuntime(app *App, coord *team.Coordinator) *TeamCarrierRuntim
 		launchTimeout: defaultTeamCarrierLaunchTimeout,
 		slots:         map[string]*teamCarrierSlot{},
 		carrierSlots:  map[string]*teamCarrierSlot{},
+		remoteRunIDs:  map[string]string{},
 		idleSlots:     map[string]*teamCarrierSlot{},
 		warmIdleTTL:   defaultWarmIdleTTLMap(),
 	}
@@ -158,6 +167,9 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	}
 	if r.app.isBackendUpgradeActive(backend) {
 		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
+	}
+	if team.NormalizeNodeID(req.NodeID) != team.LocalNodeID {
+		return r.launchRemoteSlot(ctx, req, backend, sink)
 	}
 
 	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {
@@ -364,12 +376,16 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 		return "", fmt.Errorf("team carrier runtime is not initialized")
 	}
 	_ = ctx
+	var remoteSlot *teamCarrierSlot
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var roleID, projectID string
 	var codexPolicy *agentproto.CodexResumePolicy
 	targetWSID := instanceID
 	if slot != nil {
+		if slot.remoteBacked {
+			remoteSlot = slot
+		}
 		roleID = slot.roleID
 		projectID = slot.projectID
 		if slot.carrierInstanceID != "" {
@@ -383,6 +399,9 @@ func (r *TeamCarrierRuntime) SendPrompt(ctx context.Context, instanceID, session
 		}
 	}
 	r.mu.Unlock()
+	if remoteSlot != nil {
+		return r.sendRemotePrompt(ctx, remoteSlot, sessionID, cwd, prompt)
+	}
 
 	plan := agentproto.DefaultPromptDispatchPlanForExecutionThread(sessionID)
 	plan.CWD = strings.TrimSpace(cwd)
@@ -425,11 +444,15 @@ func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionI
 		return nil
 	}
 	_ = ctx
+	var remoteSlot *teamCarrierSlot
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var roleID, projectID string
 	targetWSID := instanceID
 	if slot != nil {
+		if slot.remoteBacked {
+			remoteSlot = slot
+		}
 		roleID = slot.roleID
 		projectID = slot.projectID
 		if slot.carrierInstanceID != "" {
@@ -443,6 +466,9 @@ func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionI
 		}
 	}
 	r.mu.Unlock()
+	if remoteSlot != nil {
+		return r.cancelRemoteSlot(ctx, remoteSlot, "interrupt")
+	}
 
 	return r.app.SendCarrierCommand(targetWSID, agentproto.Command{
 		CommandID: team.NewID("tintr"),
@@ -466,11 +492,16 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 		return nil
 	}
 	_ = ctx
+	var remoteSlot *teamCarrierSlot
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var connID uint64
 	targetWSID := instanceID
 	if slot != nil {
+		if slot.remoteBacked {
+			remoteSlot = slot
+			delete(r.remoteRunIDs, slot.remoteRunID)
+		}
 		slot.stopping = true
 		slot.finished = true
 		slot.idle = false
@@ -491,6 +522,9 @@ func (r *TeamCarrierRuntime) Stop(ctx context.Context, instanceID string, pid in
 		r.deleteIdleSlotIfMatchedLocked(slot)
 	}
 	r.mu.Unlock()
+	if remoteSlot != nil {
+		return r.cancelRemoteSlot(ctx, remoteSlot, "stop")
+	}
 
 	if connID != 0 {
 		_ = r.app.SendCarrierCommand(targetWSID, agentproto.Command{

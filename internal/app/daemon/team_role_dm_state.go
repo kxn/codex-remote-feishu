@@ -10,11 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
 type roleDMSessionRecord struct {
 	ChatID          string    `json:"chatId"`
+	NodeID          string    `json:"nodeId,omitempty"`
 	NativeSessionID string    `json:"nativeSessionId,omitempty"`
 	WorkDir         string    `json:"workDir,omitempty"`
 	TurnCount       int       `json:"turnCount,omitempty"`
@@ -279,4 +282,72 @@ func sanitizeDMToken(raw, fallback string) string {
 		return fallback
 	}
 	return out
+}
+
+func (c *RoleDMController) isNodeOnline(ctx context.Context, nodeID string) bool {
+	targetID := team.NormalizeNodeID(nodeID)
+	if targetID == team.LocalNodeID {
+		return true
+	}
+	if c != nil && c.app != nil {
+		if nh := c.app.activeNodeHub(); nh != nil {
+			return nh.Registry().IsOnline(targetID)
+		}
+	}
+	if c == nil || c.store == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	n, err := c.store.GetNode(ctx, targetID)
+	return err == nil && n.Status == team.NodeOnline
+}
+
+func (c *RoleDMController) loadEffectiveSessionRecord(role team.Role, sessionKey string) roleDMSessionRecord {
+	rec := c.loadSessionRecord(role.ID, sessionKey)
+	targetNode := team.NormalizeNodeID(role.NodeID)
+	prevNode := strings.TrimSpace(rec.NodeID)
+	if prevNode != "" && prevNode != targetNode {
+		rec.NativeSessionID = ""
+		rec.WorkDir = ""
+		rec.NodeID = targetNode
+		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+			r.NodeID = targetNode
+			r.NativeSessionID = ""
+			r.WorkDir = ""
+		})
+	} else if prevNode == "" {
+		rec.NodeID = targetNode
+	}
+	return rec
+}
+
+func (c *RoleDMController) replyDirectChatDisabledCard(ctx context.Context, role team.Role, chatID, actorOpenID string, action control.Action) {
+	msg := fmt.Sprintf("该机器人已绑定团队角色「**%s**」，当前未开启 1 对 1 私聊模式（不再回退自由单聊）。\n\n请在团队群聊中 `@` 该角色协同工作，或发送 `/admin` 进入「AI 团队」开启角色私聊开关。", role.Name)
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("ℹ️ %s · 角色未开启私聊", role.Name), msg, "info")
+}
+
+func (c *RoleDMController) replyNodeOfflineCard(ctx context.Context, role team.Role, nodeID, chatID, actorOpenID string, action control.Action) {
+	targetNode := team.NormalizeNodeID(nodeID)
+	msg := fmt.Sprintf("该角色绑定的执行节点 `%s` 当前处于**离线**状态。\n\n本次私聊消息**未执行且未入队**（不会在节点重新上线后自动触发补跑）。请先启动或恢复该节点在线后，再重新发送消息。", targetNode)
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("⚠️ %s · 节点离线", role.Name), msg, "error")
+}
+
+func (c *RoleDMController) stageRemotePreviewForDM(ctx context.Context, role team.Role, workDir, body string) (stagedDir, stagedBody string, cleanup func()) {
+	cleanup = func() {}
+	nodeID := team.NormalizeNodeID(role.NodeID)
+	if nodeID == team.LocalNodeID || c == nil || c.app == nil {
+		return "", body, cleanup
+	}
+	nh := c.app.activeNodeHub()
+	if nh == nil || !nh.Registry().IsOnline(nodeID) {
+		return "", body, cleanup
+	}
+	provider := nodehub.NewRemoteNodeProvider(nodeID, nh.Registry(), nh.BaseURL())
+	sDir, sBody, cl, err := StageRemotePreview(ctx, nodeID, workDir, body, nil, provider)
+	if err != nil {
+		return "", body, cl
+	}
+	return sDir, sBody, cl
 }

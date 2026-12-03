@@ -204,6 +204,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target #group:#N]`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
 	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`（按群物理隔离）\n")
+	b.WriteString("  - **跨机文件交换区与存储卫生 (`storage-hygiene`)**：大产物/跨机器传递中间件统一用 `teamctl exchange put <path>` 发布 `exchange://obj_...` 引用，用 `teamctl exchange get <uri> --out <dir>` 拉取；阶段收尾或上传新版覆盖旧版后，务必执行 `teamctl exchange rm <old-uri>` 清理废弃中间包与构建垃圾，避免撑爆存储配额（超限触发 HTTP 507）。\n")
 	b.WriteString("  - 按需查阅团队协作手册：`teamctl manual search \"关键词\"`、`teamctl manual get <slug>`（`index` / `when-to-ask-human` / `evidence-handoff` / `patrol` / `gate-chain` 等）\n")
 
 	return b.String()

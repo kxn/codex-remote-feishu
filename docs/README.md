@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-01`
-> Summary: 新增 DeepSeek Harness (`dsh --profile acp`) 后端接入设计文档索引（docs/inprogress/deepseek-acp-backend-design.md）。
+> Updated: `2026-12-03`
+> Summary: 升级异构多机 AI 团队（Hub + Edge Node）实施级架构规格索引（docs/draft/multi-machine-edge-node-design.md）。
 
 ## 1. 适用范围
 
@@ -197,6 +197,7 @@
 
 ### 6.4 `draft`
 
+- [multi-machine-edge-node-design.md](./draft/multi-machine-edge-node-design.md) — 异构多机 AI 团队（Hub + Edge Node）实施级详尽规格：双通道线协议、SQLite DDL、Go 接口、5 后端物化矩阵、Bot 双身份切换合同、全仓 30 项单机耦合审计及 Phase 1–4 文件落点与验收门禁。
 - [acp-claude-integration-design.md](./draft/acp-claude-integration-design.md)
 - [backend-aware-command-catalog-design.md](./draft/backend-aware-command-catalog-design.md)
 - [app-server-third-batch-product-directions.md](./draft/app-server-third-batch-product-directions.md)

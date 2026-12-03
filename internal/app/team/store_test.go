@@ -50,7 +50,7 @@ func seedTestProject(t *testing.T, store *Store) (Project, Role, Role) {
 	return proj, leader, eng
 }
 
-func TestSchemaTableCountAtMostTwelve(t *testing.T) {
+func TestSchemaTableCountAtMostFifteen(t *testing.T) {
 	store := openTestStore(t)
 	var count int
 	if err := store.DB().QueryRow(`
@@ -58,8 +58,15 @@ func TestSchemaTableCountAtMostTwelve(t *testing.T) {
 	`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 12 {
-		t.Fatalf("expected 12 tables in team.db (<=12 ceiling), got %d", count)
+	if count != 15 {
+		t.Fatalf("expected 15 tables in team.db (<=15 ceiling), got %d", count)
+	}
+	localNode, err := store.GetNode(context.Background(), LocalNodeID)
+	if err != nil {
+		t.Fatalf("expected seeded node:local row: %v", err)
+	}
+	if !localNode.IsLocal || localNode.Status != NodeOnline {
+		t.Fatalf("unexpected local node record: %+v", localNode)
 	}
 	var journalMode string
 	if err := store.DB().QueryRow(`PRAGMA journal_mode;`).Scan(&journalMode); err != nil {
