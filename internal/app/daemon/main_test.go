@@ -40,6 +40,8 @@ func TestMain(m *testing.M) {
 	setenvOrExit("XDG_CONFIG_HOME", configHome)
 	setenvOrExit("XDG_DATA_HOME", dataHome)
 	setenvOrExit("XDG_STATE_HOME", stateHome)
+	// An explicit config path takes precedence over the isolated XDG home.
+	setenvOrExit(config.UnifiedConfigEnvPath, "")
 	setenvOrExit("CODEX_REMOTE_REPO_ROOT", repoRoot)
 
 	// Mirror the main-process registration in launcher.Main.
