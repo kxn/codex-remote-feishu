@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime"
 	"os"
 	"path"
@@ -98,6 +99,48 @@ func ExtractMarkdownRelativeImageRefs(mdText string) []string {
 		}
 	}
 	return out
+}
+
+func (a *App) makeExchangeMediaResolver() team.ExchangeMediaResolver {
+	return func(ctx context.Context, exchangeURI string) (string, func(), error) {
+		cleanup := func() {}
+		tr := a.activeTeamRuntime()
+		if tr == nil || tr.Exchange == nil {
+			return "", cleanup, fmt.Errorf("exchange store unavailable")
+		}
+		objID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(exchangeURI), "exchange://"))
+		rc, meta, err := tr.Exchange.Open(ctx, objID)
+		if err != nil {
+			return "", cleanup, err
+		}
+		defer rc.Close()
+
+		tmpDir, err := os.MkdirTemp("", "codex-exch-media-*")
+		if err != nil {
+			return "", cleanup, err
+		}
+		cleanup = func() { _ = os.RemoveAll(tmpDir) }
+		name := "attachment.bin"
+		if meta != nil && strings.TrimSpace(meta.Filename) != "" {
+			name = filepath.Base(strings.TrimSpace(meta.Filename))
+		}
+		dst := filepath.Join(tmpDir, name)
+		out, err := os.Create(dst)
+		if err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+		if _, err := io.Copy(out, rc); err != nil {
+			_ = out.Close()
+			cleanup()
+			return "", func() {}, err
+		}
+		if err := out.Close(); err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+		return dst, cleanup, nil
+	}
 }
 
 func (a *App) makeRemotePreviewStager() team.RemotePreviewStager {
@@ -282,6 +325,22 @@ func StageInboundAttachmentsToExchange(
 		if origPath == "" {
 			continue
 		}
+		filename, _ := it["fileName"].(string)
+		if filename == "" {
+			filename, _ = it["name"].(string)
+		}
+		if strings.HasPrefix(origPath, "exchange://") {
+			exchID := strings.TrimPrefix(origPath, "exchange://")
+			if filename == "" {
+				filename = exchID
+			}
+			refs = append(refs, team.InboundAttachmentRef{
+				ExchangeID:   exchID,
+				Filename:     filename,
+				OriginalPath: origPath,
+			})
+			continue
+		}
 		info, err := os.Stat(origPath)
 		if err != nil || info.IsDir() {
 			continue
@@ -289,10 +348,6 @@ func StageInboundAttachmentsToExchange(
 		f, err := os.Open(origPath)
 		if err != nil {
 			continue
-		}
-		filename, _ := it["fileName"].(string)
-		if filename == "" {
-			filename, _ = it["name"].(string)
 		}
 		if filename == "" {
 			filename = filepath.Base(origPath)

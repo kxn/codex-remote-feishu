@@ -106,7 +106,7 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "to/target and text or media file/image are required")
 		return
 	}
-	attachmentsJSON, mediaItems, defaultBody, mediaErr := validateTeamMediaAttachments(req.FilePath, req.ImagePath)
+	attachmentsJSON, mediaItems, defaultBody, mediaErr := validateTeamMediaAttachments(r.Context(), coord, req.FilePath, req.ImagePath)
 	if mediaErr != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", mediaErr.Error())
 		return

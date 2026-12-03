@@ -206,3 +206,36 @@ func RunGitVerify(ctx context.Context, req team.GitVerifyRequest) (*team.GitVeri
 	res.Summary = s
 	return res, nil
 }
+
+// PushWorktreeBranchToRelay pushes the checked-out worktree HEAD to Hub's bare relay at
+// `refs/team/<branch>` using transient `-c http.extraHeader` auth without editing `.git/config`.
+func PushWorktreeBranchToRelay(ctx context.Context, cfg NodeConfig, projectID, workDir, branch string) error {
+	projectID = strings.TrimSpace(projectID)
+	workDir = strings.TrimSpace(workDir)
+	branch = strings.TrimSpace(branch)
+	if projectID == "" || workDir == "" || branch == "" || strings.TrimSpace(cfg.HubBaseURL) == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(workDir, ".git")); err != nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, err := runGitCmd(ctx, workDir, "rev-parse", "--verify", "HEAD"); err != nil {
+		return nil
+	}
+	refSuffix := strings.TrimPrefix(strings.TrimPrefix(branch, "refs/heads/"), "refs/team/")
+	if refSuffix == "" {
+		return nil
+	}
+	hubURL := HubGitProjectURL(cfg.HubBaseURL, projectID)
+	if hubURL == "" {
+		return nil
+	}
+	pushArgs := append([]string{"-C", workDir}, gitNodeAuthArgs(cfg, "push", "--force", hubURL, "HEAD:refs/team/"+refSuffix)...)
+	if _, err := runGitCmd(ctx, "", pushArgs...); err != nil {
+		return fmt.Errorf("push worktree branch to hub relay: %w", err)
+	}
+	return nil
+}

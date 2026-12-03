@@ -36,6 +36,7 @@ type teamCarrierSlot struct {
 	modelProfile          string
 	profileFingerprint    string
 	worktreePath          string
+	worktreeBranch        string
 	worktreeInfo          os.FileInfo
 	sessionID             string
 	turnID                string
@@ -165,11 +166,11 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	if !ok {
 		backend = agentproto.BackendCodex
 	}
-	if r.app.isBackendUpgradeActive(backend) {
-		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
-	}
 	if team.NormalizeNodeID(req.NodeID) != team.LocalNodeID {
 		return r.launchRemoteSlot(ctx, req, backend, sink)
+	}
+	if r.app.isBackendUpgradeActive(backend) {
+		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
 	}
 
 	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {

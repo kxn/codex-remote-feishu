@@ -332,7 +332,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 			if !ok {
 				backend = agentproto.BackendCodex
 			}
-			if c.isBackendUpgradeActive(backend) {
+			if NormalizeNodeID(role.NodeID) == LocalNodeID && c.isBackendUpgradeActive(backend) {
 				deferredIDs = append(deferredIDs, msg.ID)
 				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
@@ -562,7 +562,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		mainDirtyBaseline     map[string]string
 		mainDirtyGuardEnabled bool
 	)
-	if targetNodeID == LocalNodeID && !role.IsLeader && isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) {
+	if targetNodeID == LocalNodeID && NormalizeNodeID(project.PrimaryWorkspaceNodeID) == LocalNodeID && !role.IsLeader && isIsolatedFromMainWorkspace(project.WorkspaceRoot, worktreePath) {
 		mainDirtyBaseline, mainDirtyGuardEnabled = CaptureGitStatusSnapshot(ctx, project.WorkspaceRoot)
 	}
 

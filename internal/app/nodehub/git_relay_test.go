@@ -1,7 +1,9 @@
 package nodehub
 
 import (
+	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +134,23 @@ func TestGitRelayAuthRefGuardAndZeroSecretConfig(t *testing.T) {
 		if strings.Contains(string(raw), secret) || strings.Contains(string(raw), "Bearer") {
 			t.Fatalf("secret leaked into git config %s:\n%s", cfgPath, string(raw))
 		}
+	}
+
+	// 5. Corrupt gzip git-receive-pack must fail closed with 400 (never bypass ref guard).
+	badReq, err := http.NewRequest(http.MethodPost, remoteURL+"/git-receive-pack", bytes.NewReader([]byte("not-valid-gzip")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badReq.Header.Set("Content-Encoding", "gzip")
+	badReq.Header.Set(HeaderNodeID, nodeID)
+	badReq.Header.Set(HeaderAuthorization, "Bearer "+secret)
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for corrupt gzip git-receive-pack, got %d", badResp.StatusCode)
 	}
 	_ = time.Now()
 }

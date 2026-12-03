@@ -593,8 +593,39 @@ type teamMediaSendItem struct {
 	Name string
 }
 
-func validateSingleMediaFile(kind OutboxMsgKind, mediaType, rawPath string) (teamMediaSendItem, map[string]any, string, error) {
-	clean := filepath.Clean(strings.TrimSpace(rawPath))
+func validateSingleMediaFile(ctx context.Context, coord *Coordinator, kind OutboxMsgKind, mediaType, rawPath string) (teamMediaSendItem, map[string]any, string, error) {
+	trimmed := strings.TrimSpace(rawPath)
+	if strings.HasPrefix(trimmed, "exchange://") {
+		if coord == nil || coord.getExchangeBackend() == nil {
+			return teamMediaSendItem{}, nil, "", fmt.Errorf("%s exchange object unavailable: %s", mediaType, trimmed)
+		}
+		objID := parseExchangeIDArg(trimmed)
+		rc, meta, err := coord.getExchangeBackend().OpenStream(ctx, objID)
+		if err != nil {
+			return teamMediaSendItem{}, nil, "", fmt.Errorf("%s exchange object invalid: %w", mediaType, err)
+		}
+		_ = rc.Close()
+		if meta != nil && meta.SizeBytes <= 0 {
+			return teamMediaSendItem{}, nil, "", fmt.Errorf("%s file is empty: %s", mediaType, trimmed)
+		}
+		name := objID
+		if meta != nil && strings.TrimSpace(meta.Filename) != "" {
+			name = strings.TrimSpace(meta.Filename)
+		}
+		label := "[文件] " + name
+		if mediaType == "image" {
+			label = "[图片] " + name
+		}
+		att := map[string]any{
+			"type":      mediaType,
+			"name":      name,
+			"fileName":  name,
+			"path":      trimmed,
+			"localPath": trimmed,
+		}
+		return teamMediaSendItem{Kind: kind, Path: trimmed, Name: name}, att, label, nil
+	}
+	clean := filepath.Clean(trimmed)
 	info, err := os.Stat(clean)
 	if err != nil {
 		return teamMediaSendItem{}, nil, "", fmt.Errorf("%s path invalid: %w", mediaType, err)
@@ -620,12 +651,12 @@ func validateSingleMediaFile(kind OutboxMsgKind, mediaType, rawPath string) (tea
 	return teamMediaSendItem{Kind: kind, Path: clean, Name: name}, att, label, nil
 }
 
-func validateTeamMediaAttachments(filePath, imagePath string) (string, []teamMediaSendItem, string, error) {
+func validateTeamMediaAttachments(ctx context.Context, coord *Coordinator, filePath, imagePath string) (string, []teamMediaSendItem, string, error) {
 	var media []teamMediaSendItem
 	var atts []map[string]any
 	var labels []string
 	if strings.TrimSpace(imagePath) != "" {
-		item, att, label, err := validateSingleMediaFile(OutboxKindImage, "image", imagePath)
+		item, att, label, err := validateSingleMediaFile(ctx, coord, OutboxKindImage, "image", imagePath)
 		if err != nil {
 			return "", nil, "", err
 		}
@@ -634,7 +665,7 @@ func validateTeamMediaAttachments(filePath, imagePath string) (string, []teamMed
 		labels = append(labels, label)
 	}
 	if strings.TrimSpace(filePath) != "" {
-		item, att, label, err := validateSingleMediaFile(OutboxKindFile, "file", filePath)
+		item, att, label, err := validateSingleMediaFile(ctx, coord, OutboxKindFile, "file", filePath)
 		if err != nil {
 			return "", nil, "", err
 		}

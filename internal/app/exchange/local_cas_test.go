@@ -179,3 +179,58 @@ func TestLocalCASConcurrentPutAndGCRaceSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLocalCASAutoGCReclaimsExpiredQuotaOnPut(t *testing.T) {
+	store, _ := openTestExchange(t, 100)
+	ctx := context.Background()
+
+	curTime := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return curTime }
+
+	// Fill 80 bytes with a short-lived expired blob.
+	expiredObj, err := store.Put(ctx, PutMeta{
+		ProjectID: "p-gc",
+		Filename:  "old.bin",
+		TTL:       time.Second,
+	}, bytes.NewReader(bytes.Repeat([]byte("X"), 80)))
+	if err != nil {
+		t.Fatalf("Put initial: %v", err)
+	}
+
+	// Still within TTL+grace: 30B upload must fail with ErrQuotaExceeded.
+	if _, err := store.Put(ctx, PutMeta{
+		ProjectID: "p-gc",
+		Filename:  "too-soon.bin",
+		TTL:       time.Hour,
+	}, bytes.NewReader(bytes.Repeat([]byte("Y"), 30))); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("expected ErrQuotaExceeded while active+grace, got %v", err)
+	}
+
+	// Advance clock past TTL (1s) + default grace (300s): Put should trigger auto-GC and succeed.
+	curTime = curTime.Add(6 * time.Minute)
+	freshObj, err := store.Put(ctx, PutMeta{
+		ProjectID: "p-gc",
+		Filename:  "fresh.bin",
+		TTL:       time.Hour,
+	}, bytes.NewReader(bytes.Repeat([]byte("Z"), 70)))
+	if err != nil {
+		t.Fatalf("expected Put to reclaim expired blob via auto-GC, got %v", err)
+	}
+	if _, _, err := store.Open(ctx, expiredObj.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected expired object reclaimed, got err=%v", err)
+	}
+	rc, _, err := store.Open(ctx, freshObj.ID)
+	if err != nil {
+		t.Fatalf("expected fresh object openable: %v", err)
+	}
+	_ = rc.Close()
+
+	// Unexpired freshObj (70B) cannot be evicted for a 50B upload -> still returns ErrQuotaExceeded.
+	if _, err := store.Put(ctx, PutMeta{
+		ProjectID: "p-gc",
+		Filename:  "over-active-quota.bin",
+		TTL:       time.Hour,
+	}, bytes.NewReader(bytes.Repeat([]byte("W"), 50))); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("expected ErrQuotaExceeded against active blob, got %v", err)
+	}
+}

@@ -204,9 +204,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	// 3. Persist completed native session ID before FinishRun / inbox settlement.
 	if status == RunDone {
 		if taskIsolated && run.TaskID != "" {
-			_ = c.store.UpdateTaskSession(ctx, run.TaskID, opts.SessionID)
+			_ = c.store.UpdateTaskSessionOnNode(ctx, run.TaskID, opts.SessionID, run.NodeID)
 		} else {
-			_ = c.store.RecordMemberSessionTurn(ctx, run.ProjectID, run.RoleID, opts.SessionID, now)
+			_ = c.store.RecordMemberSessionTurnOnNode(ctx, run.ProjectID, run.RoleID, opts.SessionID, run.NodeID, now)
 		}
 		if c.liveStall != nil {
 			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
@@ -409,6 +409,7 @@ func (c *Coordinator) buildProjectRoster(ctx context.Context, projectID string) 
 			MemberStatus:   m.Status,
 			ActiveBusy:     cnt > 0,
 			ActiveRunCount: cnt,
+			NodeOnline:     c.isNodeOnline(role.NodeID),
 		})
 	}
 	return out

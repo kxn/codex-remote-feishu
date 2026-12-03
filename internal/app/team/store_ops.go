@@ -343,15 +343,26 @@ func (s *Store) UpdateTaskWorkspace(ctx context.Context, taskID, worktreePath, g
 }
 
 func (s *Store) UpdateTaskSession(ctx context.Context, taskID, sessionID string) error {
+	return s.UpdateTaskSessionOnNode(ctx, taskID, sessionID, "")
+}
+
+func (s *Store) UpdateTaskSessionOnNode(ctx context.Context, taskID, sessionID, nodeID string) error {
 	taskID = strings.TrimSpace(taskID)
 	sessionID = strings.TrimSpace(sessionID)
 	if taskID == "" || sessionID == "" {
 		return nil
 	}
+	normNode := ""
+	if strings.TrimSpace(nodeID) != "" {
+		normNode = NormalizeNodeID(nodeID)
+	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET native_session_id = ? WHERE id = ?
-		`, sessionID, taskID)
+			UPDATE tasks
+			SET native_session_id = ?,
+			    assigned_node_id = CASE WHEN ? != '' THEN ? ELSE assigned_node_id END
+			WHERE id = ?
+		`, sessionID, normNode, normNode, taskID)
 		if err != nil {
 			return err
 		}

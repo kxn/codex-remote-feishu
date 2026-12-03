@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -450,6 +451,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		Title       string       `json:"title"`
 		Summary     string       `json:"summary"`
 		LocalPath   string       `json:"local_path"`
+		DocContent  string       `json:"doc_content"`
 		ExternalURL string       `json:"external_url"`
 		DocToken    string       `json:"doc_token"`
 		Notify      bool         `json:"notify"`
@@ -468,10 +470,24 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 	externalURL := strings.TrimSpace(req.ExternalURL)
 	if req.Kind == ArtifactDoc && externalURL == "" && strings.TrimSpace(caller.Role.GatewayID) != "" {
 		if deliverer := coord.docDeliverer(); deliverer != nil {
-			content := strings.TrimSpace(req.Summary)
-			if localPath := strings.TrimSpace(req.LocalPath); localPath != "" {
-				if data, readErr := os.ReadFile(localPath); readErr == nil && len(strings.TrimSpace(string(data))) > 0 {
-					content = string(data)
+			content := strings.TrimSpace(req.DocContent)
+			if content == "" {
+				content = strings.TrimSpace(req.Summary)
+			}
+			if strings.TrimSpace(req.DocContent) == "" {
+				if localPath := strings.TrimSpace(req.LocalPath); localPath != "" {
+					if strings.HasPrefix(localPath, "exchange://") && coord.getExchangeBackend() != nil {
+						if rc, _, openErr := coord.getExchangeBackend().OpenStream(r.Context(), parseExchangeIDArg(localPath)); openErr == nil {
+							if data, rErr := io.ReadAll(io.LimitReader(rc, 2*1024*1024)); rErr == nil && len(strings.TrimSpace(string(data))) > 0 {
+								content = string(data)
+							}
+							_ = rc.Close()
+						}
+					} else if NormalizeNodeID(caller.Role.NodeID) == LocalNodeID {
+						if data, readErr := os.ReadFile(localPath); readErr == nil && len(strings.TrimSpace(string(data))) > 0 {
+							content = string(data)
+						}
+					}
 				}
 			}
 			if content == "" {

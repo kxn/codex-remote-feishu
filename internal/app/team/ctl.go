@@ -168,6 +168,22 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	}
 	resolvedFile := resolveCLIMediaPath(*filePath)
 	resolvedImage := resolveCLIMediaPath(*imagePath)
+	if isRemoteTeamctlContext(ctx) {
+		if resolvedFile != "" && !strings.HasPrefix(resolvedFile, "exchange://") {
+			uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, resolvedFile, "handoff")
+			if err != nil {
+				return fmt.Errorf("upload file to exchange: %w", err)
+			}
+			resolvedFile = uri
+		}
+		if resolvedImage != "" && !strings.HasPrefix(resolvedImage, "exchange://") {
+			uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, resolvedImage, "handoff")
+			if err != nil {
+				return fmt.Errorf("upload image to exchange: %w", err)
+			}
+			resolvedImage = uri
+		}
+	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
 		"to":            resolvedTo,
 		"thread_id":     *threadID,
@@ -244,12 +260,32 @@ func runArtifactPublish(ctx context.Context, args []string, baseURL, token strin
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	resolvedPath := strings.TrimSpace(*localPath)
+	var docContent string
+	if isRemoteTeamctlContext(ctx) && resolvedPath != "" && !strings.HasPrefix(resolvedPath, "exchange://") {
+		absPath := resolveCLIMediaPath(resolvedPath)
+		if strings.EqualFold(strings.TrimSpace(*kind), string(ArtifactDoc)) {
+			if raw, rErr := os.ReadFile(absPath); rErr == nil {
+				if len(raw) > 2*1024*1024 {
+					raw = raw[:2*1024*1024]
+				}
+				docContent = string(raw)
+			}
+		} else {
+			uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, absPath, "artifact")
+			if err != nil {
+				return fmt.Errorf("upload artifact to exchange: %w", err)
+			}
+			resolvedPath = uri
+		}
+	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/artifact/publish", map[string]any{
 		"task_id":      *taskID,
 		"kind":         *kind,
 		"title":        *title,
 		"summary":      *summary,
-		"local_path":   *localPath,
+		"local_path":   resolvedPath,
+		"doc_content":  docContent,
 		"external_url": *extURL,
 		"doc_token":    *docToken,
 		"notify":       *notify,

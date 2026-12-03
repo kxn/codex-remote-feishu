@@ -54,7 +54,7 @@ func (c *Coordinator) HasActiveRunsForBackend(backend agentproto.Backend) bool {
 	}
 	c.mu.Lock()
 	for _, h := range c.activeRuns {
-		if h == nil {
+		if h == nil || NormalizeNodeID(h.run.NodeID) != LocalNodeID {
 			continue
 		}
 		hb, ok := agentproto.ParseBackend(h.backend)
@@ -75,6 +75,9 @@ func (c *Coordinator) HasActiveRunsForBackend(backend agentproto.Backend) bool {
 		return false
 	}
 	for _, run := range runs {
+		if NormalizeNodeID(run.NodeID) != LocalNodeID {
+			continue
+		}
 		role, rErr := c.store.GetRole(context.Background(), run.RoleID)
 		if rErr != nil {
 			continue

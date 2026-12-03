@@ -4,10 +4,22 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
+
+var (
+	rawBearerTokenRe = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._\-]{8,}`)
+	rawNodeSecretRe  = regexp.MustCompile(`(?i)(X-Node-Secret\s*:\s*)[^\s"']+`)
+)
+
+func redactBearerTokens(s string) string {
+	out := rawBearerTokenRe.ReplaceAllString(s, "${1}[REDACTED]")
+	out = rawNodeSecretRe.ReplaceAllString(out, "${1}[REDACTED]")
+	return out
+}
 
 type RawRecord struct {
 	Timestamp    time.Time       `json:"ts"`
@@ -89,7 +101,7 @@ func (l *RawLogger) Log(entry RawEntry) {
 		if json.Valid(frame) {
 			record.Frame = redactRawJSONFrame(frame)
 		} else {
-			record.Text = string(frame)
+			record.Text = redactBearerTokens(string(frame))
 		}
 	}
 
@@ -168,6 +180,8 @@ func redactRawJSONValue(value any) any {
 			out = append(out, redactRawJSONValue(item))
 		}
 		return out
+	case string:
+		return redactBearerTokens(typed)
 	default:
 		return value
 	}

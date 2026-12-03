@@ -208,15 +208,20 @@ func (g *GitRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isReceivePack && !g.allowProtectedPush {
 		restoredBody, refs, inspectErr := inspectReceivePackRefs(r.Body, r.Header.Get("Content-Encoding"))
 		r.Body = restoredBody
-		if inspectErr == nil {
-			for _, ref := range refs {
-				if !strings.HasPrefix(ref, "refs/team/") {
-					writeNodeJSON(w, http.StatusForbidden, map[string]any{
-						"error":   "protected_ref_forbidden",
-						"message": fmt.Sprintf("pushing ref %q is forbidden on Hub relay (only refs/team/* allowed)", ref),
-					})
-					return
-				}
+		if inspectErr != nil {
+			writeNodeJSON(w, http.StatusBadRequest, map[string]any{
+				"error":   "invalid_receive_pack",
+				"message": "malformed git-receive-pack payload",
+			})
+			return
+		}
+		for _, ref := range refs {
+			if !strings.HasPrefix(ref, "refs/team/") {
+				writeNodeJSON(w, http.StatusForbidden, map[string]any{
+					"error":   "protected_ref_forbidden",
+					"message": fmt.Sprintf("pushing ref %q is forbidden on Hub relay (only refs/team/* allowed)", ref),
+				})
+				return
 			}
 		}
 	}

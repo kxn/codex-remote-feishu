@@ -50,6 +50,108 @@ func applyTeamctlNodeHeaders(ctx context.Context, req *http.Request) {
 	}
 }
 
+func isRemoteTeamctlContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	auth, ok := ctx.Value(teamctlNodeAuthKey{}).(teamctlNodeAuth)
+	if !ok {
+		return false
+	}
+	return auth.NodeID != "" && NormalizeNodeID(auth.NodeID) != LocalNodeID
+}
+
+func uploadFileViaTeamExchange(ctx context.Context, baseURL, token, filePath, scope string, ttlHours int, pinned bool) ([]byte, error) {
+	resolved := resolveCLIMediaPath(filePath)
+	f, err := os.Open(resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	q := url.Values{}
+	q.Set("filename", filepath.Base(resolved))
+	if strings.TrimSpace(scope) != "" {
+		q.Set("scope", strings.TrimSpace(scope))
+	}
+	if ttlHours > 0 {
+		q.Set("ttl_hours", fmt.Sprintf("%d", ttlHours))
+	}
+	if pinned {
+		q.Set("pinned", "true")
+	}
+
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || strings.TrimSpace(token) == "" {
+		return nil, fmt.Errorf("TEAMCTL_URL and TEAMCTL_TOKEN are required")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/team/v1/exchange/put?"+q.Encode(), f)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	applyTeamctlNodeHeaders(ctx, req)
+
+	client, cleanup := newExchangeHTTPClient()
+	defer cleanup()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("team tool API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+	}
+	return bodyBytes, nil
+}
+
+func uploadLocalFileForTeamctl(ctx context.Context, baseURL, token, localPath, scope string) (string, error) {
+	raw, err := uploadFileViaTeamExchange(ctx, baseURL, token, localPath, scope, 168, false)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		ID     string `json:"id"`
+		URI    string `json:"uri"`
+		Object *struct {
+			ID  string `json:"id"`
+			URI string `json:"uri"`
+		} `json:"object"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("decode exchange upload response: %w", err)
+	}
+	for _, uri := range []string{
+		func() string {
+			if res.Object != nil {
+				return res.Object.URI
+			}
+			return ""
+		}(),
+		res.URI,
+	} {
+		if trimmed := strings.TrimSpace(uri); trimmed != "" {
+			return trimmed, nil
+		}
+	}
+	for _, id := range []string{
+		func() string {
+			if res.Object != nil {
+				return res.Object.ID
+			}
+			return ""
+		}(),
+		res.ID,
+	} {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			return "exchange://" + trimmed, nil
+		}
+	}
+	return "", fmt.Errorf("exchange upload returned empty URI")
+}
+
 func dispatchExchangeCLI(ctx context.Context, group, action string, args []string, baseURL, token string, stdout, stderr io.Writer) (bool, error) {
 	if group != "exchange" {
 		return false, nil
@@ -145,42 +247,9 @@ func runExchangePut(ctx context.Context, args []string, baseURL, token string, s
 		}
 	}
 
-	f, err := os.Open(resolveCLIMediaPath(filePath))
+	bodyBytes, err := uploadFileViaTeamExchange(ctx, baseURL, token, filePath, *scope, ttlHours, *pinned)
 	if err != nil {
 		return err
-	}
-	defer f.Close()
-
-	q := url.Values{}
-	q.Set("filename", filepath.Base(filePath))
-	q.Set("scope", strings.TrimSpace(*scope))
-	q.Set("ttl_hours", fmt.Sprintf("%d", ttlHours))
-	if *pinned {
-		q.Set("pinned", "true")
-	}
-
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" || strings.TrimSpace(token) == "" {
-		return fmt.Errorf("TEAMCTL_URL and TEAMCTL_TOKEN are required")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/team/v1/exchange/put?"+q.Encode(), f)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	applyTeamctlNodeHeaders(ctx, req)
-
-	client, cleanup := newExchangeHTTPClient()
-	defer cleanup()
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("team tool API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
 	}
 	_, _ = fmt.Fprintln(stdout, strings.TrimSpace(string(bodyBytes)))
 	return nil

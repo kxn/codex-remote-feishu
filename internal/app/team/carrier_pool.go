@@ -41,22 +41,31 @@ type BusySteerController interface {
 }
 
 func (s *Store) RecordMemberSessionTurn(ctx context.Context, projectID, roleID, sessionID string, at time.Time) error {
+	return s.RecordMemberSessionTurnOnNode(ctx, projectID, roleID, sessionID, "", at)
+}
+
+func (s *Store) RecordMemberSessionTurnOnNode(ctx context.Context, projectID, roleID, sessionID, nodeID string, at time.Time) error {
 	if s == nil {
 		return nil
 	}
 	if at.IsZero() {
 		at = s.nowUTC()
 	}
+	normNode := ""
+	if strings.TrimSpace(nodeID) != "" {
+		normNode = NormalizeNodeID(nodeID)
+	}
 	nowStr := formatTime(at.UTC())
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE project_members
 			SET native_session_id = CASE WHEN ? != '' THEN ? ELSE native_session_id END,
+			    session_node_id = CASE WHEN ? != '' THEN ? ELSE session_node_id END,
 			    session_turn_count = session_turn_count + 1,
 			    session_started_at = CASE WHEN session_started_at = '' THEN ? ELSE session_started_at END,
 			    last_active_at = ?
 			WHERE project_id = ? AND role_id = ?
-		`, strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), nowStr, nowStr, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
+		`, strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), normNode, normNode, nowStr, nowStr, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
 		return err
 	})
 }

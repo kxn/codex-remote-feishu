@@ -229,8 +229,11 @@ func (s *Store) claimTaskWithCanceledDecisions(ctx context.Context, projectID, t
 		if err != nil || member.Status != MemberActive {
 			return ErrInactiveMember
 		}
+		var roleNodeID string
+		_ = tx.QueryRowContext(ctx, `SELECT node_id FROM roles WHERE id = ?`, callerRoleID).Scan(&roleNodeID)
 		prevOwner := strings.TrimSpace(t.OwnerRoleID)
 		t.OwnerRoleID = callerRoleID
+		t.AssignedNodeID = NormalizeNodeID(roleNodeID)
 		t.Status = TaskRunning
 		if prevOwner != callerRoleID {
 			t.NativeSessionID = ""
@@ -238,8 +241,8 @@ func (s *Store) claimTaskWithCanceledDecisions(ctx context.Context, projectID, t
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = ?, status = ?, native_session_id = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, t.OwnerRoleID, string(t.Status), t.NativeSessionID, t.Revision, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET owner_role_id = ?, assigned_node_id = ?, status = ?, native_session_id = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, t.AssignedNodeID, string(t.Status), t.NativeSessionID, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
 		}
 		if prevOwner != "" && prevOwner != callerRoleID {
@@ -397,7 +400,10 @@ func (s *Store) assignTaskWithOptionsAndCanceledDecisions(
 		if err != nil || member.Status != MemberActive {
 			return ErrInactiveMember
 		}
+		var roleNodeID string
+		_ = tx.QueryRowContext(ctx, `SELECT node_id FROM roles WHERE id = ?`, toRoleID).Scan(&roleNodeID)
 		t.OwnerRoleID = toRoleID
+		t.AssignedNodeID = NormalizeNodeID(roleNodeID)
 		t.AssigneeReason = reason
 		if prevOwner != toRoleID {
 			t.NativeSessionID = ""
@@ -408,8 +414,8 @@ func (s *Store) assignTaskWithOptionsAndCanceledDecisions(
 		t.Revision++
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET owner_role_id = ?, assignee_reason = ?, native_session_id = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
-		`, t.OwnerRoleID, t.AssigneeReason, t.NativeSessionID, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET owner_role_id = ?, assigned_node_id = ?, assignee_reason = ?, native_session_id = ?, status = ?, reject_count = ?, revision = ?, updated_at = ? WHERE id = ?
+		`, t.OwnerRoleID, t.AssignedNodeID, t.AssigneeReason, t.NativeSessionID, string(t.Status), t.RejectCount, t.Revision, formatTime(now), t.ID); err != nil {
 			return err
 		}
 		if prevOwner != "" && prevOwner != toRoleID {

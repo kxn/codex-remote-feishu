@@ -380,7 +380,7 @@ func handleChannelInvite(w http.ResponseWriter, r *http.Request, coord *Coordina
 				writeJSONError(w, http.StatusInternalServerError, "member_upsert_failed", uErr.Error())
 				return
 			}
-			if coord.workspaces != nil {
+			if coord.workspaces != nil && NormalizeNodeID(role.NodeID) == LocalNodeID {
 				if wt, wErr := coord.workspaces.EnsureMemberWorkspace(ctx, caller.Project, role.ID); wErr == nil && strings.TrimSpace(wt) != "" {
 					_ = coord.store.UpdateMemberSessionAndWorktree(ctx, caller.Project.ID, role.ID, "", wt)
 				}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -264,7 +266,7 @@ func (a *App) handleAdminNodesPairingToken(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	baseURL := nh.BaseURL()
+	baseURL := resolvePairingHubBaseURL(nh.BaseURL(), r.Host)
 	cmd := fmt.Sprintf("codex-remote node pair --hub %s --token %s", baseURL, rec.Token)
 	if rec.HintNodeID != "" {
 		cmd += fmt.Sprintf(" --node-id %s", rec.HintNodeID)
@@ -275,6 +277,33 @@ func (a *App) handleAdminNodesPairingToken(w http.ResponseWriter, r *http.Reques
 		HubBaseURL: baseURL,
 		Command:    cmd,
 	})
+}
+
+func resolvePairingHubBaseURL(rawBaseURL, reqHost string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawBaseURL))
+	if err != nil {
+		return rawBaseURL
+	}
+	baseHost := strings.TrimSpace(parsed.Hostname())
+	if ip := net.ParseIP(baseHost); ip != nil && ip.IsUnspecified() {
+		hostOnly := strings.TrimSpace(reqHost)
+		if h, _, splitErr := net.SplitHostPort(hostOnly); splitErr == nil {
+			hostOnly = h
+		} else {
+			hostOnly = strings.Trim(hostOnly, "[]")
+		}
+		if hostOnly != "" {
+			if reqIP := net.ParseIP(hostOnly); reqIP == nil || !reqIP.IsUnspecified() {
+				if port := parsed.Port(); port != "" {
+					parsed.Host = net.JoinHostPort(hostOnly, port)
+				} else {
+					parsed.Host = hostOnly
+				}
+				return strings.TrimRight(parsed.String(), "/")
+			}
+		}
+	}
+	return rawBaseURL
 }
 
 func (a *App) handleAdminNodeDelete(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +339,9 @@ func (a *App) handleAdminNodeDelete(w http.ResponseWriter, r *http.Request) {
 			Details: err.Error(),
 		})
 	default:
+		if nh := a.activeNodeHub(); nh != nil {
+			nh.Registry().Disconnect(nodeID)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 }

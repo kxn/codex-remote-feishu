@@ -28,16 +28,20 @@ const (
 // RemotePreviewStager fetches remote node preview files into an isolated Hub staging directory.
 type RemotePreviewStager func(ctx context.Context, nodeID, remoteBaseDir, body string) (stagedDir, stagedBody string, cleanup func(), err error)
 
+// ExchangeMediaResolver materializes an `exchange://` URI onto Hub temporary disk for Feishu IM upload.
+type ExchangeMediaResolver func(ctx context.Context, exchangeURI string) (tempLocalPath string, cleanup func(), err error)
+
 // FeishuOutboxPreviewOptions configures local file/doc preview rewriting and
 // CardKit markdown safety formatting for outbound team cards.
 type FeishuOutboxPreviewOptions struct {
-	Previewer           previewpkg.FinalBlockPreviewService
-	RemotePreviewStager RemotePreviewStager
-	Store               *Store
-	Workspaces          *WorkspaceManager
-	PreviewTimeout      time.Duration
-	SecondChanceTimeout time.Duration
-	ApplyTimeout        time.Duration
+	Previewer             previewpkg.FinalBlockPreviewService
+	RemotePreviewStager   RemotePreviewStager
+	ExchangeMediaResolver ExchangeMediaResolver
+	Store                 *Store
+	Workspaces            *WorkspaceManager
+	PreviewTimeout        time.Duration
+	SecondChanceTimeout   time.Duration
+	ApplyTimeout          time.Duration
 }
 
 // ConfigureCardPreview attaches single-chat preview/Drive-upload rewriting and
@@ -48,6 +52,7 @@ func (s *FeishuOutboxSender) ConfigureCardPreview(opts FeishuOutboxPreviewOption
 	}
 	s.previewer = opts.Previewer
 	s.remotePreviewStager = opts.RemotePreviewStager
+	s.exchangeMediaResolver = opts.ExchangeMediaResolver
 	s.store = opts.Store
 	s.workspaces = opts.Workspaces
 	s.previewTimeout = opts.PreviewTimeout
@@ -310,7 +315,9 @@ func resolveTeamCardPreviewContext(
 		roots = append(roots, clean)
 	}
 	addTaskRoots := func(t Task) {
-		addRoot(t.WorktreePath)
+		if NormalizeNodeID(t.AssignedNodeID) == LocalNodeID {
+			addRoot(t.WorktreePath)
+		}
 		if stateDir == "" || t.ID == "" {
 			return
 		}
@@ -322,7 +329,7 @@ func resolveTeamCardPreviewContext(
 		addRoot(filepath.Join(stateDir, "team-worktrees", projToken, taskToken))
 	}
 	addRoleRoots := func(roleID string, member *ProjectMember) {
-		if member != nil {
+		if member != nil && NormalizeNodeID(member.SessionNodeID) == LocalNodeID {
 			addRoot(member.WorktreePath)
 		}
 		roleID = strings.TrimSpace(roleID)
@@ -363,11 +370,11 @@ func resolveTeamCardPreviewContext(
 		addRoleRoots(primaryTask.OwnerRoleID, mPtr)
 	}
 
-	projectWS := strings.TrimSpace(project.WorkspaceRoot)
-	if projectWS != "" && isExistingDir(projectWS) {
-		projectWS = filepath.Clean(projectWS)
-	} else {
-		projectWS = ""
+	projectWS := ""
+	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) == LocalNodeID {
+		if cand := strings.TrimSpace(project.WorkspaceRoot); cand != "" && isExistingDir(cand) {
+			projectWS = filepath.Clean(cand)
+		}
 	}
 	addRoot(projectWS)
 
@@ -504,7 +511,7 @@ func resolveTeamCardRemoteTarget(ctx context.Context, store *Store, item OutboxI
 		if t, err := store.GetTask(ctx, primaryTaskID); err == nil {
 			if nid := NormalizeNodeID(t.AssignedNodeID); nid != LocalNodeID {
 				baseDir = strings.TrimSpace(t.WorktreePath)
-				if baseDir == "" && hasProj {
+				if baseDir == "" && hasProj && NormalizeNodeID(proj.PrimaryWorkspaceNodeID) == nid {
 					baseDir = strings.TrimSpace(proj.WorkspaceRoot)
 				}
 				return nid, baseDir
@@ -520,7 +527,7 @@ func resolveTeamCardRemoteTarget(ctx context.Context, store *Store, item OutboxI
 				if hasProj {
 					if m, mErr := store.GetProjectMember(ctx, proj.ID, role.ID); mErr == nil && strings.TrimSpace(m.WorktreePath) != "" {
 						baseDir = strings.TrimSpace(m.WorktreePath)
-					} else {
+					} else if NormalizeNodeID(proj.PrimaryWorkspaceNodeID) == nid {
 						baseDir = strings.TrimSpace(proj.WorkspaceRoot)
 					}
 				}

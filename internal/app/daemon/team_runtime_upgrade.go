@@ -79,7 +79,7 @@ func (r *TeamCarrierRuntime) InspectBackendSlots(backend agentproto.Backend) (bu
 	r.mu.Lock()
 	seenActive := make(map[*teamCarrierSlot]bool, len(r.slots))
 	for _, slot := range r.slots {
-		if slot == nil || seenActive[slot] || slot.finished || slot.stopping {
+		if slot == nil || seenActive[slot] || slot.finished || slot.stopping || slot.remoteBacked {
 			continue
 		}
 		seenActive[slot] = true

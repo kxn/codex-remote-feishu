@@ -116,6 +116,18 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 		m.mu.Unlock()
 		return nil, false, err
 	}
+	if tokFile := strings.TrimSpace(req.TokenFilePath); tokFile != "" {
+		mat.Env = append(mat.Env, "TEAMCTL_TOKEN_FILE="+tokFile, "TEAMCTL_AUTH_FILE="+tokFile)
+	}
+	if hubURL := strings.TrimSpace(m.cfg.HubBaseURL); hubURL != "" {
+		mat.Env = append(mat.Env, "TEAMCTL_URL="+hubURL)
+	}
+	if nodeID := strings.TrimSpace(m.cfg.NodeID); nodeID != "" {
+		mat.Env = append(mat.Env, "TEAMCTL_NODE_ID="+nodeID)
+	}
+	if secret := strings.TrimSpace(m.cfg.NodeSecret); secret != "" {
+		mat.Env = append(mat.Env, "TEAMCTL_NODE_SECRET="+secret)
+	}
 	runCtx, cancel := context.WithCancel(parentCtx)
 	entry := &managedRunEntry{
 		info: team.ManagedProcInfo{
@@ -168,6 +180,17 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 				status = string(team.RunFailed)
 			}
 			reason = execErr.Error()
+		}
+		if status == string(team.RunDone) &&
+			strings.TrimSpace(req.ProjectID) != "" &&
+			strings.TrimSpace(req.WorkDir) != "" &&
+			strings.TrimSpace(req.WorktreeBranch) != "" &&
+			strings.TrimSpace(m.cfg.HubBaseURL) != "" {
+			pushCtx, pushCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			if pErr := PushWorktreeBranchToRelay(pushCtx, m.cfg, req.ProjectID, req.WorkDir, req.WorktreeBranch); pErr != nil {
+				appendNodeRunLog(m.cfg.StateDir, runID, fmt.Sprintf("[git] relay push failed: %v", pErr))
+			}
+			pushCancel()
 		}
 		appendNodeRunLog(m.cfg.StateDir, runID, fmt.Sprintf("[exit] status=%s reason=%s", status, reason))
 		if emit != nil {
@@ -227,8 +250,19 @@ func (m *RunManager) CancelAll() {
 }
 
 func defaultCLIRunExecutor(ctx context.Context, _ NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+	prompt := req.Prompt
+	if strings.TrimSpace(req.SessionID) == "" &&
+		mat.Backend != "claude" &&
+		strings.TrimSpace(mat.StandingPromptPath) != "" &&
+		!strings.Contains(prompt, "<standing-instructions>") {
+		if raw, err := os.ReadFile(mat.StandingPromptPath); err == nil {
+			if sp := strings.TrimSpace(string(raw)); sp != "" {
+				prompt = "<standing-instructions>\n" + sp + "\n</standing-instructions>\n\n" + prompt
+			}
+		}
+	}
 	args := append([]string(nil), mat.Args...)
-	args = append(args, req.Prompt)
+	args = append(args, prompt)
 	mergedEnv := append(os.Environ(), mat.Env...)
 	cmd := execlaunch.CommandContextWithEnv(ctx, mat.Binary, mergedEnv, args...)
 	if strings.TrimSpace(req.WorkDir) != "" {

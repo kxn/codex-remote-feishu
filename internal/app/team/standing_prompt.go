@@ -11,6 +11,7 @@ type RosterMemberInfo struct {
 	MemberStatus   MemberStatus
 	ActiveBusy     bool
 	ActiveRunCount int
+	NodeOnline     bool
 }
 
 // BuildStandingPrompt builds the Raft-aligned persistent system instruction
@@ -151,8 +152,16 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 				archTag = fmt.Sprintf(" | 原型=`%s`", arch)
 			}
 			backendLabel := formatRoleBackendLabel(item.Role)
-			fmt.Fprintf(&b, "- `%s` | %s%s%s%s | backend=`%s` | 并发=%d/%d | 状态=%s/%s",
-				item.Role.ID, item.Role.Name, selfTag, leaderTag, archTag, backendLabel, activeCount, maxConc, state, busyTag)
+			nodeTag := ""
+			if nid := NormalizeNodeID(item.Role.NodeID); nid != LocalNodeID {
+				nodeState := "离线"
+				if item.NodeOnline {
+					nodeState = "在线"
+				}
+				nodeTag = fmt.Sprintf(" | node=`%s`(%s)", nid, nodeState)
+			}
+			fmt.Fprintf(&b, "- `%s` | %s%s%s%s%s | backend=`%s` | 并发=%d/%d | 状态=%s/%s",
+				item.Role.ID, item.Role.Name, selfTag, leaderTag, archTag, nodeTag, backendLabel, activeCount, maxConc, state, busyTag)
 			if spec := formatRoleSpecialtyOrResp(item.Role); spec != "" {
 				fmt.Fprintf(&b, " | %s", spec)
 			}

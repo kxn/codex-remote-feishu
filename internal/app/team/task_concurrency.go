@@ -49,7 +49,7 @@ func (c *Coordinator) prepareRunExecutionContext(
 				}
 			}
 			return preparedRunExec{
-				worktreePath:   strings.TrimSpace(project.WorkspaceRoot),
+				worktreePath:   "",
 				gitBranch:      gitBranch,
 				sessionID:      sessionID,
 				isFreshSession: sessionID == "",
@@ -64,7 +64,7 @@ func (c *Coordinator) prepareRunExecutionContext(
 			gitBranch = strings.TrimSpace(taskPtr.GitBranch)
 		}
 		return preparedRunExec{
-			worktreePath:   strings.TrimSpace(project.WorkspaceRoot),
+			worktreePath:   "",
 			gitBranch:      gitBranch,
 			sessionID:      sessionID,
 			isFreshSession: sessionID == "",
@@ -88,7 +88,10 @@ func (c *Coordinator) prepareRunExecutionContext(
 		} else if worktreePath == "" {
 			worktreePath = member.WorktreePath
 		}
-		sessionID := strings.TrimSpace(taskPtr.NativeSessionID)
+		sessionID := ""
+		if NormalizeNodeID(taskPtr.AssignedNodeID) == LocalNodeID {
+			sessionID = strings.TrimSpace(taskPtr.NativeSessionID)
+		}
 		return preparedRunExec{
 			worktreePath:   worktreePath,
 			gitBranch:      gitBranch,
@@ -120,17 +123,22 @@ func (c *Coordinator) prepareRunExecutionContext(
 		}
 		taskBranch = strings.TrimSpace(taskPtr.GitBranch)
 	}
-	ctxTokens := c.guards.ContextTokens(project.ID, role.ID)
-	ctxPct := c.guards.ContextUtilization(project.ID, role.ID)
-	recycled, recycleReason := ShouldRecycleSessionWithUsage(member, ctxTokens, ctxPct, now, c.effectiveRecyclePolicy())
-	sessionID := strings.TrimSpace(member.NativeSessionID)
-	if recycled {
-		_ = c.store.ClearMemberSession(ctx, project.ID, role.ID)
-		c.releaseWarmRole(project.ID, role.ID)
-		c.ledger.ResetSession(project.ID, role.ID)
-		c.guards.ResetContextUtilization(project.ID, role.ID)
-		c.liveStall.RecordProgress(project.ID, role.ID)
-		sessionID = ""
+	sessionID := ""
+	var recycled bool
+	var recycleReason string
+	if NormalizeNodeID(member.SessionNodeID) == LocalNodeID {
+		ctxTokens := c.guards.ContextTokens(project.ID, role.ID)
+		ctxPct := c.guards.ContextUtilization(project.ID, role.ID)
+		recycled, recycleReason = ShouldRecycleSessionWithUsage(member, ctxTokens, ctxPct, now, c.effectiveRecyclePolicy())
+		sessionID = strings.TrimSpace(member.NativeSessionID)
+		if recycled {
+			_ = c.store.ClearMemberSession(ctx, project.ID, role.ID)
+			c.releaseWarmRole(project.ID, role.ID)
+			c.ledger.ResetSession(project.ID, role.ID)
+			c.guards.ResetContextUtilization(project.ID, role.ID)
+			c.liveStall.RecordProgress(project.ID, role.ID)
+			sessionID = ""
+		}
 	}
 	return preparedRunExec{
 		worktreePath:   worktreePath,

@@ -82,6 +82,9 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	if e == nil {
 		return "", errSideAskSkipped
 	}
+	if nodeID := team.NormalizeNodeID(req.Role.NodeID); nodeID != team.LocalNodeID {
+		return "", fmt.Errorf("%w: remote role node %s", errSideAskSkipped, nodeID)
+	}
 	sessionID := strings.TrimSpace(req.SessionID)
 	question := strings.TrimSpace(req.Question)
 	if sessionID == "" || question == "" {

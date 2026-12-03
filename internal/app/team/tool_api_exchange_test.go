@@ -187,3 +187,49 @@ func TestTeamctlExchangeCLIRoundTripAndQuota507(t *testing.T) {
 		t.Fatalf("expected deleted object absent from ls, got %s", lsAfter)
 	}
 }
+
+func TestRemoteTeamctlMsgSendFileAndImageViaExchange(t *testing.T) {
+	store, coord, srv, token, proj, _, _ := setupToolAPITest(t)
+	exch := newMemExchangeBackend(1024 * 1024)
+	coord.SetExchangeBackend(exch)
+
+	localDir := t.TempDir()
+	imgFile := filepath.Join(localDir, "screen.png")
+	docFile := filepath.Join(localDir, "report.pdf")
+	_ = os.WriteFile(imgFile, []byte("PNGDATA"), 0o644)
+	_ = os.WriteFile(docFile, []byte("PDFDATA"), 0o644)
+
+	var stdout, stderr bytes.Buffer
+	env := []string{
+		"TEAMCTL_URL=" + srv.URL,
+		"TEAMCTL_TOKEN=" + token,
+		"TEAMCTL_NODE_ID=win-dev-01",
+		"TEAMCTL_NODE_SECRET=node-secret-xyz",
+	}
+	if err := RunCLI(context.Background(), []string{
+		"msg", "send", "--to", "#group", "--text", "attached via exchange",
+		"--file", docFile, "--image", imgFile,
+	}, env, &stdout, &stderr); err != nil {
+		t.Fatalf("remote teamctl msg send --file --image failed: %v\nstderr=%s", err, stderr.String())
+	}
+
+	items, err := store.ClaimDueOutbox(context.Background(), time.Now().Add(time.Minute), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imgPath, filePath string
+	for _, it := range items {
+		if it.ChatID != proj.ChatID {
+			continue
+		}
+		if it.MsgKind == OutboxKindImage {
+			imgPath, _ = extractOutboxMediaPath(it)
+		}
+		if it.MsgKind == OutboxKindFile {
+			filePath, _ = extractOutboxMediaPath(it)
+		}
+	}
+	if !strings.HasPrefix(imgPath, "exchange://") || !strings.HasPrefix(filePath, "exchange://") {
+		t.Fatalf("expected outbox media items to use exchange:// URIs, got image=%q file=%q", imgPath, filePath)
+	}
+}

@@ -135,6 +135,62 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 			}
 		})
 	}
+
+	nodeLocalCases := []struct {
+		backend      string
+		sessionID    string
+		forbiddenEnv []string
+		wantArgs     []string
+	}{
+		{
+			backend:      "codex",
+			sessionID:    "sess-codex-1",
+			forbiddenEnv: []string{"CODEX_HOME="},
+			wantArgs:     []string{"exec", "resume", "sess-codex-1"},
+		},
+		{
+			backend:      "claude",
+			sessionID:    "sess-claude-1",
+			forbiddenEnv: []string{"CLAUDE_CONFIG_DIR="},
+			wantArgs:     []string{"-p", "--append-system-prompt-file", standing, "--resume", "sess-claude-1"},
+		},
+		{
+			backend:      "opencode",
+			sessionID:    "sess-oc-1",
+			forbiddenEnv: []string{"XDG_CONFIG_HOME=", "XDG_DATA_HOME="},
+			wantArgs:     []string{"run", "--session", "sess-oc-1"},
+		},
+		{
+			backend:      "deepseek",
+			sessionID:    "sess-ds-1",
+			forbiddenEnv: []string{"DEEPSEEK_HOME="},
+			wantArgs:     []string{"--session", "sess-ds-1"},
+		},
+	}
+	for _, tc := range nodeLocalCases {
+		t.Run("node_local_"+tc.backend, func(t *testing.T) {
+			mat, err := MaterializeBackendConfig(roleHome, workDir, standing, team.RunDispatchRequest{
+				RunID:       "r-local-" + tc.backend,
+				RoleHome:    roleHome,
+				WorkDir:     workDir,
+				Backend:     tc.backend,
+				ModelSource: team.ModelSourceNodeLocal,
+				SessionID:   tc.sessionID,
+			})
+			if err != nil {
+				t.Fatalf("MaterializeBackendConfig(node_local, %s): %v", tc.backend, err)
+			}
+			joinedEnv := strings.Join(mat.Env, "\n")
+			for _, bad := range tc.forbiddenEnv {
+				if strings.Contains(joinedEnv, bad) {
+					t.Fatalf("node_local %s should preserve native env, unexpectedly set %q in %s", tc.backend, bad, joinedEnv)
+				}
+			}
+			if strings.Join(mat.Args, " ") != strings.Join(tc.wantArgs, " ") {
+				t.Fatalf("node_local %s args = %v, want %v", tc.backend, mat.Args, tc.wantArgs)
+			}
+		})
+	}
 }
 
 func TestRunManagerIdempotencyAndCancel(t *testing.T) {
@@ -171,6 +227,24 @@ func TestRunManagerIdempotencyAndCancel(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for canceled exit stream event")
+		}
+	}
+}
+
+func TestResolveEffectiveHubTeamAPIURL(t *testing.T) {
+	cases := []struct {
+		nodeHubBase string
+		reqTeamURL  string
+		want        string
+	}{
+		{"http://100.64.0.10:9580", "http://0.0.0.0:9580", "http://100.64.0.10:9580"},
+		{"http://100.64.0.10:9580", "http://[::]:9580", "http://100.64.0.10:9580"},
+		{"http://100.64.0.10:9580", "", "http://100.64.0.10:9580"},
+		{"http://100.64.0.10:9580", "http://192.168.1.5:9580", "http://192.168.1.5:9580"},
+	}
+	for _, tc := range cases {
+		if got := resolveEffectiveHubTeamAPIURL(tc.nodeHubBase, tc.reqTeamURL); got != tc.want {
+			t.Errorf("resolveEffectiveHubTeamAPIURL(%q, %q) = %q, want %q", tc.nodeHubBase, tc.reqTeamURL, got, tc.want)
 		}
 	}
 }

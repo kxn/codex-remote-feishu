@@ -54,24 +54,33 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	fmt.Fprintf(&b, "- 项目名称: %s\n", project.Name)
 	fmt.Fprintf(&b, "- 参与模式: %s\n", project.ParticipationMode)
 	isolated := isIsolatedFromMainWorkspace(project.WorkspaceRoot, opts.WorktreePath)
+	if !isolated && strings.TrimSpace(opts.GitBranch) != "" && NormalizeNodeID(role.NodeID) != LocalNodeID {
+		isolated = true
+	}
 	if role.IsLeader {
-		if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" {
+		if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" && NormalizeNodeID(role.NodeID) == LocalNodeID && NormalizeNodeID(project.PrimaryWorkspaceNodeID) == LocalNodeID {
 			fmt.Fprintf(&b, "- 主工作目录: `%s`\n", ws)
 		}
 		if isolated {
-			fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+			if strings.TrimSpace(opts.WorktreePath) != "" {
+				fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+			}
 			if branch := strings.TrimSpace(opts.GitBranch); branch != "" {
 				fmt.Fprintf(&b, "- 当前 Git 分支: `%s`\n", branch)
 			}
 		}
 	} else if isolated {
-		fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+		if strings.TrimSpace(opts.WorktreePath) != "" {
+			fmt.Fprintf(&b, "- 当前隔离工作目录 (worktree): `%s`\n", strings.TrimSpace(opts.WorktreePath))
+		}
 		if branch := strings.TrimSpace(opts.GitBranch); branch != "" {
 			fmt.Fprintf(&b, "- 当前 Git 分支: `%s`\n", branch)
 		}
 		b.WriteString("- 工作目录铁律: 所有文件读写、单测与 `git commit` 必须在上述隔离 worktree 内使用相对路径完成；严禁使用绝对路径写入主仓库目录（越界修改主目录会被系统拦截打回）。\n")
-	} else if curDir := firstNonEmpty(opts.WorktreePath, project.WorkspaceRoot); curDir != "" {
-		fmt.Fprintf(&b, "- 当前工作目录: `%s`\n", curDir)
+	} else if NormalizeNodeID(role.NodeID) == LocalNodeID {
+		if curDir := firstNonEmpty(opts.WorktreePath, project.WorkspaceRoot); curDir != "" {
+			fmt.Fprintf(&b, "- 当前工作目录: `%s`\n", curDir)
+		}
 	}
 
 	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {
@@ -88,7 +97,15 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 			if member.ActiveBusy {
 				busyTag = ", 执行中"
 			}
-			fmt.Fprintf(&b, "- `%s` (%s%s%s): %s\n", member.Role.ID, member.Role.Name, leaderTag, busyTag, compactLine(member.Role.Responsibilities, 60))
+			nodeTag := ""
+			if nid := NormalizeNodeID(member.Role.NodeID); nid != LocalNodeID {
+				st := "离线"
+				if member.NodeOnline {
+					st = "在线"
+				}
+				nodeTag = fmt.Sprintf(", node=%s:%s", nid, st)
+			}
+			fmt.Fprintf(&b, "- `%s` (%s%s%s%s): %s\n", member.Role.ID, member.Role.Name, leaderTag, busyTag, nodeTag, compactLine(member.Role.Responsibilities, 60))
 		}
 	}
 

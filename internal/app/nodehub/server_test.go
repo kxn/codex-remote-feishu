@@ -184,14 +184,28 @@ func TestNodeHubCIDRAndBearerAuth(t *testing.T) {
 		t.Fatalf("unexpected doctor response: %+v", doctor)
 	}
 
-	// Team proxy HTTP rejects unknown node without valid store entry.
-	rec := httptest.NewRecorder()
-	proxyReq := httptest.NewRequest(http.MethodPost, TeamAPIPrefix+"report", nil)
-	proxyReq.RemoteAddr = "127.0.0.1:9999"
-	proxyReq.Header.Set(HeaderNodeID, "ghost-node")
-	srv.Mux().ServeHTTP(rec, proxyReq)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 from /api/team/v1 proxy for unknown node, got %d", rec.Code)
+	// Team proxy HTTP rejects known node when X-Node-Secret is missing (fail-closed),
+	// and rejects unknown node.
+	for _, nid := range []string{"ghost-node", "win-dev-01"} {
+		rec := httptest.NewRecorder()
+		proxyReq := httptest.NewRequest(http.MethodPost, TeamAPIPrefix+"report", nil)
+		proxyReq.RemoteAddr = "127.0.0.1:9999"
+		proxyReq.Header.Set(HeaderNodeID, nid)
+		srv.Mux().ServeHTTP(rec, proxyReq)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 from /api/team/v1 proxy for %s without secret, got %d", nid, rec.Code)
+		}
+	}
+
+	// With valid X-Node-ID + X-Node-Secret, /api/team/v1/ passes auth (hits team_tool_unavailable since nil handler here).
+	okRec := httptest.NewRecorder()
+	okReq := httptest.NewRequest(http.MethodPost, TeamAPIPrefix+"msg/send", nil)
+	okReq.RemoteAddr = "127.0.0.1:9999"
+	okReq.Header.Set(HeaderNodeID, "win-dev-01")
+	okReq.Header.Set(HeaderNodeSecret, paired.NodeSecret)
+	srv.Mux().ServeHTTP(okRec, okReq)
+	if okRec.Code == http.StatusUnauthorized {
+		t.Fatalf("expected valid node secret to pass proxy auth, got 401")
 	}
 	_ = store
 }

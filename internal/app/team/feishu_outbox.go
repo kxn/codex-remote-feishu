@@ -25,14 +25,15 @@ type FeishuOutboxClient interface {
 }
 
 type FeishuOutboxSender struct {
-	client              FeishuOutboxClient
-	previewer           previewpkg.FinalBlockPreviewService
-	remotePreviewStager RemotePreviewStager
-	store               *Store
-	workspaces          *WorkspaceManager
-	previewTimeout      time.Duration
-	secondChanceTimeout time.Duration
-	applyTimeout        time.Duration
+	client                FeishuOutboxClient
+	previewer             previewpkg.FinalBlockPreviewService
+	remotePreviewStager   RemotePreviewStager
+	exchangeMediaResolver ExchangeMediaResolver
+	store                 *Store
+	workspaces            *WorkspaceManager
+	previewTimeout        time.Duration
+	secondChanceTimeout   time.Duration
+	applyTimeout          time.Duration
 }
 
 func NewFeishuOutboxSender(client FeishuOutboxClient) *FeishuOutboxSender {
@@ -82,6 +83,16 @@ func (s *FeishuOutboxSender) Send(ctx context.Context, item OutboxItem) (string,
 		path, err := extractOutboxMediaPath(item)
 		if err != nil {
 			return "", false, err
+		}
+		if strings.HasPrefix(path, "exchange://") && s.exchangeMediaResolver != nil {
+			stagedPath, cleanup, rErr := s.exchangeMediaResolver(ctx, path)
+			if rErr != nil {
+				return "", false, rErr
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			path = stagedPath
 		}
 		replyTo, inThread := resolveOutboxReplyTarget(item)
 		if item.MsgKind == OutboxKindImage {

@@ -125,19 +125,21 @@ type PrepareRunResult struct {
 }
 
 type RunDispatchRequest struct {
-	RunID       string           `json:"run_id"`
-	ProjectID   string           `json:"project_id"`
-	TaskID      string           `json:"task_id,omitempty"`
-	RoleID      string           `json:"role_id"`
-	Backend     string           `json:"backend"`
-	Prompt      string           `json:"prompt"`
-	WorkDir     string           `json:"work_dir"`
-	RoleHome    string           `json:"role_home"`
-	SessionID   string           `json:"session_id,omitempty"`
-	ModelSource string           `json:"model_source,omitempty"`
-	LocalProf   string           `json:"local_profile_name,omitempty"`
-	HubProvider *DispatchedModel `json:"hub_provider,omitempty"`
-	Attachments []string         `json:"attachments,omitempty"`
+	RunID          string           `json:"run_id"`
+	ProjectID      string           `json:"project_id"`
+	TaskID         string           `json:"task_id,omitempty"`
+	RoleID         string           `json:"role_id"`
+	Backend        string           `json:"backend"`
+	Prompt         string           `json:"prompt"`
+	WorkDir        string           `json:"work_dir"`
+	RoleHome       string           `json:"role_home"`
+	SessionID      string           `json:"session_id,omitempty"`
+	ModelSource    string           `json:"model_source,omitempty"`
+	LocalProf      string           `json:"local_profile_name,omitempty"`
+	HubProvider    *DispatchedModel `json:"hub_provider,omitempty"`
+	Attachments    []string         `json:"attachments,omitempty"`
+	WorktreeBranch string           `json:"worktree_branch,omitempty"`
+	TokenFilePath  string           `json:"token_file_path,omitempty"`
 }
 
 type RunStreamEvent struct {

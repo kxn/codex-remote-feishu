@@ -141,6 +141,13 @@ func (s *LocalCASStore) Put(ctx context.Context, meta PutMeta, r io.Reader) (*St
 			return nil, err
 		}
 		if s.cfg.QuotaBytes > 0 && physicalBytes+written > s.cfg.QuotaBytes {
+			_, _ = s.runGCLocked(ctx, s.now())
+			_, _, physicalBytes, err = s.db.ExchangeUsageStats(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if s.cfg.QuotaBytes > 0 && physicalBytes+written > s.cfg.QuotaBytes {
 			return nil, fmt.Errorf("%w: physical=%d + upload=%d exceeds quota=%d", ErrQuotaExceeded, physicalBytes, written, s.cfg.QuotaBytes)
 		}
 		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
@@ -309,13 +316,19 @@ func (s *LocalCASStore) RunGC(ctx context.Context, now time.Time) (*GCReport, er
 	if now.IsZero() {
 		now = s.now()
 	}
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	return s.runGCLocked(ctx, now)
+}
+
+func (s *LocalCASStore) runGCLocked(ctx context.Context, now time.Time) (*GCReport, error) {
+	if now.IsZero() {
+		now = s.now()
+	}
 	grace := time.Duration(s.cfg.UploadGraceSeconds) * time.Second
 	if grace < 0 {
 		grace = 0
 	}
-
-	s.blobMu.Lock()
-	defer s.blobMu.Unlock()
 
 	softDeleted, candidateKeys, err := s.db.CollectExpiredExchangeObjects(ctx, now, grace)
 	if err != nil {

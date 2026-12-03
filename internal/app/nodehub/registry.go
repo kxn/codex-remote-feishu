@@ -109,6 +109,32 @@ func (r *Registry) IsOnline(nodeID string) bool {
 	return ok
 }
 
+// Disconnect closes and removes any active WebSocket session for nodeID.
+func (r *Registry) Disconnect(nodeID string) {
+	if r == nil {
+		return
+	}
+	normalized := team.NormalizeNodeID(nodeID)
+	if normalized == team.LocalNodeID {
+		return
+	}
+	r.mu.Lock()
+	nc := r.conns[normalized]
+	if nc != nil {
+		delete(r.conns, normalized)
+	}
+	r.mu.Unlock()
+	if nc != nil {
+		nc.closeConn()
+		r.mu.RLock()
+		offlineHook := r.onNodeOffline
+		r.mu.RUnlock()
+		if offlineHook != nil {
+			go offlineHook(normalized)
+		}
+	}
+}
+
 func (r *Registry) ServeWSConn(ctx context.Context, nodeID string, conn *websocket.Conn) {
 	if r == nil || conn == nil {
 		return

@@ -196,13 +196,51 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		memDelta = collectMemorySyncDelta(ctx, tr.Store, req.ProjectID, req.RoleID)
 		if !req.IsDirectChat && strings.TrimSpace(req.ProjectID) != "" {
 			if proj, pErr := tr.Store.GetProject(ctx, req.ProjectID); pErr == nil {
-				if strings.TrimSpace(proj.GitRelayBareDir) != "" {
-					workspaceKind = "git"
-					workspacePath = ""
-				} else if strings.TrimSpace(proj.SeedObjectID) != "" {
-					workspaceKind = "non_git"
-					seedObjectID = strings.TrimSpace(proj.SeedObjectID)
-					workspacePath = ""
+				synced := false
+				if team.NormalizeNodeID(proj.PrimaryWorkspaceNodeID) == team.LocalNodeID && strings.TrimSpace(proj.WorkspaceRoot) != "" {
+					if isLocalDirGitRepo(ctx, proj.WorkspaceRoot) && nh.GitRelay() != nil {
+						if bareDir, bErr := nh.GitRelay().EnsureBareRepo(ctx, proj.ID); bErr == nil {
+							if headSHA, sErr := nh.GitRelay().SeedLocalRepoToRelay(ctx, proj.WorkspaceRoot, bareDir); sErr == nil {
+								workspaceKind = "git"
+								workspacePath = ""
+								synced = true
+								if proj.GitRelayBareDir != bareDir {
+									_, _ = tr.Store.UpdateProjectWorkspaceBinding(ctx, proj.ID, team.ProjectWorkspaceBinding{
+										WorkspaceRoot:          proj.WorkspaceRoot,
+										RepoOrigin:             proj.RepoOrigin,
+										PrimaryWorkspaceNodeID: team.LocalNodeID,
+										WorkspaceKind:          "git",
+										GitRelayBareDir:        bareDir,
+										HeadSHA:                headSHA,
+									})
+								}
+							}
+						}
+					} else if strings.TrimSpace(proj.SeedObjectID) == "" && tr.Exchange != nil {
+						if objID, seedErr := seedLocalNonGitToExchange(ctx, tr.Exchange, proj.ID, proj.WorkspaceRoot); seedErr == nil && objID != "" {
+							seedObjectID = objID
+							workspaceKind = "non_git"
+							workspacePath = ""
+							synced = true
+							_, _ = tr.Store.UpdateProjectWorkspaceBinding(ctx, proj.ID, team.ProjectWorkspaceBinding{
+								WorkspaceRoot:          proj.WorkspaceRoot,
+								RepoOrigin:             proj.RepoOrigin,
+								PrimaryWorkspaceNodeID: team.LocalNodeID,
+								WorkspaceKind:          "non_git",
+								SeedObjectID:           objID,
+							})
+						}
+					}
+				}
+				if !synced {
+					if strings.TrimSpace(proj.GitRelayBareDir) != "" {
+						workspaceKind = "git"
+						workspacePath = ""
+					} else if strings.TrimSpace(proj.SeedObjectID) != "" {
+						workspaceKind = "non_git"
+						seedObjectID = strings.TrimSpace(proj.SeedObjectID)
+						workspacePath = ""
+					}
 				}
 			}
 		}
@@ -274,6 +312,7 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		backend:               backend,
 		modelProfile:          req.ModelProfile,
 		worktreePath:          prepRes.WorkDir,
+		worktreeBranch:        worktreeBranch,
 		roleHomeDir:           prepRes.RoleHome,
 		tokenFilePath:         prepRes.TokenFilePath,
 		sessionID:             prepRes.EffectiveSessionID,
@@ -323,18 +362,20 @@ func (r *TeamCarrierRuntime) sendRemotePrompt(ctx context.Context, slot *teamCar
 	effPrompt := RewritePromptAttachmentPaths(prompt, slot.remoteAttachmentPaths)
 	provider := nodehub.NewRemoteNodeProvider(slot.remoteNodeID, nh.Registry(), nh.BaseURL())
 	_, err := provider.EnsureSlotAndRun(ctx, &team.RunDispatchRequest{
-		RunID:       slot.remoteRunID,
-		ProjectID:   slot.projectID,
-		TaskID:      slot.taskID,
-		RoleID:      slot.roleID,
-		Backend:     string(slot.backend),
-		Prompt:      effPrompt,
-		WorkDir:     workDir,
-		RoleHome:    slot.roleHomeDir,
-		SessionID:   effSession,
-		ModelSource: slot.remoteModelSource,
-		LocalProf:   slot.remoteLocalProf,
-		HubProvider: slot.remoteHubProvider,
+		RunID:          slot.remoteRunID,
+		ProjectID:      slot.projectID,
+		TaskID:         slot.taskID,
+		RoleID:         slot.roleID,
+		Backend:        string(slot.backend),
+		Prompt:         effPrompt,
+		WorkDir:        workDir,
+		RoleHome:       slot.roleHomeDir,
+		SessionID:      effSession,
+		ModelSource:    slot.remoteModelSource,
+		LocalProf:      slot.remoteLocalProf,
+		HubProvider:    slot.remoteHubProvider,
+		WorktreeBranch: slot.worktreeBranch,
+		TokenFilePath:  slot.tokenFilePath,
 	}, nil)
 	if err != nil {
 		return "", err

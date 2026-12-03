@@ -88,10 +88,11 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	workspaces := team.NewWorkspaceManager(stateDir)
 	tokens := team.NewTokenRegistry()
 	outboxSender := team.NewFeishuOutboxSender(a.gateway).ConfigureCardPreview(team.FeishuOutboxPreviewOptions{
-		Previewer:           daemonTeamCardPreviewer{app: a},
-		RemotePreviewStager: a.makeRemotePreviewStager(),
-		Store:               store,
-		Workspaces:          workspaces,
+		Previewer:             daemonTeamCardPreviewer{app: a},
+		RemotePreviewStager:   a.makeRemotePreviewStager(),
+		ExchangeMediaResolver: a.makeExchangeMediaResolver(),
+		Store:                 store,
+		Workspaces:            workspaces,
 	})
 	outboxWorker := team.NewOutboxWorker(store, outboxSender, team.OutboxConfig{
 		SendTimeout: 25 * time.Second,

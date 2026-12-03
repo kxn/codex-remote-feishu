@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,8 +90,10 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		}
 	}
 
-	if err := writeTeamctlWrapperShim(roleBinDir, cfg, req.HubTeamAPIURL, tokenFilePath); err != nil {
-		return nil, err
+	if !strings.EqualFold(strings.TrimSpace(req.Mode), "dm") {
+		if err := writeTeamctlWrapperShim(roleBinDir, cfg, req.HubTeamAPIURL, tokenFilePath); err != nil {
+			return nil, err
+		}
 	}
 
 	workDir := roleWorkspace
@@ -235,21 +239,41 @@ func materializeRoleKit(roleHome string, items []team.RoleKitSyncItem) error {
 	return nil
 }
 
+func resolveEffectiveHubTeamAPIURL(nodeHubBaseURL, reqTeamAPIURL string) string {
+	raw := strings.TrimSpace(reqTeamAPIURL)
+	hub := strings.TrimSpace(nodeHubBaseURL)
+	if raw == "" {
+		return hub
+	}
+	u, err := url.Parse(raw)
+	if err != nil || strings.TrimSpace(u.Hostname()) == "" {
+		if hub != "" {
+			return hub
+		}
+		return raw
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsUnspecified() && hub != "" {
+		return hub
+	}
+	return raw
+}
+
 func writeTeamctlWrapperShim(binDir string, cfg NodeConfig, hubTeamAPIURL, tokenFilePath string) error {
 	exe, err := os.Executable()
 	if err != nil || strings.TrimSpace(exe) == "" {
 		exe = "codex-remote"
 	}
+	effectiveURL := resolveEffectiveHubTeamAPIURL(cfg.HubBaseURL, hubTeamAPIURL)
 	if runtime.GOOS == "windows" {
 		cmdPath := filepath.Join(binDir, "teamctl.cmd")
-		body := fmt.Sprintf("@echo off\r\nset \"TEAMCTL_URL=%s\"\r\nset \"TEAMCTL_TOKEN_FILE=%s\"\r\nset \"TEAMCTL_NODE_ID=%s\"\r\nset \"TEAMCTL_NODE_SECRET=%s\"\r\n\"%s\" teamctl %%*\r\n",
-			strings.TrimSpace(hubTeamAPIURL), tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
-		return atomicfile.Write(cmdPath, []byte(body), 0o755)
+		body := fmt.Sprintf("@echo off\r\nif not defined TEAMCTL_URL set \"TEAMCTL_URL=%s\"\r\nif not defined TEAMCTL_TOKEN_FILE set \"TEAMCTL_TOKEN_FILE=%s\"\r\nif not defined TEAMCTL_NODE_ID set \"TEAMCTL_NODE_ID=%s\"\r\nif not defined TEAMCTL_NODE_SECRET set \"TEAMCTL_NODE_SECRET=%s\"\r\n\"%s\" teamctl %%*\r\n",
+			effectiveURL, tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
+		return atomicfile.Write(cmdPath, []byte(body), 0o700)
 	}
 	shPath := filepath.Join(binDir, "teamctl")
-	body := fmt.Sprintf("#!/bin/sh\nexport TEAMCTL_URL=%q\nexport TEAMCTL_TOKEN_FILE=%q\nexport TEAMCTL_NODE_ID=%q\nexport TEAMCTL_NODE_SECRET=%q\nexec %q teamctl \"$@\"\n",
-		strings.TrimSpace(hubTeamAPIURL), tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
-	return atomicfile.Write(shPath, []byte(body), 0o755)
+	body := fmt.Sprintf("#!/bin/sh\n: \"${TEAMCTL_URL:=%s}\"\n: \"${TEAMCTL_TOKEN_FILE:=%s}\"\n: \"${TEAMCTL_NODE_ID:=%s}\"\n: \"${TEAMCTL_NODE_SECRET:=%s}\"\nexport TEAMCTL_URL TEAMCTL_TOKEN_FILE TEAMCTL_NODE_ID TEAMCTL_NODE_SECRET\nexec %q teamctl \"$@\"\n",
+		effectiveURL, tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
+	return atomicfile.Write(shPath, []byte(body), 0o700)
 }
 
 func sanitizeNodeToken(raw, fallback string) string {

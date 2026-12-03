@@ -359,3 +359,123 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 	// Also verify group team card outbox preview staging works for remote roles!
 	_ = json.Valid([]byte("{}"))
 }
+
+func TestRemoteRoleDMWorkspaceAndStatusE2E(t *testing.T) {
+	ctx := context.Background()
+	remoteWorkDir := filepath.Join(t.TempDir(), "remote-ws-root")
+	if err := os.MkdirAll(remoteWorkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantResolved, _ := filepath.EvalSymlinks(remoteWorkDir)
+	if wantResolved == "" {
+		wantResolved = remoteWorkDir
+	}
+
+	gotWorkDir := make(chan string, 1)
+	_, tr, gw, _, _ := setupRemoteE2EHubAndNode(t, "node-ws", func(_ context.Context, _ node.NodeConfig, req team.RunDispatchRequest, _ *node.MaterializedBackendEnv, _ func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		select {
+		case gotWorkDir <- req.WorkDir:
+		default:
+		}
+		return &team.RunDispatchResult{
+			RunID:     req.RunID,
+			SessionID: "sess-ws-1",
+			FinalText: "ok",
+			Status:    string(team.RunDone),
+		}, nil
+	})
+
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:                "role-ws",
+		Name:              "Remote WS Role",
+		Backend:           "codex",
+		NodeID:            "node-ws",
+		GatewayID:         "gw-ws",
+		DirectChatEnabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Switch RoleDM workspace to a path validated remotely by node-ws.
+	_, ok := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-ws",
+		SurfaceSessionID: "feishu:gw-ws:user:ou_ws",
+		ChatID:           "oc_dm_ws",
+		ActorUserID:      "ou_ws",
+		MessageID:        "om_ws_1",
+		Text:             "/workspace " + remoteWorkDir,
+	})
+	if !ok {
+		t.Fatal("expected RoleDM to intercept /workspace")
+	}
+
+	rec := tr.RoleDM.loadSessionRecord("role-ws", "oc_dm_ws")
+	if rec.WorkDir != wantResolved && rec.WorkDir != remoteWorkDir {
+		t.Fatalf("saved remote rec.WorkDir = %q, want %q", rec.WorkDir, wantResolved)
+	}
+
+	// 2. Send follow-up prompt and confirm Edge Node receives the switched remote WorkDir.
+	_, ok = tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-ws",
+		SurfaceSessionID: "feishu:gw-ws:user:ou_ws",
+		ChatID:           "oc_dm_ws",
+		ActorUserID:      "ou_ws",
+		MessageID:        "om_ws_2",
+		Text:             "check workspace",
+	})
+	if !ok {
+		t.Fatal("expected RoleDM to handle prompt")
+	}
+
+	select {
+	case wd := <-gotWorkDir:
+		if wd != rec.WorkDir {
+			t.Fatalf("remote Turn WorkDir = %q, want %q", wd, rec.WorkDir)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for remote turn with custom /workspace")
+	}
+
+	// 3. /status must reflect the remote WorkDir verbatim without falling back to Hub local roleHome.
+	_, ok = tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionStatus,
+		GatewayID:        "gw-ws",
+		SurfaceSessionID: "feishu:gw-ws:user:ou_ws",
+		ChatID:           "oc_dm_ws",
+		ActorUserID:      "ou_ws",
+		MessageID:        "om_ws_3",
+	})
+	if !ok {
+		t.Fatal("expected RoleDM to handle /status")
+	}
+	ops := gw.snapshotOps()
+	foundStatus := false
+	for _, op := range ops {
+		if strings.Contains(op.CardBody, rec.WorkDir) && strings.Contains(op.CardBody, "位于远端节点") {
+			foundStatus = true
+			break
+		}
+	}
+	if !foundStatus {
+		t.Fatalf("expected /status card to report remote workDir %q, got ops=%#v", rec.WorkDir, ops)
+	}
+
+	// 4. /workspace reset clears rec.WorkDir.
+	_, ok = tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-ws",
+		SurfaceSessionID: "feishu:gw-ws:user:ou_ws",
+		ChatID:           "oc_dm_ws",
+		ActorUserID:      "ou_ws",
+		MessageID:        "om_ws_4",
+		Text:             "/workspace reset",
+	})
+	if !ok {
+		t.Fatal("expected RoleDM to handle /workspace reset")
+	}
+	if resetRec := tr.RoleDM.loadSessionRecord("role-ws", "oc_dm_ws"); resetRec.WorkDir != "" {
+		t.Fatalf("expected WorkDir cleared after reset, got %q", resetRec.WorkDir)
+	}
+}

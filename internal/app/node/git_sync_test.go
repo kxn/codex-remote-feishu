@@ -156,6 +156,38 @@ func TestPureRemoteGitBootstrapSyncVerifyAndZeroSecretConfig(t *testing.T) {
 			t.Fatalf("secret leaked into %s:\n%s", cfgFile, string(raw))
 		}
 	}
+
+	// Commit on Node B's isolated worktree branch and push back to Hub bare relay.
+	_, _ = runGitCmd(ctx, prepB.WorkDir, "config", "user.email", "b@example.com")
+	_, _ = runGitCmd(ctx, prepB.WorkDir, "config", "user.name", "NodeB")
+	if err := os.WriteFile(filepath.Join(prepB.WorkDir, "app.txt"), []byte("v2 from node-b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runGitCmd(ctx, prepB.WorkDir, "add", "app.txt")
+	if _, err := runGitCmd(ctx, prepB.WorkDir, "commit", "-m", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	wantCommit, err := runGitCmd(ctx, prepB.WorkDir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PushWorktreeBranchToRelay(ctx, cfgB, projID, prepB.WorkDir, "team/"+projID+"/task-9"); err != nil {
+		t.Fatalf("PushWorktreeBranchToRelay: %v", err)
+	}
+	bareDir := filepath.Join(tmp, "git-relay", projID+".git")
+	gotRelaySHA, err := runGitCmd(ctx, "", "--git-dir", bareDir, "rev-parse", "refs/team/team/"+projID+"/task-9")
+	if err != nil || gotRelaySHA != wantCommit {
+		t.Fatalf("relay ref SHA=%q want %q err=%v", gotRelaySHA, wantCommit, err)
+	}
+	for _, cfgFile := range []string{
+		filepath.Join(cfgB.WorkspaceRootDir, projID, "mirror.git", "config"),
+		filepath.Join(bareDir, "config"),
+	} {
+		raw, rErr := os.ReadFile(cfgFile)
+		if rErr == nil && (strings.Contains(string(raw), "Bearer") || strings.Contains(string(raw), cfgB.NodeSecret)) {
+			t.Fatalf("secret leaked into %s after push:\n%s", cfgFile, string(raw))
+		}
+	}
 }
 
 func TestNonGitSeedAndPreviewFetchWithExchangeFallback(t *testing.T) {

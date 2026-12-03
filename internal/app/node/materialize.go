@@ -59,16 +59,17 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	}
 
 	isHubDispatch := team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch
+	sessionID := strings.TrimSpace(req.SessionID)
 
 	switch backend {
 	case "codex":
-		codexHome := filepath.Join(roleHome, "codex-home")
-		if err := os.MkdirAll(codexHome, 0o755); err != nil {
-			return nil, err
-		}
 		mat.Binary = "codex"
-		mat.Env = append(mat.Env, "CODEX_HOME="+codexHome)
 		if isHubDispatch && req.HubProvider != nil {
+			codexHome := filepath.Join(roleHome, "codex-home")
+			if err := os.MkdirAll(codexHome, 0o755); err != nil {
+				return nil, err
+			}
+			mat.Env = append(mat.Env, "CODEX_HOME="+codexHome)
 			cfgPath := filepath.Join(codexHome, "config.toml")
 			authPath := filepath.Join(codexHome, "auth.json")
 			tomlBody := fmt.Sprintf("model_provider = %q\nmodel = %q\n\n[model_providers.%s]\nname = %q\nbase_url = %q\nwire_api = \"responses\"\n",
@@ -84,18 +85,23 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
 			mat.Args = append(mat.Args, "--profile", prof)
 		}
+		mat.Args = append(mat.Args, "exec")
+		if sessionID != "" {
+			mat.Args = append(mat.Args, "resume", sessionID)
+		}
 
 	case "claude":
-		claudeDir := filepath.Join(roleHome, "claude-home")
-		if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-			return nil, err
-		}
 		mat.Binary = "claude"
-		mat.Env = append(mat.Env, "CLAUDE_CONFIG_DIR="+claudeDir)
+		mat.Args = append(mat.Args, "-p")
 		if standingPromptPath != "" {
 			mat.Args = append(mat.Args, "--append-system-prompt-file", standingPromptPath)
 		}
 		if isHubDispatch && req.HubProvider != nil {
+			claudeDir := filepath.Join(roleHome, "claude-home")
+			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+				return nil, err
+			}
+			mat.Env = append(mat.Env, "CLAUDE_CONFIG_DIR="+claudeDir)
 			mat.Env = append(mat.Env,
 				"ANTHROPIC_BASE_URL="+strings.TrimSpace(req.HubProvider.BaseURL),
 				"ANTHROPIC_AUTH_TOKEN="+strings.TrimSpace(req.HubProvider.APIKey),
@@ -106,19 +112,23 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
 			mat.Args = append(mat.Args, "--profile", prof)
 		}
+		if sessionID != "" {
+			mat.Args = append(mat.Args, "--resume", sessionID)
+		}
 
 	case "opencode":
-		cfgHome := filepath.Join(roleHome, "opencode", "config")
-		dataHome := filepath.Join(roleHome, "opencode", "data")
-		if err := os.MkdirAll(filepath.Join(cfgHome, "opencode"), 0o755); err != nil {
-			return nil, err
-		}
-		if err := os.MkdirAll(dataHome, 0o755); err != nil {
-			return nil, err
-		}
 		mat.Binary = "opencode"
-		mat.Env = append(mat.Env, "XDG_CONFIG_HOME="+cfgHome, "XDG_DATA_HOME="+dataHome)
+		mat.Args = append(mat.Args, "run")
 		if isHubDispatch && req.HubProvider != nil {
+			cfgHome := filepath.Join(roleHome, "opencode", "config")
+			dataHome := filepath.Join(roleHome, "opencode", "data")
+			if err := os.MkdirAll(filepath.Join(cfgHome, "opencode"), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(dataHome, 0o755); err != nil {
+				return nil, err
+			}
+			mat.Env = append(mat.Env, "XDG_CONFIG_HOME="+cfgHome, "XDG_DATA_HOME="+dataHome)
 			ocPath := filepath.Join(cfgHome, "opencode", "opencode.jsonc")
 			doc := map[string]any{
 				"$schema": "https://opencode.ai/config.json",
@@ -142,15 +152,18 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 			}
 			mat.ConfigFiles = append(mat.ConfigFiles, ocPath)
 		}
+		if sessionID != "" {
+			mat.Args = append(mat.Args, "--session", sessionID)
+		}
 
 	case "deepseek":
-		dsHome := filepath.Join(roleHome, "deepseek")
-		if err := os.MkdirAll(dsHome, 0o755); err != nil {
-			return nil, err
-		}
 		mat.Binary = "deepseek"
-		mat.Env = append(mat.Env, "DEEPSEEK_HOME="+dsHome)
 		if isHubDispatch && req.HubProvider != nil {
+			dsHome := filepath.Join(roleHome, "deepseek")
+			if err := os.MkdirAll(dsHome, 0o755); err != nil {
+				return nil, err
+			}
+			mat.Env = append(mat.Env, "DEEPSEEK_HOME="+dsHome)
 			mat.Env = append(mat.Env,
 				"DEEPSEEK_API_KEY="+strings.TrimSpace(req.HubProvider.APIKey),
 				"DEEPSEEK_BASE_URL="+strings.TrimSpace(req.HubProvider.BaseURL),
@@ -158,6 +171,9 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 			if strings.TrimSpace(req.HubProvider.Model) != "" {
 				mat.Env = append(mat.Env, "DEEPSEEK_MODEL="+strings.TrimSpace(req.HubProvider.Model))
 			}
+		}
+		if sessionID != "" {
+			mat.Args = append(mat.Args, "--session", sessionID)
 		}
 
 	case "antigravity":

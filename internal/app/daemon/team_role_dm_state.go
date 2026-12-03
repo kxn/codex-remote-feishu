@@ -334,6 +334,86 @@ func (c *RoleDMController) replyNodeOfflineCard(ctx context.Context, role team.R
 	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("⚠️ %s · 节点离线", role.Name), msg, "error")
 }
 
+func (c *RoleDMController) effectiveWorkDirForRole(role team.Role, roleHome string, rec roleDMSessionRecord) string {
+	if team.NormalizeNodeID(role.NodeID) != team.LocalNodeID {
+		return strings.TrimSpace(rec.WorkDir)
+	}
+	return c.effectiveWorkDir(roleHome, rec)
+}
+
+func (c *RoleDMController) handleRemoteWorkspaceCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action, arg string) {
+	targetNode := team.NormalizeNodeID(role.NodeID)
+	rec := c.loadEffectiveSessionRecord(role, sessionKey)
+	currentWD := strings.TrimSpace(rec.WorkDir)
+	displayWD := currentWD
+	if displayWD == "" {
+		displayWD = "（远端节点默认角色工作区）"
+	}
+
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		body := fmt.Sprintf("- 运行节点：`%s`\n- 当前工作目录：`%s`\n\n用法：\n- `/workspace <远端节点目录路径>` — 校验并切换到节点 `%s` 上的指定目录（并开启新会话）\n- `/workspace reset` — 切回节点默认角色工作区", targetNode, displayWD, targetNode)
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 私聊工作目录", role.Name), body, "info")
+		return
+	}
+
+	if strings.EqualFold(arg, "reset") || strings.EqualFold(arg, "default") {
+		stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
+		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+			r.NodeID = targetNode
+			r.WorkDir = ""
+			r.NativeSessionID = ""
+		})
+		if c.carrier != nil {
+			c.carrier.ReleaseWarmRole(roleDMProjectKey(sessionKey), role.ID)
+		}
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切回默认工作区", role.Name), fmt.Sprintf("已重置为节点 `%s` 上的默认角色工作区。\n已同步开启新会话。%s", targetNode, formatRoleDMCancelSuffix(stoppedActive, clearedQueued)), "success")
+		return
+	}
+
+	var nh *nodehub.Server
+	if c.app != nil {
+		nh = c.app.activeNodeHub()
+	}
+	if nh == nil {
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, "无法切换远端工作目录", fmt.Sprintf("NodeHub 未启动，无法校验节点 `%s` 上的目录 `%s`。", targetNode, arg), "error")
+		return
+	}
+	if !nh.Registry().IsOnline(targetNode) {
+		c.replyNodeOfflineCard(ctx, role, targetNode, chatID, actorOpenID, action)
+		return
+	}
+	provider := nodehub.NewRemoteNodeProvider(targetNode, nh.Registry(), nh.BaseURL())
+	probe, err := provider.ValidateWorkspace(ctx, arg)
+	if err != nil {
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, "无法切换远端工作目录", fmt.Sprintf("校验节点 `%s` 目录 `%s` 失败：%s", targetNode, arg, err.Error()), "error")
+		return
+	}
+	if probe.Error != "" || !probe.Exists || !probe.IsDir {
+		reason := strings.TrimSpace(probe.Error)
+		if reason == "" {
+			reason = "目标路径不存在或不是目录"
+		}
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, "无法切换远端工作目录", fmt.Sprintf("节点 `%s` 上的路径 `%s` 不可用：%s", targetNode, arg, reason), "error")
+		return
+	}
+	target := strings.TrimSpace(probe.Path)
+	if target == "" {
+		target = arg
+	}
+
+	stoppedActive, clearedQueued := c.cancelAndResetSession(ctx, role.ID, sessionKey)
+	c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
+		r.NodeID = targetNode
+		r.WorkDir = target
+		r.NativeSessionID = ""
+	})
+	if c.carrier != nil {
+		c.carrier.ReleaseWarmRole(roleDMProjectKey(sessionKey), role.ID)
+	}
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📁 %s · 已切换远端工作目录", role.Name), fmt.Sprintf("节点 `%s` 当前工作目录：`%s`\n已开启新会话以加载新目录上下文。%s", targetNode, target, formatRoleDMCancelSuffix(stoppedActive, clearedQueued)), "success")
+}
+
 func (c *RoleDMController) stageRemotePreviewForDM(ctx context.Context, role team.Role, workDir, body string) (stagedDir, stagedBody string, cleanup func()) {
 	cleanup = func() {}
 	nodeID := team.NormalizeNodeID(role.NodeID)

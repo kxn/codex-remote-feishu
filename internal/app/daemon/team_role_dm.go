@@ -65,6 +65,7 @@ type roleDMQueuedItem struct {
 type roleDMActiveRun struct {
 	instanceID string
 	sessionID  string
+	nodeID     string
 	backend    agentproto.Backend
 	cancel     context.CancelFunc
 }
@@ -350,9 +351,13 @@ func (c *RoleDMController) handleStopCommand(ctx context.Context, role team.Role
 }
 
 func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action, arg string) {
+	if team.NormalizeNodeID(role.NodeID) != team.LocalNodeID {
+		c.handleRemoteWorkspaceCommand(ctx, role, sessionKey, chatID, actorOpenID, action, arg)
+		return
+	}
 	stateDir := c.resolveStateDir()
 	roleHome, _ := team.EnsureRoleKitDirs(stateDir, role.ID)
-	rec := c.loadSessionRecord(role.ID, sessionKey)
+	rec := c.loadEffectiveSessionRecord(role, sessionKey)
 	currentWD := c.effectiveWorkDir(roleHome, rec)
 
 	arg = strings.TrimSpace(arg)
@@ -401,11 +406,16 @@ func (c *RoleDMController) handleWorkspaceCommand(ctx context.Context, role team
 }
 
 func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Role, sessionKey, chatID, actorOpenID string, action control.Action) {
+	isRemote := team.NormalizeNodeID(role.NodeID) != team.LocalNodeID
 	stateDir := c.resolveStateDir()
-	roleHome, _ := team.EnsureRoleKitDirs(stateDir, role.ID)
+	roleHome := ""
+	var kit team.RoleKitSnapshot
+	if !isRemote {
+		roleHome, _ = team.EnsureRoleKitDirs(stateDir, role.ID)
+		kit = team.InspectRoleKit(stateDir, role.ID)
+	}
 	rec := c.loadEffectiveSessionRecord(role, sessionKey)
-	workDir := c.effectiveWorkDir(roleHome, rec)
-	kit := team.InspectRoleKit(stateDir, role.ID)
+	workDir := c.effectiveWorkDirForRole(role, roleHome, rec)
 
 	qKey := roleDMQueueKey(role.ID, sessionKey)
 	c.mu.Lock()
@@ -439,9 +449,17 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	fmt.Fprintf(&b, "- 运行节点：`%s`（%s）\n", nodeLabel, nodeStateText)
 	fmt.Fprintf(&b, "- 模型后端：`%s`\n", backendLabel)
 	fmt.Fprintf(&b, "- 运行状态：%s · 已累计对话 %d 轮\n", runState, rec.TurnCount)
-	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDir)
-	fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
-	fmt.Fprintf(&b, "- 已装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
+	workDirLabel := workDir
+	if isRemote && workDirLabel == "" {
+		workDirLabel = "（远端节点默认角色工作区）"
+	}
+	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDirLabel)
+	if isRemote {
+		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`", nodeLabel)
+	} else {
+		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
+		fmt.Fprintf(&b, "- 已装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
+	}
 	if len(kit.Skills) > 0 {
 		names := make([]string, 0, len(kit.Skills))
 		for _, sk := range kit.Skills {
@@ -481,7 +499,7 @@ func (c *RoleDMController) HasActiveRunsForBackend(backend agentproto.Backend) b
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, q := range c.chats {
-		if q == nil || q.active == nil {
+		if q == nil || q.active == nil || team.NormalizeNodeID(q.active.nodeID) != team.LocalNodeID {
 			continue
 		}
 		if normalizeTeamBackend(q.active.backend) == target {
@@ -545,7 +563,7 @@ func (c *RoleDMController) drainQueue(roleID, sessionKey string) {
 		if !ok {
 			backend = agentproto.BackendCodex
 		}
-		if c.app != nil && c.app.isBackendUpgradeActive(backend) {
+		if team.NormalizeNodeID(role.NodeID) == team.LocalNodeID && c.app != nil && c.app.isBackendUpgradeActive(backend) {
 			c.requeueDeferredItem(qKey, item)
 			time.Sleep(500 * time.Millisecond)
 			continue
@@ -573,17 +591,22 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	if !ok {
 		backend = agentproto.BackendCodex
 	}
-	if c.app != nil && c.app.isBackendUpgradeActive(backend) {
+	isRemote := team.NormalizeNodeID(role.NodeID) != team.LocalNodeID
+	if !isRemote && c.app != nil && c.app.isBackendUpgradeActive(backend) {
 		return true
 	}
 	stateDir := c.resolveStateDir()
-	roleHome, err := team.EnsureRoleKitDirs(stateDir, role.ID)
-	if err != nil {
-		c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, fmt.Sprintf("❌ %s · 初始化失败", role.Name), err.Error(), "error")
-		return false
+	roleHome := ""
+	if !isRemote {
+		var err error
+		roleHome, err = team.EnsureRoleKitDirs(stateDir, role.ID)
+		if err != nil {
+			c.replyCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, item.actorOpenID, item.action.MessageID, fmt.Sprintf("❌ %s · 初始化失败", role.Name), err.Error(), "error")
+			return false
+		}
 	}
 	rec := c.loadEffectiveSessionRecord(role, sessionKey)
-	workDir := c.effectiveWorkDir(roleHome, rec)
+	workDir := c.effectiveWorkDirForRole(role, roleHome, rec)
 
 	isFresh := strings.TrimSpace(rec.NativeSessionID) == ""
 	standingPrompt := team.BuildRoleDMSystemPrompt(role, roleHome, workDir)
@@ -619,6 +642,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		q.active = &roleDMActiveRun{
 			instanceID: instanceID,
 			sessionID:  rec.NativeSessionID,
+			nodeID:     team.NormalizeNodeID(role.NodeID),
 			backend:    backend,
 			cancel:     cancelRun,
 		}

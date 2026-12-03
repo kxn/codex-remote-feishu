@@ -322,24 +322,23 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTeamProxy(w http.ResponseWriter, r *http.Request) {
 	nodeID := strings.TrimSpace(r.Header.Get(HeaderNodeID))
-	if nodeID == "" || s.store == nil {
-		writeNodeJSON(w, http.StatusUnauthorized, map[string]any{"error": "missing_node_id"})
+	nodeSecret := strings.TrimSpace(r.Header.Get(HeaderNodeSecret))
+	if nodeID == "" || nodeSecret == "" || s.store == nil {
+		writeNodeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":   "missing_or_invalid_node_credentials",
+			"message": "missing X-Node-ID or X-Node-Secret",
+		})
 		return
 	}
-	if nodeSecret := strings.TrimSpace(r.Header.Get(HeaderNodeSecret)); nodeSecret != "" {
-		if _, ok, err := s.store.VerifyNodeSecret(r.Context(), nodeID, HashNodeSecret(nodeSecret)); err != nil {
-			writeNodeJSON(w, http.StatusInternalServerError, map[string]any{"error": "store_error"})
-			return
-		} else if !ok {
-			writeNodeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_node_secret"})
-			return
-		}
-	} else {
-		n, err := s.store.GetNode(r.Context(), nodeID)
-		if err != nil || n.IsLocal || n.Status == team.NodeDisabled {
-			writeNodeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unknown_or_disabled_node"})
-			return
-		}
+	if _, ok, err := s.store.VerifyNodeSecret(r.Context(), nodeID, HashNodeSecret(nodeSecret)); err != nil {
+		writeNodeJSON(w, http.StatusInternalServerError, map[string]any{"error": "store_error"})
+		return
+	} else if !ok {
+		writeNodeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":   "missing_or_invalid_node_credentials",
+			"message": "invalid node credentials or node disabled",
+		})
+		return
 	}
 	if s.teamToolHandler == nil {
 		writeNodeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "team_tool_unavailable"})
