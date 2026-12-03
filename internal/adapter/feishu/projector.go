@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/render"
+	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -37,6 +38,7 @@ type Operation struct {
 	ReplyInThread        bool
 	EmojiType            string
 	Text                 string
+	TextMarkdown         bool
 	AttentionText        string
 	AttentionUserID      string
 	ImagePath            string
@@ -343,19 +345,23 @@ func (p *Projector) projectEventBase(chatID string, event eventcontract.Event) [
 }
 
 func (p *Projector) projectBlock(gatewayID, surfaceSessionID, chatID, sourceMessageID, sourceMessagePreview string, block render.Block, summary *control.FileChangeSummary, turnDiffPreview *control.TurnDiffPreview, finalSummary *control.FinalTurnSummary) []Operation {
+	body := block.Text
+	if block.Kind == render.BlockAssistantCode {
+		body = fenced(block.Language, block.Text)
+	}
 	if !block.Final {
+		if ref, ok := feishuidentity.ParseSurfaceRef(surfaceSessionID); ok && ref.IsUser() {
+			sourceMessageID = ""
+		}
 		return []Operation{{
 			Kind:             OperationSendText,
 			GatewayID:        gatewayID,
 			SurfaceSessionID: surfaceSessionID,
 			ChatID:           chatID,
 			ReplyToMessageID: sourceMessageID,
-			Text:             block.Text,
+			Text:             body,
+			TextMarkdown:     block.Kind == render.BlockAssistantMarkdown || block.Kind == render.BlockAssistantCode,
 		}}
-	}
-	body := block.Text
-	if block.Kind == render.BlockAssistantCode {
-		body = fenced(block.Language, block.Text)
 	}
 	elements := p.finalBlockExtraElements(summary, turnDiffPreview, finalSummary)
 	title := finalCardTitle(sourceMessagePreview, block.KeepDefaultTitle)
@@ -519,7 +525,8 @@ func fenced(language, text string) string {
 	if language == "" {
 		language = "text"
 	}
-	return "```" + language + "\n" + text + "\n```"
+	fence := strings.Repeat("`", max(3, maxBacktickRun(text)+1))
+	return fence + language + "\n" + text + "\n" + fence
 }
 
 func (p *Projector) finalBlockExtraElements(summary *control.FileChangeSummary, turnDiffPreview *control.TurnDiffPreview, finalSummary *control.FinalTurnSummary) []map[string]any {

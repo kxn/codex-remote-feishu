@@ -1,8 +1,8 @@
 # Feishu Card Content Context Guidelines
 
 > Type: `general`
-> Updated: `2026-04-21`
-> Summary: 补充“需求描述 -> 分层落点 -> Markdown 处理”的决策规范，明确这类代码应把格式职责放在 adapter 最后一跳渲染。
+> Updated: `2026-12-03`
+> Summary: 明确助手过程回复使用独立的 IM Markdown post 合同，系统交互卡继续保持结构化和纯文本边界。
 
 ## 1. 文档定位
 
@@ -26,7 +26,7 @@
 
 ## 3. 当前默认语境
 
-当前仓库里，至少应明确区分下面四种文本语境：
+当前仓库里，至少应明确区分下面五种文本语境：
 
 1. `plain_text`
    - 飞书明确不会按 markdown 解释的文本字段
@@ -36,6 +36,8 @@
    - 如 `<text_tag>`、`<font>` 这类只应出现在 markdown-capable 字段里的平台标签
 4. final reply markdown
    - final answer 专用的 markdown 归一化链路，是当前仓库的特例，不是通用 system-card contract
+5. assistant commentary markdown
+   - 非 final 的 `render.BlockAssistantMarkdown` / `render.BlockAssistantCode` 通过 IM `post` 的独立 `md` 段落发送；不属于 system-card contract
 
 如果实现里无法明确说清楚当前字符串属于哪一种语境，就说明设计还没有收敛到可安全落地的边界。
 
@@ -120,6 +122,12 @@ final reply 当前有专门的 markdown normalize 与 preview rewrite 链路。
 - 通用 notice contract
 - 通用 status card contract
 - command catalog / picker / request / selection 的默认做法
+
+助手过程回复单独使用 IM `post` 合同：projector 仅为明确的 assistant markdown/code block 设置 `Operation.TextMarkdown`，gateway 原样序列化到独占段落的 `md` 节点。代码类型先按显式语言包成代码围栏，命令正文、引号、空格和换行不改写；若附带 @ 用户，mention 必须放在另一个段落。普通 notice、request question、timeline text 不因这条链路而被猜测成 Markdown。平台合同见 [发送消息内容结构](https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json)。
+
+富文本请求体只有 30 KB，低于原纯文本的 150 KB：必须按外层请求 JSON 序列化后的字节数预算，不能只数 Markdown 原文。超过富文本预算时退回原纯文本通道，完整保留内容及受控 @ 提醒，不截断、不拆开可执行命令；不扩大原纯文本通道的容量承诺。代码围栏必须长于正文已有的连续反引号，且不得为生成围栏 trim 代码正文。
+
+用户引用过程消息时，飞书回读的 `code_block` 同样必须保留正文首尾空白、缩进和换行，并重建足够长的围栏。旧结构附带的原始 `md` 节点不应再追加一遍，避免引用内容重复。
 
 ### 4.8 新边界必须带回归测试
 
