@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-02`
-> Summary: 新增 `/antigravityprofile` 卡片配置流与 `send_settings` / inline-replace 路由（基于宿主机 `agy` 登录态切换 builtin `default` 与具名 `agp_*` 配置）；同步记录 `/codexprofile` 切换到含显式模型/推理配置时清理旧 `PromptOverride`，同时保留 `/upgrade` 帮助/确认流及四后端互切基线。
+> Updated: `2026-12-03`
+> Summary: 记录助手过程回复的 Markdown 富文本投递、私聊去重复引用和群聊来源保留边界。
 
 ## 1. 文档定位
 
@@ -661,7 +661,7 @@ MCP request 卡片当前新增的可视语义：
   - `当前计划`、request prompt、图片输出、preview supplement、turn-owned notice、普通/最终 assistant 文本，当前都会各自按事件自己的 delivery 规则选择 reply-thread 或顶层 append；shared progress 自身仍维持独立 patchable progress-card family
   - 文本触发 `/history` 的首张 patchable history card 仍保持顶层 append；它属于 owner-card / history 混合路径，也不跟随 turn reply anchor
   - final reply（含 overflow continuation）继续 reply 到 turn anchor；later replay 若命中已记录的 reply anchor，也会优先回到原回复链
-  - 非 final 的 assistant 普通文本（当前只限 `render.BlockAssistantMarkdown` / `render.BlockAssistantCode`）现在也会沿用当前 turn reply anchor；是否真正可见仍由 surface verbosity 过滤决定，quiet 下不会因为 reply thread 改动而强行变可见
+  - 非 final 的 assistant 文本（当前只限 `render.BlockAssistantMarkdown` / `render.BlockAssistantCode`）以 IM `post` 的 `md` 段落发送，代码 block 保留语言围栏；明确的 `feishu:<gateway>:user:<user>` 私聊 surface 使用顶层 append，避免每条过程回复重复显示用户消息引用。群聊和未知 surface 继续沿用 turn reply anchor，最终答复仍按原规则引用；已发送消息仍登记到各自 gateway/surface，用户引用过程消息时保留正确归属。可见性仍由 surface verbosity 过滤决定，quiet 下不强行变可见；request prompt、timeline text 和 shared progress 的投递/更新规则不变。
   - detour 临时会话当前不再额外派生“进入临时会话”确认卡；而是直接把临时语义挂回原卡/原消息：
     - request prompt、提案计划卡、`turn_failed` notice、plan update、共享 progress card 与主 final reply card，会把 `临时会话 · 分支` / `临时会话 · 空白` 提升为卡片 header subtitle，并以 `lark_md` 加粗显示
     - 非 final assistant 普通文本不会为了 detour 再硬插前缀，继续保持原正文

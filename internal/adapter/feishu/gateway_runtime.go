@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"strings"
 	"time"
@@ -20,7 +21,8 @@ import (
 )
 
 const (
-	oversizedCardMessage = "内容太多了，后面的内容已省略。"
+	oversizedCardMessage          = "内容太多了，后面的内容已省略。"
+	feishuPostTransportLimitBytes = 30_000
 )
 
 func (g *LiveGateway) Start(ctx context.Context, handler ActionHandler) error {
@@ -431,8 +433,35 @@ func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error 
 }
 
 func sendTextPayload(operation Operation) (string, string, error) {
-	text := strings.TrimSpace(operation.Text)
 	attentionUserID := strings.TrimSpace(operation.AttentionUserID)
+	if operation.TextMarkdown {
+		var rows [][]feishuPostNode
+		if attentionUserID != "" {
+			rows = append(rows, []feishuPostNode{{Tag: "at", UserID: attentionUserID}})
+		}
+		rows = append(rows, []feishuPostNode{{Tag: "md", Text: operation.Text}})
+		body, err := json.Marshal(feishuLocalizedPostContent{ZhCN: feishuPostContent{Content: rows}})
+		if err != nil {
+			return "", "", err
+		}
+		wireBody, err := json.Marshal(larkim.NewCreateMessageReqBodyBuilder().
+			ReceiveId(xutil.FirstNonEmpty(operation.ReceiveID, operation.ChatID)).
+			MsgType("post").Content(string(body)).Build())
+		if err != nil {
+			return "", "", err
+		}
+		if len(wireBody) <= feishuPostTransportLimitBytes {
+			return "post", string(body), nil
+		}
+		// Post has a 30 KB limit; keep the original text transport for larger output.
+		text := operation.Text
+		if attentionUserID != "" {
+			text = "<at user_id=\"" + html.EscapeString(attentionUserID) + "\"></at>\n" + text
+		}
+		body, err = json.Marshal(feishuTextContent{Text: text})
+		return "text", string(body), err
+	}
+	text := strings.TrimSpace(operation.Text)
 	if attentionUserID == "" {
 		if text == "" {
 			return "text", `{"text":""}`, nil

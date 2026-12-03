@@ -281,18 +281,15 @@ func (g *LiveGateway) parsePostInputs(ctx context.Context, messageID, rawContent
 					segment.WriteString(":" + emoji + ":")
 				}
 			case "code_block":
-				code := strings.TrimSpace(node.Text)
-				if code == "" {
+				code := node.Text
+				if strings.TrimSpace(code) == "" {
 					continue
 				}
 				if segment.Len() > 0 {
 					segment.WriteString("\n")
 				}
-				if language := strings.TrimSpace(node.Language); language != "" {
-					segment.WriteString("```" + language + "\n" + code + "\n```")
-				} else {
-					segment.WriteString("```\n" + code + "\n```")
-				}
+				fence := strings.Repeat("`", max(3, maxBacktickRun(code)+1))
+				segment.WriteString(fence + strings.TrimSpace(node.Language) + "\n" + code + "\n" + fence)
 			case "img", "media":
 				if strings.TrimSpace(node.ImageKey) == "" {
 					continue
