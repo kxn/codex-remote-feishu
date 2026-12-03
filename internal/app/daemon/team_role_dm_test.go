@@ -603,3 +603,64 @@ func TestRoleDMOfflineRemoteNodeRejectsWithoutQueueAndNodeReassignInvalidatesSes
 		t.Fatalf("expected stale session/workdir invalidated after node move, got %+v", eff)
 	}
 }
+
+func TestRoleDMExpiredOldCardEmitsNoticeAndOldInboundStaysSilent(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-oldcard"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	if _, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID: "role-dm-old", Name: "逆向专家", Backend: "codex", GatewayID: "gw-old", DirectChatEnabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Expired historical card click (mismatch CardDaemonLifecycleID) -> explicit notice card.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionShowCommandMenu,
+		GatewayID:        "gw-old",
+		SurfaceSessionID: "feishu:gw-old:user:ou_u1",
+		ChatID:           "oc_p2p_old",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_old_card_1",
+		Text:             "/menu send_settings",
+		Inbound: &control.ActionInboundMeta{
+			CardCallback:          true,
+			CardDaemonLifecycleID: "stale-lifecycle-id",
+		},
+	}); !handled {
+		t.Fatal("expected RoleDM to intercept stale old card")
+	}
+	ops := gw.snapshotOps()
+	if len(ops) != 1 || !strings.Contains(ops[0].CardTitle, "卡片已过期") {
+		t.Fatalf("expected expired-card notice card, got %+v", ops)
+	}
+
+	// 2. Old message replay (MessageCreateTime before daemon start window) -> silent drop.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        "gw-old",
+		SurfaceSessionID: "feishu:gw-old:user:ou_u1",
+		ChatID:           "oc_p2p_old",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_old_msg_1",
+		Text:             "stale replay",
+		Inbound: &control.ActionInboundMeta{
+			MessageCreateTime: time.Unix(1, 0),
+		},
+	}); !handled {
+		t.Fatal("expected RoleDM to intercept stale old message")
+	}
+	if opsAfter := gw.snapshotOps(); len(opsAfter) != 1 {
+		t.Fatalf("expected old message replay to stay silent, got ops=%+v", opsAfter)
+	}
+}

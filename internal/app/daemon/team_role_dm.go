@@ -152,22 +152,28 @@ func (c *RoleDMController) TryHandleDirectAction(ctx context.Context, action con
 			return nil, true
 		}
 	}
-	if c.app != nil {
-		if c.app.shuttingDown {
-			return nil, true
-		}
-		checked := c.app.classifyInboundAction(action)
-		if inboundVerdict(checked) != control.InboundLifecycleCurrent {
-			log.Printf("role dm ignored stale inbound action: role=%s surface=%s reason=%s", role.ID, action.SurfaceSessionID, inboundReason(checked))
-			return nil, true
-		}
-	}
-
 	chatID := strings.TrimSpace(action.ChatID)
 	actorOpenID := strings.TrimSpace(action.ActorUserID)
 	if actorOpenID == "" {
 		actorOpenID = ref.ScopeID
 	}
+	if c.app != nil {
+		if c.app.shuttingDown {
+			return nil, true
+		}
+		checked := c.app.classifyInboundAction(action)
+		if verdict := inboundVerdict(checked); verdict != control.InboundLifecycleCurrent {
+			log.Printf("role dm ignored stale inbound action: role=%s surface=%s verdict=%s reason=%s", role.ID, action.SurfaceSessionID, verdict, inboundReason(checked))
+			if verdict == control.InboundLifecycleOldCard {
+				c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID,
+					fmt.Sprintf("ℹ️ %s · 卡片已过期", role.Name),
+					fmt.Sprintf("这张历史交互卡片已过期。\n\n当前机器人已绑定团队角色「**%s**」，请直接发送新消息或使用 `/help` 查看当前可用操作。", role.Name),
+					"info")
+			}
+			return nil, true
+		}
+	}
+
 	sessionKey := chatID
 	if sessionKey == "" {
 		sessionKey = actorOpenID

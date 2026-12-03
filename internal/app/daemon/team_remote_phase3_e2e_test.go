@@ -167,7 +167,9 @@ func TestPhase3PureRemoteWorkspaceBootstrapAndCrossNodeSyncE2E(t *testing.T) {
 		gotDir := seenWorkDir
 		mu.Unlock()
 		if got == "only-on-node-a\n" && gotDir != "" {
-			break
+			if runs, _ := tr.Store.ListActiveRuns(ctx, proj.ID); len(runs) == 0 {
+				break
+			}
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

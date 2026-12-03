@@ -131,6 +131,12 @@ func (a *Agent) RunManager() *RunManager {
 }
 
 func (a *Agent) Run(ctx context.Context) error {
+	defer func() {
+		if a != nil && a.runMgr != nil {
+			a.runMgr.CancelAll()
+			a.runMgr.WaitAll()
+		}
+	}()
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {

@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/feishuroomstate"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/surfaceresume"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
@@ -193,5 +196,78 @@ func TestAdminTeamRoleCutoverConfirmationAndOAuthGuard(t *testing.T) {
 	}`)
 	if recKeyed.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid API-key hub_dispatch provider, got %d (%s)", recKeyed.Code, recKeyed.Body.String())
+	}
+}
+
+func TestResetSingleChatGatewayStatePurgesRoomsImportsAndAttention(t *testing.T) {
+	app, _ := setupAdminNodesTestApp(t, false)
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	roomStore := feishuroomstate.NewStore(feishuroomstate.StatePath(stateDir))
+	if err := roomStore.Put(state.FeishuRoomStateRecord{
+		RoomID:           "feishu:chat:oc_target",
+		ChatID:           "oc_target",
+		PrimaryGatewayID: "gw-target",
+		WorkspaceKey:     "/tmp/ws-keep",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := roomStore.Put(state.FeishuRoomStateRecord{
+		RoomID:           "feishu:chat:oc_other",
+		ChatID:           "oc_other",
+		PrimaryGatewayID: "gw-other",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	canceledImport := false
+	app.mu.Lock()
+	app.feishuRoomState.store = roomStore
+	app.gitWorkspaceImports["feishu:gw-target:chat:oc_target::pick-1"] = &cancellablePickerRuntime{
+		cancel: func() { canceledImport = true },
+	}
+	app.gitWorkspaceImports["feishu:gw-other:chat:oc_other::pick-2"] = &cancellablePickerRuntime{
+		cancel: func() {},
+	}
+	app.feishuRuntime.attentionRequests["feishu:gw-target:chat:oc_target::req-1"] = time.Now()
+	app.feishuRuntime.attentionRequests["feishu:gw-other:chat:oc_other::req-2"] = time.Now()
+	app.mu.Unlock()
+
+	if err := app.resetSingleChatGatewayState("gw-target"); err != nil {
+		t.Fatalf("resetSingleChatGatewayState: %v", err)
+	}
+
+	entries := roomStore.Entries()
+	var keptTargetRoom, keptOtherRoom bool
+	for _, rec := range entries {
+		switch rec.RoomID {
+		case "feishu:chat:oc_target":
+			keptTargetRoom = true
+			if rec.PrimaryGatewayID != "" || rec.WorkspaceKey != "/tmp/ws-keep" {
+				t.Fatalf("expected gw-target primary cleared while preserving WorkspaceKey, got %+v", rec)
+			}
+		case "feishu:chat:oc_other":
+			keptOtherRoom = true
+			if rec.PrimaryGatewayID != "gw-other" {
+				t.Fatalf("expected gw-other untouched, got %+v", rec)
+			}
+		}
+	}
+	if !keptTargetRoom || !keptOtherRoom {
+		t.Fatalf("expected both rooms preserved, entries=%+v", entries)
+	}
+	if !canceledImport {
+		t.Fatal("expected in-flight gitWorkspaceImports for gw-target to be canceled")
+	}
+	app.mu.Lock()
+	_, hasTargetImport := app.gitWorkspaceImports["feishu:gw-target:chat:oc_target::pick-1"]
+	_, hasOtherImport := app.gitWorkspaceImports["feishu:gw-other:chat:oc_other::pick-2"]
+	_, hasTargetAttn := app.feishuRuntime.attentionRequests["feishu:gw-target:chat:oc_target::req-1"]
+	_, hasOtherAttn := app.feishuRuntime.attentionRequests["feishu:gw-other:chat:oc_other::req-2"]
+	app.mu.Unlock()
+	if hasTargetImport || hasTargetAttn {
+		t.Fatalf("expected gw-target runtime import & attention removed (import=%v attn=%v)", hasTargetImport, hasTargetAttn)
+	}
+	if !hasOtherImport || !hasOtherAttn {
+		t.Fatalf("expected gw-other runtime import & attention preserved (import=%v attn=%v)", hasOtherImport, hasOtherAttn)
 	}
 }

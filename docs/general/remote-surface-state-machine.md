@@ -1,7 +1,7 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-02`
+> Updated: `2026-12-03`
 > Summary: 新增 `/antigravityprofile`（仅沿用宿主机 `agy` 登录态，支持内建 `default` 与具名 `agp_*` profile 的 `model`/`reasoningEffort`/`instruction`，覆盖单聊与 AI 团队；`/codexprofile` 切到显式设置 `Model` 或 `ReasoningEffort` 的目标 profile 时清理 stale `PromptOverride`）；同时保留 Model Provider 统一抽象与 v2 catalog 迁移、6 维系统可靠性加固与多端服务驱动一致性。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
@@ -29,6 +29,8 @@
 2026-08-11 #873 补充：Codex 的配置入口已从 provider-first 收口为 Profile-only。`/codexprofile` 是唯一用户入口，旧 `/codexprovider` 文本命令和 `codex_provider` 菜单 action 均拒绝解析；gateway/bot record 的 canonical owner 是 `CodexProfileID`，旧 `CodexProviderID/codexProviderID` 只允许作为存量状态文件的加载迁移输入，规范化后立即清空且不再写回。bare Profile 卡使用可分页 `select_static`，只暴露可用 native/API/OAuth Profile 为可选项；缺 secret、OAuth 不可用或探测未知的 Profile 保留在只读状态说明里，不能被 callback 选中。legacy Provider catalog 不再反向合成 Profile catalog；Profile 选择只能消费 daemon materialized canonical Profile read model。
 
 2026-12-02 补充（Model Provider v2 与 Antigravity Multi-Profile）：外部凭据与协议端点统一收口到顶层 `ModelProviders`（单 Provider 对应单协议，开放 `openai_responses` / `openai_chat` / `anthropic_messages` / `google_gemini` 四种可选协议，历史 `deepseek_official` 仅保留内部迁移与存量兼容，不允许在管理接口/Web 新建或切入），各后端 profile（含 Codex `native`/`oauth` 衍生、Claude `inherit` 多 profile、OpenCode `native` 衍生、DeepSeek `native` 衍生）继续作为各自 catalog 与切换唯一入口；`/codexprofile` 切换到显式配置了 `Model` 或 `ReasoningEffort` 的目标 profile（含衍生 `native`/`oauth` 或 `provider` profile）时，会清理当前 bot/surface 上与之冲突的旧 `PromptOverride.Model` / `PromptOverride.ReasoningEffort`，确保目标 profile 生效，同时保留 `/access` 与 `/plan`。Antigravity (`agy`) 仅使用宿主机 `agy` 登录态（不接入外部 `ModelProvider`），新增 `/antigravityprofile` 命令、canonical `AntigravityProfileID`（bot capability / surface desire / `SurfaceResumeState` 持久化，builtin `default` + 具名 `agp_*`），切换语义与 `/opencodeprofile` 一致（idle detached 更新 bot/surface desired，workspace 内触发 `workspace_route_restart` 重建子进程并透传 `model`/`reasoningEffort`/`instruction`）。
+
+2026-12-03 补充（多机 Edge Node 与 Bot 双身份互斥）：未绑定 `roles.gateway_id` 的传统自由单聊机器人完全保留原有五层 remote-surface 状态机、queue/recovery/request-gate 与模型/Profile 切换路径；一旦飞书机器人绑定为团队角色（`roles.gateway_id`），在单聊 ingress（`app_ingress.go`）中会由 `RoleDMController.TryHandleDirectAction` 在进入 `handleActionLocked` 前严格拦截（仅 `/admin`、`/upgrade`、reaction/recall 透传）：未开启 `DirectChatEnabled` 时固定返回拒绝卡且永不回退自由单聊；角色绑定节点离线时直接回复节点离线拒绝卡，消息不执行不入队；曾运行自由单聊的机器人首次绑定角色触发 `409 confirm_reset_single_chat_required`，确认后通过 `resetSingleChatGatewayState` 彻底清理 `SurfaceResumeState`、`BotCapabilitySettings`、`FeishuRoomState` primary、orchestrator gateway surfaces/claims、`attentionRequests` 并取消在途 `gitWorkspaceImports`/`gitWorkspaceWorktrees`（磁盘 CLI 原始会话文件保留，同时 `BindingGeneration` 递增）。
 
 它承担两个职责：
 
@@ -2117,3 +2119,4 @@ retained-offline overlay 额外规则：
 1. 群聊 on-demand 恢复遇到 terminal 失败后，同一恢复目标下的后续普通文本会被静默吞掉（不重复发失败卡），直到恢复目标变化、恢复成功或用户显式重选（`/list`、`/use`、`/new`）。这是为了避免刷屏的有意取舍；风险是用户可能误以为机器人无响应，需要错误卡上的指引文案足够明确。
 2. 群聊/其他 surface 在 bot 级 Profile 切换时若正在执行 turn，切换不会立即生效：surface 标记待收敛，直到下一次交互（实例空闲）才重启实例。这是为避免硬杀进行中任务的有意取舍；若用户希望立即生效，可等待当前任务完成或手动 `/detach` 后重连。
 3. Goal queue interlock 期间，普通队列先暂停 Goal continuation（`thread/goal/set(paused)`），这可能短暂停止 Goal 的 active accounting；这是上游 pause 的真实语义，且用户队列不应计入 Goal budget。pause 失败或上游未确认时保持 fail-closed（不派发普通 prompt 到可能被隐式 Steer 的 Goal turn），并给出诊断 notice；用户可显式 pause/clear Goal 或稍后重试。
+4. AI 团队群聊接管边界：自 `EnableTeamRuntime` 默认安装 `GroupActionHandler` 起，所有飞书群聊事件与消息（含 `ActionFeishuBotAddedToGroup`）均先路由到 `team.GroupIngress`，原有单聊 `handleFeishuBotAddedToGroup` / room mode 实际上不可达；新装环境尚未配置任何角色时将未绑定机器人拉进群，会直接提示「尚未配置 AI 团队角色，请先在管理后台添加至少一个团队角色后再开始群协作」，而非进入单聊群模式（若后台已配其他默认 Leader 角色而当前机器人未绑定角色，`ensureGroupProject` 当前会回退到 `FindDefaultLeaderRole()` 并尝试用未在群内的 Leader 机器人发就绪通知）。是否将未绑定团队角色的群聊回退给单聊 room mode 或显式拒绝建项目，待产品确认后再行调整。

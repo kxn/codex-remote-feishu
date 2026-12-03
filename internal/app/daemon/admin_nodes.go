@@ -452,6 +452,23 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 			return fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
 		}
 	}
+	if a.feishuRoomState.store != nil {
+		rooms := a.feishuRoomState.store.Entries()
+		roomRecords := make([]state.FeishuRoomStateRecord, 0, len(rooms))
+		for _, record := range rooms {
+			if canonicalGatewayID(record.PrimaryGatewayID) == gatewayID {
+				record.PrimaryGatewayID = ""
+				record.PrimaryUpdatedBy = ""
+				record.PrimaryUpdatedAt = time.Time{}
+			}
+			if record.WorkspaceKey != "" || record.WorkspaceResetGeneration != 0 || record.PrimaryGatewayID != "" {
+				roomRecords = append(roomRecords, record)
+			}
+		}
+		if err := a.feishuRoomState.store.ReplaceAll(roomRecords); err != nil {
+			return fmt.Errorf("clear room primary state for gateway %s: %w", gatewayID, err)
+		}
+	}
 	if a.service != nil {
 		removedSurfaceIDs = append(removedSurfaceIDs, a.service.PurgeGatewayIdentityState(gatewayID)...)
 	}
@@ -486,6 +503,31 @@ func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surface
 	for surfaceID := range a.recentGlobalRuntimeNotices {
 		addSurface(surfaceID)
 	}
+	for _, pending := range a.pendingThreadHistoryReads {
+		addSurface(pending.SurfaceSessionID)
+	}
+	for _, pending := range a.pendingMCPOAuthLogins {
+		addSurface(pending.SurfaceSessionID)
+	}
+	for _, surfaceID := range a.surfaceResumeRuntime.workspaceContextRoots {
+		addSurface(surfaceID)
+	}
+	for key := range a.gitWorkspaceImports {
+		surfaceID, _, _ := strings.Cut(key, "::")
+		addSurface(surfaceID)
+	}
+	for key := range a.gitWorkspaceWorktrees {
+		surfaceID, _, _ := strings.Cut(key, "::")
+		addSurface(surfaceID)
+	}
+	for key := range a.feishuRuntime.attentionRequests {
+		for surfaceID := range surfaceSet {
+			if strings.HasPrefix(key, surfaceID+"::") {
+				delete(a.feishuRuntime.attentionRequests, key)
+				break
+			}
+		}
+	}
 	for surfaceID := range surfaceSet {
 		delete(a.surfaceResumeRuntime.recovery, surfaceID)
 		delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
@@ -505,6 +547,28 @@ func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surface
 		if surfaceSet[strings.TrimSpace(surfaceID)] {
 			delete(a.surfaceResumeRuntime.workspaceContextRoots, workspaceRoot)
 		}
+	}
+	for key, runtime := range a.gitWorkspaceImports {
+		surfaceID, _, _ := strings.Cut(key, "::")
+		if !surfaceSet[strings.TrimSpace(surfaceID)] {
+			continue
+		}
+		if runtime != nil && runtime.cancel != nil {
+			runtime.cancelled = true
+			runtime.cancel()
+		}
+		delete(a.gitWorkspaceImports, key)
+	}
+	for key, runtime := range a.gitWorkspaceWorktrees {
+		surfaceID, _, _ := strings.Cut(key, "::")
+		if !surfaceSet[strings.TrimSpace(surfaceID)] {
+			continue
+		}
+		if runtime != nil && runtime.cancel != nil {
+			runtime.cancelled = true
+			runtime.cancel()
+		}
+		delete(a.gitWorkspaceWorktrees, key)
 	}
 }
 

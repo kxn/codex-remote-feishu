@@ -30,6 +30,14 @@ type RunManager struct {
 
 	mu   sync.Mutex
 	runs map[string]*managedRunEntry
+	wg   sync.WaitGroup
+}
+
+func (m *RunManager) WaitAll() {
+	if m == nil {
+		return
+	}
+	m.wg.Wait()
 }
 
 func NewRunManager(cfg NodeConfig, executor RunExecutor) *RunManager {
@@ -142,9 +150,11 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 	}
 	execFn := m.executor
 	m.runs[runID] = entry
+	m.wg.Add(1)
 	m.mu.Unlock()
 
 	go func() {
+		defer m.wg.Done()
 		defer close(entry.done)
 		defer func() {
 			cancel()
@@ -186,7 +196,7 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 			strings.TrimSpace(req.WorkDir) != "" &&
 			strings.TrimSpace(req.WorktreeBranch) != "" &&
 			strings.TrimSpace(m.cfg.HubBaseURL) != "" {
-			pushCtx, pushCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			pushCtx, pushCancel := context.WithTimeout(runCtx, 20*time.Second)
 			if pErr := PushWorktreeBranchToRelay(pushCtx, m.cfg, req.ProjectID, req.WorkDir, req.WorktreeBranch); pErr != nil {
 				appendNodeRunLog(m.cfg.StateDir, runID, fmt.Sprintf("[git] relay push failed: %v", pErr))
 			}
