@@ -73,20 +73,11 @@ func isPermissionCancelResponse(response map[string]any) bool {
 
 func permissionApprovalGrant(optionID string, options []permissionOption) string {
 	normalizedID := strings.ToLower(strings.TrimSpace(optionID))
-	switch normalizedID {
-	case "once":
-		return "once"
-	case "always":
-		return "always"
-	case "reject":
-		return ""
-	}
 	for _, option := range options {
 		if strings.TrimSpace(option.ID) != strings.TrimSpace(optionID) {
 			continue
 		}
 		kind := strings.ToLower(strings.TrimSpace(option.Kind))
-		id := strings.ToLower(strings.TrimSpace(option.ID))
 		switch {
 		case strings.Contains(kind, "reject") || strings.Contains(kind, "deny"):
 			return ""
@@ -94,10 +85,22 @@ func permissionApprovalGrant(optionID string, options []permissionOption) string
 			return "always"
 		case strings.Contains(kind, "allow"):
 			return "once"
-		case strings.Contains(id, "always") || strings.Contains(id, "session"):
+		}
+		// Older peers may omit kind; keep their conventional ids compatible.
+		switch {
+		case strings.Contains(normalizedID, "always") || strings.Contains(normalizedID, "session"):
 			return "always"
-		case strings.Contains(id, "allow") || strings.Contains(id, "approve") || strings.Contains(id, "accept"):
+		case normalizedID == "once" || strings.Contains(normalizedID, "allow") || strings.Contains(normalizedID, "approve") || strings.Contains(normalizedID, "accept"):
 			return "once"
+		}
+		return ""
+	}
+	if len(options) == 0 {
+		switch normalizedID {
+		case "once":
+			return "once"
+		case "always":
+			return "always"
 		}
 	}
 	return ""

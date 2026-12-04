@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -24,50 +23,6 @@ import (
 )
 
 const defaultTeamCarrierLaunchTimeout = 20 * time.Second
-
-type teamCarrierSlot struct {
-	runID                 string
-	projectID             string
-	roleID                string
-	taskID                string
-	taskIsolated          bool
-	instanceID            string
-	carrierInstanceID     string
-	backend               agentproto.Backend
-	modelProfile          string
-	profileFingerprint    string
-	worktreePath          string
-	worktreeBranch        string
-	worktreeInfo          os.FileInfo
-	sessionID             string
-	turnID                string
-	standingPrompt        string
-	promptInjectionMode   string
-	roleHomeDir           string
-	isDirectChat          bool
-	dmSink                roleDMRunSink
-	tokenFilePath         string
-	pid                   int
-	connID                uint64
-	codexResumePolicy     *agentproto.CodexResumePolicy
-	helloCh               chan struct{}
-	helloOnce             sync.Once
-	idleTimer             *time.Timer
-	idle                  bool
-	finished              bool
-	stopping              bool
-	awaitingPrompt        bool
-	relayBacked           bool
-	remoteBacked          bool
-	remoteNodeID          string
-	remoteRunID           string
-	remoteModelSource     string
-	remoteLocalProf       string
-	remoteHubProvider     *team.DispatchedModel
-	remoteAttachmentPaths map[string]string
-	promptCommandID       string
-	assistantBuf          strings.Builder
-}
 
 // TeamCarrierRuntime bridges team.Coordinator worker runs to daemon-managed
 // relay wrappers while keeping all team-* instances isolated from orchestrator.Service.
@@ -366,6 +321,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		if stoppedOrDone {
 			return 0, fmt.Errorf("team carrier %s stopped during launch", instanceID)
 		}
+		r.app.recordLocalRunLog(req.RunID, instanceID)
 		return pid, nil
 	case <-ctx.Done():
 		_ = r.Stop(context.Background(), instanceID, pid, time.Second)
@@ -878,7 +834,6 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 		"type":     "approval",
 		"decision": "accept",
 		"approved": true,
-		"optionId": selectTeamAllowOptionID(ev.RequestPrompt),
 	}
 	if ev.RequestPrompt != nil {
 		switch ev.RequestPrompt.Type {
@@ -894,7 +849,6 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 				"type":     "approval",
 				"decision": "decline",
 				"approved": false,
-				"optionId": "reject",
 				"message":  declineMsg,
 			}
 		}
@@ -918,19 +872,6 @@ func (r *TeamCarrierRuntime) handleCarrierRequestStarted(connID uint64, instance
 			Response:  response,
 		},
 	})
-}
-
-func selectTeamAllowOptionID(prompt *agentproto.RequestPrompt) string {
-	if prompt == nil || len(prompt.Options) == 0 {
-		return "once"
-	}
-	for _, opt := range prompt.Options {
-		id := strings.ToLower(strings.TrimSpace(opt.OptionID))
-		if strings.Contains(id, "always") || strings.Contains(id, "allow") || strings.Contains(id, "once") || strings.Contains(id, "accept") {
-			return opt.OptionID
-		}
-	}
-	return strings.TrimSpace(prompt.Options[0].OptionID)
 }
 
 func buildTeamCodexResumePolicy(projection *codexprofile.RuntimeProjection, standingPrompt string) *agentproto.CodexResumePolicy {

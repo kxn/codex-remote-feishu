@@ -1,24 +1,26 @@
 package node
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 type MaterializedBackendEnv struct {
-	Backend            string   `json:"backend"`
-	Binary             string   `json:"binary"`
-	Args               []string `json:"args,omitempty"`
-	Env                []string `json:"env"`
-	ConfigFiles        []string `json:"configFiles,omitempty"`
-	StandingPromptPath string   `json:"standingPromptPath,omitempty"`
+	Backend            string                        `json:"backend"`
+	Binary             string                        `json:"binary"`
+	Args               []string                      `json:"args,omitempty"`
+	Env                []string                      `json:"env"`
+	ConfigFiles        []string                      `json:"configFiles,omitempty"`
+	StandingPromptPath string                        `json:"standingPromptPath,omitempty"`
+	ACPOptions         *acpadapter.TranslatorOptions `json:"-"`
 }
 
 // MaterializeBackendConfig isolates per-role runtime configuration strictly under roleHome
@@ -31,10 +33,16 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	if err := validateModelDispatchPolicy(backend, req.ModelSource, req.HubProvider); err != nil {
 		return nil, err
 	}
+	if team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch && req.HubProvider != nil && req.HubProvider.Protocol != "" && !config.ModelProviderSupportsBackend(req.HubProvider.Protocol, backend) {
+		return nil, fmt.Errorf("provider_protocol_incompatible: %s cannot consume %s", backend, req.HubProvider.Protocol)
+	}
 	if roleHome == "" {
 		return nil, fmt.Errorf("roleHome is required for backend materialization")
 	}
-	if standingPromptPath == "" {
+	if strings.TrimSpace(req.StandingPromptPath) != "" {
+		standingPromptPath = req.StandingPromptPath
+	}
+	if standingPromptPath == "" && strings.TrimSpace(req.RuntimeDir) == "" {
 		candidate := filepath.Join(roleHome, "standing-prompt.md")
 		if _, err := os.Stat(candidate); err == nil {
 			standingPromptPath = candidate
@@ -49,12 +57,15 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	if runtime.GOOS == "windows" {
 		env = append(env, "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	}
-	binDir := filepath.Join(roleHome, "bin")
-	if curPath := os.Getenv("PATH"); curPath != "" {
-		env = append(env, "PATH="+binDir+string(os.PathListSeparator)+curPath)
-	} else {
-		env = append(env, "PATH="+binDir)
+	pathEntries := team.RoleKitPathEntries(roleHome)
+	if req.RuntimeDir != "" {
+		pathEntries = append([]string{filepath.Join(req.RuntimeDir, "bin")}, pathEntries...)
 	}
+	env = append(env, config.PrependPATHOverrideEnv+"="+strings.Join(pathEntries, string(os.PathListSeparator)))
+	if current := os.Getenv("PATH"); current != "" {
+		pathEntries = append(pathEntries, current)
+	}
+	env = append(env, "PATH="+strings.Join(pathEntries, string(os.PathListSeparator)))
 
 	mat := &MaterializedBackendEnv{
 		Backend:            backend,
@@ -68,9 +79,7 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	switch backend {
 	case "codex":
 		mat.Binary = "codex"
-		extraLoginCfg := ""
 		if runtime.GOOS != "windows" {
-			extraLoginCfg = "allow_login_shell = false\n"
 			mat.Args = append(mat.Args, "-c", "allow_login_shell=false")
 		}
 		if isHubDispatch && req.HubProvider != nil {
@@ -83,20 +92,21 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 				"CODEX_HOME="+codexHome,
 				"CODEX_REMOTE_HUB_API_KEY="+apiKey,
 			)
-			cfgPath := filepath.Join(codexHome, "config.toml")
-			authPath := filepath.Join(codexHome, "auth.json")
-			tomlBody := fmt.Sprintf(
-				"model_provider = %q\nmodel = %q\ncli_auth_credentials_store = \"ephemeral\"\n%s\n[model_providers.%s]\nname = %q\nbase_url = %q\nwire_api = \"responses\"\nenv_key = \"CODEX_REMOTE_HUB_API_KEY\"\nrequires_openai_auth = false\nsupports_websockets = false\n",
-				"hub_dispatch", req.HubProvider.Model, extraLoginCfg, "hub_dispatch", req.HubProvider.ProviderID, req.HubProvider.BaseURL,
-			)
-			if err := atomicfile.Write(cfgPath, []byte(tomlBody), 0o600); err != nil {
-				return nil, err
+			// Keep session storage stable, but apply credentials and configuration
+			// per process so concurrent projects never overwrite each other's model.
+			for _, override := range []string{
+				`model_provider="hub_dispatch"`, fmt.Sprintf("model=%q", req.HubProvider.Model),
+				`cli_auth_credentials_store="ephemeral"`,
+				fmt.Sprintf("model_providers.hub_dispatch.name=%q", req.HubProvider.ProviderID),
+				fmt.Sprintf("model_providers.hub_dispatch.base_url=%q", req.HubProvider.BaseURL),
+				`model_providers.hub_dispatch.wire_api="responses"`,
+				`model_providers.hub_dispatch.env_key="CODEX_REMOTE_HUB_API_KEY"`,
+				`model_providers.hub_dispatch.requires_openai_auth=false`,
+				`model_providers.hub_dispatch.supports_websockets=false`,
+			} {
+				mat.Args = append(mat.Args, "-c", override)
 			}
-			authBytes, _ := json.MarshalIndent(map[string]any{"OPENAI_API_KEY": apiKey}, "", "  ")
-			if err := atomicfile.Write(authPath, append(authBytes, '\n'), 0o600); err != nil {
-				return nil, err
-			}
-			mat.ConfigFiles = append(mat.ConfigFiles, cfgPath, authPath)
+
 		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
 			mat.Args = append(mat.Args, "--profile", prof)
 		}
@@ -133,84 +143,31 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 				mat.Env = append(mat.Env, "ANTHROPIC_MODEL="+model)
 				mat.Args = append(mat.Args, "--model", model)
 			}
-		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
-			mat.Args = append(mat.Args, "--profile", prof)
+		}
+		if err := materializeClaudeProfile(mat, req); err != nil {
+			return nil, err
 		}
 		if sessionID != "" {
 			mat.Args = append(mat.Args, "--resume", sessionID)
 		}
 
-	case "opencode":
-		mat.Binary = "opencode"
-		mat.Args = append(mat.Args, "run")
-		if isHubDispatch && req.HubProvider != nil {
-			cfgHome := filepath.Join(roleHome, "opencode", "config")
-			dataHome := filepath.Join(roleHome, "opencode", "data")
-			if err := os.MkdirAll(filepath.Join(cfgHome, "opencode"), 0o755); err != nil {
-				return nil, err
-			}
-			if err := os.MkdirAll(dataHome, 0o755); err != nil {
-				return nil, err
-			}
-			mat.Env = append(mat.Env, "XDG_CONFIG_HOME="+cfgHome, "XDG_DATA_HOME="+dataHome)
-			ocPath := filepath.Join(cfgHome, "opencode", "opencode.jsonc")
-			doc := map[string]any{
-				"$schema": "https://opencode.ai/config.json",
-				"provider": map[string]any{
-					"hub_dispatch": map[string]any{
-						"npm":  "@ai-sdk/openai-compatible",
-						"name": req.HubProvider.ProviderID,
-						"options": map[string]any{
-							"baseURL": req.HubProvider.BaseURL,
-							"apiKey":  req.HubProvider.APIKey,
-						},
-					},
-				},
-			}
-			if strings.TrimSpace(req.HubProvider.Model) != "" {
-				doc["model"] = "hub_dispatch/" + strings.TrimSpace(req.HubProvider.Model)
-			}
-			raw, _ := json.MarshalIndent(doc, "", "  ")
-			if err := atomicfile.Write(ocPath, append(raw, '\n'), 0o600); err != nil {
-				return nil, err
-			}
-			mat.ConfigFiles = append(mat.ConfigFiles, ocPath)
-		}
-		if sessionID != "" {
-			mat.Args = append(mat.Args, "--session", sessionID)
-		}
-
-	case "deepseek":
-		mat.Binary = "deepseek"
-		if isHubDispatch && req.HubProvider != nil {
-			dsHome := filepath.Join(roleHome, "deepseek")
-			if err := os.MkdirAll(dsHome, 0o755); err != nil {
-				return nil, err
-			}
-			mat.Env = append(mat.Env, "DEEPSEEK_HOME="+dsHome)
-			mat.Env = append(mat.Env,
-				"DEEPSEEK_API_KEY="+strings.TrimSpace(req.HubProvider.APIKey),
-				"DEEPSEEK_BASE_URL="+strings.TrimSpace(req.HubProvider.BaseURL),
-			)
-			if strings.TrimSpace(req.HubProvider.Model) != "" {
-				mat.Env = append(mat.Env, "DEEPSEEK_MODEL="+strings.TrimSpace(req.HubProvider.Model))
-			}
-		}
-		if sessionID != "" {
-			mat.Args = append(mat.Args, "--session", sessionID)
-		}
-
-	case "antigravity":
-		agyHome := filepath.Join(roleHome, "antigravity")
-		if err := os.MkdirAll(agyHome, 0o755); err != nil {
+	case "opencode", "deepseek", "antigravity":
+		if err := materializeACPBackend(mat, roleHome, workDir, req); err != nil {
 			return nil, err
 		}
-		mat.Binary = "agy"
-		mat.Env = append(mat.Env, "ANTIGRAVITY_ROLE_HOME="+agyHome)
 
 	default:
 		return nil, fmt.Errorf("unsupported backend %q", backend)
 	}
 
+	if strings.TrimSpace(req.TeamHome) != "" {
+		mat.Env = append(mat.Env, "CODEX_REMOTE_TEAM_HOME="+req.TeamHome)
+	}
 	return mat, nil
+}
+
+// MaterializeRunBackendConfig uses run-scoped files while keeping native session
+// stores stable across turns. RoleHome is the shared role kit, not a config scratchpad.
+func MaterializeRunBackendConfig(req team.RunDispatchRequest) (*MaterializedBackendEnv, error) {
+	return MaterializeBackendConfig(req.RoleHome, req.WorkDir, req.StandingPromptPath, req)
 }

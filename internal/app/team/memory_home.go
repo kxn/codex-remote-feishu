@@ -70,6 +70,11 @@ func EnsureProjectRoleHome(stateDir, projectID, roleID string) (string, error) {
 		base = os.TempDir()
 	}
 	homeDir := ProjectRoleHomeDir(base, projectID, roleID)
+	return EnsureProjectMemoryHome(homeDir)
+}
+
+// EnsureProjectMemoryHome initializes project notes without assuming the host's state layout.
+func EnsureProjectMemoryHome(homeDir string) (string, error) {
 	return initTeamHomeDir(homeDir, "# MEMORY.md（本项目专属持久笔记索引，保持 ≤ 200 行）\n\n<!-- 仅记录当前项目的上下文索引、踩坑与约定；跨项目通用偏好请用 teamctl memory put --scope role|global -->\n")
 }
 

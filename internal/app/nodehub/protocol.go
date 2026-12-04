@@ -30,6 +30,8 @@ const (
 	MethodNodeHeartbeat     = "node.heartbeat"
 	MethodWorkspaceValidate = "node.workspace.validate"
 	MethodRunPrepare        = "node.run.prepare"
+	MethodRoleKitInspect    = "node.role_kit.inspect"
+	MethodRoleKitDelete     = "node.role_kit.delete"
 	MethodRunStart          = "node.run.start"
 	MethodRunCancel         = "node.run.cancel"
 	MethodRunStream         = "node.run.stream"

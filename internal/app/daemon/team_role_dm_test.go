@@ -14,6 +14,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/node"
+	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -749,7 +750,25 @@ func TestRemoteRoleDMStatusMemoryAndStopCancelsRemoteRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. /status must include synced Role Kit skills & tools without leaking Hub local roleHome path.
+	// A completed prepare synchronizes Hub templates. Status must inspect the node,
+	// including assets installed there that have no Hub copy.
+	manifest, err := team.CollectRoleKitSyncManifest(roleHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nh := app.activeNodeHub()
+	prep, err := nodehub.NewRemoteNodeProvider(role.NodeID, nh.Registry(), nh.BaseURL()).PrepareRunContext(ctx, &team.PrepareRunRequest{RunID: "kit-status-prepare", ProjectID: "dm:oc_p2p_rem", RoleID: role.ID, Mode: "dm", Backend: "codex", RoleKitSyncManifest: manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeSkillDir := filepath.Join(prep.RoleHome, "skills", "node-installed")
+	if err = os.MkdirAll(nativeSkillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(nativeSkillDir, "SKILL.md"), []byte("---\nname: node-installed\n---\nNode-only skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 1. /status must include actual Role Kit skills & tools without leaking Hub local roleHome path.
 	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
 		Kind:             control.ActionStatus,
 		GatewayID:        role.GatewayID,
@@ -765,7 +784,7 @@ func TestRemoteRoleDMStatusMemoryAndStopCancelsRemoteRun(t *testing.T) {
 		t.Fatal("expected status reply card")
 	}
 	statBody := ops[len(ops)-1].CardBody
-	for _, want := range []string{"linux-dm-node", "在线", "cua-helper", "probe-tool"} {
+	for _, want := range []string{"linux-dm-node", "在线", "cua-helper", "probe-tool", "node-installed"} {
 		if !strings.Contains(statBody, want) {
 			t.Fatalf("expected remote /status card to include %q, got:\n%s", want, statBody)
 		}

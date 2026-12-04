@@ -137,6 +137,14 @@ func (s *Store) UpdateProjectWorkspaceBinding(ctx context.Context, projectID str
 				return err
 			}
 		}
+		if prev.WorkspaceRoot != wsRoot || NormalizeNodeID(prev.PrimaryWorkspaceNodeID) != nodeID || prev.RepoOrigin != repoOrigin {
+			if _, err := tx.ExecContext(ctx, `UPDATE project_members SET native_session_id = '', session_turn_count = 0, session_started_at = '' WHERE project_id = ?`, projectID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET native_session_id = '' WHERE project_id = ?`, projectID); err != nil {
+				return err
+			}
+		}
 		if wsRoot != "" {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO project_node_workspaces (

@@ -184,3 +184,24 @@ func TestTeamctlGitPushSyncAndWorktreeRelayFetch(t *testing.T) {
 		t.Fatalf("expected git sync branches list to omit raw team/ refs, got: %s", syncOut)
 	}
 }
+
+func TestTeamctlGitPushPreservesLogicalNameAfterSourceRebind(t *testing.T) {
+	store, _, srv, token, project, _, _ := setupToolAPITest(t)
+	ctx := context.Background()
+	repo := initTempGitRepo(t)
+	bare := filepath.Join(t.TempDir(), "relay.git")
+	runTestGitTeam(t, "", "init", "--bare", bare)
+	runTestGitTeam(t, repo, "push", bare, "HEAD:refs/team/base")
+	if _, err := store.UpdateProjectWorkspaceBinding(ctx, project.ID, ProjectWorkspaceBinding{WorkspaceRoot: repo, PrimaryWorkspaceNodeID: LocalNodeID, WorkspaceKind: "git", GitRelayBareDir: bare}); err != nil {
+		t.Fatal(err)
+	}
+	logical := "team/" + project.ID + "/dev"
+	runTestGitTeam(t, repo, "checkout", "-b", "team-source/abcdef123456/"+logical)
+	out := runCLIOK(t, srv.URL, token, "git", "push", "--repo", repo)
+	if !strings.Contains(out, "refs/team/"+logical) || strings.Contains(out, "refs/team/team-source/") {
+		t.Fatalf("wrong public branch: %s", out)
+	}
+	if _, stderr, err := runGitBare(ctx, bare, "rev-parse", "--verify", "refs/team/"+logical); err != nil {
+		t.Fatalf("logical publication missing: %s %v", stderr, err)
+	}
+}

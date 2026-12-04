@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -21,22 +21,18 @@ func DiscoverCapabilities(ctx context.Context, nodeID, agentVersion string) team
 	backends := make([]string, 0, 5)
 	profiles := map[string][]string{}
 
-	checks := []struct {
-		backend string
-		bins    []string
-	}{
-		{backend: "codex", bins: []string{"codex"}},
-		{backend: "claude", bins: []string{"claude"}},
-		{backend: "opencode", bins: []string{"opencode"}},
-		{backend: "antigravity", bins: []string{"agy", "antigravity"}},
-		{backend: "deepseek", bins: []string{"deepseek", "codex-remote"}},
-	}
-
-	for _, c := range checks {
-		for _, bin := range c.bins {
-			if _, err := exec.LookPath(bin); err == nil {
-				backends = append(backends, c.backend)
-				break
+	// Advertise exactly the executable contract used by dispatch. The node
+	// agent itself is not evidence that a DeepSeek harness is installed.
+	loaded, err := config.LoadAppConfig()
+	if err == nil {
+		env := config.SupplementDetachedPATH(os.Environ())
+		for _, backend := range []string{"codex", "claude", "opencode", "antigravity", "deepseek"} {
+			if backend == "codex" {
+				if _, err := resolveNodeCodexBinary(env, loaded); err == nil {
+					backends = append(backends, backend)
+				}
+			} else if _, err := resolveNodeBackendBinary(backend, env, loaded.Config); err == nil {
+				backends = append(backends, backend)
 			}
 		}
 	}
@@ -44,8 +40,19 @@ func DiscoverCapabilities(ctx context.Context, nodeID, agentVersion string) team
 	if codexProfs := discoverCodexProfileNamesOnly(); len(codexProfs) > 0 {
 		profiles["codex"] = codexProfs
 	}
-	if claudeProfs := discoverJSONProfileKeysOnly(filepath.Join(userHome(), ".claude", "profiles.json")); len(claudeProfs) > 0 {
-		profiles["claude"] = claudeProfs
+	if err == nil {
+		for _, profile := range config.ListClaudeProfiles(loaded.Config) {
+			profiles["claude"] = append(profiles["claude"], profile.Name)
+		}
+		for _, profile := range config.ListOpenCodeProfiles(loaded.Config) {
+			profiles["opencode"] = append(profiles["opencode"], profile.Name)
+		}
+		for _, profile := range config.ListDeepSeekProfiles(loaded.Config) {
+			profiles["deepseek"] = append(profiles["deepseek"], profile.Name)
+		}
+		for _, profile := range config.ListAntigravityProfiles(loaded.Config) {
+			profiles["antigravity"] = append(profiles["antigravity"], profile.Name)
+		}
 	}
 
 	return team.NodeCapabilitySummary{

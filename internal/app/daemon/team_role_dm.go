@@ -416,8 +416,9 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	stateDir := c.resolveStateDir()
 	roleHome := ""
 	var kit team.RoleKitSnapshot
-	if stateDir != "" {
-		kit = team.InspectRoleKit(stateDir, role.ID)
+	var kitErr error
+	if isRemote && c.app != nil {
+		kit, kitErr = c.app.inspectTeamRoleKit(ctx, role, stateDir)
 	}
 	if !isRemote {
 		roleHome, _ = team.EnsureRoleKitDirs(stateDir, role.ID)
@@ -467,7 +468,11 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDirLabel)
 	if isRemote {
 		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`\n", nodeLabel)
-		fmt.Fprintf(&b, "- 已同步专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
+		if kitErr != nil {
+			fmt.Fprintf(&b, "- 专属工具箱：当前无法读取执行节点（%s）", kitErr)
+		} else {
+			fmt.Fprintf(&b, "- 已安装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
+		}
 	} else {
 		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
 		fmt.Fprintf(&b, "- 已装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
@@ -485,6 +490,9 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 			names = append(names, "`"+tool.Name+"`")
 		}
 		fmt.Fprintf(&b, "\n  - 工具：%s", strings.Join(names, ", "))
+	}
+	if len(kit.SyncWarnings) > 0 {
+		fmt.Fprintf(&b, "\n- 工具同步反馈：%s", team.FormatRoleKitSyncWarnings(kit.RoleHomeDir, kit.SyncWarnings))
 	}
 	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📊 %s · 角色私聊状态", role.Name), b.String(), "info")
 }
@@ -753,7 +761,6 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		c.mu.Lock()
 		q := c.chats[qKey]
 		sameSessionGen := q == nil || q.sessionGen == startGen
-		c.mu.Unlock()
 		if sameSessionGen {
 			c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 				r.NodeID = team.NormalizeNodeID(role.NodeID)
@@ -764,6 +771,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 				r.TurnCount++
 			})
 		}
+		c.mu.Unlock()
 	}
 	c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, result.status, result.reason, sink.FinalText())
 	return false

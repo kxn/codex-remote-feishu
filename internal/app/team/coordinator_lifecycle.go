@@ -203,10 +203,8 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 
 	// 3. Persist completed native session ID before FinishRun / inbox settlement.
 	if status == RunDone {
-		if taskIsolated && run.TaskID != "" {
-			_ = c.store.UpdateTaskSessionOnNode(ctx, run.TaskID, opts.SessionID, run.NodeID)
-		} else {
-			_ = c.store.RecordMemberSessionTurnOnNode(ctx, run.ProjectID, run.RoleID, opts.SessionID, run.NodeID, now)
+		if handle != nil {
+			_ = c.store.RecordCompletedRunSession(ctx, run, string(handle.backend), taskIsolated, opts.SessionID, now, handle.workspaceIdentity)
 		}
 		if c.liveStall != nil {
 			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
@@ -270,9 +268,7 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 	if handle == nil {
 		return
 	}
-	if pid > 0 && c.runtime != nil {
-		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
-	}
+	c.stopPreparedCarrier(ctx, handle.run, pid, time.Second)
 	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
 		Status:             RunFailed,
 		Reason:             reason,
@@ -281,6 +277,20 @@ func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, p
 		SkipGuards:         true,
 		RecordStartFailure: true,
 	})
+}
+
+// Remote carriers are owned by their instance/run identity, not a Hub PID.
+// A successful remote Prepare can require cleanup before any OS process exists.
+func (c *Coordinator) stopPreparedCarrier(ctx context.Context, run AgentRun, pid int, grace time.Duration) {
+	if c == nil || c.runtime == nil || strings.TrimSpace(run.CarrierInstanceID) == "" {
+		return
+	}
+	if NormalizeNodeID(run.NodeID) != LocalNodeID {
+		pid = 0
+	} else if pid <= 0 {
+		return
+	}
+	_ = c.runtime.Stop(ctx, run.CarrierInstanceID, pid, grace)
 }
 
 func (c *Coordinator) HandleCarrierTurnCompleted(ctx context.Context, runID, sessionID string, status RunStatus, exitReason string) error {

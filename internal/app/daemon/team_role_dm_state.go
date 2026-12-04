@@ -351,6 +351,13 @@ func (c *RoleDMController) InvalidateRoleSessions(roleID string, clearWorkDir bo
 	if c == nil || strings.TrimSpace(roleID) == "" {
 		return
 	}
+	c.mu.Lock()
+	for key, queue := range c.chats {
+		if queue != nil && strings.HasPrefix(key, strings.TrimSpace(roleID)+"::") {
+			queue.sessionGen++
+		}
+	}
+	c.mu.Unlock()
 	path := c.sessionsFilePath(roleID)
 	if path == "" {
 		return

@@ -219,6 +219,9 @@ func runGitPushCLI(ctx context.Context, args []string, baseURL, token string, st
 		branch = strings.TrimSpace(lookupTeamCTLEnv(os.Environ(), "TEAMCTL_GIT_BRANCH"))
 	}
 	branch = strings.TrimPrefix(strings.TrimPrefix(branch, "refs/heads/"), "refs/team/")
+	if strings.TrimSpace(*branchFlag) == "" {
+		branch = gitworkspace.TeamLogicalBranch(branch)
+	}
 	if branch == "" {
 		return fmt.Errorf("cannot determine target branch; pass --branch <name>")
 	}

@@ -129,9 +129,9 @@ func (a *App) attachNodeHubToTeamRuntime(tr *TeamRuntime) {
 				tr.Coordinator.WakeWaitingNode(context.Background(), nodeID)
 			}
 		},
-		func(nodeID string) {
+		func(nodeID string, runIDs []string) {
 			if tr.Carrier != nil {
-				tr.Carrier.HandleRemoteNodeOffline(nodeID)
+				tr.Carrier.HandleRemoteNodeOffline(nodeID, runIDs)
 			}
 		},
 	)

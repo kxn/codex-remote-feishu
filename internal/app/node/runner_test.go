@@ -102,13 +102,13 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 			backend:     "opencode",
 			modelSource: team.ModelSourceHubDispatch,
 			provider:    &team.DispatchedModel{ProviderID: "p3", BaseURL: "https://oc/v1", APIKey: "sk-3", Model: "kimi"},
-			wantEnvKey:  "XDG_CONFIG_HOME=",
+			wantEnvKey:  "OPENCODE_AUTH_CONTENT=",
 		},
 		{
 			backend:     "deepseek",
 			modelSource: team.ModelSourceHubDispatch,
 			provider:    &team.DispatchedModel{ProviderID: "p4", BaseURL: "https://ds/v1", APIKey: "sk-4", Model: "deepseek-chat"},
-			wantEnvKey:  "DEEPSEEK_API_KEY=sk-4",
+			wantEnvKey:  "CODEX_REMOTE_DSH_PROFILE_API_KEY=sk-4",
 		},
 		{
 			backend:     "antigravity",
@@ -138,28 +138,19 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 				if !strings.Contains(joined, "CODEX_REMOTE_HUB_API_KEY=sk-1") {
 					t.Fatalf("expected CODEX_REMOTE_HUB_API_KEY in codex hub_dispatch env: %s", joined)
 				}
-				cfgRaw, err := os.ReadFile(filepath.Join(roleHome, "codex-home", "config.toml"))
-				if err != nil {
-					t.Fatalf("read materialized codex config.toml: %v", err)
-				}
-				for _, want := range []string{
-					`cli_auth_credentials_store = "ephemeral"`,
-					`env_key = "CODEX_REMOTE_HUB_API_KEY"`,
-					`requires_openai_auth = false`,
-					`supports_websockets = false`,
-				} {
-					if !strings.Contains(string(cfgRaw), want) {
-						t.Fatalf("codex config.toml missing %q:\n%s", want, string(cfgRaw))
+				joinedArgs := strings.Join(mat.Args, " ")
+				for _, want := range []string{`cli_auth_credentials_store="ephemeral"`, `env_key="CODEX_REMOTE_HUB_API_KEY"`, `requires_openai_auth=false`, `supports_websockets=false`} {
+					if !strings.Contains(joinedArgs, want) {
+						t.Fatalf("codex process config missing %s", want)
 					}
 				}
-				if runtime.GOOS != "windows" {
-					if !strings.Contains(string(cfgRaw), "allow_login_shell = false") {
-						t.Fatalf("expected allow_login_shell = false in Unix codex config.toml:\n%s", string(cfgRaw))
-					}
-					if !strings.Contains(strings.Join(mat.Args, " "), "-c allow_login_shell=false") {
-						t.Fatalf("expected -c allow_login_shell=false in Unix codex args: %v", mat.Args)
-					}
+				if _, err := os.Stat(filepath.Join(roleHome, "codex-home", "config.toml")); !os.IsNotExist(err) {
+					t.Fatal("hub model config must not be shared between runs")
 				}
+				if runtime.GOOS != "windows" && !strings.Contains(joinedArgs, "-c allow_login_shell=false") {
+					t.Fatalf("missing non-login shell config: %v", mat.Args)
+				}
+
 			}
 			if tc.backend == "claude" {
 				if _, err := os.Stat(filepath.Join(roleHome, "claude-home", ".claude.json")); err != nil {
@@ -201,13 +192,13 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 			backend:      "opencode",
 			sessionID:    "sess-oc-1",
 			forbiddenEnv: []string{"XDG_CONFIG_HOME=", "XDG_DATA_HOME="},
-			wantArgs:     []string{"run", "--session", "sess-oc-1"},
+			wantArgs:     []string{"acp", "--cwd", workDir},
 		},
 		{
 			backend:      "deepseek",
 			sessionID:    "sess-ds-1",
 			forbiddenEnv: []string{"DEEPSEEK_HOME="},
-			wantArgs:     []string{"--session", "sess-ds-1"},
+			wantArgs:     []string{"--profile", "acp"},
 		},
 	}
 	for _, tc := range nodeLocalCases {
@@ -229,7 +220,11 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 					t.Fatalf("node_local %s should preserve native env, unexpectedly set %q in %s", tc.backend, bad, joinedEnv)
 				}
 			}
-			if strings.Join(mat.Args, " ") != strings.Join(tc.wantArgs, " ") {
+			if mat.ACPOptions != nil {
+				if !strings.HasPrefix(strings.Join(mat.Args, " "), strings.Join(tc.wantArgs, " ")) {
+					t.Fatalf("invalid ACP launch contract for %s: %v", tc.backend, mat.Args)
+				}
+			} else if strings.Join(mat.Args, " ") != strings.Join(tc.wantArgs, " ") {
 				t.Fatalf("node_local %s args = %v, want %v", tc.backend, mat.Args, tc.wantArgs)
 			}
 		})

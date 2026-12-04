@@ -1,9 +1,7 @@
 package node
 
 import (
-	"archive/zip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -50,21 +48,6 @@ func RedactSecrets(input string) string {
 // TailLogs reads recent redacted log lines from either a specific run log or node.log.
 func TailLogs(cfg NodeConfig, req team.LogTailRequest) ([]string, error) {
 	cfg = cfg.Normalized("")
-	maxLines := req.MaxLines
-	if maxLines <= 0 {
-		maxLines = 200
-	}
-	if maxLines > 1000 {
-		maxLines = 1000
-	}
-	maxBytes := req.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = 256 * 1024
-	}
-	if maxBytes > 512*1024 {
-		maxBytes = 512 * 1024
-	}
-
 	logPath := filepath.Join(cfg.StateDir, "logs", "node.log")
 	if strings.TrimSpace(req.RunID) != "" {
 		runPath := filepath.Join(cfg.StateDir, "logs", "run-"+sanitizeNodeToken(req.RunID, "run")+".log")
@@ -72,23 +55,7 @@ func TailLogs(cfg NodeConfig, req team.LogTailRequest) ([]string, error) {
 			logPath = runPath
 		}
 	}
-
-	raw, err := readTailBytes(logPath, maxBytes)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
-		}
-		return nil, err
-	}
-	redacted := RedactSecrets(string(raw))
-	split := strings.Split(strings.TrimRight(redacted, "\r\n"), "\n")
-	if len(split) == 1 && split[0] == "" {
-		return []string{}, nil
-	}
-	if len(split) > maxLines {
-		split = split[len(split)-maxLines:]
-	}
-	return split, nil
+	return TailDiagnosticFile(logPath, req)
 }
 
 func readTailBytes(path string, maxBytes int) ([]byte, error) {
@@ -169,101 +136,37 @@ func ExportRunBundle(ctx context.Context, cfg NodeConfig, runMgr *RunManager, ag
 	}, nil
 }
 
-// ExportRunBundleWithLocalExchange packages Hub local node diagnostics directly into LocalCASStore.
+// ExportRunBundleWithLocalExchange exports an Edge-shaped snapshot to a local store.
+// Hub callers supply their own registered process and log evidence instead.
 func ExportRunBundleWithLocalExchange(ctx context.Context, cfg NodeConfig, agentVersion, runID string, store *exchange.LocalCASStore) (*team.ExchangeUploadRef, error) {
-	if store == nil {
-		return nil, fmt.Errorf("exchange store unavailable")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	cfg = cfg.Normalized("")
-	tmpZip, err := os.CreateTemp("", "codex-local-debug-bundle-*.zip")
-	if err != nil {
-		return nil, err
-	}
-	zipPath := tmpZip.Name()
-	_ = tmpZip.Close()
-	defer os.Remove(zipPath)
-
-	if err := writeRedactedBundleZip(ctx, cfg, nil, agentVersion, runID, zipPath); err != nil {
-		return nil, err
-	}
-	f, err := os.Open(zipPath)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	filename := "debug-bundle-" + sanitizeNodeToken(cfg.NodeID, "node") + ".zip"
-	stored, err := store.Put(ctx, exchange.PutMeta{
-		UploaderNodeID: cfg.NodeID,
-		Filename:       filename,
-		MimeType:       "application/zip",
-		Scope:          "debug_bundle",
-		TTL:            72 * 3600e9,
-	}, f)
-	if err != nil {
-		return nil, err
-	}
-	return &team.ExchangeUploadRef{
-		ObjectID:  stored.ID,
-		URI:       stored.URI,
-		SHA256:    stored.SHA256,
-		SizeBytes: stored.SizeBytes,
-		Filename:  filename,
-	}, nil
+	return ExportDiagnosticBundleWithLocalExchange(ctx, cfg, collectNodeBundleSnapshot(ctx, cfg, nil, agentVersion, runID), store)
 }
 
-func writeRedactedBundleZip(ctx context.Context, cfg NodeConfig, runMgr *RunManager, agentVersion, runID, zipPath string) error {
-	f, err := os.Create(zipPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	zw := zip.NewWriter(f)
-
-	addJSON := func(name string, v any) error {
-		w, wErr := zw.Create(name)
-		if wErr != nil {
-			return wErr
-		}
-		enc, _ := json.MarshalIndent(v, "", "  ")
-		_, wErr = w.Write([]byte(RedactSecrets(string(enc)) + "\n"))
-		return wErr
-	}
-
+func collectNodeBundleSnapshot(ctx context.Context, cfg NodeConfig, runMgr *RunManager, agentVersion, runID string) DiagnosticBundleSnapshot {
 	doctor := RunDoctor(ctx, cfg, agentVersion)
-	if err := addJSON("doctor.json", doctor); err != nil {
-		_ = zw.Close()
-		return err
-	}
 	procs := []team.ManagedProcInfo{}
 	if runMgr != nil {
 		procs = runMgr.ListProcs()
 	}
-	if err := addJSON("procs.json", procs); err != nil {
-		_ = zw.Close()
-		return err
-	}
-	safeCfg := map[string]any{
-		"node_id":            cfg.NodeID,
-		"display_name":       cfg.DisplayName,
-		"hub_base_url":       cfg.HubBaseURL,
-		"state_dir":          cfg.StateDir,
-		"workspace_root_dir": cfg.WorkspaceRootDir,
-		"max_concurrent":     cfg.MaxConcurrentRuns,
-	}
-	if err := addJSON("config-safe.json", safeCfg); err != nil {
-		_ = zw.Close()
-		return err
-	}
-
 	lines, _ := TailLogs(cfg, team.LogTailRequest{RunID: runID, MaxLines: 500, MaxBytes: 256 * 1024})
-	if lw, lErr := zw.Create("logs.txt"); lErr == nil {
-		_, _ = lw.Write([]byte(RedactSecrets(strings.Join(lines, "\n")) + "\n"))
+	return DiagnosticBundleSnapshot{
+		Doctor: &doctor,
+		Procs:  procs,
+		Config: map[string]any{
+			"node_id":            cfg.NodeID,
+			"display_name":       cfg.DisplayName,
+			"hub_base_url":       cfg.HubBaseURL,
+			"state_dir":          cfg.StateDir,
+			"workspace_root_dir": cfg.WorkspaceRootDir,
+			"max_concurrent":     cfg.MaxConcurrentRuns,
+		},
+		Logs: lines,
 	}
+}
 
-	return zw.Close()
+func writeRedactedBundleZip(ctx context.Context, cfg NodeConfig, runMgr *RunManager, agentVersion, runID, zipPath string) error {
+	return WriteDiagnosticBundleZip(zipPath, collectNodeBundleSnapshot(ctx, cfg, runMgr, agentVersion, runID))
 }
 
 type HarnessUpgrader func(ctx context.Context, backend, targetVersion string) (string, error)
@@ -277,9 +180,11 @@ func UpgradeHarness(ctx context.Context, cfg NodeConfig, runMgr *RunManager, cus
 	if backend == "" {
 		return nil, fmt.Errorf("%w: backend is required", ErrUnsupportedBackend)
 	}
-	if runMgr != nil && runMgr.HasActiveBackendRuns(backend) {
-		return nil, fmt.Errorf("%w: node has active runs for backend %s", ErrBackendBusy, backend)
+	release, admissionErr := runMgr.beginBackendUpgrade(backend)
+	if admissionErr != nil {
+		return nil, admissionErr
 	}
+	defer release()
 
 	var out string
 	var err error

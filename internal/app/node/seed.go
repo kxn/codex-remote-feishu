@@ -13,19 +13,19 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
+	"github.com/kxn/codex-remote-feishu/internal/app/workspaceseed"
 )
 
-const (
-	MaxSeedUploadBytes int64 = 256 << 20
-	seedMarkerFilename       = ".seed-object-id"
-)
+const MaxSeedUploadBytes int64 = 256 << 20
 
 func shouldSkipSeedEntry(relPath string, d fs.DirEntry) bool {
 	if relPath == "" || relPath == "." {
 		return false
 	}
 	name := d.Name()
+	if workspaceseed.IsMetadataFilename(name) {
+		return true
+	}
 	if d.IsDir() {
 		switch name {
 		case ".git", "node_modules", "target", ".venv", "__pycache__", ".team-attachments":
@@ -33,7 +33,7 @@ func shouldSkipSeedEntry(relPath string, d fs.DirEntry) bool {
 		}
 		return false
 	}
-	if strings.HasSuffix(strings.ToLower(name), ".tmp") || name == seedMarkerFilename {
+	if strings.HasSuffix(strings.ToLower(name), ".tmp") || workspaceseed.IsMetadataFilename(name) {
 		return true
 	}
 	return false
@@ -133,67 +133,7 @@ func ArchiveDirTarGz(srcDir, dstArchivePath string, maxBytes int64) (int64, erro
 
 // ExtractTarGzSafe unpacks archivePath into dstDir while preventing path traversal and symlink escapes.
 func ExtractTarGzSafe(archivePath, dstDir string) error {
-	cleanDst := filepath.Clean(strings.TrimSpace(dstDir))
-	if err := os.MkdirAll(cleanDst, 0o755); err != nil {
-		return err
-	}
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-
-	tr := tar.NewReader(gz)
-	dstPrefix := cleanDst + string(filepath.Separator)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		rel := strings.TrimPrefix(filepath.Clean(filepath.FromSlash(hdr.Name)), string(filepath.Separator))
-		if rel == "" || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(hdr.Name) {
-			return fmt.Errorf("unsafe tar entry path %q", hdr.Name)
-		}
-		target := filepath.Clean(filepath.Join(cleanDst, rel))
-		if target != cleanDst && !strings.HasPrefix(target, dstPrefix) {
-			return fmt.Errorf("tar entry escapes destination: %q", hdr.Name)
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			mode := os.FileMode(hdr.Mode).Perm()
-			if mode == 0 {
-				mode = 0o644
-			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, tr); err != nil {
-				_ = out.Close()
-				return err
-			}
-			if err := out.Close(); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return workspaceseed.ExtractTarGzSafe(archivePath, dstDir)
 }
 
 // PackageAndUploadSeed archives a remote non-Git workspace directory and uploads it to Hub Exchange.
@@ -240,8 +180,9 @@ func PackageAndUploadSeed(ctx context.Context, cfg NodeConfig, req team.SeedPack
 	}, nil
 }
 
-// UnpackSeedSnapshot downloads a non-Git Seed tarball from Exchange once per seedObjectID
-// and extracts it into an isolated per-role/task workspace directory.
+// UnpackSeedSnapshot materializes a non-Git seed in an isolated role/task workspace.
+// Local work survives source conflicts and transient refresh failures; reports make
+// retained source versions and incoming snapshots visible to the next task turn.
 func UnpackSeedSnapshot(ctx context.Context, cfg NodeConfig, projectID, roleID, taskID, seedObjectID string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -256,24 +197,12 @@ func UnpackSeedSnapshot(ctx context.Context, cfg NodeConfig, projectID, roleID, 
 		wtToken = "task_" + sanitizeNodeToken(taskID, "task")
 	}
 	workDir := filepath.Join(cfg.WorkspaceRootDir, projToken, "seed-"+wtToken)
-	markerPath := filepath.Join(workDir, seedMarkerFilename)
-	seedID := strings.TrimPrefix(strings.TrimSpace(seedObjectID), "exchange://")
-	if existing, err := os.ReadFile(markerPath); err == nil && strings.TrimSpace(string(existing)) == seedID {
-		return workDir, nil
-	}
-
-	tmpDir, err := os.MkdirTemp("", "codex-seed-dl-*")
+	err := workspaceseed.Materialize(ctx, workDir, seedObjectID, func(ctx context.Context, objectID, archivePath string) error {
+		_, err := DownloadFromExchange(ctx, cfg, objectID, archivePath)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(tmpDir)
-	archivePath := filepath.Join(tmpDir, "seed.tar.gz")
-	if _, err := DownloadFromExchange(ctx, cfg, seedID, archivePath); err != nil {
-		return "", err
-	}
-	if err := ExtractTarGzSafe(archivePath, workDir); err != nil {
-		return "", err
-	}
-	_ = atomicfile.Write(markerPath, []byte(seedID+"\n"), 0o644)
 	return workDir, nil
 }

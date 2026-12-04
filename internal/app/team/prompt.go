@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/app/workspacestatus"
 )
 
 type RunPromptOptions struct {
@@ -33,6 +35,9 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	}
 
 	fmt.Fprintf(&b, "# AI 团队协作唤醒简报\n\n")
+	if notice := workspacestatus.Read(opts.WorktreePath); notice != "" {
+		b.WriteString(notice + "\n\n")
+	}
 	fmt.Fprintf(&b, "## 你的身份\n")
 	fmt.Fprintf(&b, "- Role ID: `%s`\n", role.ID)
 	fmt.Fprintf(&b, "- 名称: %s (Leader: %t)\n", role.Name, role.IsLeader)

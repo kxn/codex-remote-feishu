@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -258,6 +259,8 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 	var rpcErr *nodehub.RPCError
 
 	switch env.Method {
+	case nodehub.MethodRoleKitInspect, nodehub.MethodRoleKitDelete:
+		respPayload, rpcErr = a.handleRoleKitRequest(env)
 	case nodehub.MethodNodeDoctor:
 		rep := RunDoctor(ctx, a.cfg, a.agentVersion)
 		respPayload = rep
@@ -305,7 +308,9 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 			})
 			if sErr != nil {
 				code := "RUN_START_FAILED"
-				if strings.Contains(sErr.Error(), ErrOAuthDispatchForbidden.Error()) {
+				if errors.Is(sErr, ErrBackendBusy) {
+					code = ErrBackendBusy.Error()
+				} else if strings.Contains(sErr.Error(), ErrOAuthDispatchForbidden.Error()) {
 					code = ErrOAuthDispatchForbidden.Error()
 				}
 				rpcErr = &nodehub.RPCError{Code: code, Message: sErr.Error()}

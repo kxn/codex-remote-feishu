@@ -46,6 +46,9 @@ func TestPureRemoteWorkspaceAllowsLocalRoleAndShowsRosterNodeStatus(t *testing.T
 	ctx := context.Background()
 	tmp := t.TempDir()
 	wm := NewWorkspaceManager(tmp)
+	wm.SetSeedLoader(func(_ context.Context, _, path string) error {
+		return writeWorkspaceSeedArchive(t, path, map[string]string{"source.txt": "remote seed"})
+	})
 
 	// 1. Non-Git pure-remote project on win-dev-01 (D:\repos\app does NOT exist on Linux Hub).
 	nonGitProj := Project{

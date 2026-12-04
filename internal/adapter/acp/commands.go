@@ -193,7 +193,11 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 		}
 	}
 	delete(t.pendingPermissions, requestID)
-	if isPermissionCancelResponse(command.Request.Response) {
+	optionID := resolvePermissionOptionIDWithOptions(command.Request.Response, pending.Options)
+	if optionID == "" {
+		optionID = deepseekPermissionFallbackOptionID(pending.Options, false)
+	}
+	if isPermissionCancelResponse(command.Request.Response) || optionID == "" {
 		frame, err := marshalLine(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      pending.NativeID,
@@ -217,10 +221,6 @@ func (t *Translator) translateRequestRespond(command agentproto.Command) (Result
 			}},
 			OutboundToChild: [][]byte{frame},
 		}, nil
-	}
-	optionID := resolvePermissionOptionIDWithOptions(command.Request.Response, pending.Options)
-	if optionID == "" {
-		optionID = deepseekPermissionFallbackOptionID(pending.Options, false)
 	}
 	switch permissionApprovalGrant(optionID, pending.Options) {
 	case "once":

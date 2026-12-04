@@ -57,7 +57,12 @@ func (s *Store) RecordMemberSessionTurnOnNode(ctx context.Context, projectID, ro
 	}
 	nowStr := formatTime(at.UTC())
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+		return recordMemberSessionTurnTx(ctx, tx, projectID, roleID, sessionID, normNode, nowStr)
+	})
+}
+
+func recordMemberSessionTurnTx(ctx context.Context, tx *sql.Tx, projectID, roleID, sessionID, normNode, nowStr string) error {
+	_, err := tx.ExecContext(ctx, `
 			UPDATE project_members
 			SET native_session_id = CASE WHEN ? != '' THEN ? ELSE native_session_id END,
 			    session_node_id = CASE WHEN ? != '' THEN ? ELSE session_node_id END,
@@ -66,8 +71,7 @@ func (s *Store) RecordMemberSessionTurnOnNode(ctx context.Context, projectID, ro
 			    last_active_at = ?
 			WHERE project_id = ? AND role_id = ?
 		`, strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), normNode, normNode, nowStr, nowStr, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
-		return err
-	})
+	return err
 }
 
 func (s *Store) ClearMemberSession(ctx context.Context, projectID, roleID string) error {
@@ -94,23 +98,27 @@ func (s *Store) ClearRoleSessions(ctx context.Context, roleID string) error {
 	}
 	rid := strings.TrimSpace(roleID)
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
+		return clearRoleSessionsTx(ctx, tx, rid)
+	})
+}
+
+func clearRoleSessionsTx(ctx context.Context, tx *sql.Tx, roleID string) error {
+	if _, err := tx.ExecContext(ctx, `
 			UPDATE project_members
 			SET native_session_id = '',
 			    session_turn_count = 0,
 			    session_started_at = ''
 			WHERE role_id = ?
-		`, rid); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
+		`, roleID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
 			UPDATE tasks
 			SET native_session_id = ''
-			WHERE assignee_role_id = ?
+			WHERE owner_role_id = ?
 			  AND status NOT IN ('done', 'failed', 'canceled')
-		`, rid)
-		return err
-	})
+		`, roleID)
+	return err
 }
 
 // ShouldRecycleSessionWithUsage aligns with Raft RFC 070 wake_recycle:

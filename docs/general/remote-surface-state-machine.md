@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-03`
-> Summary: 新增 `/antigravityprofile`（仅沿用宿主机 `agy` 登录态，支持内建 `default` 与具名 `agp_*` profile 的 `model`/`reasoningEffort`/`instruction`，覆盖单聊与 AI 团队；`/codexprofile` 切到显式设置 `Model` 或 `ReasoningEffort` 的目标 profile 时清理 stale `PromptOverride`）；同时保留 Model Provider 统一抽象与 v2 catalog 迁移、6 维系统可靠性加固与多端服务驱动一致性。
+> Updated: `2026-12-05`
+> Summary: 同步团队节点的运行隔离、按连接运行快照恢复、会话回写 fencing、升级延期及本地/远端共用恢复合同。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -13,6 +13,13 @@
 2026-08-13 #887 补充：detached review 不再把普通聊天框输入自动路由到 review thread。ready 结果卡显式提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`；只有第一个动作会开启一次性纯文字 capture，其他普通文字、图片、文件均被 Review overlay gate 拦截。
 
 ## 1. 文档定位
+
+2026-12-04 补充（团队节点执行与恢复）：当前合同详见 [团队本地与跨机器运行合同](./team-node-runtime-contracts.md)。角色长期目录与项目笔记保持稳定；常驻提示、令牌、模型临时配置和 `teamctl` 启动器按 `run_id` 隔离，避免并行项目互相覆盖。角色切换后端/节点时，保存与旧会话清理同一事务提交；迟到完成仍需核对当前后端、节点、任务所有者或 DM 会话代次，不能重新写回被清理的会话。
+
+- Edge 断线和连接替换只结算旧连接已派发、未完成的运行 ID 快照；旧连接迟到事件不作用于新连接，晚到 offline 回调不再按节点遍历杀死新运行。
+- 后端升级与运行启动共用原子准入；升级过程中到达的群任务和 DM 延期重入队，RPC 使用独立有上限的升级窗口。错误协议配置不静默切换角色后端。
+- 工作树未提交改动、同步分叉、工具冲突和临时数据面失败不构成无条件任务禁令：保留可用工作区与成果，安全推进可合并内容，并把传入版本及恢复报告交给本轮角色继续处理。首次没有可用输入、协议确实不兼容等情况才返回明确准备失败。
+- 本地和远端群 assistant final 复用反静默记录；协议失败或缺少真实终态不伪报成功，保留会话/业务成果供恢复。
 
 2026-08-01 #766 补充：Codex Profile-aware resume 不再把 requested policy 当作 observed actual。普通 dispatch、compact 与 `process.child.restart` restore 在目标 thread 已有同 connection/provider 的 `CodexEffectiveThreadContract` 时使用 `preserve_thread_settings`，保留 observed model/reasoning，同时仍请求当前 Profile 的 context preference；否则使用 `apply_target_profile`。`CodexEffectiveThreadContract` 只记录 `thread/started` 或 `thread.settings.updated` 已证明的 provider/model/reasoning，以及 `turn/started` 的 requested/effective context window；缺少 provider evidence 或 observed provider 与 Resume Policy 冲突时，wrapper 在 `turn.started` 上附带 `codex_protocol_incomplete`，不把 requested provider/model/reasoning 伪装成 actual。2026-08-02 补充：Codex headless 的跨模型组自动新会话有两道状态机边界：`/codexprofile` 在生成 headless continuation 时先比较当前 thread/source runtime 组与目标 Profile 组，普通 dispatch 在冻结 queue item 时再比较旧 thread 已证明模型组与当前目标模型组；目前模型组只分 `gpt` 与 `non_gpt`。目标 Profile 组优先由 Profile 声明的模型推导，DeepSeek catalog-backed dynamic API Profile 不再因为走动态目录而被归到 GPT 组。双方都可判定且不同组时，不再复用旧 thread；profile/backend 切换进入 `workspace_route_restart + PrepareNewThread=true`，dispatch guard 同步把 surface 切到 `new_thread_ready`，并提示用户已自动新建会话。目标模型继续由 typed `CodexResumePolicy`、目标 Profile 或用户显式 override 持有，不在 wrapper/adapter 清理历史 item。
 

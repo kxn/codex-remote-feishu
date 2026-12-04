@@ -7,9 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -149,6 +146,9 @@ func resolveRemoteHubModel(app *App, backend agentproto.Backend, modelSource, mo
 	if !ok || strings.TrimSpace(mp.APIKey) == "" {
 		return nil, fmt.Errorf("%w: hub provider %q missing or has no API key", team.ErrOAuthDispatchForbidden, providerID)
 	}
+	if !config.ModelProviderSupportsBackend(mp.Protocol, string(backend)) {
+		return nil, fmt.Errorf("model provider %q (%s) is incompatible with backend %s", providerID, mp.Protocol, backend)
+	}
 	modelName := strings.TrimSpace(modelProfile)
 	if modelName == "" && len(mp.ExtraModels) > 0 {
 		modelName = strings.TrimSpace(mp.ExtraModels[0])
@@ -163,6 +163,8 @@ func resolveRemoteHubModel(app *App, backend agentproto.Backend, modelSource, mo
 }
 
 func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.CarrierLaunchRequest, backend agentproto.Backend, sink roleDMRunSink) (int, error) {
+	unlockSource := r.app.lockProjectWorkspaceSource(req.ProjectID)
+	defer unlockSource()
 	nodeID := team.NormalizeNodeID(req.NodeID)
 	nh := r.app.activeNodeHub()
 	if nh == nil || !nh.Registry().IsOnline(nodeID) {
@@ -175,9 +177,15 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		return 0, err
 	}
 
+	unlockKit := lockTeamRoleKitDispatch(req.RoleID)
+	defer unlockKit()
 	var kitItems []team.RoleKitSyncItem
+	var kitWarnings []string
 	if stateDir := strings.TrimSpace(r.app.snapshotHeadlessRuntime().Paths.StateDir); stateDir != "" {
-		kitItems = collectRoleKitSyncManifest(team.RoleHomeDir(stateDir, req.RoleID))
+		kitItems, kitWarnings, err = team.CollectRoleKitSyncManifestWithWarnings(team.RoleHomeDir(stateDir, req.RoleID))
+		if err != nil {
+			return 0, fmt.Errorf("collect role kit: %w", err)
+		}
 	}
 
 	var memDelta []team.MemorySyncItem
@@ -194,8 +202,26 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 			roleName = roleRow.Name
 		}
 		memDelta = collectMemorySyncDelta(ctx, tr.Store, req.ProjectID, req.RoleID)
+		// The launch request may have queued before a source/backend move. Recheck
+		// its captured session while holding the same source writer lane as binding.
+		if !req.IsDirectChat && strings.TrimSpace(req.SessionID) != "" {
+			currentSession := ""
+			if req.TaskIsolated && strings.TrimSpace(req.TaskID) != "" {
+				if task, err := tr.Store.GetTask(ctx, req.TaskID); err == nil && task.OwnerRoleID == req.RoleID {
+					currentSession = task.NativeSessionID
+				}
+			} else if member, err := tr.Store.GetProjectMember(ctx, req.ProjectID, req.RoleID); err == nil {
+				currentSession = member.NativeSessionID
+			}
+			if strings.TrimSpace(currentSession) != strings.TrimSpace(req.SessionID) {
+				req.SessionID = ""
+			}
+		}
 		if !req.IsDirectChat && strings.TrimSpace(req.ProjectID) != "" {
 			if proj, pErr := tr.Store.GetProject(ctx, req.ProjectID); pErr == nil {
+				if req.WorkspaceIdentity != "" && req.WorkspaceIdentity != team.ProjectWorkspaceIdentity(proj) {
+					return 0, team.ErrWorkspaceChanged
+				}
 				synced := false
 				if team.NormalizeNodeID(proj.PrimaryWorkspaceNodeID) == team.LocalNodeID && strings.TrimSpace(proj.WorkspaceRoot) != "" {
 					if isLocalDirGitRepo(ctx, proj.WorkspaceRoot) && nh.GitRelay() != nil {
@@ -259,6 +285,7 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 
 	standingSum := sha256.Sum256([]byte(strings.TrimSpace(req.StandingPrompt)))
 	prepReq := &team.PrepareRunRequest{
+		RunID:                req.RunID,
 		ProjectID:            req.ProjectID,
 		TaskID:               req.TaskID,
 		Mode:                 modeLabelForDM(req.IsDirectChat),
@@ -271,6 +298,8 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		StandingPrompt:       req.StandingPrompt,
 		StandingPromptSHA256: hex.EncodeToString(standingSum[:]),
 		RoleKitSyncManifest:  kitItems,
+		RoleKitSyncWarnings:  kitWarnings,
+		RoleKitSyncPartial:   len(kitWarnings) > 0,
 		MemorySyncDelta:      memDelta,
 		WorkspaceKind:        workspaceKind,
 		WorkspacePath:        workspacePath,
@@ -305,31 +334,36 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 	}
 
 	slot := &teamCarrierSlot{
-		runID:                 req.RunID,
-		projectID:             req.ProjectID,
-		roleID:                req.RoleID,
-		taskID:                req.TaskID,
-		taskIsolated:          req.TaskIsolated,
-		instanceID:            req.InstanceID,
-		carrierInstanceID:     req.InstanceID,
-		backend:               backend,
-		modelProfile:          req.ModelProfile,
-		worktreePath:          prepRes.WorkDir,
-		worktreeBranch:        worktreeBranch,
-		roleHomeDir:           prepRes.RoleHome,
-		tokenFilePath:         prepRes.TokenFilePath,
-		sessionID:             prepRes.EffectiveSessionID,
-		standingPrompt:        req.StandingPrompt,
-		isDirectChat:          req.IsDirectChat,
-		dmSink:                sink,
-		remoteBacked:          true,
-		remoteNodeID:          nodeID,
-		remoteRunID:           req.RunID,
-		remoteModelSource:     modelSource,
-		remoteLocalProf:       strings.TrimSpace(req.LocalProfileName),
-		remoteHubProvider:     dispatchedModel,
-		remoteAttachmentPaths: prepRes.AttachmentPaths,
-		helloCh:               make(chan struct{}),
+		runID:                    req.RunID,
+		projectID:                req.ProjectID,
+		roleID:                   req.RoleID,
+		taskID:                   req.TaskID,
+		taskIsolated:             req.TaskIsolated,
+		instanceID:               req.InstanceID,
+		carrierInstanceID:        req.InstanceID,
+		backend:                  backend,
+		modelProfile:             req.ModelProfile,
+		worktreePath:             prepRes.WorkDir,
+		worktreeBranch:           worktreeBranch,
+		roleHomeDir:              prepRes.RoleHome,
+		tokenFilePath:            prepRes.TokenFilePath,
+		sessionID:                prepRes.EffectiveSessionID,
+		standingPrompt:           req.StandingPrompt,
+		isDirectChat:             req.IsDirectChat,
+		dmSink:                   sink,
+		remoteBacked:             true,
+		remoteNodeID:             nodeID,
+		remoteRunID:              req.RunID,
+		remoteModelSource:        modelSource,
+		remoteLocalProf:          strings.TrimSpace(req.LocalProfileName),
+		remoteHubProvider:        dispatchedModel,
+		remoteAttachmentPaths:    prepRes.AttachmentPaths,
+		remoteRuntimeDir:         prepRes.RuntimeDir,
+		remoteTeamHome:           prepRes.TeamHome,
+		remoteStandingPromptPath: prepRes.StandingPromptPath,
+		remoteStartupMemory:      prepRes.StartupMemory,
+		remoteWorkspaceNotice:    prepRes.WorkspaceNotice,
+		helloCh:                  make(chan struct{}),
 	}
 	slot.helloOnce.Do(func() { close(slot.helloCh) })
 
@@ -363,22 +397,31 @@ func (r *TeamCarrierRuntime) sendRemotePrompt(ctx context.Context, slot *teamCar
 		workDir = strings.TrimSpace(cwd)
 	}
 	effPrompt := RewritePromptAttachmentPaths(prompt, slot.remoteAttachmentPaths)
+	if slot.remoteWorkspaceNotice != "" {
+		effPrompt = slot.remoteWorkspaceNotice + "\n\n" + effPrompt
+	}
+	if effSession == "" && strings.TrimSpace(slot.remoteStartupMemory) != "" {
+		effPrompt = "[执行节点持久记忆]\n" + slot.remoteStartupMemory + "\n\n" + effPrompt
+	}
 	provider := nodehub.NewRemoteNodeProvider(slot.remoteNodeID, nh.Registry(), nh.BaseURL())
 	_, err := provider.EnsureSlotAndRun(ctx, &team.RunDispatchRequest{
-		RunID:          slot.remoteRunID,
-		ProjectID:      slot.projectID,
-		TaskID:         slot.taskID,
-		RoleID:         slot.roleID,
-		Backend:        string(slot.backend),
-		Prompt:         effPrompt,
-		WorkDir:        workDir,
-		RoleHome:       slot.roleHomeDir,
-		SessionID:      effSession,
-		ModelSource:    slot.remoteModelSource,
-		LocalProf:      slot.remoteLocalProf,
-		HubProvider:    slot.remoteHubProvider,
-		WorktreeBranch: slot.worktreeBranch,
-		TokenFilePath:  slot.tokenFilePath,
+		RunID:              slot.remoteRunID,
+		ProjectID:          slot.projectID,
+		TaskID:             slot.taskID,
+		RoleID:             slot.roleID,
+		Backend:            string(slot.backend),
+		Prompt:             effPrompt,
+		WorkDir:            workDir,
+		RoleHome:           slot.roleHomeDir,
+		TeamHome:           slot.remoteTeamHome,
+		RuntimeDir:         slot.remoteRuntimeDir,
+		StandingPromptPath: slot.remoteStandingPromptPath,
+		SessionID:          effSession,
+		ModelSource:        slot.remoteModelSource,
+		LocalProf:          slot.remoteLocalProf,
+		HubProvider:        slot.remoteHubProvider,
+		WorktreeBranch:     slot.worktreeBranch,
+		TokenFilePath:      slot.tokenFilePath,
 	}, nil)
 	if err != nil {
 		return "", err
@@ -457,6 +500,7 @@ func (r *TeamCarrierRuntime) HandleRemoteStreamEvent(nodeID string, ev team.RunS
 			dmSink.OnAssistantItemCompleted(ev.ItemID, ev.Text)
 		} else if coord := r.getCoordinator(); coord != nil && strings.TrimSpace(ev.Text) != "" {
 			coord.RecordRunEvent(ev.RunID, "", "", false, true)
+			recordGroupAssistantCompletion(coord, ev.RunID, ev.Text)
 		}
 	case "exit":
 		status := team.RunStatus(strings.TrimSpace(ev.Status))
@@ -475,16 +519,20 @@ func (r *TeamCarrierRuntime) HandleRemoteStreamEvent(nodeID string, ev team.RunS
 	}
 }
 
-func (r *TeamCarrierRuntime) HandleRemoteNodeOffline(nodeID string) {
+func (r *TeamCarrierRuntime) HandleRemoteNodeOffline(nodeID string, runIDs []string) {
 	if r == nil {
 		return
 	}
 	targetNode := team.NormalizeNodeID(nodeID)
+	affectedRunIDs := make(map[string]bool, len(runIDs))
+	for _, runID := range runIDs {
+		affectedRunIDs[runID] = true
+	}
 	var affected []*teamCarrierSlot
 
 	r.mu.Lock()
 	for id, slot := range r.slots {
-		if slot != nil && slot.remoteBacked && slot.remoteNodeID == targetNode && !slot.finished {
+		if slot != nil && slot.remoteBacked && slot.remoteNodeID == targetNode && affectedRunIDs[slot.remoteRunID] && !slot.finished {
 			slot.finished = true
 			affected = append(affected, slot)
 			delete(r.slots, id)
@@ -509,50 +557,6 @@ func modeLabelForDM(isDM bool) string {
 		return "dm"
 	}
 	return "team"
-}
-
-func collectRoleKitSyncManifest(roleHome string) []team.RoleKitSyncItem {
-	if strings.TrimSpace(roleHome) == "" {
-		return nil
-	}
-	var items []team.RoleKitSyncItem
-	for _, spec := range []struct {
-		dir  string
-		kind string
-	}{
-		{dir: "skills", kind: "skill"},
-		{dir: "bin", kind: "tool"},
-	} {
-		subRoot := filepath.Join(roleHome, spec.dir)
-		_ = filepath.WalkDir(subRoot, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d == nil || d.IsDir() || len(items) >= 64 {
-				return nil
-			}
-			rel, relErr := filepath.Rel(roleHome, p)
-			if relErr != nil {
-				return nil
-			}
-			raw, rErr := os.ReadFile(p)
-			if rErr != nil || len(raw) > 256*1024 {
-				return nil
-			}
-			sum := sha256.Sum256(raw)
-			var mode uint32 = 0o644
-			if info, iErr := d.Info(); iErr == nil {
-				mode = uint32(info.Mode().Perm())
-			}
-			items = append(items, team.RoleKitSyncItem{
-				Kind:    spec.kind,
-				Name:    d.Name(),
-				RelPath: filepath.ToSlash(rel),
-				SHA256:  hex.EncodeToString(sum[:]),
-				Content: raw,
-				Mode:    mode,
-			})
-			return nil
-		})
-	}
-	return items
 }
 
 func collectMemorySyncDelta(ctx context.Context, store *team.Store, projectID, roleID string) []team.MemorySyncItem {

@@ -406,26 +406,31 @@ func (t *Translator) translateUnsupportedThreadHistoryRead(command agentproto.Co
 }
 
 func deepseekPermissionFallbackOptionID(options []permissionOption, approve bool) string {
-	for _, opt := range options {
-		kind := strings.ToLower(strings.TrimSpace(opt.Kind))
-		id := strings.ToLower(strings.TrimSpace(opt.ID))
-		if approve {
-			if strings.Contains(kind, "allow") && !strings.Contains(kind, "always") && !strings.Contains(kind, "session") {
-				return opt.ID
-			}
-			if strings.Contains(id, "allow") && !strings.Contains(id, "always") {
-				return opt.ID
-			}
-		} else {
-			if strings.Contains(kind, "reject") || strings.Contains(kind, "deny") || strings.Contains(id, "reject") || strings.Contains(id, "deny") {
-				return opt.ID
+	if approve {
+		// Prefer one operation, but use a real session-wide grant when it is
+		// the only advertised allow choice. Never invent an option id.
+		for _, grant := range []string{"once", "always"} {
+			for _, option := range options {
+				if permissionApprovalGrant(option.ID, options) == grant {
+					return option.ID
+				}
 			}
 		}
+		if len(options) == 0 {
+			return "once"
+		}
+		return ""
 	}
-	if approve {
-		return "once"
+	for _, option := range options {
+		kind, id := strings.ToLower(strings.TrimSpace(option.Kind)), strings.ToLower(strings.TrimSpace(option.ID))
+		if strings.Contains(kind, "reject") || strings.Contains(kind, "deny") || (kind == "" && (strings.Contains(id, "reject") || strings.Contains(id, "deny"))) {
+			return option.ID
+		}
 	}
-	return "reject"
+	if len(options) == 0 {
+		return "reject"
+	}
+	return ""
 }
 
 func (t *Translator) cancelPendingPermissionsForSession(sessionID string) [][]byte {

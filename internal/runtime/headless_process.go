@@ -25,7 +25,7 @@ type HeadlessLaunchOptions struct {
 }
 
 func StartDetachedWrapper(opts HeadlessLaunchOptions) (int, error) {
-	logPath := filepath.Join(opts.Paths.LogsDir, "codex-remote-headless-"+sanitizeFilename(opts.InstanceID)+".log")
+	logPath := HeadlessLogPath(opts.Paths, opts.InstanceID)
 	args := buildHeadlessWrapperArgs(opts)
 	return startRuntimeDetachedProcess(runtimeDetachedLaunchOptions{
 		BinaryPath: opts.BinaryPath,
@@ -36,6 +36,11 @@ func StartDetachedWrapper(opts HeadlessLaunchOptions) (int, error) {
 		LogPath:    logPath,
 		Paths:      opts.Paths,
 	})
+}
+
+// HeadlessLogPath is shared by process launch and registered-run diagnostics.
+func HeadlessLogPath(paths Paths, instanceID string) string {
+	return filepath.Join(paths.LogsDir, "codex-remote-headless-"+sanitizeFilename(instanceID)+".log")
 }
 
 func buildHeadlessWrapperArgs(opts HeadlessLaunchOptions) []string {

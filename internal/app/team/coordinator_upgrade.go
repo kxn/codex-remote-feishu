@@ -13,6 +13,9 @@ import (
 // tripping the wake crash-loop breaker.
 var ErrBackendUpgradeInProgress = errors.New("backend upgrade is in progress")
 
+// ErrWorkspaceChanged retries preparation from current project facts before a model starts.
+var ErrWorkspaceChanged = errors.New("workspace changed during preparation")
+
 type backendUpgradeChecker interface {
 	IsBackendUpgradeActive(agentproto.Backend) bool
 }
@@ -27,13 +30,11 @@ func (c *Coordinator) isBackendUpgradeActive(backend agentproto.Backend) bool {
 	return false
 }
 
-func (c *Coordinator) deferLaunchForUpgrade(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
+func (c *Coordinator) deferPreparedLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	if handle == nil {
 		return
 	}
-	if pid > 0 && c.runtime != nil {
-		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, time.Second)
-	}
+	c.stopPreparedCarrier(ctx, handle.run, pid, time.Second)
 	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
 		Status:           RunCanceled,
 		Reason:           reason,

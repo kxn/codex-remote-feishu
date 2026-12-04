@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -36,13 +37,14 @@ type RoleToolSummary struct {
 
 // RoleKitSnapshot summarizes a role's private skills and tools on disk.
 type RoleKitSnapshot struct {
-	RoleID      string             `json:"roleId"`
-	RoleHomeDir string             `json:"roleHomeDir"`
-	SkillsDir   string             `json:"skillsDir"`
-	BinDir      string             `json:"binDir"`
-	ToolsDir    string             `json:"toolsDir"`
-	Skills      []RoleSkillSummary `json:"skills"`
-	Tools       []RoleToolSummary  `json:"tools"`
+	RoleID       string             `json:"roleId"`
+	RoleHomeDir  string             `json:"roleHomeDir"`
+	SkillsDir    string             `json:"skillsDir"`
+	BinDir       string             `json:"binDir"`
+	ToolsDir     string             `json:"toolsDir"`
+	Skills       []RoleSkillSummary `json:"skills"`
+	Tools        []RoleToolSummary  `json:"tools"`
+	SyncWarnings []string           `json:"syncWarnings,omitempty"`
 }
 
 // EnsureRoleKitDirs ensures `<stateDir>/team-homes/<role>` and its `skills/`, `bin/`, `tools/`,
@@ -51,6 +53,14 @@ type RoleKitSnapshot struct {
 func EnsureRoleKitDirs(stateDir, roleID string) (string, error) {
 	roleHome, err := EnsureRoleHome(stateDir, roleID)
 	if err != nil {
+		return "", err
+	}
+	return EnsureRoleKitHome(roleHome)
+}
+
+// EnsureRoleKitHome initializes the same role-private layout on Hub and Edge.
+func EnsureRoleKitHome(roleHome string) (string, error) {
+	if _, err := initTeamHomeDir(roleHome, "# MEMORY.md（角色持久记忆索引）\n"); err != nil {
 		return "", err
 	}
 	for _, sub := range []string{"skills", "bin", "tools", "workspace"} {
@@ -83,12 +93,16 @@ func RoleKitPathEntries(roleHome string) []string {
 		return nil
 	}
 	entries := []string{filepath.Join(roleHome, "bin")}
-	for _, venvBin := range []string{
-		filepath.Join(roleHome, "venv", "bin"),
-		filepath.Join(roleHome, ".venv", "bin"),
-	} {
-		if info, err := os.Stat(venvBin); err == nil && info.IsDir() {
-			entries = append(entries, venvBin)
+	binNames := []string{"bin", "Scripts"}
+	if runtime.GOOS == "windows" {
+		binNames = []string{"Scripts", "bin"}
+	}
+	for _, venv := range []string{"venv", ".venv"} {
+		for _, binName := range binNames {
+			venvBin := filepath.Join(roleHome, venv, binName)
+			if info, err := os.Stat(venvBin); err == nil && info.IsDir() {
+				entries = append(entries, venvBin)
+			}
 		}
 	}
 	return entries
@@ -97,6 +111,11 @@ func RoleKitPathEntries(roleHome string) []string {
 // InspectRoleKit scans `<stateDir>/team-homes/<role>` for installed role-private skills and bin tools.
 func InspectRoleKit(stateDir, roleID string) RoleKitSnapshot {
 	roleHome := RoleHomeDir(stateDir, roleID)
+	return InspectRoleKitHome(roleHome, roleID)
+}
+
+// InspectRoleKitHome inspects the executing node's authoritative role directory.
+func InspectRoleKitHome(roleHome, roleID string) RoleKitSnapshot {
 	skillsDir := ""
 	binDir := ""
 	toolsDir := ""
@@ -106,13 +125,14 @@ func InspectRoleKit(stateDir, roleID string) RoleKitSnapshot {
 		toolsDir = filepath.Join(roleHome, "tools")
 	}
 	return RoleKitSnapshot{
-		RoleID:      strings.TrimSpace(roleID),
-		RoleHomeDir: roleHome,
-		SkillsDir:   skillsDir,
-		BinDir:      binDir,
-		ToolsDir:    toolsDir,
-		Skills:      scanRoleSkillsDir(skillsDir),
-		Tools:       scanRoleBinDir(binDir),
+		RoleID:       strings.TrimSpace(roleID),
+		RoleHomeDir:  roleHome,
+		SkillsDir:    skillsDir,
+		BinDir:       binDir,
+		ToolsDir:     toolsDir,
+		Skills:       scanRoleSkillsDir(skillsDir),
+		Tools:        scanRoleBinDir(binDir),
+		SyncWarnings: ReadRoleKitSyncWarnings(roleHome),
 	}
 }
 
@@ -316,42 +336,25 @@ func validateRoleKitEntryName(raw string) (string, error) {
 	return clean, nil
 }
 
-func resolveRoleKitEntryPath(stateDir, roleID, subdir, entryName string) (string, error) {
-	cleanName, err := validateRoleKitEntryName(entryName)
-	if err != nil {
-		return "", err
-	}
-	roleHome := RoleHomeDir(stateDir, roleID)
-	if roleHome == "" {
-		return "", ErrInvalidArgument
-	}
-	baseDir := filepath.Clean(filepath.Join(roleHome, subdir))
-	target := filepath.Clean(filepath.Join(baseDir, cleanName))
-	rel, err := filepath.Rel(baseDir, target)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return "", ErrInvalidArgument
-	}
-	return target, nil
-}
-
 // DeleteRoleSkill removes `<ROLE_HOME>/skills/<dirName>` after validating `dirName` cannot escape `skills/`.
 func DeleteRoleSkill(stateDir, roleID, dirName string) error {
-	target, err := resolveRoleKitEntryPath(stateDir, roleID, "skills", dirName)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Lstat(target); err != nil {
-		if os.IsNotExist(err) {
-			return ErrNotFound
-		}
-		return err
-	}
-	return os.RemoveAll(target)
+	return DeleteRoleKitHomeEntry(RoleHomeDir(stateDir, roleID), "skills", dirName)
 }
 
 // DeleteRoleTool removes `<ROLE_HOME>/bin/<name>` after validating `name` cannot escape `bin/`.
 func DeleteRoleTool(stateDir, roleID, name string) error {
-	target, err := resolveRoleKitEntryPath(stateDir, roleID, "bin", name)
+	return DeleteRoleKitHomeEntry(RoleHomeDir(stateDir, roleID), "bin", name)
+}
+
+// DeleteRoleKitHomeEntry applies identical validation to local and remote kit management.
+func DeleteRoleKitHomeEntry(roleHome, kind, name string) error {
+	name, err := validateRoleKitEntryName(name)
+	if err != nil || (kind != "skills" && kind != "bin") || roleHome == "" {
+		return ErrInvalidArgument
+	}
+	unlock := lockRoleKit(roleHome)
+	defer unlock()
+	target, err := roleKitSyncPath(roleHome, kind+"/"+name)
 	if err != nil {
 		return err
 	}
@@ -395,7 +398,7 @@ func FormatRoleKitPromptSectionForNode(roleHomeDir string, forDirectChat, isRemo
 	var b strings.Builder
 	fmt.Fprintf(&b, "- 本角色专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`): `%s`\n", displayHome)
 	b.WriteString("  - `skills/<name>/SKILL.md`：本角色专属 Skill（跨后端通用；已兼容映射 `.claude/skills` 与 `.agents/skills`）。\n")
-	b.WriteString("  - `bin/`：本角色专属可执行命令/包装脚本（已自动前置到本角色 `PATH`；若存在 `venv/bin` 或 `.venv/bin` 也会自动前置）。\n")
+	b.WriteString("  - `bin/`：本角色专属可执行命令/包装脚本（已自动前置到本角色 `PATH`；若存在 `venv` / `.venv` 的 `bin` 或 Windows `Scripts` 目录也会自动前置）。\n")
 	b.WriteString("  - `tools/`：本角色专属源码、工具包与 Python `venv` 目录。\n")
 	if forDirectChat {
 		b.WriteString("  - `workspace/`：未切到本地工程目录时的默认私聊工作区。\n")

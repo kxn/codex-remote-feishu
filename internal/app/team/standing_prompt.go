@@ -56,11 +56,15 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	if resp := strings.TrimSpace(role.Responsibilities); resp != "" {
 		fmt.Fprintf(&b, "- 核心职责: %s\n", resp)
 	}
+	if NormalizeNodeID(role.NodeID) != LocalNodeID {
+		teamHomeDir = "$CODEX_REMOTE_TEAM_HOME"
+	}
 	if strings.TrimSpace(teamHomeDir) != "" {
 		fmt.Fprintf(&b, "- 本项目专属记忆与笔记目录 (`CODEX_REMOTE_TEAM_HOME`): `%s`（按项目隔离，不会跨群串场）\n", teamHomeDir)
 	}
 	fmt.Fprintf(&b, "- 当前项目: %s (`%s`)\n", project.Name, project.ID)
-	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" && role.IsLeader {
+	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" && role.IsLeader &&
+		NormalizeNodeID(role.NodeID) == NormalizeNodeID(project.PrimaryWorkspaceNodeID) {
 		fmt.Fprintf(&b, "- 项目主工作目录: `%s`（仅用于最终验收合流；派单给执行角色时只写相对路径，勿贴主目录绝对路径以免诱导越界修改）\n", ws)
 	}
 

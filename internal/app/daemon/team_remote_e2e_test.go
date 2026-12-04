@@ -29,7 +29,9 @@ func setupRemoteE2EHubAndNode(t *testing.T, nodeID string, execFn node.RunExecut
 	cfg.NodeHub.BindHost = "127.0.0.1"
 	cfg.NodeHub.Port = 0
 	cfg.ModelProviders = []config.ModelProviderConfig{
-		{ID: "prov-hub", Name: "Hub Keyed", Protocol: "openai", BaseURL: "https://hub.example/v1", APIKey: "sk-hub-secret", ExtraModels: []string{"gpt-5-remote"}},
+		{ID: "prov-hub", Name: "Hub Responses", Protocol: config.ModelProviderProtocolOpenAIResponses, BaseURL: "https://hub.example/v1", APIKey: "sk-hub-secret", ExtraModels: []string{"gpt-5-remote"}},
+		{ID: "prov-claude", Name: "Hub Anthropic", Protocol: config.ModelProviderProtocolAnthropicMessages, BaseURL: "https://hub.example/v1", APIKey: "sk-hub-secret", ExtraModels: []string{"claude-remote"}},
+		{ID: "prov-chat", Name: "Hub Chat", Protocol: config.ModelProviderProtocolOpenAIChat, BaseURL: "https://hub.example/v1", APIKey: "sk-hub-secret", ExtraModels: []string{"deepseek-remote"}},
 	}
 	configPath := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "config.json")
 
@@ -134,8 +136,8 @@ func TestRemoteRoleDMBackendMatrixE2E(t *testing.T) {
 		wantEnvCheck string
 	}{
 		{"r-codex", "codex", team.ModelSourceHubDispatch, "prov-hub", "CODEX_HOME="},
-		{"r-claude", "claude", team.ModelSourceHubDispatch, "prov-hub", "ANTHROPIC_AUTH_TOKEN=sk-hub-secret"},
-		{"r-ds", "deepseek", team.ModelSourceHubDispatch, "prov-hub", "DEEPSEEK_API_KEY=sk-hub-secret"},
+		{"r-claude", "claude", team.ModelSourceHubDispatch, "prov-claude", "ANTHROPIC_AUTH_TOKEN=sk-hub-secret"},
+		{"r-ds", "deepseek", team.ModelSourceHubDispatch, "prov-chat", config.DeepSeekProfileAPIKeyEnv + "=sk-hub-secret"},
 		{"r-agy", "antigravity", team.ModelSourceNodeLocal, "", "ANTIGRAVITY_ROLE_HOME="},
 	}
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
@@ -49,7 +50,7 @@ func runGitCmd(ctx context.Context, workDir string, args ...string) (string, err
 	raw, err := cmd.CombinedOutput()
 	out := execlaunch.DecodeConsoleOutput(raw)
 	if err != nil {
-		return out, fmt.Errorf("git %v: %w (%s)", args, err, strings.TrimSpace(out))
+		return out, fmt.Errorf("git command failed: %w (%s)", err, strings.TrimSpace(RedactSecrets(out)))
 	}
 	return strings.TrimSpace(out), nil
 }
@@ -86,8 +87,9 @@ func BootstrapRemoteGitRepo(ctx context.Context, cfg NodeConfig, req team.GitBoo
 	}, nil
 }
 
-// SyncProjectGitWorktree maintains a clean per-project mirror under `WorkspaceRootDir`
-// and creates/refreshes an isolated worktree without writing any Hub secret into `.git/config`.
+// SyncProjectGitWorktree maintains a per-project mirror and resumes isolated
+// worktrees without overwriting role work or writing Hub secrets into Git config.
+// Temporary fetch failures use available cached input with an explicit briefing.
 func SyncProjectGitWorktree(ctx context.Context, cfg NodeConfig, req team.PrepareRunRequest) (workDir, headSHA string, err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -99,22 +101,28 @@ func SyncProjectGitWorktree(ctx context.Context, cfg NodeConfig, req team.Prepar
 	}
 	projBase := filepath.Join(cfg.WorkspaceRootDir, projToken)
 	mirrorDir := filepath.Join(projBase, "mirror.git")
-	if err := os.MkdirAll(projBase, 0o755); err != nil {
-		return "", "", fmt.Errorf("create project workspace root: %w", err)
-	}
-	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); err != nil {
-		if _, initErr := runGitCmd(ctx, "", "init", "--bare", mirrorDir); initErr != nil {
-			return "", "", fmt.Errorf("init git mirror: %w", initErr)
+	syncErr := func() error {
+		unlock := gitworkspace.LockRepository(mirrorDir)
+		defer unlock()
+		if err := os.MkdirAll(projBase, 0o755); err != nil {
+			return fmt.Errorf("create project workspace root: %w", err)
 		}
-	}
+		if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); err != nil {
+			if _, initErr := runGitCmd(ctx, "", "init", "--bare", mirrorDir); initErr != nil {
+				return fmt.Errorf("init git mirror: %w", initErr)
+			}
+		}
 
-	hubURL := HubGitProjectURL(cfg.HubBaseURL, req.ProjectID)
-	if hubURL != "" {
-		fetchArgs := append([]string{"--git-dir", mirrorDir}, gitNodeAuthArgs(cfg, "fetch", "--prune", hubURL, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*")...)
-		if _, fErr := runGitCmd(ctx, "", fetchArgs...); fErr != nil {
-			return "", "", fmt.Errorf("fetch refs/team/* from hub relay: %w", fErr)
+		hubURL := HubGitProjectURL(cfg.HubBaseURL, req.ProjectID)
+		if hubURL != "" {
+			fetchArgs := append([]string{"--git-dir", mirrorDir}, gitNodeAuthArgs(cfg, "fetch", "--prune", hubURL, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*")...)
+			if _, fErr := runGitCmd(ctx, "", fetchArgs...); fErr != nil {
+				return fmt.Errorf("fetch refs/team/* from hub relay: %w", fErr)
+			}
 		}
-	}
+
+		return nil
+	}()
 
 	branch := strings.TrimSpace(req.WorktreeBranch)
 	branch = strings.TrimPrefix(branch, "refs/heads/")
@@ -129,91 +137,21 @@ func SyncProjectGitWorktree(ctx context.Context, cfg NodeConfig, req team.Prepar
 		wtToken = "task_" + sanitizeNodeToken(req.TaskID, "task")
 	}
 	wtDir := filepath.Join(projBase, "wt-"+wtToken)
-
-	_, _ = runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "prune")
-	startRef := resolveSyncStartRef(ctx, mirrorDir, strings.TrimSpace(req.BaseCommitSHA), branch)
-	if _, err := os.Stat(filepath.Join(wtDir, ".git")); err != nil {
-		if startRef == "" {
-			return "", "", fmt.Errorf("no base commit or refs/team/base available in mirror for project %s", req.ProjectID)
-		}
-		detachSiblingWorktreesOnBranch(ctx, mirrorDir, branch, wtDir)
-		if _, wtErr := runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "add", "--force", "-B", branch, wtDir, startRef); wtErr != nil {
-			return "", "", fmt.Errorf("git worktree add %s: %w", wtDir, wtErr)
-		}
-	} else {
-		syncExistingWorktree(ctx, mirrorDir, wtDir, branch, startRef)
-	}
-	headSHA, _ = runGitCmd(ctx, wtDir, "rev-parse", "HEAD")
-	return wtDir, headSHA, nil
-}
-
-func resolveSyncStartRef(ctx context.Context, mirrorDir, explicitBaseSHA, branch string) string {
-	candidates := []string{}
-	if explicitBaseSHA != "" {
-		candidates = append(candidates, explicitBaseSHA)
-	}
-	if branch != "" {
-		candidates = append(candidates, "refs/team/"+branch, "refs/heads/"+branch)
-	}
-	candidates = append(candidates, "refs/team/base")
-	for _, ref := range candidates {
-		if _, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
-			return ref
-		}
-	}
-	return ""
-}
-
-func detachSiblingWorktreesOnBranch(ctx context.Context, mirrorDir, branch, keepWTDir string) {
-	raw, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "list", "--porcelain")
+	wtDir, headSHA, err = gitworkspace.TeamSourceWorktree(ctx, mirrorDir, wtDir, branch, req.BaseCommitSHA)
 	if err != nil {
-		return
-	}
-	wantBranch := "refs/heads/" + branch
-	keepClean := filepath.Clean(keepWTDir)
-	var curPath, curBranch string
-	flush := func() {
-		if curPath != "" && curBranch == wantBranch && filepath.Clean(curPath) != keepClean {
-			if _, statErr := os.Stat(curPath); statErr == nil {
-				_, _ = runGitCmd(ctx, curPath, "checkout", "--detach")
-			}
+		if syncErr != nil {
+			return "", "", fmt.Errorf("sync project worktree: %v; no usable cached workspace: %w", syncErr, err)
 		}
-		curPath = ""
-		curBranch = ""
+		return "", "", fmt.Errorf("sync project worktree: %w", err)
 	}
-	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			flush()
-			continue
-		}
-		if strings.HasPrefix(line, "worktree ") {
-			curPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
-		} else if strings.HasPrefix(line, "branch ") {
-			curBranch = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
-		}
+	notice := ""
+	if syncErr != nil {
+		notice = fmt.Sprintf("本次Git中继更新失败，使用已有工作目录及缓存提交 `%s` 继续任务。未保证已取得最新源版本。原因：%v。恢复连接后执行 `teamctl git sync` 并检查 `origin/...` 取得新版本。", headSHA, syncErr)
 	}
-	flush()
-}
-
-func syncExistingWorktree(ctx context.Context, mirrorDir, wtDir, branch, startRef string) {
-	statusOut, err := runGitCmd(ctx, wtDir, "status", "--porcelain")
-	if err != nil || strings.TrimSpace(statusOut) != "" {
-		return
+	if err := gitworkspace.RecordTeamSyncNotice(ctx, mirrorDir, wtDir, "git-fetch", notice); err != nil {
+		return "", "", err
 	}
-	curBranch, _ := runGitCmd(ctx, wtDir, "symbolic-ref", "--short", "HEAD")
-	if curBranch != branch && branch != "" && startRef != "" {
-		detachSiblingWorktreesOnBranch(ctx, mirrorDir, branch, wtDir)
-		_, _ = runGitCmd(ctx, wtDir, "checkout", "-B", branch, startRef)
-		return
-	}
-	if relayRef := "refs/team/" + branch; branch != "" {
-		if _, vErr := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", relayRef+"^{commit}"); vErr == nil {
-			if _, ancErr := runGitCmd(ctx, wtDir, "merge-base", "--is-ancestor", "HEAD", relayRef); ancErr == nil {
-				_, _ = runGitCmd(ctx, wtDir, "merge", "--ff-only", relayRef)
-			}
-		}
-	}
+	return wtDir, headSHA, nil
 }
 
 // RunGitVerify executes verification commands inside a node's worktree directory.
@@ -288,7 +226,7 @@ func PushWorktreeBranchToRelay(ctx context.Context, cfg NodeConfig, projectID, w
 	if _, err := runGitCmd(ctx, workDir, "rev-parse", "--verify", "HEAD"); err != nil {
 		return nil
 	}
-	refSuffix := strings.TrimPrefix(strings.TrimPrefix(branch, "refs/heads/"), "refs/team/")
+	refSuffix := gitworkspace.TeamLogicalBranch(strings.TrimPrefix(strings.TrimPrefix(branch, "refs/heads/"), "refs/team/"))
 	if refSuffix == "" {
 		return nil
 	}
@@ -296,7 +234,7 @@ func PushWorktreeBranchToRelay(ctx context.Context, cfg NodeConfig, projectID, w
 	if hubURL == "" {
 		return nil
 	}
-	pushArgs := append([]string{"-C", workDir}, gitNodeAuthArgs(cfg, "push", "--force", hubURL, "HEAD:refs/team/"+refSuffix)...)
+	pushArgs := append([]string{"-C", workDir}, gitNodeAuthArgs(cfg, "push", hubURL, "HEAD:refs/team/"+refSuffix)...)
 	if _, err := runGitCmd(ctx, "", pushArgs...); err != nil {
 		return fmt.Errorf("push worktree branch to hub relay: %w", err)
 	}

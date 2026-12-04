@@ -79,9 +79,7 @@ func (c *Coordinator) deferLaunchForOfflineNode(ctx context.Context, handle *act
 	if handle == nil {
 		return
 	}
-	if pid > 0 && c.runtime != nil {
-		_ = c.runtime.Stop(ctx, handle.run.CarrierInstanceID, pid, 0)
-	}
+	c.stopPreparedCarrier(ctx, handle.run, pid, 0)
 	if strings.TrimSpace(handle.run.TaskID) != "" && c.store != nil {
 		_ = c.store.UpdateTaskWaitingNode(ctx, handle.run.TaskID, nodeID, "node_offline:"+NormalizeNodeID(nodeID))
 	}

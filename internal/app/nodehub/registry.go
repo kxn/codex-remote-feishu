@@ -27,15 +27,17 @@ var (
 )
 
 type nodeConn struct {
-	id           uint64
-	nodeID       string
-	conn         *websocket.Conn
-	writeMu      sync.Mutex
-	connectedAt  time.Time
-	lastSeen     time.Time
-	closed       bool
-	closeOnce    sync.Once
-	disconnected chan struct{}
+	id              uint64
+	nodeID          string
+	conn            *websocket.Conn
+	writeMu         sync.Mutex
+	connectedAt     time.Time
+	lastSeen        time.Time
+	dispatchedRuns  map[string]struct{}
+	offlineNotified bool
+	closed          bool
+	closeOnce       sync.Once
+	disconnected    chan struct{}
 }
 
 func (c *nodeConn) writeJSON(v any) error {
@@ -58,7 +60,7 @@ type Registry struct {
 	now              func() time.Time
 	onRunStream      func(nodeID string, ev team.RunStreamEvent)
 	onNodeOnline     func(nodeID string)
-	onNodeOffline    func(nodeID string)
+	onNodeOffline    func(nodeID string, runIDs []string)
 
 	mu      sync.RWMutex
 	nextID  atomic.Uint64
@@ -85,7 +87,7 @@ func (r *Registry) SetRunStreamHandler(fn func(nodeID string, ev team.RunStreamE
 	r.onRunStream = fn
 }
 
-func (r *Registry) SetNodeLifecycleHooks(onOnline, onOffline func(nodeID string)) {
+func (r *Registry) SetNodeLifecycleHooks(onOnline func(nodeID string), onOffline func(nodeID string, runIDs []string)) {
 	if r == nil {
 		return
 	}
@@ -109,113 +111,6 @@ func (r *Registry) IsOnline(nodeID string) bool {
 	return ok
 }
 
-// Disconnect closes and removes any active WebSocket session for nodeID.
-func (r *Registry) Disconnect(nodeID string) {
-	if r == nil {
-		return
-	}
-	normalized := team.NormalizeNodeID(nodeID)
-	if normalized == team.LocalNodeID {
-		return
-	}
-	r.mu.Lock()
-	nc := r.conns[normalized]
-	if nc != nil {
-		delete(r.conns, normalized)
-	}
-	r.mu.Unlock()
-	if nc != nil {
-		nc.closeConn()
-		r.mu.RLock()
-		offlineHook := r.onNodeOffline
-		r.mu.RUnlock()
-		if offlineHook != nil {
-			go offlineHook(normalized)
-		}
-	}
-}
-
-func (r *Registry) ServeWSConn(ctx context.Context, nodeID string, conn *websocket.Conn) {
-	if r == nil || conn == nil {
-		return
-	}
-	nodeID = strings.TrimSpace(nodeID)
-	now := r.now()
-	nc := &nodeConn{
-		id:           r.nextID.Add(1),
-		nodeID:       nodeID,
-		conn:         conn,
-		connectedAt:  now,
-		lastSeen:     now,
-		disconnected: make(chan struct{}),
-	}
-
-	r.mu.Lock()
-	prev := r.conns[nodeID]
-	r.conns[nodeID] = nc
-	r.mu.Unlock()
-
-	if prev != nil {
-		prev.closeConn()
-	}
-
-	defer func() {
-		r.unregisterIfCurrent(nodeID, nc.id)
-		nc.closeConn()
-	}()
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			nc.closeConn()
-		case <-nc.disconnected:
-		}
-	}()
-
-	for {
-		var env Envelope
-		if err := conn.ReadJSON(&env); err != nil {
-			return
-		}
-		r.touchLastSeen(nodeID, nc.id)
-		r.handleInboundEnvelope(ctx, nc, env)
-	}
-}
-
-func (r *Registry) touchLastSeen(nodeID string, connID uint64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if cur, ok := r.conns[nodeID]; ok && cur.id == connID {
-		cur.lastSeen = r.now()
-	}
-}
-
-func (r *Registry) unregisterIfCurrent(nodeID string, connID uint64) {
-	r.mu.Lock()
-	cur, ok := r.conns[nodeID]
-	isCurrent := ok && cur.id == connID
-	if isCurrent {
-		delete(r.conns, nodeID)
-	}
-	r.mu.Unlock()
-
-	if isCurrent {
-		if r.store != nil {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			if err := r.store.MarkNodeStatus(bgCtx, nodeID, team.NodeOffline); err != nil && !errors.Is(err, team.ErrNotFound) {
-				log.Printf("nodehub mark offline (%s): %v", nodeID, err)
-			}
-			cancel()
-		}
-		r.mu.RLock()
-		offlineHook := r.onNodeOffline
-		r.mu.RUnlock()
-		if offlineHook != nil {
-			go offlineHook(nodeID)
-		}
-	}
-}
-
 func (r *Registry) Call(ctx context.Context, nodeID, method string, req any, resp any) error {
 	if r == nil {
 		return ErrNodeOffline
@@ -235,7 +130,22 @@ func (r *Registry) Call(ctx context.Context, nodeID, method string, req any, res
 	}
 	respCh := make(chan Envelope, 1)
 	r.mu.Lock()
+	if r.conns[nodeID] != nc {
+		r.mu.Unlock()
+		return fmt.Errorf("%w: %s connection replaced before %s", ErrNodeOffline, nodeID, method)
+	}
 	r.pending[reqID] = respCh
+	if method == MethodRunStart {
+		var dispatched struct {
+			RunID string `json:"run_id"`
+		}
+		if json.Unmarshal(env.Payload, &dispatched) == nil && strings.TrimSpace(dispatched.RunID) != "" {
+			if nc.dispatchedRuns == nil {
+				nc.dispatchedRuns = map[string]struct{}{}
+			}
+			nc.dispatchedRuns[strings.TrimSpace(dispatched.RunID)] = struct{}{}
+		}
+	}
 	r.mu.Unlock()
 
 	defer func() {
@@ -274,6 +184,12 @@ func (r *Registry) Call(ctx context.Context, nodeID, method string, req any, res
 }
 
 func (r *Registry) handleInboundEnvelope(ctx context.Context, nc *nodeConn, env Envelope) {
+	r.mu.RLock()
+	current := r.conns[nc.nodeID] == nc
+	r.mu.RUnlock()
+	if !current {
+		return
+	}
 	switch env.Type {
 	case EnvelopeResp:
 		if env.ID == "" {
@@ -299,9 +215,20 @@ func (r *Registry) handleInboundEnvelope(ctx context.Context, nc *nodeConn, env 
 		if env.Method == MethodRunStream {
 			var ev team.RunStreamEvent
 			if len(env.Payload) > 0 && json.Unmarshal(env.Payload, &ev) == nil {
-				r.mu.RLock()
+				r.mu.Lock()
+				if r.conns[nc.nodeID] != nc {
+					r.mu.Unlock()
+					return
+				}
+				if _, owned := nc.dispatchedRuns[ev.RunID]; !owned {
+					r.mu.Unlock()
+					return
+				}
+				if ev.Kind == "exit" {
+					delete(nc.dispatchedRuns, ev.RunID)
+				}
 				handler := r.onRunStream
-				r.mu.RUnlock()
+				r.mu.Unlock()
 				if handler != nil {
 					handler(nc.nodeID, ev)
 				}
@@ -333,6 +260,11 @@ func (r *Registry) handleNodeRequest(ctx context.Context, nc *nodeConn, env Enve
 			if len(reg.LocalProfiles) == 0 {
 				profilesJSON = []byte("{}")
 			}
+			r.mu.Lock()
+			if r.conns[nc.nodeID] != nc {
+				r.mu.Unlock()
+				return
+			}
 			_, err := r.store.UpsertNode(ctx, team.NodeRecord{
 				ID:                nc.nodeID,
 				DisplayName:       reg.DisplayName,
@@ -345,13 +277,12 @@ func (r *Registry) handleNodeRequest(ctx context.Context, nc *nodeConn, env Enve
 				Status:            team.NodeOnline,
 				LastHeartbeatAt:   r.now(),
 			})
+			onlineHook := r.onNodeOnline
+			r.mu.Unlock()
 			if err != nil {
 				rpcErr = &RPCError{Code: "STORE_ERROR", Message: err.Error()}
 			} else {
 				replyPayload = map[string]any{"status": "ok", "node_id": nc.nodeID}
-				r.mu.RLock()
-				onlineHook := r.onNodeOnline
-				r.mu.RUnlock()
 				if onlineHook != nil {
 					go onlineHook(nc.nodeID)
 				}
@@ -374,7 +305,14 @@ func (r *Registry) handleNodeRequest(ctx context.Context, nc *nodeConn, env Enve
 				raw, _ := json.Marshal(hb.LocalProfiles)
 				profilesJSON = string(raw)
 			}
-			if err := r.store.UpdateNodeHeartbeat(ctx, nc.nodeID, backendsJSON, profilesJSON, hb.AgentVersion, r.now()); err != nil {
+			r.mu.Lock()
+			if r.conns[nc.nodeID] != nc {
+				r.mu.Unlock()
+				return
+			}
+			err := r.store.UpdateNodeHeartbeat(ctx, nc.nodeID, backendsJSON, profilesJSON, hb.AgentVersion, r.now())
+			r.mu.Unlock()
+			if err != nil {
 				rpcErr = &RPCError{Code: "HEARTBEAT_REJECTED", Message: err.Error()}
 			} else {
 				replyPayload = map[string]any{"status": "ok"}

@@ -246,11 +246,14 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 		// Verify inbound attachment was downloaded onto the Edge Node and prompt rewritten.
 		mu.Lock()
 		seenPrompt = req.Prompt
-		if entries, err := os.ReadDir(filepath.Join(req.WorkDir, ".team-attachments")); err == nil && len(entries) > 0 {
-			if b, rErr := os.ReadFile(filepath.Join(req.WorkDir, ".team-attachments", entries[0].Name())); rErr == nil {
-				seenAttRaw = string(b)
+		_ = filepath.Walk(filepath.Join(req.WorkDir, ".team-attachments"), func(path string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				if b, readErr := os.ReadFile(path); readErr == nil {
+					seenAttRaw = string(b)
+				}
 			}
-		}
+			return nil
+		})
 		mu.Unlock()
 		select {
 		case remoteDocsCreated <- req.WorkDir:

@@ -56,6 +56,13 @@ type RoleKitSyncItem struct {
 	Mode    uint32 `json:"mode,omitempty"`
 }
 
+// RoleKitRequest addresses node-owned role assets; native dependencies stay on their node.
+type RoleKitRequest struct {
+	RoleID string `json:"role_id"`
+	Kind   string `json:"kind,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
 type MemorySyncItem struct {
 	Scope   string `json:"scope"`
 	ScopeID string `json:"scope_id,omitempty"`
@@ -79,6 +86,7 @@ type WorkspaceProbeResult struct {
 
 // PrepareRunRequest collapses pre-launch local setup steps into a single RPC.
 type PrepareRunRequest struct {
+	RunID                string                 `json:"run_id,omitempty"`
 	ProjectID            string                 `json:"project_id"`
 	TaskID               string                 `json:"task_id,omitempty"`
 	Mode                 string                 `json:"mode"` // "team" | "dm"
@@ -92,6 +100,8 @@ type PrepareRunRequest struct {
 	StandingPrompt       string                 `json:"standing_prompt"`
 	StandingPromptSHA256 string                 `json:"standing_prompt_sha256"`
 	RoleKitSyncManifest  []RoleKitSyncItem      `json:"role_kit_sync_manifest,omitempty"`
+	RoleKitSyncWarnings  []string               `json:"role_kit_sync_warnings,omitempty"`
+	RoleKitSyncPartial   bool                   `json:"role_kit_sync_partial,omitempty"`
 	MemorySyncDelta      []MemorySyncItem       `json:"memory_sync_delta,omitempty"`
 	WorkspaceKind        string                 `json:"workspace_kind"` // "git" | "non_git" | "none"
 	WorkspacePath        string                 `json:"workspace_path,omitempty"`
@@ -116,30 +126,38 @@ type InboundAttachmentRef struct {
 type PrepareRunResult struct {
 	WorkDir             string            `json:"work_dir"`
 	RoleHome            string            `json:"role_home"`
+	TeamHome            string            `json:"team_home,omitempty"`
+	RuntimeDir          string            `json:"runtime_dir,omitempty"`
+	StandingPromptPath  string            `json:"standing_prompt_path,omitempty"`
 	TokenFilePath       string            `json:"token_file_path"`
 	EffectiveSessionID  string            `json:"effective_session_id,omitempty"`
 	GitStatusBefore     string            `json:"git_status_before,omitempty"`
 	StartupMemoryDigest string            `json:"startup_memory_digest,omitempty"`
+	StartupMemory       string            `json:"startup_memory,omitempty"`
+	WorkspaceNotice     string            `json:"workspace_notice,omitempty"`
 	ResolvedWorktreeSHA string            `json:"resolved_worktree_sha,omitempty"`
 	AttachmentPaths     map[string]string `json:"attachment_paths,omitempty"`
 }
 
 type RunDispatchRequest struct {
-	RunID          string           `json:"run_id"`
-	ProjectID      string           `json:"project_id"`
-	TaskID         string           `json:"task_id,omitempty"`
-	RoleID         string           `json:"role_id"`
-	Backend        string           `json:"backend"`
-	Prompt         string           `json:"prompt"`
-	WorkDir        string           `json:"work_dir"`
-	RoleHome       string           `json:"role_home"`
-	SessionID      string           `json:"session_id,omitempty"`
-	ModelSource    string           `json:"model_source,omitempty"`
-	LocalProf      string           `json:"local_profile_name,omitempty"`
-	HubProvider    *DispatchedModel `json:"hub_provider,omitempty"`
-	Attachments    []string         `json:"attachments,omitempty"`
-	WorktreeBranch string           `json:"worktree_branch,omitempty"`
-	TokenFilePath  string           `json:"token_file_path,omitempty"`
+	RunID              string           `json:"run_id"`
+	ProjectID          string           `json:"project_id"`
+	TaskID             string           `json:"task_id,omitempty"`
+	RoleID             string           `json:"role_id"`
+	Backend            string           `json:"backend"`
+	Prompt             string           `json:"prompt"`
+	WorkDir            string           `json:"work_dir"`
+	RoleHome           string           `json:"role_home"`
+	TeamHome           string           `json:"team_home,omitempty"`
+	RuntimeDir         string           `json:"runtime_dir,omitempty"`
+	StandingPromptPath string           `json:"standing_prompt_path,omitempty"`
+	SessionID          string           `json:"session_id,omitempty"`
+	ModelSource        string           `json:"model_source,omitempty"`
+	LocalProf          string           `json:"local_profile_name,omitempty"`
+	HubProvider        *DispatchedModel `json:"hub_provider,omitempty"`
+	Attachments        []string         `json:"attachments,omitempty"`
+	WorktreeBranch     string           `json:"worktree_branch,omitempty"`
+	TokenFilePath      string           `json:"token_file_path,omitempty"`
 }
 
 type RunStreamEvent struct {

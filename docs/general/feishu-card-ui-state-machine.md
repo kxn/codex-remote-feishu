@@ -1,10 +1,12 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-03`
-> Summary: 新增 `/antigravityprofile` 卡片配置流与 `send_settings` / inline-replace 路由（基于宿主机 `agy` 登录态切换 builtin `default` 与具名 `agp_*` 配置）；同步记录 `/codexprofile` 切换到含显式模型/推理配置时清理旧 `PromptOverride`，同时保留 `/upgrade` 帮助/确认流及四后端互切基线。
+> Updated: `2026-12-05`
+> Summary: 同步角色状态卡使用执行节点实际工具箱、同步恢复反馈及不可读状态；沿用既有卡片 owner、旧卡 fencing 和 append/replace 规则。
 
 ## 1. 文档定位
+
+2026-12-04 补充（角色状态与恢复反馈）：绑定角色的 `/status` 读取其实际执行节点的 Skill/工具和同步反馈；节点不可读时显示“当前无法读取执行节点”，不把 Hub 镜像或空数量冒充节点实际状态。工具版本冲突、大依赖需要节点安装等反馈与任务继续执行并存，不新增阻塞 modal 或单聊回退。该状态卡继续使用既有独立回复与旧卡 fencing；回调 payload 和 inline-replace 语义不变。执行合同见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 
 这份文档描述的是 **当前代码已经实现** 的 Feishu 卡片 UI / callback 层行为。
 

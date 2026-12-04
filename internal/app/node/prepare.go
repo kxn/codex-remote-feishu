@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/app/workspacestatus"
 	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
 )
 
@@ -29,17 +30,34 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 
 	roleHome := filepath.Join(cfg.StateDir, "roles", roleID)
 	teamHome := filepath.Join(cfg.StateDir, "projects", projectID, roleID)
+	runID := strings.TrimSpace(req.RunID)
+	if runID == "" {
+		runID = team.NewID("prepare")
+	}
+	runtimeDir := filepath.Join(cfg.StateDir, "runs", sanitizeNodeToken(runID, "run"))
+	prepared := false
+	defer func() {
+		if !prepared {
+			_ = os.RemoveAll(runtimeDir)
+		}
+	}()
 	roleWorkspace := filepath.Join(roleHome, "workspace")
 	roleBinDir := filepath.Join(roleHome, "bin")
-	memoryDir := filepath.Join(roleHome, "memory")
+	memoryDir := filepath.Join(runtimeDir, "memory")
 
 	for _, dir := range []string{roleHome, teamHome, roleWorkspace, roleBinDir, memoryDir, filepath.Join(roleHome, "skills")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("create role directory %s: %w", dir, err)
 		}
 	}
+	if _, err := team.EnsureRoleKitHome(roleHome); err != nil {
+		return nil, err
+	}
+	if _, err := team.EnsureProjectMemoryHome(teamHome); err != nil {
+		return nil, err
+	}
 
-	if err := materializeRoleKit(roleHome, req.RoleKitSyncManifest); err != nil {
+	if err := team.ReconcileRoleKit(roleHome, req.RoleKitSyncManifest, req.RoleKitSyncPartial, req.RoleKitSyncWarnings); err != nil {
 		return nil, err
 	}
 
@@ -59,14 +77,16 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		}
 	}
 
+	promptPath := filepath.Join(runtimeDir, "standing-prompt.md")
 	if prompt := strings.TrimSpace(req.StandingPrompt); prompt != "" {
-		promptPath := filepath.Join(roleHome, "standing-prompt.md")
-		hashPath := filepath.Join(roleHome, "standing-prompt.sha256")
-		wantHash := strings.TrimSpace(req.StandingPromptSHA256)
-		if wantHash == "" {
-			sum := sha256.Sum256([]byte(prompt))
-			wantHash = hex.EncodeToString(sum[:])
+		prompt = strings.ReplaceAll(prompt, "$CODEX_REMOTE_TEAM_HOME", teamHome)
+		prompt += "\n\n## 执行节点实际工具箱（以此处实际安装内容为准）\n" + team.FormatRoleKitPromptSectionForNode(roleHome, strings.EqualFold(req.Mode, "dm"), true)
+		if warnings := team.ReadRoleKitSyncWarnings(roleHome); len(warnings) > 0 {
+			prompt += "\n\n## 工具同步与恢复提示\n" + team.FormatRoleKitSyncWarnings(roleHome, warnings)
 		}
+		hashPath := filepath.Join(runtimeDir, "standing-prompt.sha256")
+		sum := sha256.Sum256([]byte(prompt))
+		wantHash := hex.EncodeToString(sum[:])
 		existingHash, _ := os.ReadFile(hashPath)
 		if strings.TrimSpace(string(existingHash)) != wantHash {
 			if err := atomicfile.Write(promptPath, []byte(prompt+"\n"), 0o644); err != nil {
@@ -74,6 +94,9 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 			}
 			_ = atomicfile.Write(hashPath, []byte(wantHash+"\n"), 0o644)
 		}
+	}
+	if strings.TrimSpace(req.StandingPrompt) == "" {
+		promptPath = ""
 	}
 
 	tokenVal := strings.TrimSpace(req.TaskToken)
@@ -83,7 +106,7 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 	} else if strings.TrimSpace(req.TaskID) != "" {
 		tokenName = "task_" + sanitizeNodeToken(req.TaskID, "task") + ".token"
 	}
-	tokenFilePath := filepath.Join(teamHome, tokenName)
+	tokenFilePath := filepath.Join(runtimeDir, tokenName)
 	if tokenVal != "" {
 		if err := atomicfile.Write(tokenFilePath, []byte(tokenVal+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("write token file: %w", err)
@@ -91,7 +114,11 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 	}
 
 	if !strings.EqualFold(strings.TrimSpace(req.Mode), "dm") {
-		if err := writeTeamctlWrapperShim(roleBinDir, cfg, req.HubTeamAPIURL, tokenFilePath); err != nil {
+		runBinDir := filepath.Join(runtimeDir, "bin")
+		if err := os.MkdirAll(runBinDir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := writeTeamctlWrapperShim(runBinDir, cfg, req.HubTeamAPIURL, tokenFilePath); err != nil {
 			return nil, err
 		}
 	}
@@ -138,8 +165,10 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 
 	var attachmentPaths map[string]string
 	if len(req.InboundAttachments) > 0 && strings.TrimSpace(cfg.HubBaseURL) != "" {
-		attDir := filepath.Join(workDir, ".team-attachments")
-		_ = os.MkdirAll(attDir, 0o755)
+		attDir := filepath.Join(workDir, ".team-attachments", sanitizeNodeToken(runID, "run"))
+		if err := os.MkdirAll(attDir, 0o755); err != nil {
+			return nil, err
+		}
 		attachmentPaths = make(map[string]string, len(req.InboundAttachments)*2)
 		for idx, att := range req.InboundAttachments {
 			exchID := strings.TrimPrefix(strings.TrimSpace(att.ExchangeID), "exchange://")
@@ -189,13 +218,22 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		memDigest = hex.EncodeToString(sum[:8])
 	}
 
+	if err := writePreparedRunContext(cfg, req, runID, team.PrepareRunResult{RuntimeDir: runtimeDir, RoleHome: roleHome, TeamHome: teamHome, StandingPromptPath: promptPath, TokenFilePath: tokenFilePath}); err != nil {
+		return nil, fmt.Errorf("write prepared run context: %w", err)
+	}
+	prepared = true
 	return &team.PrepareRunResult{
 		WorkDir:             workDir,
 		RoleHome:            roleHome,
+		TeamHome:            teamHome,
+		RuntimeDir:          runtimeDir,
+		StandingPromptPath:  promptPath,
 		TokenFilePath:       tokenFilePath,
 		EffectiveSessionID:  effectiveSession,
 		GitStatusBefore:     gitStatus,
 		StartupMemoryDigest: memDigest,
+		StartupMemory:       strings.Join([]string{team.ReadRoleStartupMemoryIndex(roleHome), team.ReadStartupMemoryIndex(teamHome), digestSrc.String()}, "\n\n"),
+		WorkspaceNotice:     workspacestatus.Read(workDir),
 		ResolvedWorktreeSHA: resolvedWorktreeSHA,
 		AttachmentPaths:     attachmentPaths,
 	}, nil
@@ -210,31 +248,6 @@ func validateModelDispatchPolicy(backend, modelSource string, provider *team.Dis
 	}
 	if provider == nil || strings.TrimSpace(provider.APIKey) == "" {
 		return fmt.Errorf("%w: hub_dispatch requires a configured API-key provider (OAuth dispatch forbidden)", ErrOAuthDispatchForbidden)
-	}
-	return nil
-}
-
-func materializeRoleKit(roleHome string, items []team.RoleKitSyncItem) error {
-	cleanHome := filepath.Clean(roleHome)
-	for _, item := range items {
-		rel := strings.TrimSpace(item.RelPath)
-		if rel == "" {
-			continue
-		}
-		target := filepath.Clean(filepath.Join(cleanHome, filepath.FromSlash(rel)))
-		if !strings.HasPrefix(target, cleanHome+string(filepath.Separator)) {
-			return fmt.Errorf("invalid role kit relPath %q escapes roleHome", rel)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		perm := os.FileMode(0o644)
-		if item.Mode != 0 {
-			perm = os.FileMode(item.Mode)
-		}
-		if err := atomicfile.Write(target, item.Content, perm); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -275,9 +288,15 @@ func writeTeamctlWrapperShim(binDir string, cfg NodeConfig, hubTeamAPIURL, token
 		return nil
 	}
 	shPath := filepath.Join(binDir, "teamctl")
-	body := fmt.Sprintf("#!/bin/sh\n: \"${TEAMCTL_URL:=%s}\"\n: \"${TEAMCTL_TOKEN_FILE:=%s}\"\n: \"${TEAMCTL_NODE_ID:=%s}\"\n: \"${TEAMCTL_NODE_SECRET:=%s}\"\nexport TEAMCTL_URL TEAMCTL_TOKEN_FILE TEAMCTL_NODE_ID TEAMCTL_NODE_SECRET\nexec %q teamctl \"$@\"\n",
-		effectiveURL, tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
-	return atomicfile.Write(shPath, []byte(body), 0o700)
+	shellQuote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+	var body strings.Builder
+	body.WriteString("#!/bin/sh\nTEAMCTL_TOKEN_FILE=${TEAMCTL_TOKEN_FILE:-${TEAMCTL_AUTH_FILE:-}}\n")
+	for _, pair := range [][2]string{{"TEAMCTL_URL", effectiveURL}, {"TEAMCTL_TOKEN_FILE", tokenFilePath}, {"TEAMCTL_NODE_ID", cfg.NodeID}, {"TEAMCTL_NODE_SECRET", cfg.NodeSecret}} {
+		fmt.Fprintf(&body, "[ -n \"${%s:-}\" ] || %s=%s\n", pair[0], pair[0], shellQuote(pair[1]))
+	}
+	body.WriteString("TEAMCTL_AUTH_FILE=${TEAMCTL_AUTH_FILE:-$TEAMCTL_TOKEN_FILE}\nexport TEAMCTL_URL TEAMCTL_TOKEN_FILE TEAMCTL_AUTH_FILE TEAMCTL_NODE_ID TEAMCTL_NODE_SECRET\n")
+	fmt.Fprintf(&body, "exec %s teamctl \"$@\"\n", shellQuote(exe))
+	return atomicfile.Write(shPath, []byte(body.String()), 0o700)
 }
 
 func installTeamctlBinary(srcExe, dstExe string) error {

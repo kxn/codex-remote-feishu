@@ -162,7 +162,11 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		}
 		r.carrierSlots[slot.carrierInstanceID] = slot
 		pid := slot.pid
+		carrierID := slot.carrierInstanceID
 		r.mu.Unlock()
+		if r.app != nil {
+			r.app.recordLocalRunLog(req.RunID, carrierID)
+		}
 		return pid, true
 	}
 
@@ -516,7 +520,15 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 	r.mu.Unlock()
 	if dmSink != nil && (ev.ItemID != "" || text != "") {
 		dmSink.OnAssistantItemCompleted(ev.ItemID, text)
-	} else if coord != nil && runID != "" && text != "" {
+	} else {
+		recordGroupAssistantCompletion(coord, runID, text)
+	}
+}
+
+// Both local protocol items and remote normalized finals retain assistant text
+// for the coordinator's bounded anti-silence fallback.
+func recordGroupAssistantCompletion(coord *team.Coordinator, runID, text string) {
+	if coord != nil && strings.TrimSpace(runID) != "" && strings.TrimSpace(text) != "" {
 		coord.RecordAssistantText(runID, text)
 	}
 }

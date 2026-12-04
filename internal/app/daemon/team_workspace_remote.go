@@ -15,6 +15,8 @@ import (
 )
 
 func (a *App) bindProjectWorkspace(ctx context.Context, projectID, rawSpec string) (team.Project, string, error) {
+	unlockSource := a.lockProjectWorkspaceSource(projectID)
+	defer unlockSource()
 	tr := a.activeTeamRuntime()
 	if tr == nil || tr.Store == nil {
 		return team.Project{}, "", fmt.Errorf("team runtime unavailable")

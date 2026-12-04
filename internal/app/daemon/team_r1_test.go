@@ -212,7 +212,8 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 			TurnID:    firstCmd.CommandID,
 			RequestID: "req-approve-1",
 			RequestPrompt: &agentproto.RequestPrompt{
-				Type: agentproto.RequestTypeApproval,
+				Type:    agentproto.RequestTypeApproval,
+				Options: []agentproto.RequestOption{{OptionID: "deny-this", Label: "Reject"}, {OptionID: "approve-this-change", Label: "Approve"}},
 			},
 		},
 		{
@@ -239,6 +240,9 @@ func TestDaemonTeamR1StandingPromptsRequestsAndArchetypes(t *testing.T) {
 	}
 	if gotResps["req-approve-1"].Request.Response["decision"] != "accept" || gotResps["req-approve-1"].Request.Response["approved"] != true {
 		t.Fatalf("expected auto-accept response, got %+v", gotResps["req-approve-1"].Request.Response)
+	}
+	if _, guessed := gotResps["req-approve-1"].Request.Response["optionId"]; guessed {
+		t.Fatal("local team carrier must leave native option selection to the shared backend translator")
 	}
 	if gotResps["req-ask-2"].Request.Response["decision"] != "decline" {
 		t.Fatalf("expected request_user_input decline response, got %+v", gotResps["req-ask-2"].Request.Response)

@@ -1,0 +1,201 @@
+package node
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
+	"github.com/kxn/codex-remote-feishu/internal/app/deepseekprofile"
+	"github.com/kxn/codex-remote-feishu/internal/app/opencodeprofile"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+)
+
+// ACP backends use the same dialects and profile compilers as the local wrapper.
+// Sessions, approvals and terminal results are protocol facts, never text heuristics.
+func materializeACPBackend(mat *MaterializedBackendEnv, roleHome, workDir string, req team.RunDispatchRequest) error {
+	loaded, err := config.LoadAppConfig()
+	if err != nil {
+		return fmt.Errorf("load node local backend configuration: %w", err)
+	}
+	cfg := loaded.Config
+	baseEnv := config.SupplementDetachedPATH(append(os.Environ(), mat.Env...))
+	options := &acpadapter.TranslatorOptions{}
+	runtimeDir := strings.TrimSpace(req.RuntimeDir)
+	if runtimeDir == "" {
+		runtimeDir = filepath.Join(roleHome, "runs", sanitizeNodeToken(req.RunID, "default"))
+	}
+	if err := os.MkdirAll(runtimeDir, 0700); err != nil {
+		return err
+	}
+	isHub := team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch
+	localProfile := nodeLocalProfileID(cfg, mat.Backend, strings.TrimSpace(req.LocalProf))
+	switch mat.Backend {
+	case "opencode":
+		options.Dialect = acpadapter.DialectOpenCode
+		profile := config.BuiltInOpenCodeProfile()
+		if isHub {
+			profile = config.OpenCodeProfile{OpenCodeAPIProfileSecretConfig: config.OpenCodeAPIProfileSecretConfig{
+				ID: "node-hub", Name: req.HubProvider.ProviderID, Revision: 1,
+				SourceKind: config.OpenCodeSourceKindProvider, ProviderType: config.OpenCodeProviderTypeOpenAICompatibleChat,
+				BaseURL: req.HubProvider.BaseURL, APIKey: req.HubProvider.APIKey, Model: req.HubProvider.Model,
+				ProjectConfigMode: config.OpenCodeProjectConfigDisable,
+			}}
+			if config.NormalizeModelProviderProtocol(req.HubProvider.Protocol) == config.ModelProviderProtocolGoogleGemini {
+				profile.ProviderType = config.OpenCodeProviderTypeGoogleGemini
+			}
+		} else if localProfile != "" && localProfile != "default" {
+			var status string
+			var ok bool
+			profile, status, ok = config.ResolveOpenCodeProfileWithStatus(cfg, localProfile)
+			if !ok || status != "" {
+				return fmt.Errorf("node OpenCode profile %q unavailable: %s", localProfile, status)
+			}
+		}
+		material, err := opencodeprofile.CompileLaunchMaterial(opencodeprofile.CompileInput{
+			Profile: profile, WorkspaceRoot: workDir, RuntimeDir: runtimeDir, BaseEnv: baseEnv, RuntimeAccessMode: agentproto.AccessModeFullAccess,
+		})
+		if err != nil {
+			return err
+		}
+		mat.Binary = "opencode"
+		mat.Args, mat.Env = material.Args, nodeEnvOverrides(os.Environ(), material.Env)
+		options.InitialEffort = profile.ReasoningEffort
+	case "deepseek":
+		options.Dialect = acpadapter.DialectDeepSeek
+		profile := config.BuiltInDeepSeekProfile()
+		home := config.ResolveDeepSeekHomeDir(baseEnv, cfg.DeepSeek.HomeDir)
+		if isHub {
+			home = filepath.Join(roleHome, "deepseek")
+			providerType := config.DeepSeekProviderOpenAICompatible
+			switch config.NormalizeModelProviderProtocol(req.HubProvider.Protocol) {
+			case config.ModelProviderProtocolAnthropicMessages:
+				providerType = config.DeepSeekProviderAnthropicCompatible
+			case config.ModelProviderProtocolLegacyDeepSeekOfficial:
+				providerType = config.DeepSeekProviderDeepSeekOfficial
+			}
+			profile = config.DeepSeekProfile{DeepSeekProfileConfig: config.DeepSeekProfileConfig{
+				ID: "node-hub", Name: req.HubProvider.ProviderID, SourceKind: config.DeepSeekSourceKindProvider,
+				ProviderType: providerType, BaseURL: req.HubProvider.BaseURL, APIKey: req.HubProvider.APIKey, Model: req.HubProvider.Model,
+			}}
+		} else if localProfile != "" && localProfile != "default" {
+			var status string
+			var ok bool
+			profile, status, ok = config.ResolveDeepSeekProfileWithStatus(cfg, localProfile)
+			if !ok || status != "" {
+				return fmt.Errorf("node DeepSeek profile %q unavailable: %s", localProfile, status)
+			}
+		}
+		material, err := deepseekprofile.CompileLaunchMaterial(deepseekprofile.CompileOptions{
+			HomeDir: home, Profile: profile, AccessMode: agentproto.AccessModeFullAccess, DenyEscalation: true, TeamMode: true,
+		})
+		if err != nil {
+			return err
+		}
+		mat.Binary = "dsh"
+		mat.Args = acpadapter.DeepSeekBaseACPArgs()
+		for key, value := range material.Env {
+			mat.Env = config.UpsertEnvValue(mat.Env, key, value)
+		}
+		if material.PatchYAML != "" {
+			patch := filepath.Join(runtimeDir, "deepseek-patch.yml")
+			if err := atomicfile.Write(patch, []byte(material.PatchYAML), 0600); err != nil {
+				return err
+			}
+			mat.Args = append(mat.Args, "--patch", patch)
+			mat.ConfigFiles = append(mat.ConfigFiles, patch)
+		}
+		options.InitialProvider, options.InitialModel, options.InitialEffort = material.InitialProvider, material.InitialModel, material.InitialReasoningEffort
+	case "antigravity":
+		options.Dialect = acpadapter.DialectAntigravity
+		mat.Binary = "agy"
+		mat.Args = append(acpadapter.AntigravityBaseACPArgs(), "--dangerously-skip-permissions")
+		if localProfile != "" && localProfile != "default" {
+			profile, ok := config.ResolveAntigravityProfile(cfg, localProfile)
+			if !ok {
+				return fmt.Errorf("node Antigravity profile %q unavailable", localProfile)
+			}
+			options.InitialModel, options.InitialEffort = profile.Model, profile.ReasoningEffort
+		}
+		mat.Env = append(mat.Env, "ANTIGRAVITY_ROLE_HOME="+filepath.Join(roleHome, "antigravity"))
+	}
+	mat.ACPOptions = options
+	return nil
+}
+
+func resolveNodeBackendBinary(backend string, env []string, cfg config.AppConfig) (string, error) {
+	var resolved config.ResolvedBackendBinary
+	var err error
+	switch backend {
+	case "opencode":
+		resolved, err = config.ResolveOpenCodeBinaryWithStaleFallback(env, cfg.OpenCode.BinaryPath)
+	case "antigravity":
+		resolved, err = config.ResolveAntigravityBinaryWithStaleFallback(env, cfg.Antigravity.BinaryPath)
+	case "deepseek":
+		resolved, err = config.ResolveDeepSeekBinaryWithStaleFallback(env, cfg.DeepSeek.BinaryPath)
+	case "claude":
+		resolved, err = config.ResolveClaudeBinaryWithStaleFallback(env, cfg.Claude.BinaryPath)
+	default:
+		return "", fmt.Errorf("unsupported backend binary %q", backend)
+	}
+	if err != nil {
+		return "", err
+	}
+	return resolved.Path, nil
+}
+
+// Keep only per-run overrides, not a second copy of the whole process environment.
+func nodeEnvOverrides(base, full []string) []string {
+	inherited := map[string]string{}
+	for _, entry := range base {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			inherited[key] = value
+		}
+	}
+	var result []string
+	present := map[string]bool{}
+	for _, entry := range full {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			present[key] = true
+			if prev, exists := inherited[key]; !exists || prev != value {
+				result = append(result, entry)
+			}
+		}
+	}
+	for key := range inherited {
+		if !present[key] {
+			result = append(result, key+"=")
+		}
+	}
+	return result
+}
+
+func nodeLocalProfileID(cfg config.AppConfig, backend, name string) string {
+	switch backend {
+	case "opencode":
+		for _, p := range config.ListOpenCodeProfiles(cfg) {
+			if p.Name == name {
+				return p.ID
+			}
+		}
+	case "deepseek":
+		for _, p := range config.ListDeepSeekProfiles(cfg) {
+			if p.Name == name {
+				return p.ID
+			}
+		}
+	case "antigravity":
+		for _, p := range config.ListAntigravityProfiles(cfg) {
+			if p.Name == name {
+				return p.ID
+			}
+		}
+	}
+	return name
+}

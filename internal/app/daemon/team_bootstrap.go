@@ -143,6 +143,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		return nil, fmt.Errorf("init exchange store: %w", exchErr)
 	}
 	coord.SetExchangeBackend(exchangeStoreAdapter{store: exchStore})
+	configureTeamWorkspaceSeed(workspaces, exchStore)
 	carrier.SetCoordinator(coord)
 	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)

@@ -13,13 +13,15 @@ import (
 	"sync"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
+	"github.com/kxn/codex-remote-feishu/internal/app/workspaceseed"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
 type WorkspaceManager struct {
-	stateDir  string
-	mu        sync.Mutex
-	destLocks map[string]*sync.Mutex
+	stateDir   string
+	mu         sync.Mutex
+	destLocks  map[string]*sync.Mutex
+	seedLoader workspaceseed.Loader
 }
 
 func NewWorkspaceManager(stateDir string) *WorkspaceManager {
@@ -97,31 +99,22 @@ func sameGitRepo(ctx context.Context, wtDir, rootDir string) bool {
 }
 
 func (m *WorkspaceManager) ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabel string) (string, error) {
+	original := dest
+	if isGitWorkTree(ctx, dest) && !sameGitRepo(ctx, dest, root) {
+		dest = workspaceForSource(dest, gitCommonDir(ctx, root))
+	}
 	unlock := m.lockDest(dest)
 	defer unlock()
-	if isGitWorkTree(ctx, dest) {
-		if sameGitRepo(ctx, dest, root) {
-			return dest, nil
+	active, _, err := gitworkspace.TeamSourceWorktree(ctx, root, dest, branch, "")
+	if err != nil {
+		return "", fmt.Errorf("create/update %s worktree: %w", kindLabel, err)
+	}
+	historySwitch := active != dest
+	dest = active
+	if dest != original && !historySwitch {
+		if err := gitworkspace.RecordTeamSyncNotice(ctx, root, dest, "source", fmt.Sprintf("项目已切换源仓库。旧工作目录 `%s` 及其中成果原样保留；当前任务使用新源工作目录 `%s`。需要旧成果时请对照两边差异后迁移。", original, dest)); err != nil {
+			return "", err
 		}
-		_ = os.RemoveAll(dest)
-		_, _, _ = runGit(ctx, root, "worktree", "prune")
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", fmt.Errorf("create worktree parent: %w", err)
-	}
-	_, _, _ = runGit(ctx, root, "worktree", "prune")
-	if _, stderr, err := runGit(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
-		return "", fmt.Errorf("%w: git repository %q needs an initial commit before creating worktrees: %s (%v)", ErrWorkspaceUnavailable, root, stderr, err)
-	}
-	_, _, branchErr := runGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	if branchErr == nil {
-		if _, stderr, err := runGit(ctx, root, "worktree", "add", dest, branch); err != nil {
-			return "", fmt.Errorf("create %s worktree: %s (%w)", kindLabel, stderr, err)
-		}
-		return dest, nil
-	}
-	if _, stderr, err := runGit(ctx, root, "worktree", "add", "-b", branch, dest, "HEAD"); err != nil {
-		return "", fmt.Errorf("create %s worktree: %s (%w)", kindLabel, stderr, err)
 	}
 	return dest, nil
 }
@@ -139,8 +132,8 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 			return m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, "member")
 		}
 		dir := filepath.Join(m.stateDir, "team-workspaces", projToken, roleToken)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", fmt.Errorf("create member workspace: %w", err)
+		if err := m.materializeSeedWorkspace(ctx, project, dir); err != nil {
+			return "", err
 		}
 		return dir, nil
 	}
@@ -159,36 +152,44 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	if !isGit {
 		return cleanRoot, nil
 	}
-	m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
+	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 	branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-	return m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
+	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
+	if err != nil {
+		return "", err
+	}
+	if err := recordWorkspaceFetch(ctx, cleanRoot, wt, syncErr); err != nil {
+		return "", err
+	}
+	return wt, nil
 }
 
 func (m *WorkspaceManager) ensureIsolatedGitWorktreeFromBare(ctx context.Context, bareDir, dest, branch, kindLabel string) (string, error) {
+	cleanBare := canonicalWorkspacePath(bareDir)
+	original := dest
+	if isGitWorkTree(ctx, dest) && gitCommonDir(ctx, dest) != cleanBare {
+		dest = workspaceForSource(dest, cleanBare)
+	}
 	unlock := m.lockDest(dest)
 	defer unlock()
-	cleanBare := canonicalWorkspacePath(bareDir)
-	if isGitWorkTree(ctx, dest) && gitCommonDir(ctx, dest) == cleanBare {
-		return dest, nil
+	active, _, err := gitworkspace.TeamSourceWorktree(ctx, cleanBare, dest, branch, "")
+	if err != nil {
+		return "", fmt.Errorf("create/update %s worktree from relay: %w", kindLabel, err)
 	}
-	_ = os.RemoveAll(dest)
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", fmt.Errorf("create bare worktree parent: %w", err)
-	}
-	_, _, _ = runGitBare(ctx, cleanBare, "worktree", "prune")
-	baseRef := "refs/team/base"
-	if _, _, err := runGitBare(ctx, cleanBare, "rev-parse", "--verify", baseRef+"^{commit}"); err != nil {
-		if _, _, headErr := runGitBare(ctx, cleanBare, "rev-parse", "--verify", "HEAD^{commit}"); headErr == nil {
-			baseRef = "HEAD"
-		} else {
-			return "", fmt.Errorf("%w: bare git relay %q has no base commit yet", ErrWorkspaceUnavailable, bareDir)
+	historySwitch := active != dest
+	dest = active
+	if dest != original && !historySwitch {
+		if err := gitworkspace.RecordTeamSyncNotice(ctx, cleanBare, dest, "source", fmt.Sprintf("项目已切换源仓库。旧工作目录 `%s` 和既有成果保持原样，当前使用新源工作目录 `%s`。", original, dest)); err != nil {
+			return "", err
 		}
 	}
-	if _, stderr, err := runGitBare(ctx, cleanBare, "worktree", "add", "--force", "-B", branch, dest, baseRef); err != nil {
-		return "", fmt.Errorf("create %s worktree from bare relay: %s (%w)", kindLabel, stderr, err)
-	}
 	return dest, nil
+}
+
+func workspaceForSource(dest, source string) string {
+	sum := sha256.Sum256([]byte(source))
+	return dest + "-source-" + hex.EncodeToString(sum[:6])
 }
 
 // EnsureTaskWorkspace provisions an isolated directory (and git worktree/branch
@@ -216,8 +217,8 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 			return wt, branch, nil
 		}
 		dir := filepath.Join(m.stateDir, "team-workspaces", projToken, taskToken)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", "", fmt.Errorf("create task workspace: %w", err)
+		if err := m.materializeSeedWorkspace(ctx, project, dir); err != nil {
+			return "", "", err
 		}
 		return dir, "", nil
 	}
@@ -236,27 +237,47 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if !isGit {
 		return cleanRoot, "", nil
 	}
-	m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
+	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) && sameGitRepo(ctx, existingWT, cleanRoot) {
-		return existingWT, branch, nil
+		wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, existingWT, branch, "task")
+		if err == nil {
+			err = recordWorkspaceFetch(ctx, cleanRoot, wt, syncErr)
+		}
+		return wt, branch, err
 	}
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
 	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "task")
 	if err != nil {
 		return "", "", err
 	}
+	if err := recordWorkspaceFetch(ctx, cleanRoot, wt, syncErr); err != nil {
+		return "", "", err
+	}
 	return wt, branch, nil
 }
 
-func (m *WorkspaceManager) syncLocalRepoFromGitRelay(ctx context.Context, project Project, cleanRoot string) {
+func recordWorkspaceFetch(ctx context.Context, repo, workDir string, fetchErr error) error {
+	notice := ""
+	if fetchErr != nil {
+		notice = fmt.Sprintf("Git中继本次同步失败，继续使用已有工作区和最近缓存的提交，未宣称已取得最新版本。原因：%v。请在网络恢复后执行 `teamctl git sync`，再检查/合并对应 `origin/...` 分支。", fetchErr)
+	}
+	return gitworkspace.RecordTeamSyncNotice(ctx, repo, workDir, "git-fetch", notice)
+}
+
+func (m *WorkspaceManager) syncLocalRepoFromGitRelay(ctx context.Context, project Project, cleanRoot string) error {
 	bareDir := strings.TrimSpace(project.GitRelayBareDir)
 	if bareDir == "" {
-		return
+		return nil
 	}
 	if _, err := os.Stat(filepath.Join(bareDir, "HEAD")); err != nil {
-		return
+		return fmt.Errorf("%w: Git relay is unavailable: %v", ErrWorkspaceUnavailable, err)
 	}
-	_, _, _ = runGit(ctx, cleanRoot, "fetch", "--prune", bareDir, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*")
+	unlock := gitworkspace.LockRepository(cleanRoot)
+	defer unlock()
+	if _, stderr, err := runGit(ctx, cleanRoot, "fetch", "--prune", bareDir, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*"); err != nil {
+		return fmt.Errorf("sync local workspace from Git relay: %s (%w)", stderr, err)
+	}
+	return nil
 }
 
 // CollectTaskGitReport summarizes committed/working-tree file changes on a task's
@@ -297,14 +318,15 @@ func CollectTaskGitReport(ctx context.Context, project Project, task Task, peerT
 		return runGit(ctx, gitDir, args...)
 	}
 	resolveBranchRef := func(br string) (string, bool) {
-		trimmed := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(br), "refs/heads/"), "refs/team/")
-		cands := []string{br}
-		if trimmed != "" {
-			cands = append(cands, "refs/team/"+trimmed, "refs/heads/"+trimmed)
+		logical := gitworkspace.TeamLogicalBranch(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(br), "refs/heads/"), "refs/team/"))
+		physical := gitworkspace.TeamPhysicalBranch(ctx, gitDir, logical)
+		candidates := []string{"refs/heads/" + physical, "refs/team/" + logical}
+		if useBare {
+			candidates = []string{"refs/team/" + logical, "refs/heads/" + physical}
 		}
-		for _, c := range cands {
-			if _, _, err := runGitTarget("rev-parse", "--verify", c+"^{commit}"); err == nil {
-				return c, true
+		for _, ref := range candidates {
+			if _, _, err := runGitTarget("rev-parse", "--verify", ref+"^{commit}"); err == nil {
+				return ref, true
 			}
 		}
 		return "", false

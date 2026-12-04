@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-03`
-> Summary: 升级异构多机 AI 团队（Hub + Edge Node）实施级架构规格索引（docs/draft/multi-machine-edge-node-design.md）。
+> Updated: `2026-12-05`
+> Summary: 增加团队本地与跨机器运行合同，明确共享实现边界、运行隔离和可恢复错误处理。
 
 ## 1. 适用范围
 
@@ -154,6 +154,7 @@
 - [relay-error-reporting-protocol.md](./general/relay-error-reporting-protocol.md)
 - [relay-protocol-spec.md](./general/relay-protocol-spec.md)
 - [user-guide.md](./general/user-guide.md)
+- [team-node-runtime-contracts.md](./general/team-node-runtime-contracts.md)
 - [web-design-guidelines.md](./general/web-design-guidelines.md)
 - [windows-repo-operations.md](./general/windows-repo-operations.md)
 

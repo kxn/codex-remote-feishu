@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -163,10 +164,18 @@ func (g *GitRelay) SeedLocalRepoToRelay(ctx context.Context, localRepoPath, bare
 		return "", fmt.Errorf("resolve local HEAD: %w (%s)", err, strings.TrimSpace(execlaunch.DecodeConsoleOutput(headRaw)))
 	}
 	headSHA := strings.TrimSpace(execlaunch.DecodeConsoleOutput(headRaw))
-
-	pushCmd := execlaunch.CommandContext(ctx, "git", "-C", localRepoPath, "push", "--force", bareDir, "HEAD:refs/team/base")
-	if out, pushErr := pushCmd.CombinedOutput(); pushErr != nil {
-		return "", fmt.Errorf("seed bare relay from local repo: %w (%s)", pushErr, strings.TrimSpace(execlaunch.DecodeConsoleOutput(out)))
+	rw := g.projectLock(strings.TrimSuffix(filepath.Base(bareDir), ".git"))
+	rw.Lock()
+	defer rw.Unlock()
+	err = gitworkspace.UpdateTeamSource(ctx, bareDir, func() error {
+		pushCmd := execlaunch.CommandContext(ctx, "git", "-C", localRepoPath, "push", "--force", bareDir, "HEAD:refs/team/base")
+		if out, pushErr := pushCmd.CombinedOutput(); pushErr != nil {
+			return fmt.Errorf("seed bare relay from local repo: %w (%s)", pushErr, strings.TrimSpace(execlaunch.DecodeConsoleOutput(out)))
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
 	return headSHA, nil
 }
@@ -280,6 +289,10 @@ func (g *GitRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Dir:        g.baseDir,
 		Env:        env,
 		InheritEnv: inheritEnv,
+	}
+	if isReceivePack {
+		serveGitReceiveWithSourceReconciliation(r.Context(), w, r, repoDir, h)
+		return
 	}
 	h.ServeHTTP(w, r)
 }

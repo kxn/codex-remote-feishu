@@ -59,9 +59,12 @@ func (a *App) handleAdminTeamRoleKitGet(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{
-		Kit: team.InspectRoleKit(stateDir, role.ID),
-	})
+	kit, err := a.inspectTeamRoleKit(r.Context(), role, stateDir)
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "无法读取执行节点的角色工具箱。", Details: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{Kit: kit})
 }
 
 func (a *App) handleAdminTeamRoleKitDeleteSkill(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +81,11 @@ func (a *App) handleAdminTeamRoleKitDelete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	entryName := strings.TrimSpace(r.PathValue("name"))
-	var err error
+	kind := "bin"
 	if isSkill {
-		err = team.DeleteRoleSkill(stateDir, role.ID, entryName)
-	} else {
-		err = team.DeleteRoleTool(stateDir, role.ID, entryName)
+		kind = "skills"
 	}
+	err := a.deleteTeamRoleKitEntry(r.Context(), role, stateDir, kind, entryName)
 	if errors.Is(err, team.ErrInvalidArgument) {
 		writeAPIError(w, http.StatusBadRequest, apiError{
 			Code:    "invalid_kit_entry",
@@ -109,7 +111,10 @@ func (a *App) handleAdminTeamRoleKitDelete(w http.ResponseWriter, r *http.Reques
 	if tr.Carrier != nil {
 		tr.Carrier.ReleaseRoleWarmCarriers(role.ID)
 	}
-	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{
-		Kit: team.InspectRoleKit(stateDir, role.ID),
-	})
+	kit, err := a.inspectTeamRoleKit(r.Context(), role, stateDir)
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "删除后无法重新读取执行节点工具箱。", Details: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{Kit: kit})
 }

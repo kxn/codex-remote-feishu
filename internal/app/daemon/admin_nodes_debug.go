@@ -87,8 +87,7 @@ func (a *App) handleAdminNodeLogs(w http.ResponseWriter, r *http.Request) {
 		MaxBytes: maxBytes,
 	}
 	if nodeID == team.LocalNodeID {
-		cfg, _ := a.localNodeDebugConfig()
-		lines, err := node.TailLogs(cfg, req)
+		lines, err := a.localNodeLogs(r.Context(), req)
 		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, apiError{
 				Code:    "node_logs_failed",
@@ -119,21 +118,7 @@ func (a *App) handleAdminNodeProcs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if nodeID == team.LocalNodeID {
-		procs := []team.ManagedProcInfo{}
-		if tr := a.activeTeamRuntime(); tr != nil && tr.Store != nil {
-			if runs, err := tr.Store.ListActiveRuns(r.Context(), ""); err == nil {
-				for _, run := range runs {
-					if team.NormalizeNodeID(run.NodeID) == team.LocalNodeID {
-						procs = append(procs, team.ManagedProcInfo{
-							RunID:     run.ID,
-							RoleID:    run.RoleID,
-							WorkDir:   run.WorktreePath,
-							StartedAt: run.StartedAt,
-						})
-					}
-				}
-			}
-		}
+		procs := a.localNodeProcs(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"nodeId": nodeID, "procs": procs})
 		return
 	}
@@ -170,8 +155,13 @@ func (a *App) handleAdminNodeBundle(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "exchange_unavailable", Message: "文件交换区尚未启用。"})
 			return
 		}
-		cfg, version := a.localNodeDebugConfig()
-		ref, err := node.ExportRunBundleWithLocalExchange(r.Context(), cfg, version, strings.TrimSpace(req.RunID), tr.Exchange)
+		cfg, _ := a.localNodeDebugConfig()
+		snapshot, err := a.localNodeBundleSnapshot(r.Context(), strings.TrimSpace(req.RunID))
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, apiError{Code: "node_bundle_failed", Message: "读取本机诊断信息失败。", Details: err.Error()})
+			return
+		}
+		ref, err := node.ExportDiagnosticBundleWithLocalExchange(r.Context(), cfg, snapshot, tr.Exchange)
 		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, apiError{
 				Code:    "node_bundle_failed",

@@ -2,7 +2,9 @@ package nodehub
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 )
@@ -73,7 +75,7 @@ func (p *RemoteNodeProvider) PrepareRunContext(ctx context.Context, req *team.Pr
 	}
 	var out team.PrepareRunResult
 	err := p.registry.Call(ctx, p.nodeID, MethodRunPrepare, req, &out)
-	return &out, err
+	return &out, remoteDispatchError(err)
 }
 
 func (p *RemoteNodeProvider) EnsureSlotAndRun(ctx context.Context, req *team.RunDispatchRequest, _ func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
@@ -82,12 +84,23 @@ func (p *RemoteNodeProvider) EnsureSlotAndRun(ctx context.Context, req *team.Run
 	}
 	var ack map[string]any
 	if err := p.registry.Call(ctx, p.nodeID, MethodRunStart, req, &ack); err != nil {
-		return nil, err
+		return nil, remoteDispatchError(err)
 	}
 	return &team.RunDispatchResult{
 		RunID:  req.RunID,
 		Status: string(team.RunRunning),
 	}, nil
+}
+
+func remoteDispatchError(err error) error {
+	if errors.Is(err, ErrNodeOffline) {
+		return fmt.Errorf("%w: %v", team.ErrNodeOffline, err)
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == "ERR_BACKEND_BUSY" {
+		return fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, rpcErr.Message)
+	}
+	return err
 }
 
 func (p *RemoteNodeProvider) CancelRun(ctx context.Context, runID string, reason string) error {
@@ -140,9 +153,41 @@ func (p *RemoteNodeProvider) UpgradeHarness(ctx context.Context, req *team.Harne
 	if req == nil {
 		return nil, fmt.Errorf("nil HarnessUpgradeRequest")
 	}
+	ctx, cancel := harnessUpgradeContext(ctx)
+	defer cancel()
 	var out team.HarnessUpgradeResult
 	err := p.registry.Call(ctx, p.nodeID, MethodHarnessUpgrade, req, &out)
 	return &out, err
 }
 
+// CLI installers can legitimately outlast the short control-RPC timeout. Keep
+// the caller's earlier deadline/cancellation while giving upgrades a bounded window.
+func harnessUpgradeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(ctx, 10*time.Minute)
+}
+
 var _ team.NodeProvider = (*RemoteNodeProvider)(nil)
+
+func (p *RemoteNodeProvider) InspectRoleKit(ctx context.Context, roleID string) (*team.RoleKitSnapshot, error) {
+	var out team.RoleKitSnapshot
+	err := p.registry.Call(ctx, p.nodeID, MethodRoleKitInspect, team.RoleKitRequest{RoleID: roleID}, &out)
+	return &out, err
+}
+
+func (p *RemoteNodeProvider) DeleteRoleKitEntry(ctx context.Context, req team.RoleKitRequest) (*team.RoleKitSnapshot, error) {
+	var out team.RoleKitSnapshot
+	err := p.registry.Call(ctx, p.nodeID, MethodRoleKitDelete, req, &out)
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		switch rpcErr.Code {
+		case "INVALID_ARGUMENT":
+			err = fmt.Errorf("%w: %s", team.ErrInvalidArgument, rpcErr.Message)
+		case "NOT_FOUND":
+			err = fmt.Errorf("%w: %s", team.ErrNotFound, rpcErr.Message)
+		}
+	}
+	return &out, err
+}

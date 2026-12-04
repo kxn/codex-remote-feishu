@@ -24,6 +24,7 @@ type CarrierLaunchRequest struct {
 	LocalProfileName    string
 	HubProviderID       string
 	PreviousSessionNode string
+	WorkspaceIdentity   string
 	Backend             agentproto.Backend
 	ModelProfile        string
 	WorktreePath        string
@@ -72,50 +73,6 @@ type CoordinatorConfig struct {
 	Cleaner          MemoryCleanerConfig
 	CrashBreaker     CrashBreakerConfig
 	IdleGapBriefing  time.Duration
-}
-
-type activeRunHandle struct {
-	run                   AgentRun
-	backend               agentproto.Backend
-	isLeader              bool
-	inboxID               string
-	token                 string
-	teamHomeDir           string
-	tokenFilePath         string
-	taskIsolated          bool
-	mainWorkspaceRoot     string
-	mainDirtyBaseline     map[string]string
-	mainDirtyGuardEnabled bool
-	mainPollutionReported bool
-	sourceMsgID           string
-	chatID                string
-	gatewayID             string
-	pid                   int
-	startedAt             time.Time
-	lastEventAt           time.Time
-	openTools             map[string]struct{}
-	phase                 string
-	recovering            bool
-	stopped               bool
-	finalized             bool
-	stopFinalStatus       RunStatus
-	stopReason            string
-	stopRequeueInbox      bool
-	cancel                context.CancelFunc
-	doneCh                chan struct{}
-	once                  sync.Once
-}
-
-func (h *activeRunHandle) closeDone() {
-	if h == nil {
-		return
-	}
-	h.once.Do(func() {
-		if h.cancel != nil {
-			h.cancel()
-		}
-		close(h.doneCh)
-	})
 }
 
 type Coordinator struct {
@@ -356,7 +313,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		}
 		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
-			if errors.Is(err, ErrBackendUpgradeInProgress) || errors.Is(err, ErrNodeOffline) {
+			if errors.Is(err, ErrBackendUpgradeInProgress) || errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrWorkspaceChanged) {
 				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
 			}
@@ -580,6 +537,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		tokenFilePath:         tokenFilePath,
 		taskIsolated:          execCtx.taskIsolated,
 		mainWorkspaceRoot:     strings.TrimSpace(project.WorkspaceRoot),
+		workspaceIdentity:     ProjectWorkspaceIdentity(project),
 		mainDirtyBaseline:     mainDirtyBaseline,
 		mainDirtyGuardEnabled: mainDirtyGuardEnabled,
 		sourceMsgID:           msg.SourceMsgID,
@@ -599,7 +557,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	c.NotifyStatusCard(project.ID, true)
 
-	prevSessionNode := NormalizeNodeID(member.SessionNodeID)
+	prevSessionNode := previousRunSessionNode(member, taskPtr, execCtx.taskIsolated)
 	pid, err := c.runtime.Launch(ctx, CarrierLaunchRequest{
 		InstanceID:          instanceID,
 		ProjectID:           project.ID,
@@ -612,6 +570,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		LocalProfileName:    role.LocalProfileName,
 		HubProviderID:       role.HubProviderID,
 		PreviousSessionNode: prevSessionNode,
+		WorkspaceIdentity:   ProjectWorkspaceIdentity(project),
 		Backend:             backend,
 		ModelProfile:        role.ModelProfile,
 		WorktreePath:        worktreePath,
@@ -631,12 +590,16 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		Prompt:              prompt,
 	})
 	if err != nil {
+		if errors.Is(err, ErrWorkspaceChanged) {
+			c.deferPreparedLaunch(ctx, handle, pid, "deferred_workspace_changed")
+			return err
+		}
 		if errors.Is(err, ErrNodeOffline) {
 			c.deferLaunchForOfflineNode(ctx, handle, pid, targetNodeID)
 			return err
 		}
 		if errors.Is(err, ErrBackendUpgradeInProgress) {
-			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
+			c.deferPreparedLaunch(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
 			return err
 		}
 		c.failLaunch(ctx, handle, pid, "launch_failed: "+err.Error())
@@ -652,9 +615,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	}
 	c.mu.Unlock()
 	if stoppedAfterLaunch {
-		if pid > 0 && c.runtime != nil {
-			_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
-		}
+		c.stopPreparedCarrier(context.Background(), handle.run, pid, time.Second)
 		c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
 			Status:           firstNonEmptyRunStatus(stopStatus, RunCanceled),
 			Reason:           firstNonEmpty(stopReason, "stopped_during_launch"),
@@ -669,17 +630,19 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 	turnID, err := c.runtime.SendPrompt(ctx, instanceID, sessionID, worktreePath, prompt)
 	if err != nil {
+		if errors.Is(err, ErrNodeOffline) {
+			c.deferLaunchForOfflineNode(ctx, handle, pid, targetNodeID)
+			return err
+		}
 		if errors.Is(err, ErrBackendUpgradeInProgress) {
-			c.deferLaunchForUpgrade(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
+			c.deferPreparedLaunch(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
 			return err
 		}
 		c.mu.Lock()
 		wasStopped := handle.stopped || handle.finalized
 		c.mu.Unlock()
 		if wasStopped {
-			if pid > 0 && c.runtime != nil {
-				_ = c.runtime.Stop(context.Background(), instanceID, pid, time.Second)
-			}
+			c.stopPreparedCarrier(context.Background(), handle.run, pid, time.Second)
 			c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
 				Status:           RunCanceled,
 				Reason:           firstNonEmpty(handle.stopReason, "stopped_during_send_prompt"),

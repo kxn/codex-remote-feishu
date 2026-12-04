@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -28,9 +29,10 @@ type RunManager struct {
 	cfg      NodeConfig
 	executor RunExecutor
 
-	mu   sync.Mutex
-	runs map[string]*managedRunEntry
-	wg   sync.WaitGroup
+	mu        sync.Mutex
+	runs      map[string]*managedRunEntry
+	upgrading map[string]bool
+	wg        sync.WaitGroup
 }
 
 func (m *RunManager) WaitAll() {
@@ -110,16 +112,37 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 		return nil, false, fmt.Errorf("run_id is required")
 	}
 
+	req.RunID = runID
 	m.mu.Lock()
 	if existing, ok := m.runs[runID]; ok {
 		m.mu.Unlock()
 		return existing, true, nil
 	}
+	restored, restoreErr := claimPreparedRunContext(m.cfg, req)
+	if restoreErr != nil {
+		m.mu.Unlock()
+		return nil, false, restoreErr
+	}
+	req = restored
+	retained := false
+	defer func() {
+		if !retained {
+			cleanupNodeRunContext(m.cfg, req.RunID, req.RuntimeDir)
+		}
+	}()
+	backend := strings.ToLower(strings.TrimSpace(req.Backend))
+	if backend == "" {
+		backend = "codex"
+	}
+	if m.upgrading[backend] {
+		m.mu.Unlock()
+		return nil, false, fmt.Errorf("%w: backend %s upgrade in progress", ErrBackendBusy, backend)
+	}
 	if m.cfg.MaxConcurrentRuns > 0 && len(m.runs) >= m.cfg.MaxConcurrentRuns {
 		m.mu.Unlock()
 		return nil, false, fmt.Errorf("node maxConcurrentRuns (%d) reached", m.cfg.MaxConcurrentRuns)
 	}
-	mat, err := MaterializeBackendConfig(req.RoleHome, req.WorkDir, "", req)
+	mat, err := MaterializeRunBackendConfig(req)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, false, err
@@ -151,14 +174,17 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	runCtx = context.WithValue(runCtx, nodeProcessObserverKey{}, func(pid int) { m.mu.Lock(); entry.info.PID = pid; m.mu.Unlock() })
 	execFn := m.executor
 	m.runs[runID] = entry
 	m.wg.Add(1)
+	retained = true
 	m.mu.Unlock()
 
 	go func() {
 		defer m.wg.Done()
 		defer close(entry.done)
+		defer cleanupNodeRunContext(m.cfg, req.RunID, req.RuntimeDir)
 		defer func() {
 			cancel()
 			m.mu.Lock()
@@ -194,16 +220,38 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 			}
 			reason = execErr.Error()
 		}
+		if execErr != nil {
+			if status == string(team.RunDone) {
+				status = string(team.RunFailed)
+				if runCtx.Err() == context.Canceled {
+					status = string(team.RunCanceled)
+				}
+			}
+			if reason == "" {
+				reason = execErr.Error()
+			}
+		}
+		if runCtx.Err() == context.Canceled && status == string(team.RunDone) {
+			status = string(team.RunCanceled)
+			reason = runCtx.Err().Error()
+		}
+
 		if status == string(team.RunDone) &&
 			strings.TrimSpace(req.ProjectID) != "" &&
 			strings.TrimSpace(req.WorkDir) != "" &&
 			strings.TrimSpace(req.WorktreeBranch) != "" &&
 			strings.TrimSpace(m.cfg.HubBaseURL) != "" {
 			pushCtx, pushCancel := context.WithTimeout(runCtx, 20*time.Second)
-			if pErr := PushWorktreeBranchToRelay(pushCtx, m.cfg, req.ProjectID, req.WorkDir, req.WorktreeBranch); pErr != nil {
-				appendNodeRunLog(m.cfg.StateDir, runID, fmt.Sprintf("[git] relay push failed: %v", pErr))
+			if pErr := pushCompletedRunBranch(pushCtx, m.cfg, req); pErr != nil {
+				status = string(team.RunFailed)
+				reason = "git_relay_push_failed: " + RedactSecrets(pErr.Error())
+				appendNodeRunLog(m.cfg.StateDir, runID, "[git] "+reason)
 			}
 			pushCancel()
+		}
+		if res != nil {
+			res.Status = status
+			res.Reason = reason
 		}
 		appendNodeRunLog(m.cfg.StateDir, runID, fmt.Sprintf("[exit] status=%s reason=%s", status, reason))
 		if emit != nil {
@@ -265,21 +313,22 @@ func (m *RunManager) CancelAll() {
 var turnFinishWaitGrace = 2 * time.Second
 
 func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
-	prompt := req.Prompt
-	if strings.TrimSpace(req.SessionID) == "" &&
-		mat.Backend != "claude" &&
-		strings.TrimSpace(mat.StandingPromptPath) != "" &&
-		!strings.Contains(prompt, "<standing-instructions>") {
-		if raw, err := os.ReadFile(mat.StandingPromptPath); err == nil {
-			if sp := strings.TrimSpace(string(raw)); sp != "" {
-				prompt = "<standing-instructions>\n" + sp + "\n</standing-instructions>\n\n" + prompt
-			}
-		}
+	if mat.ACPOptions != nil {
+		return executeACPRun(ctx, cfg, req, mat, emit)
 	}
+	prompt, standingDispatch, err := prepareNodeRunPrompt(cfg, req, mat)
+	if err != nil {
+		return nil, err
+	}
+
 	args := append([]string(nil), mat.Args...)
 	args = append(args, prompt)
-	mergedEnv := append(os.Environ(), mat.Env...)
-	cmd := execlaunch.CommandContextWithEnv(ctx, mat.Binary, mergedEnv, args...)
+	mergedEnv := config.SupplementDetachedPATH(append(os.Environ(), mat.Env...))
+	binary, err := resolveNodeCLIBinary(mat.Backend, mat.Binary, mergedEnv)
+	if err != nil {
+		return nil, err
+	}
+	cmd := execlaunch.CommandContextWithEnv(ctx, binary, mergedEnv, args...)
 	cmd.Stdin = nil
 	cleanupTree := execlaunch.PrepareHeadlessProcessTree(cmd)
 	stderrBuf := newCappedBuffer(64 * 1024)
@@ -294,6 +343,7 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	observeNodeProcess(ctx, cmd.Process.Pid)
 	defer cleanupTree()
 
 	acc := newCLIStreamAccumulator(mat.Backend)
@@ -304,6 +354,9 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 		if acc.TurnFinished() {
 			break
 		}
+	}
+	if sc.Err() != nil {
+		cleanupTree()
 	}
 	waitCh := make(chan error, 1)
 	go func() {
@@ -336,17 +389,26 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 	}
 	text := acc.FinalText()
 	sessionID := acc.SessionID(req.SessionID)
+	if detail := strings.TrimSpace(acc.ErrorSummary()); detail != "" && ctx.Err() == nil {
+		return &team.RunDispatchResult{
+			RunID:     req.RunID,
+			SessionID: sessionID,
+			FinalText: text,
+			Status:    string(team.RunFailed),
+			Reason:    detail,
+		}, fmt.Errorf("%s", detail)
+	}
 	if reapedAfterResult && ctx.Err() == nil {
-		if detail := strings.TrimSpace(acc.ErrorSummary()); detail != "" {
-			return &team.RunDispatchResult{
-				RunID:     req.RunID,
-				SessionID: sessionID,
-				FinalText: text,
-				Status:    string(team.RunFailed),
-				Reason:    detail,
-			}, fmt.Errorf("%s", detail)
-		}
 		waitErr = nil
+	}
+	if acc.isStructured() && !acc.TurnFinished() && waitErr == nil {
+		waitErr = fmt.Errorf("%s exited without terminal protocol result", mat.Backend)
+	}
+	if sc.Err() != nil && waitErr == nil {
+		waitErr = fmt.Errorf("read backend stream: %w", sc.Err())
+	}
+	if ctx.Err() != nil && waitErr == nil {
+		waitErr = ctx.Err()
 	}
 	if waitErr != nil {
 		status := string(team.RunFailed)
@@ -372,6 +434,7 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 			Reason:    reason,
 		}, waitErr
 	}
+	standingDispatch.commit(sessionID)
 	return &team.RunDispatchResult{
 		RunID:     req.RunID,
 		SessionID: sessionID,

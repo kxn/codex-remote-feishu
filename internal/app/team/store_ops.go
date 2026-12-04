@@ -33,6 +33,10 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	}
 	role.UpdatedAt = now
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		previous, lookupErr := getRoleTx(ctx, tx, role.ID)
+		if lookupErr != nil && !errors.Is(lookupErr, ErrNotFound) {
+			return lookupErr
+		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
 				id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency,
@@ -67,6 +71,10 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 			role.NodeID, role.ModelSource, role.LocalProfileName, role.HubProviderID, role.BindingGeneration,
 			role.GatewayID, role.BotAppID, role.BotOpenID,
 			formatTime(role.CreatedAt), formatTime(role.UpdatedAt))
+		if err == nil && lookupErr == nil &&
+			(NormalizeNodeID(previous.NodeID) != role.NodeID || !strings.EqualFold(previous.Backend, role.Backend)) {
+			return clearRoleSessionsTx(ctx, tx, role.ID)
+		}
 		return err
 	})
 	return role, err
@@ -357,20 +365,24 @@ func (s *Store) UpdateTaskSessionOnNode(ctx context.Context, taskID, sessionID, 
 		normNode = NormalizeNodeID(nodeID)
 	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
+		return updateTaskSessionTx(ctx, tx, taskID, sessionID, normNode)
+	})
+}
+
+func updateTaskSessionTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, normNode string) error {
+	res, err := tx.ExecContext(ctx, `
 			UPDATE tasks
 			SET native_session_id = ?,
 			    assigned_node_id = CASE WHEN ? != '' THEN ? ELSE assigned_node_id END
 			WHERE id = ?
 		`, sessionID, normNode, normNode, taskID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err == nil && n == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task, InboxMessage, error) {
