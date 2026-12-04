@@ -124,18 +124,25 @@ func SyncProjectGitWorktree(ctx context.Context, cfg NodeConfig, req team.Prepar
 		return nil
 	}()
 
-	branch := strings.TrimSpace(req.WorktreeBranch)
-	branch = strings.TrimPrefix(branch, "refs/heads/")
+	branch := strings.TrimPrefix(strings.TrimSpace(req.WorktreeBranch), "refs/heads/")
 	roleToken := sanitizeNodeToken(req.RoleID, "role")
+	roleBranch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
+	effectiveTaskID := team.ExecutionWorkspaceTaskID(req.TaskID, req.TaskIsolated)
+	explicitTask := req.TaskIsolated != nil && *req.TaskIsolated && effectiveTaskID != ""
+	if explicitTask && (branch == "" || branch == roleBranch) {
+		branch = fmt.Sprintf("team/%s/task_%s", projToken, sanitizeNodeToken(effectiveTaskID, "task"))
+	}
 	if branch == "" {
-		branch = fmt.Sprintf("team/%s/%s", projToken, roleToken)
+		branch = roleBranch
+	}
+	wtToken := roleToken
+	// Missing isolation metadata preserves the old branch-sensitive TaskID rule.
+	// Explicit true always scopes by task, including requests without a branch;
+	// explicit false always resumes the role directory, preserving pending work.
+	if effectiveTaskID != "" && (explicitTask || branch != roleBranch) {
+		wtToken = "task_" + sanitizeNodeToken(effectiveTaskID, "task")
 	}
 
-	wtToken := roleToken
-	roleBranch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-	if strings.TrimSpace(req.TaskID) != "" && branch != roleBranch {
-		wtToken = "task_" + sanitizeNodeToken(req.TaskID, "task")
-	}
 	wtDir := filepath.Join(projBase, "wt-"+wtToken)
 	wtDir, headSHA, err = gitworkspace.TeamSourceWorktree(ctx, mirrorDir, wtDir, branch, req.BaseCommitSHA)
 	if err != nil {

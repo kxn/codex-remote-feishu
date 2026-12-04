@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -58,7 +57,7 @@ func (a *App) claudeBootstrapInitializeFrameWithOptions(enablePromptSuggestions 
 		"subtype": "initialize",
 		"hooks":   map[string]any{},
 	}
-	if instruction := strings.TrimSpace(os.Getenv(config.ClaudeAppendSystemPromptEnv)); instruction != "" {
+	if instruction := strings.TrimSpace(a.childEnvValue(config.ClaudeAppendSystemPromptEnv)); instruction != "" {
 		request["appendSystemPrompt"] = instruction
 	}
 	if enablePromptSuggestions {

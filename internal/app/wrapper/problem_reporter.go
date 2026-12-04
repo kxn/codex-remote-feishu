@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
@@ -30,7 +29,7 @@ type problemReporter struct {
 	order        []string
 }
 
-func (r *problemReporter) SetClient(client *relayws.Client) {
+func (r *problemReporter) SetClient(client relayEventSender) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.initDefaultsLocked()

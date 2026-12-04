@@ -74,7 +74,7 @@ func (s *LocalCASStore) defaultTTLForScope(scope string, override time.Duration)
 	case "debug_bundle":
 		return 72 * time.Hour
 	case "seed":
-		return 24 * time.Hour
+		return team.SeedRetirementGrace
 	default:
 		return time.Duration(s.cfg.DefaultTTLHours) * time.Hour
 	}

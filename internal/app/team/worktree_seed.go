@@ -17,7 +17,28 @@ func (m *WorkspaceManager) SetSeedLoader(load workspaceseed.Loader) {
 	m.seedLoader = load
 }
 
+// SetSeedResolver repairs unavailable snapshots from the authoritative source.
+// A resolver must preserve the original snapshot on recovery failure so a
+// validated existing workspace can still continue without the source online.
+func (m *WorkspaceManager) SetSeedResolver(resolve func(context.Context, Project) Project) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seedResolver = resolve
+}
+
+func (m *WorkspaceManager) resolveSeedProject(ctx context.Context, project Project) Project {
+	m.mu.Lock()
+	resolve := m.seedResolver
+	m.mu.Unlock()
+	if resolve != nil {
+		return resolve(ctx, project)
+	}
+	return project
+}
+
 func (m *WorkspaceManager) materializeSeedWorkspace(ctx context.Context, project Project, dir string) error {
+	project = m.resolveSeedProject(ctx, project)
+
 	if strings.TrimSpace(project.SeedObjectID) == "" {
 		if strings.TrimSpace(project.WorkspaceRoot) != "" {
 			return fmt.Errorf("%w: remote non-Git workspace has no seed snapshot", ErrWorkspaceUnavailable)

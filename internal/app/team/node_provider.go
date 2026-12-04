@@ -25,6 +25,15 @@ func NormalizeModelSource(src string) string {
 	}
 }
 
+// ExecutionWorkspaceTaskID follows the coordinator's isolation policy. A missing
+// flag retains the old peer's per-task workspace convention.
+func ExecutionWorkspaceTaskID(taskID string, isolated *bool) string {
+	if isolated != nil && !*isolated {
+		return ""
+	}
+	return strings.TrimSpace(taskID)
+}
+
 // NodeCapabilitySummary describes fixed runtime facts reported by a self-registering node.
 type NodeCapabilitySummary struct {
 	NodeID        string              `json:"node_id"`
@@ -89,6 +98,9 @@ type PrepareRunRequest struct {
 	RunID                string                 `json:"run_id,omitempty"`
 	ProjectID            string                 `json:"project_id"`
 	TaskID               string                 `json:"task_id,omitempty"`
+	TaskIsolated         *bool                  `json:"task_isolated,omitempty"`
+	ProjectWorkspace     bool                   `json:"project_workspace,omitempty"`
+	PreviousWorktreePath string                 `json:"previous_worktree_path,omitempty"`
 	Mode                 string                 `json:"mode"` // "team" | "dm"
 	ChatID               string                 `json:"chat_id,omitempty"`
 	RoleID               string                 `json:"role_id"`
@@ -143,6 +155,7 @@ type RunDispatchRequest struct {
 	RunID              string           `json:"run_id"`
 	ProjectID          string           `json:"project_id"`
 	TaskID             string           `json:"task_id,omitempty"`
+	TaskIsolated       *bool            `json:"task_isolated,omitempty"`
 	RoleID             string           `json:"role_id"`
 	Backend            string           `json:"backend"`
 	Prompt             string           `json:"prompt"`

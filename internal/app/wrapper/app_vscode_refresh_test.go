@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
@@ -24,7 +25,9 @@ func TestWrapperStartupRefreshBorrowsVSCodeThreadList(t *testing.T) {
 
 	helloCh := make(chan agentproto.Hello, 1)
 	eventsCh := make(chan []agentproto.Event, 8)
+	ackCh := make(chan agentproto.CommandAck, 8)
 	server := relayws.NewServer(relayws.ServerCallbacks{
+		OnCommandAck: func(_ context.Context, _ relayws.ConnectionMeta, _ string, ack agentproto.CommandAck) { ackCh <- ack },
 		OnHello: func(_ context.Context, _ relayws.ConnectionMeta, hello agentproto.Hello) {
 			helloCh <- hello
 		},
@@ -55,9 +58,13 @@ func TestWrapperStartupRefreshBorrowsVSCodeThreadList(t *testing.T) {
 	var stderr testBuffer
 	rawPath := filepath.Join(t.TempDir(), "wrapper-raw.ndjson")
 
+	fixtureCfg := nativeFixtureConfig(t, "codex")
+	barrier := filepath.Join(t.TempDir(), "release-list")
+	fixtureCfg.ChildEnv = config.UpsertEnvValue(fixtureCfg.ChildEnv, "WRAPPER_NATIVE_LIST_BARRIER", barrier)
 	cfg := Config{
+		ChildEnv:         fixtureCfg.ChildEnv,
 		RelayServerURL:   wsURL,
-		CodexRealBinary:  installMockCodexHelper(t),
+		CodexRealBinary:  fixtureCfg.CodexRealBinary,
 		InstanceID:       "inst-wrapper-vscode-refresh",
 		DisplayName:      "codex-remote",
 		WorkspaceRoot:    repoRoot,
@@ -82,13 +89,6 @@ func TestWrapperStartupRefreshBorrowsVSCodeThreadList(t *testing.T) {
 
 	waitForHello(t, helloCh, "inst-wrapper-vscode-refresh")
 
-	if err := server.SendCommand("inst-wrapper-vscode-refresh", agentproto.Command{
-		CommandID: "cmd-refresh",
-		Kind:      agentproto.CommandThreadsRefresh,
-	}); err != nil {
-		t.Fatalf("send refresh: %v", err)
-	}
-
 	if _, err := io.WriteString(stdinWriter, mustJSONLine(t, map[string]any{
 		"id":     "codex.chatSessionProvider:0",
 		"method": "thread/list",
@@ -102,6 +102,28 @@ func TestWrapperStartupRefreshBorrowsVSCodeThreadList(t *testing.T) {
 		},
 	})); err != nil {
 		t.Fatalf("write vscode thread/list: %v", err)
+	}
+
+	// Keep the client-owned list in flight until the refresh has explicitly
+	// joined it. Fast fixture responses otherwise make this a scheduling test.
+	deadline := time.Now().Add(5 * time.Second)
+	for countRawFramesByMethod(t, rawPath, "codex.stdin", "thread/list") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("client list not forwarded")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := server.SendCommand("inst-wrapper-vscode-refresh", agentproto.Command{
+		CommandID: "cmd-refresh",
+		Kind:      agentproto.CommandThreadsRefresh,
+	}); err != nil {
+		t.Fatalf("send refresh: %v", err)
+	}
+
+	waitForAck(t, ackCh, 5*time.Second, func(ack agentproto.CommandAck) bool { return ack.CommandID == "cmd-refresh" && ack.Accepted }, &stdout, &stderr, done)
+	if err := os.WriteFile(barrier, []byte("release"), 0600); err != nil {
+		t.Fatal(err)
 	}
 
 	waitForEvent(t, eventsCh, 15*time.Second, func(events []agentproto.Event) bool {

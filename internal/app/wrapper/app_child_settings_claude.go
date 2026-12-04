@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -34,7 +33,7 @@ func (a *App) applyClaudeRuntimeSettingsOverlay(baseArgs, baseEnv []string) ([]s
 }
 
 func (a *App) readClaudeRuntimeSettingsOverlay() (config.ClaudeRuntimeSettings, bool) {
-	raw := strings.TrimSpace(os.Getenv(config.ClaudeRuntimeSettingsJSONEnv))
+	raw := strings.TrimSpace(a.childEnvValue(config.ClaudeRuntimeSettingsJSONEnv))
 	if raw == "" {
 		return config.ClaudeRuntimeSettings{}, false
 	}

@@ -34,12 +34,12 @@ func (a *App) buildAntigravityChildLaunch() ([]string, []string) {
 		ruleDir = strings.TrimSpace(a.config.AntigravityRuleDir)
 	}
 	args := antigravityChildArgs(a.config.Args, a.config.AntigravityRuntimeAccessMode, ruleDir)
-	for _, dir := range splitExistingAdditionalDirs(os.Getenv(config.AntigravityAdditionalDirsEnv)) {
+	for _, dir := range splitExistingAdditionalDirs(a.childEnvValue(config.AntigravityAdditionalDirsEnv)) {
 		if !argsContainAddDir(args, dir) {
 			args = append(args, "--add-dir", dir)
 		}
 	}
-	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(a.childBaseEnv(), a.config.ChildProxyEnv))
 	return args, env
 }
 

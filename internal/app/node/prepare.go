@@ -145,7 +145,7 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		}
 	case "non_git":
 		if seedRef != "" && strings.TrimSpace(cfg.HubBaseURL) != "" {
-			unpackedDir, seedErr := UnpackSeedSnapshot(ctx, cfg, req.ProjectID, req.RoleID, req.TaskID, seedRef)
+			unpackedDir, seedErr := UnpackSeedSnapshot(ctx, cfg, req.ProjectID, req.RoleID, team.ExecutionWorkspaceTaskID(req.TaskID, req.TaskIsolated), seedRef)
 			if seedErr != nil {
 				return nil, fmt.Errorf("unpack workspace seed: %w", seedErr)
 			}
@@ -161,6 +161,15 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 				workDir = ws
 			}
 		}
+	}
+
+	var defaultNotice string
+	if sameDefaultWorkspace(workDir, roleWorkspace) {
+		dir, _, notice, defaultErr := PrepareDefaultWorkspace(ctx, cfg, req, roleWorkspace)
+		if defaultErr != nil {
+			return nil, fmt.Errorf("prepare project default workspace: %w", defaultErr)
+		}
+		workDir, defaultNotice = dir, notice
 	}
 
 	var attachmentPaths map[string]string
@@ -200,6 +209,16 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		effectiveSession = ""
 	}
 
+	if req.ProjectWorkspace && strings.TrimSpace(req.PreviousWorktreePath) != "" && !sameDefaultWorkspace(req.PreviousWorktreePath, workDir) {
+		// Native sessions can retain absolute paths from their original cwd. Keep
+		// the copied files and durable notes, but start a fresh native context in
+		// the new workspace rather than silently writing back into the old one.
+		if effectiveSession != "" {
+			defaultNotice = joinDefaultNotice(defaultNotice, "工作目录已迁移，已保留原生会话历史和业务文件；本轮在新目录启动新会话，避免沿用旧会话中的绝对路径。")
+		}
+		effectiveSession = ""
+	}
+
 	var gitStatus string
 	if _, err := os.Stat(filepath.Join(workDir, ".git")); err == nil {
 		if st, sErr := runCmdOutput(ctx, workDir, "git", "status", "--porcelain"); sErr == nil {
@@ -233,7 +252,7 @@ func PrepareRunContext(ctx context.Context, cfg NodeConfig, req team.PrepareRunR
 		GitStatusBefore:     gitStatus,
 		StartupMemoryDigest: memDigest,
 		StartupMemory:       strings.Join([]string{team.ReadRoleStartupMemoryIndex(roleHome), team.ReadStartupMemoryIndex(teamHome), digestSrc.String()}, "\n\n"),
-		WorkspaceNotice:     workspacestatus.Read(workDir),
+		WorkspaceNotice:     joinDefaultNotice(defaultNotice, workspacestatus.Read(workDir)),
 		ResolvedWorktreeSHA: resolvedWorktreeSHA,
 		AttachmentPaths:     attachmentPaths,
 	}, nil

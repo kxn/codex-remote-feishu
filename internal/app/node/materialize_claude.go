@@ -61,18 +61,8 @@ func materializeClaudeProfile(mat *MaterializedBackendEnv, req team.RunDispatchR
 		if err := atomicfile.Write(path, []byte(strings.TrimSpace(string(standing))+"\n\n"+instruction+"\n"), 0600); err != nil {
 			return err
 		}
-		found := false
-		for i, arg := range mat.Args {
-			if arg == "--append-system-prompt-file" && i+1 < len(mat.Args) {
-				mat.Args[i+1] = path
-				found = true
-				break
-			}
-		}
-		if !found {
-			mat.Args = append(mat.Args, "--append-system-prompt-file", path)
-		}
 		mat.ConfigFiles = append(mat.ConfigFiles, path)
+		mat.StandingPromptPath = path
 	}
 	return nil
 }

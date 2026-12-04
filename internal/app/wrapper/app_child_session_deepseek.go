@@ -65,7 +65,7 @@ func (a *App) launchDeepSeekChildSession(ctx context.Context, rawLogger *debuglo
 }
 
 func (a *App) buildDeepSeekChildLaunch() ([]string, []string, string, deepseekprofile.LaunchMaterial, []acpadapter.MCPServer, error) {
-	baseEnv := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
+	baseEnv := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(a.childBaseEnv(), a.config.ChildProxyEnv))
 	var loadedAppCfg config.AppConfig
 	if configPath := strings.TrimSpace(a.config.ConfigPath); configPath != "" {
 		if loaded, err := config.LoadAppConfigAtPath(configPath); err == nil {

@@ -129,6 +129,19 @@ func (s *Store) UpdateProjectWorkspaceBinding(ctx context.Context, projectID str
 		`, wsRoot, repoOrigin, nodeID, bareDir, seedObjID, nowStr, projectID); err != nil {
 			return err
 		}
+		if prev.SeedObjectID != "" && prev.SeedObjectID != seedObjID {
+			// The current seed is a live project resource. Only start its retirement
+			// grace once the last project releases it, atomically with the rebind.
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE exchange_objects SET expires_at = ?
+				WHERE id = ? AND scope = 'seed' AND pinned = 0 AND deleted_at = ''
+				  AND NOT EXISTS (
+				      SELECT 1 FROM projects WHERE projects.seed_object_id = exchange_objects.id
+				  )
+			`, formatTime(s.nowUTC().Add(SeedRetirementGrace)), prev.SeedObjectID); err != nil {
+				return err
+			}
+		}
 		if prev.WorkspaceRoot != wsRoot || NormalizeNodeID(prev.PrimaryWorkspaceNodeID) != nodeID || prev.GitRelayBareDir != bareDir || prev.SeedObjectID != seedObjID {
 			if _, err := tx.ExecContext(ctx, `UPDATE project_members SET worktree_path = '' WHERE project_id = ?`, projectID); err != nil {
 				return err

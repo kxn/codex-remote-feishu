@@ -56,17 +56,20 @@ func (a *App) bindProjectWorkspace(ctx context.Context, projectID, rawSpec strin
 				if bErr != nil {
 					return team.Project{}, "", fmt.Errorf("初始化 Git 中继仓库失败: %w", bErr)
 				}
-				headSHA, sErr := nh.GitRelay().SeedLocalRepoToRelay(ctx, cleanPath, bareDir)
+				binding.GitRelayBareDir = bareDir
+				proj, headSHA, sErr := a.publishGitWorkspaceBinding(ctx, projectID, binding, cleanPath, "HEAD")
 				if sErr != nil {
+					if proj.ID != "" {
+						return proj, "绑定已保存，同步归档待恢复。", sErr
+					}
 					return team.Project{}, "", fmt.Errorf("同步本地 Git 仓库至中继失败: %w", sErr)
 				}
-				binding.GitRelayBareDir = bareDir
-				binding.HeadSHA = headSHA
 				shortSHA := headSHA
 				if len(shortSHA) > 8 {
 					shortSHA = shortSHA[:8]
 				}
 				detail = fmt.Sprintf("（Git 仓库，已同步 `refs/team/base` `%s` 至跨机中继）", shortSHA)
+				return proj, fmt.Sprintf("已更新项目工作区为：`%s` %s", cleanPath, detail), nil
 			} else {
 				detail = "（本机 Git 仓库）"
 			}
@@ -118,21 +121,26 @@ func (a *App) bindProjectWorkspace(ctx context.Context, projectID, rawSpec strin
 		if bErr != nil {
 			return team.Project{}, "", fmt.Errorf("初始化 Git 中继裸库失败: %w", bErr)
 		}
-		bootRes, bootErr := provider.BootstrapGitRepo(ctx, &team.GitBootstrapRequest{
-			ProjectID: projectID,
-			LocalPath: rawPath,
-		})
+		stagingDir, cleanupStaging, bootErr := bootstrapRemoteGitStaging(ctx, nh.GitRelay(), provider, rawPath)
 		if bootErr != nil {
 			return team.Project{}, "", fmt.Errorf("引导远端 Git 仓库至 Hub 中继失败: %w", bootErr)
 		}
+		defer cleanupStaging()
 		binding.WorkspaceKind = "git"
 		binding.GitRelayBareDir = bareDir
-		binding.HeadSHA = bootRes.HeadSHA
-		shortSHA := bootRes.HeadSHA
+		proj, headSHA, publishErr := a.publishGitWorkspaceBinding(ctx, projectID, binding, stagingDir, "refs/team/base")
+		if publishErr != nil {
+			if proj.ID != "" {
+				return proj, "绑定已保存，同步归档待恢复。", publishErr
+			}
+			return team.Project{}, "", fmt.Errorf("发布远端 Git 权威源失败: %w", publishErr)
+		}
+		shortSHA := headSHA
 		if len(shortSHA) > 8 {
 			shortSHA = shortSHA[:8]
 		}
 		detail = fmt.Sprintf("（纯远端 Git 权威源，已同步 `refs/team/base` `%s` 至 Hub 中继）", shortSHA)
+		return proj, fmt.Sprintf("已更新项目权威工作区为：`%s:%s` %s", nodeID, rawPath, detail), nil
 	} else {
 		seedRes, seedErr := provider.PackageSeed(ctx, &team.SeedPackageRequest{
 			ProjectID: projectID,
@@ -189,7 +197,6 @@ func seedLocalNonGitToExchange(ctx context.Context, store *exchange.LocalCASStor
 		Filename:       "seed-" + stem + ".tar.gz",
 		MimeType:       "application/gzip",
 		Scope:          "seed",
-		Pinned:         true,
 	}, f)
 	if err != nil {
 		return "", err

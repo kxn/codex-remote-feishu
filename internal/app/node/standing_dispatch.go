@@ -30,7 +30,7 @@ func prepareNodeRunPrompt(cfg NodeConfig, req team.RunDispatchRequest, mat *Mate
 		return prompt, nil, nil
 	}
 	sum := sha256.Sum256([]byte(standing))
-	dispatch := &nodeStandingDispatch{root: filepath.Join(req.RoleHome, "standing-prompts", sanitizeNodeToken(cfg.NodeID, "node"), sanitizeNodeToken(req.ProjectID, "dm"), sanitizeNodeToken(req.TaskID, "member"), sanitizeNodeToken(mat.Backend, "backend")), hash: hex.EncodeToString(sum[:])}
+	dispatch := &nodeStandingDispatch{root: filepath.Join(req.RoleHome, "standing-prompts", sanitizeNodeToken(cfg.NodeID, "node"), sanitizeNodeToken(req.ProjectID, "dm"), sanitizeNodeToken(team.ExecutionWorkspaceTaskID(req.TaskID, req.TaskIsolated), "member"), sanitizeNodeToken(mat.Backend, "backend")), hash: hex.EncodeToString(sum[:])}
 	if req.SessionID == "" {
 		if mat.Backend != "claude" && !strings.Contains(prompt, standing) {
 			prompt = "<standing-instructions>\n" + standing + "\n</standing-instructions>\n\n" + prompt

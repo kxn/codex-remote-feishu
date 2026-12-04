@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -193,6 +194,19 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		inboxID = handle.inboxID
 		taskIsolated = handle.taskIsolated
 	}
+	recovery, recoveryErr := c.planInterruptedTurnRecovery(ctx, run, handle, status, reason)
+	if recoveryErr != nil {
+		log.Printf("team interrupted-turn recovery unavailable: run=%s err=%v", run.ID, recoveryErr)
+	}
+	sessionID := opts.SessionID
+	if recoveryErr == nil && recovery.matched {
+		reason = recovery.reason
+		requeueInbox = recovery.requeue
+		releaseWarm = true
+		skipGuards = true
+		skipCrashBreaker = true // This failure has a durable per-inbox retry budget.
+		sessionID = firstNonEmpty(sessionID, run.NativeSessionID)
+	}
 
 	// 1. Revoke bearer token + compare-and-remove token file.
 	c.tokens.RevokeByRun(run.ID, firstNonEmpty(reason, "run_finished"))
@@ -201,12 +215,13 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	// 2. Clear pending typing/pickup reactions.
 	c.sendIntents.ClearTyping(ctx, run.ID)
 
-	// 3. Persist completed native session ID before FinishRun / inbox settlement.
-	if status == RunDone {
+	// 3. Preserve completed or explicitly resumable native sessions through the
+	// same ownership fences before FinishRun / inbox settlement.
+	if status == RunDone || (recoveryErr == nil && recovery.matched) {
 		if handle != nil {
-			_ = c.store.RecordCompletedRunSession(ctx, run, string(handle.backend), taskIsolated, opts.SessionID, now, handle.workspaceIdentity)
+			_ = c.store.RecordCompletedRunSession(ctx, run, string(handle.backend), taskIsolated, sessionID, now, handle.workspaceIdentity)
 		}
-		if c.liveStall != nil {
+		if status == RunDone && c.liveStall != nil {
 			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
 		}
 	}
@@ -221,7 +236,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	}
 
 	// 5. Commit terminal run state LAST so ClaimNextInbox's active-run gate stays closed until state is consistent.
-	if dbErr := c.store.FinishRun(ctx, run.ID, status, opts.SessionID, reason); dbErr != nil {
+	if dbErr := c.store.FinishRun(ctx, run.ID, status, sessionID, reason); dbErr != nil {
 		// Still clear in-memory handles cleanly on DB error.
 		_ = dbErr
 	}
@@ -258,6 +273,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	if status == RunDone && !skipGuards {
 		c.auditMainWorkspacePollutionOnRunComplete(ctx, run, handle)
 		c.maybeNudgeLeaderFinalSummary(ctx, run, startedAt)
+	}
+	if recoveryErr == nil && recovery.exhausted {
+		c.notifyInterruptedTurnExhausted(ctx, run)
 	}
 
 	c.NotifyStatusCard(run.ProjectID, true)

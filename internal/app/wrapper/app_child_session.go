@@ -5,13 +5,10 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"time"
 
-	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/appserverargs"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -36,11 +33,12 @@ type childSession struct {
 	stdoutDone  chan struct{}
 	stderrDone  chan struct{}
 	writeDone   chan struct{}
+	cleanupTree func()
 }
 
 func (a *App) resolveCodexBinary(childEnv []string) (config.ResolvedBackendBinary, error) {
 	configured := strings.TrimSpace(a.config.CodexRealBinary)
-	if os.Getenv(config.CodexRealBinaryEnv) == "" && strings.TrimSpace(a.config.ConfigPath) != "" {
+	if a.childEnvValue(config.CodexRealBinaryEnv) == "" && strings.TrimSpace(a.config.ConfigPath) != "" {
 		if loaded, err := config.LoadAppConfigAtPath(a.config.ConfigPath); err == nil {
 			if fromCfg := strings.TrimSpace(loaded.Config.Wrapper.CodexRealBinary); fromCfg != "" {
 				configured = fromCfg
@@ -85,6 +83,7 @@ func (a *App) spawnBootstrappedChildSession(
 	cmd.Stderr = nil
 	cmd.Dir = pathcanon.Native(a.config.WorkspaceRoot)
 
+	cleanupTree := execlaunch.PrepareHeadlessProcessTree(cmd)
 	childStdin, childStdout, childStderr, err := startChild(cmd)
 	if err != nil {
 		childCancel()
@@ -97,13 +96,17 @@ func (a *App) spawnBootstrappedChildSession(
 	})
 	if err != nil {
 		childCancel()
+		cleanupTree()
 		_ = cmd.Wait()
+		closeChildSessionPipes(&childSession{stdin: childStdin, stdoutClose: childStdout, stderrClose: childStderr})
 		return nil, err
 	}
 
 	waitErr := make(chan error, 1)
 	go func() {
-		waitErr <- cmd.Wait()
+		err := cmd.Wait()
+		cleanupTree()
+		waitErr <- err
 	}()
 
 	return &childSession{
@@ -115,6 +118,7 @@ func (a *App) spawnBootstrappedChildSession(
 		stderrClose: childStderr,
 		waitErr:     waitErr,
 		cancel:      childCancel,
+		cleanupTree: cleanupTree,
 	}, nil
 }
 
@@ -149,14 +153,11 @@ func (a *App) runChildBootstrap(ctx context.Context, timeout time.Duration, chil
 	}
 }
 
-func startChildSessionIO(ctx context.Context, session *childSession, parentStdout, parentStderr io.Writer, writeCh chan []byte, runtime backendRuntime, client *relayws.Client, commandResponses *commandResponseTracker, turnTracker *runtimeTurnTracker, activeGeneration *int64, generation int64, errCh chan<- error, debugf func(string, ...any), rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) {
+func startChildSessionIO(ctx context.Context, session *childSession, parentStdout, parentStderr io.Writer, writeCh chan []byte, runtime backendRuntime, client relayEventSender, commandResponses *commandResponseTracker, turnTracker *runtimeTurnTracker, activeGeneration *childGeneration, generation int64, errCh chan<- error, debugf func(string, ...any), rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) {
 	if session == nil {
 		return
 	}
 	session.generation = generation
-	if activeGeneration != nil {
-		atomic.StoreInt64(activeGeneration, generation)
-	}
 	ioCtx, ioCancel := context.WithCancel(ctx)
 	session.ioCancel = ioCancel
 	writeCtx, writeCancel := context.WithCancel(ioCtx)
@@ -179,7 +180,9 @@ func signalStopChildSession(session *childSession, debugf func(string, ...any)) 
 	if session.ioCancel != nil {
 		session.ioCancel()
 	}
-	if session.cmd != nil && session.cmd.Process != nil && session.cmd.Process.Pid > 0 {
+	if session.cleanupTree != nil {
+		session.cleanupTree()
+	} else if session.cmd != nil && session.cmd.Process != nil && session.cmd.Process.Pid > 0 {
 		if err := relayruntime.TerminateProcess(session.cmd.Process.Pid, wrapperChildStopGrace); err != nil && debugf != nil {
 			debugf("child stop failed: pid=%d err=%v", session.cmd.Process.Pid, err)
 		}
@@ -256,15 +259,16 @@ func waitForSessionStdoutStopped(session *childSession, timeout time.Duration) b
 	}
 }
 
-func (a *App) restartChildSession(ctx context.Context, request restartRequest, current *childSession, parentStdout, parentStderr io.Writer, writeCh chan []byte, client *relayws.Client, commandResponses *commandResponseTracker, turnTracker *runtimeTurnTracker, activeGeneration *int64, generation int64, errCh chan<- error, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (*childSession, error) {
-	if err := a.runtime.PrepareChildRestart(request.CommandID, derefRestartDispatchPlan(request.DispatchPlan), request.CodexResume); err != nil {
+func (a *App) restartChildSession(ctx context.Context, request restartRequest, current *childSession, parentStdout, parentStderr io.Writer, writeCh chan []byte, client relayEventSender, commandResponses *commandResponseTracker, turnTracker *runtimeTurnTracker, activeGeneration *childGeneration, generation int64, errCh chan<- error, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo)) (*childSession, error) {
+	if err := activeGeneration.prepare(generation, func() error {
+		return a.runtime.PrepareChildRestart(request.CommandID, derefRestartDispatchPlan(request.DispatchPlan), request.CodexResume)
+	}); err != nil {
 		return nil, err
 	}
-	// Restart must fence old child IO before the new child is launched. The
-	// wrapper runtime and write channel are shared across generations, so
-	// allowing both children to overlap can leak late old-child state into the
-	// new generation or let stale writers consume frames intended for the new
-	// child.
+	// Prepare and generation advancement are atomic with stdout observation.
+	// Stop/wait and launch stay outside that gate: a blocked pipe must not stop
+	// restart from canceling old IO. NativeSession supplies a fresh write queue
+	// so any old followups remain owned by the stopped child.
 	signalStopChildSession(current, a.debugf)
 	waitForSessionIOStopped(current, wrapperChildWaitTimeout)
 	closeChildSessionPipes(current)
@@ -275,7 +279,9 @@ func (a *App) restartChildSession(ctx context.Context, request restartRequest, c
 			Layer:     "wrapper",
 			Stage:     "restart_child_launch",
 			Operation: string(agentproto.CommandProcessChildRestart),
-			Message:   "wrapper 无法拉起新的 Codex 子进程。",
+			Message:   "wrapper 无法拉起新的 provider 子进程。",
+			CommandID: request.CommandID,
+			Retryable: true,
 			Details:   err.Error(),
 		}
 	}
@@ -286,6 +292,7 @@ func (a *App) restartChildSession(ctx context.Context, request restartRequest, c
 			Stage:     "restart_child_launch",
 			Operation: string(agentproto.CommandProcessChildRestart),
 			Message:   "wrapper 无法为当前 backend 启动新的 provider child。",
+			Retryable: true,
 			CommandID: request.CommandID,
 		}
 	}
@@ -307,20 +314,14 @@ func derefRestartDispatchPlan(dispatchPlan *agentproto.PromptDispatchPlan) agent
 	return *dispatchPlan
 }
 
-func (a *App) restoreChildSessionContext(ctx context.Context, commandID string, writeCh chan []byte, client *relayws.Client, reportProblem func(agentproto.ErrorInfo)) error {
+func (a *App) restoreChildSessionContext(ctx context.Context, commandID string, writeCh chan []byte, client relayEventSender, reportProblem func(agentproto.ErrorInfo)) error {
 	frame, requestID, ok, err := a.runtime.BuildChildRestartRestoreFrame(commandID)
 	if err != nil {
-		emitChildRestartOutcome(client, commandID, "", agentproto.ChildRestartStatusFailed, &agentproto.ErrorInfo{
-			Code:      "child_restart_restore_build_failed",
-			Layer:     "wrapper",
-			Stage:     "restart_child_restore_build",
-			Operation: string(agentproto.CommandProcessChildRestart),
-			Message:   "wrapper 无法构造重启后的 thread 恢复请求。",
-			Details:   err.Error(),
-			CommandID: commandID,
-		}, reportProblem)
-		return nil
+		problem := agentproto.ErrorInfo{Code: "child_restart_restore_build_failed", Layer: "wrapper", Stage: "restart_child_restore_build", Operation: string(agentproto.CommandProcessChildRestart), Message: "wrapper 无法构造重启后的 thread 恢复请求。", Details: err.Error(), CommandID: commandID, Retryable: true}.Normalize()
+		emitChildRestartOutcome(client, commandID, "", agentproto.ChildRestartStatusFailed, &problem, reportProblem)
+		return problem
 	}
+
 	if !ok {
 		emitChildRestartOutcome(client, commandID, "", agentproto.ChildRestartStatusSucceeded, nil, reportProblem)
 		return nil
@@ -334,7 +335,7 @@ func (a *App) restoreChildSessionContext(ctx context.Context, commandID string, 
 	}
 }
 
-func emitChildRestartOutcome(client *relayws.Client, commandID, threadID string, status agentproto.ChildRestartStatus, problem *agentproto.ErrorInfo, reportProblem func(agentproto.ErrorInfo)) {
+func emitChildRestartOutcome(client relayEventSender, commandID, threadID string, status agentproto.ChildRestartStatus, problem *agentproto.ErrorInfo, reportProblem func(agentproto.ErrorInfo)) {
 	if client == nil {
 		return
 	}

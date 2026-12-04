@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"strings"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
@@ -53,7 +52,7 @@ func (a *App) launchACPChildSession(
 
 func (a *App) buildOpenCodeChildLaunch() ([]string, []string) {
 	args := openCodeChildArgs(a.config.Args, a.config.WorkspaceRoot)
-	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(a.childBaseEnv(), a.config.ChildProxyEnv))
 	return args, env
 }
 

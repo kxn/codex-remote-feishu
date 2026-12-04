@@ -144,6 +144,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	}
 	coord.SetExchangeBackend(exchangeStoreAdapter{store: exchStore})
 	configureTeamWorkspaceSeed(workspaces, exchStore)
+	workspaces.SetSeedResolver(a.recoverProjectSeed)
 	carrier.SetCoordinator(coord)
 	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)

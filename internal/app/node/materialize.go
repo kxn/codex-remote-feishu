@@ -21,6 +21,7 @@ type MaterializedBackendEnv struct {
 	ConfigFiles        []string                      `json:"configFiles,omitempty"`
 	StandingPromptPath string                        `json:"standingPromptPath,omitempty"`
 	ACPOptions         *acpadapter.TranslatorOptions `json:"-"`
+	DeepSeekProfile    *config.DeepSeekProfileConfig `json:"-"`
 }
 
 // MaterializeBackendConfig isolates per-role runtime configuration strictly under roleHome
@@ -74,7 +75,6 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	}
 
 	isHubDispatch := team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch
-	sessionID := strings.TrimSpace(req.SessionID)
 
 	switch backend {
 	case "codex":
@@ -110,19 +110,11 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
 			mat.Args = append(mat.Args, "--profile", prof)
 		}
-		mat.Args = append(mat.Args, "exec")
-		if sessionID != "" {
-			mat.Args = append(mat.Args, "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--json", sessionID)
-		} else {
-			mat.Args = append(mat.Args, "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--json")
-		}
+		mat.Args = append(mat.Args, "app-server")
 
 	case "claude":
 		mat.Binary = "claude"
-		mat.Args = append(mat.Args, "-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose")
-		if standingPromptPath != "" {
-			mat.Args = append(mat.Args, "--append-system-prompt-file", standingPromptPath)
-		}
+		mat.Args = []string{"claude-app-server"}
 		if isHubDispatch && req.HubProvider != nil {
 			claudeDir := filepath.Join(roleHome, "claude-home")
 			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
@@ -141,14 +133,10 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 			)
 			if model := strings.TrimSpace(req.HubProvider.Model); model != "" {
 				mat.Env = append(mat.Env, "ANTHROPIC_MODEL="+model)
-				mat.Args = append(mat.Args, "--model", model)
 			}
 		}
 		if err := materializeClaudeProfile(mat, req); err != nil {
 			return nil, err
-		}
-		if sessionID != "" {
-			mat.Args = append(mat.Args, "--resume", sessionID)
 		}
 
 	case "opencode", "deepseek", "antigravity":

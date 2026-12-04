@@ -18,10 +18,11 @@ import (
 )
 
 type WorkspaceManager struct {
-	stateDir   string
-	mu         sync.Mutex
-	destLocks  map[string]*sync.Mutex
-	seedLoader workspaceseed.Loader
+	stateDir     string
+	mu           sync.Mutex
+	destLocks    map[string]*sync.Mutex
+	seedLoader   workspaceseed.Loader
+	seedResolver func(context.Context, Project) Project
 }
 
 func NewWorkspaceManager(stateDir string) *WorkspaceManager {
@@ -123,9 +124,13 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if project.SeedObjectID == "" && project.GitRelayBareDir == "" && project.WorkspaceRoot != "" && NormalizeNodeID(project.PrimaryWorkspaceNodeID) == LocalNodeID && !isGitWorkTree(ctx, project.WorkspaceRoot) {
+		project = m.resolveSeedProject(ctx, project)
+	}
+
 	projToken := sanitizePathToken(project.ID, "project")
 	roleToken := sanitizePathToken(roleID, "role")
-	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID {
+	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID || (strings.TrimSpace(project.SeedObjectID) != "" && strings.TrimSpace(project.GitRelayBareDir) == "") {
 		if bareDir := strings.TrimSpace(project.GitRelayBareDir); bareDir != "" {
 			dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 			branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
@@ -198,6 +203,10 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if project.SeedObjectID == "" && project.GitRelayBareDir == "" && project.WorkspaceRoot != "" && NormalizeNodeID(project.PrimaryWorkspaceNodeID) == LocalNodeID && !isGitWorkTree(ctx, project.WorkspaceRoot) {
+		project = m.resolveSeedProject(ctx, project)
+	}
+
 	projToken := sanitizePathToken(project.ID, "project")
 	taskToken := sanitizePathToken(task.ID, "task")
 	if task.TaskNumber > 0 {
@@ -207,7 +216,7 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if branch == "" {
 		branch = fmt.Sprintf("team/%s/%s", projToken, taskToken)
 	}
-	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID {
+	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID || (strings.TrimSpace(project.SeedObjectID) != "" && strings.TrimSpace(project.GitRelayBareDir) == "") {
 		if bareDir := strings.TrimSpace(project.GitRelayBareDir); bareDir != "" {
 			dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
 			wt, err := m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, "task")

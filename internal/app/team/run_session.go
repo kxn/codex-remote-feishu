@@ -15,6 +15,25 @@ func previousRunSessionNode(member ProjectMember, task *Task, isolated bool) str
 	return NormalizeNodeID(member.SessionNodeID)
 }
 
+func previousRunWorkspace(member ProjectMember, task *Task, isolated bool, nodeID string) string {
+	if isolated && task != nil && NormalizeNodeID(task.AssignedNodeID) == nodeID {
+		return task.WorktreePath
+	}
+	if NormalizeNodeID(member.SessionNodeID) == nodeID {
+		return member.WorktreePath
+	}
+	return ""
+}
+
+func (s *Store) LastRunWorkspaceOnNode(ctx context.Context, projectID, roleID, nodeID, excludeRunID string) (string, error) {
+	var path string
+	err := s.db.QueryRowContext(ctx, `SELECT worktree_path FROM agent_runs WHERE project_id = ? AND role_id = ? AND node_id = ? AND id <> ? AND worktree_path <> '' ORDER BY started_at DESC LIMIT 1`, projectID, roleID, NormalizeNodeID(nodeID), excludeRunID).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return path, err
+}
+
 // RecordCompletedRunSession fences late completion against role moves, backend
 // changes and task reassignment in the same transaction as the session write.
 func (s *Store) RecordCompletedRunSession(ctx context.Context, run AgentRun, backend string, isolated bool, sessionID string, at time.Time, workspaceIdentity string) error {

@@ -9,17 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type runtimeActiveTurn struct {
-	ThreadID               string
-	TurnID                 string
-	TrafficClass           agentproto.TrafficClass
-	Initiator              agentproto.Initiator
-	MaterializedOutputSeen bool
-	InterruptRequested     bool
+	ThreadID           string
+	TurnID             string
+	TrafficClass       agentproto.TrafficClass
+	Initiator          agentproto.Initiator
+	InterruptRequested bool
 }
 
 type runtimeTurnTracker struct {
@@ -109,17 +107,6 @@ func (t *runtimeTurnTracker) ObserveEvents(events []agentproto.Event) {
 					delete(t.activeTurnByThread, threadID)
 				}
 			}
-		default:
-			if !runtimeTurnEventMaterializesOutput(event) {
-				continue
-			}
-			turnID := strings.TrimSpace(event.TurnID)
-			if turnID == "" {
-				continue
-			}
-			if turn := t.turns[turnID]; turn != nil {
-				turn.MaterializedOutputSeen = true
-			}
 		}
 	}
 }
@@ -162,8 +149,6 @@ func (t *runtimeTurnTracker) ReconcileChildExit(err error) []agentproto.Event {
 		switch {
 		case turn.InterruptRequested:
 			event.Status = "interrupted"
-		case err == nil && turn.MaterializedOutputSeen:
-			event.Status = "completed"
 		default:
 			problem := runtimeExitProblem(err, turn)
 			event.Status = "failed"
@@ -178,15 +163,6 @@ func (t *runtimeTurnTracker) ReconcileChildExit(err error) []agentproto.Event {
 	t.pendingInterruptByTurn = map[string]bool{}
 	t.pendingInterruptThread = map[string]bool{}
 	return events
-}
-
-func runtimeTurnEventMaterializesOutput(event agentproto.Event) bool {
-	switch event.Kind {
-	case agentproto.EventItemCompleted:
-		return strings.TrimSpace(event.ItemKind) == "agent_message"
-	default:
-		return false
-	}
 }
 
 func runtimeExitProblem(err error, turn runtimeActiveTurn) agentproto.ErrorInfo {
@@ -205,6 +181,7 @@ func runtimeExitProblem(err error, turn runtimeActiveTurn) agentproto.ErrorInfo 
 	}
 	return agentproto.ErrorInfo{
 		Code:      "runtime_exit_before_turn_completed",
+		Retryable: true,
 		Layer:     "wrapper",
 		Stage:     "runtime_exit_reconciliation",
 		Operation: "provider.child.wait",
@@ -227,7 +204,7 @@ func asExitError(err error, target **exec.ExitError) bool {
 	return true
 }
 
-func emitRuntimeExitReconciliation(client *relayws.Client, tracker *runtimeTurnTracker, err error, reportProblem func(agentproto.ErrorInfo)) {
+func emitRuntimeExitReconciliation(client relayEventSender, tracker *runtimeTurnTracker, err error, reportProblem func(agentproto.ErrorInfo)) {
 	if client == nil || tracker == nil {
 		return
 	}
@@ -248,14 +225,16 @@ func emitRuntimeExitReconciliation(client *relayws.Client, tracker *runtimeTurnT
 	}
 	drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if waitErr := client.WaitForOutboundIdle(drainCtx); waitErr != nil && reportProblem != nil {
-		reportProblem(agentproto.ErrorInfoFromError(waitErr, agentproto.ErrorInfo{
-			Code:      "relay_drain_runtime_exit_reconciliation_failed",
-			Layer:     "wrapper",
-			Stage:     "runtime_exit_reconciliation",
-			Operation: "provider.child.wait",
-			Message:   "wrapper 在 runtime-exit reconciliation 后等待 relay outbox 排空时失败。",
-			Retryable: true,
-		}))
+	if waiter, ok := client.(interface{ WaitForOutboundIdle(context.Context) error }); ok {
+		if waitErr := waiter.WaitForOutboundIdle(drainCtx); waitErr != nil && reportProblem != nil {
+			reportProblem(agentproto.ErrorInfoFromError(waitErr, agentproto.ErrorInfo{
+				Code:      "relay_drain_runtime_exit_reconciliation_failed",
+				Layer:     "wrapper",
+				Stage:     "runtime_exit_reconciliation",
+				Operation: "provider.child.wait",
+				Message:   "wrapper 在 runtime-exit reconciliation 后等待 relay outbox 排空时失败。",
+				Retryable: true,
+			}))
+		}
 	}
 }

@@ -107,7 +107,7 @@ func (a *App) claudePromptSuggestionsEligible(resume *claudeLaunchResumeTarget) 
 }
 
 func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string, []string) {
-	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(os.Environ(), a.config.ChildProxyEnv))
+	env := config.SupplementDetachedPATH(config.RestoreChildProxyEnv(a.childBaseEnv(), a.config.ChildProxyEnv))
 	args := []string{
 		"--print",
 		"--input-format", "stream-json",
@@ -123,7 +123,7 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 			args = append(args, "--prompt-suggestions")
 		}
 	}
-	for _, dir := range splitExistingAdditionalDirs(os.Getenv(config.ClaudeAdditionalDirsEnv)) {
+	for _, dir := range splitExistingAdditionalDirs(a.childEnvValue(config.ClaudeAdditionalDirsEnv)) {
 		if !argsContainAddDir(args, dir) {
 			args = append(args, "--add-dir", dir)
 		}

@@ -3,6 +3,7 @@ package wrapper
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/claudesessionstore"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
 )
@@ -88,6 +90,7 @@ func newBackendRuntime(cfg Config) backendRuntime {
 		runtime := &claudeBackendRuntime{
 			translator:    claude.NewTranslator(cfg.InstanceID),
 			workspaceRoot: cfg.WorkspaceRoot,
+			configDir:     nativeClaudeConfigDir(cfg.ChildEnv),
 		}
 		if threadID := strings.TrimSpace(cfg.ResumeThreadID); threadID != "" {
 			runtime.initialLaunchResume = &claudeLaunchResumeTarget{
@@ -402,6 +405,7 @@ type claudeBackendRuntime struct {
 	mu                        sync.Mutex
 	translator                *claude.Translator
 	workspaceRoot             string
+	configDir                 string
 	initialLaunchResume       *claudeLaunchResumeTarget
 	pendingLaunchResume       *claudeLaunchResumeTarget
 	pendingRestartCommandID   string
@@ -489,7 +493,9 @@ func (r *claudeBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult,
 func (r *claudeBackendRuntime) TranslateCommand(command agentproto.Command) (runtimeCommandResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if events, handled, err := claudesessionstore.HandleLocalCommand(command, r.workspaceRoot, r.translator.RuntimeStateSnapshot()); handled {
+	snapshot := r.translator.RuntimeStateSnapshot()
+	snapshot.ConfigDir = r.configDir
+	if events, handled, err := claudesessionstore.HandleLocalCommand(command, r.workspaceRoot, snapshot); handled {
 		if err != nil {
 			return runtimeCommandResult{}, err
 		}
@@ -900,7 +906,7 @@ func (r *claudeBackendRuntime) lookupStoredResumeTarget(dispatchPlan agentproto.
 		return nil, false, nil
 	}
 	cwd := strings.TrimSpace(dispatchPlan.CWD)
-	if meta, err := claudesessionstore.ResolveResumeSession(r.workspaceRoot, threadID); err != nil {
+	if meta, err := claudesessionstore.ResolveResumeSession(r.workspaceRoot, threadID, r.configDir); err != nil {
 		return nil, false, agentproto.ErrorInfo{
 			Code:      "claude_resume_workspace_mismatch",
 			Layer:     "wrapper",
@@ -971,4 +977,21 @@ func (r *claudeBackendRuntime) currentResumeTarget() *claudeLaunchResumeTarget {
 		ThreadID: strings.TrimSpace(runtime.SessionID),
 		CWD:      strings.TrimSpace(runtime.CWD),
 	}
+}
+
+func nativeClaudeConfigDir(env []string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	if dir := envutil.LookupFoldOrEmpty(env, "CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home := envutil.LookupFoldOrEmpty(env, "HOME")
+	if home == "" {
+		home = envutil.LookupFoldOrEmpty(env, "USERPROFILE")
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
 }

@@ -23,7 +23,7 @@ func shouldSkipSeedEntry(relPath string, d fs.DirEntry) bool {
 		return false
 	}
 	name := d.Name()
-	if workspaceseed.IsMetadataFilename(name) {
+	if workspaceseed.IsMetadataFilename(name) || name == defaultWorkspaceMarker {
 		return true
 	}
 	if d.IsDir() {
@@ -167,7 +167,6 @@ func PackageAndUploadSeed(ctx context.Context, cfg NodeConfig, req team.SeedPack
 		Filename:  "seed-" + projStem + ".tar.gz",
 		MimeType:  "application/gzip",
 		Scope:     "seed",
-		Pinned:    true,
 	}, f)
 	if err != nil {
 		return nil, err

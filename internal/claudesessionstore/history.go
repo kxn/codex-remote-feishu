@@ -21,7 +21,7 @@ type parsedHistoryTurn struct {
 
 func readThreadHistory(workspaceRoot, threadID string, runtime RuntimeStateSnapshot) (*agentproto.ThreadHistoryRecord, error) {
 	threadID = strings.TrimSpace(threadID)
-	filePath, meta, err := findSessionFile(threadID)
+	filePath, meta, err := findSessionFile(threadID, runtime.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
@@ -49,12 +49,12 @@ func readThreadHistory(workspaceRoot, threadID string, runtime RuntimeStateSnaps
 	}, nil
 }
 
-func findSessionFile(sessionID string) (string, *claudeSessionMeta, error) {
+func findSessionFile(sessionID string, configDirs ...string) (string, *claudeSessionMeta, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return "", nil, nil
 	}
-	dirs, _, err := sessionProjectDirs("", true)
+	dirs, _, err := sessionProjectDirs("", true, configDirs...)
 	if err != nil {
 		return "", nil, err
 	}
@@ -73,8 +73,8 @@ func findSessionFile(sessionID string) (string, *claudeSessionMeta, error) {
 	return "", nil, nil
 }
 
-func resolveResumeSession(workspaceRoot, sessionID string) (string, *claudeSessionMeta, error) {
-	filePath, meta, err := findSessionFile(sessionID)
+func resolveResumeSession(workspaceRoot, sessionID string, configDirs ...string) (string, *claudeSessionMeta, error) {
+	filePath, meta, err := findSessionFile(sessionID, configDirs...)
 	if err != nil || meta == nil {
 		return filePath, meta, err
 	}
@@ -93,8 +93,8 @@ func FindSessionMeta(sessionID string) (*SessionMeta, error) {
 	return &copy, nil
 }
 
-func ResolveResumeSession(workspaceRoot, sessionID string) (*SessionMeta, error) {
-	_, meta, err := resolveResumeSession(workspaceRoot, sessionID)
+func ResolveResumeSession(workspaceRoot, sessionID string, configDirs ...string) (*SessionMeta, error) {
+	_, meta, err := resolveResumeSession(workspaceRoot, sessionID, configDirs...)
 	if err != nil || meta == nil {
 		return nil, err
 	}

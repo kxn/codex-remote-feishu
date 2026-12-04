@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
@@ -90,6 +91,7 @@ func materializeACPBackend(mat *MaterializedBackendEnv, roleHome, workDir string
 				return fmt.Errorf("node DeepSeek profile %q unavailable: %s", localProfile, status)
 			}
 		}
+		mat.DeepSeekProfile = &profile.DeepSeekProfileConfig
 		material, err := deepseekprofile.CompileLaunchMaterial(deepseekprofile.CompileOptions{
 			HomeDir: home, Profile: profile, AccessMode: agentproto.AccessModeFullAccess, DenyEscalation: true, TeamMode: true,
 		})
@@ -150,11 +152,19 @@ func resolveNodeBackendBinary(backend string, env []string, cfg config.AppConfig
 
 // Keep only per-run overrides, not a second copy of the whole process environment.
 func nodeEnvOverrides(base, full []string) []string {
+	// Windows keys have one identity regardless of spelling. A renamed key must
+	// not get a trailing deletion override that erases the new profile value.
+	keyIdentity := func(key string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToUpper(key)
+		}
+		return key
+	}
 	inherited := map[string]string{}
 	for _, entry := range base {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok {
-			inherited[key] = value
+			inherited[keyIdentity(key)] = value
 		}
 	}
 	var result []string
@@ -162,8 +172,8 @@ func nodeEnvOverrides(base, full []string) []string {
 	for _, entry := range full {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok {
-			present[key] = true
-			if prev, exists := inherited[key]; !exists || prev != value {
+			present[keyIdentity(key)] = true
+			if prev, exists := inherited[keyIdentity(key)]; !exists || prev != value {
 				result = append(result, entry)
 			}
 		}

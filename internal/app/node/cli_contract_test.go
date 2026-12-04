@@ -2,7 +2,7 @@ package node
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,60 +11,27 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/testkit/nativesession"
 )
 
+func init() {
+	if os.Getenv("NODE_CLI_HELPER") == "1" {
+		TestNodeCLIHelperProcess(nil)
+		os.Exit(0)
+	}
+}
 func TestNodeCLIHelperProcess(t *testing.T) {
 	if os.Getenv("NODE_CLI_HELPER") != "1" {
 		return
 	}
-	args := strings.Join(os.Args, " ")
-	backend := os.Getenv("NODE_CLI_BACKEND")
-	scenario := os.Getenv("NODE_CLI_SCENARIO")
-	if scenario == "resume" && !strings.Contains(args, "standing-instructions-update") {
-		os.Exit(8)
+	fixture := nativesession.Fixture{Backend: os.Getenv("NODE_CLI_BACKEND"), Scenario: os.Getenv("NODE_CLI_SCENARIO"), Text: "native result", RequirePermission: true}
+	if fixture.Scenario == "resume" {
+		fixture.SessionID = "existing-session"
 	}
-	if backend == "codex" && !strings.Contains(args, "edge standing guidance") {
-		os.Exit(9)
+	if err := fixture.Run(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
-	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
-	if backend == "codex" {
-		if !strings.Contains(args, " exec ") || !strings.Contains(args, "--json") {
-			os.Exit(4)
-		}
-		if scenario == "resume" && !strings.Contains(args, "resume") {
-			os.Exit(5)
-		}
-		send(map[string]any{"type": "thread.started", "thread_id": "native-session"})
-	} else {
-		if !strings.Contains(args, "-p --dangerously-skip-permissions --output-format stream-json --verbose") || strings.Contains(args, "--profile") {
-			os.Exit(6)
-		}
-		if scenario == "resume" && !strings.Contains(args, "--resume existing-session") {
-			os.Exit(7)
-		}
-	}
-	switch scenario {
-	case "cancel":
-		for {
-			time.Sleep(time.Second)
-		}
-	case "no-terminal":
-		os.Exit(0)
-	case "failure":
-		if backend == "codex" {
-			send(map[string]any{"type": "turn.failed", "error": map[string]any{"message": "quota exhausted"}})
-		} else {
-			send(map[string]any{"type": "result", "is_error": true, "result": "quota exhausted"})
-		}
-	default:
-		if backend == "codex" {
-			send(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": "native result"}})
-			send(map[string]any{"type": "turn.completed"})
-		} else {
-			send(map[string]any{"type": "result", "session_id": "native-session", "is_error": false, "result": "native result"})
-		}
-	}
-	os.Exit(0)
 }
 
 func TestCLIBackendExecutionContracts(t *testing.T) {
@@ -91,7 +58,7 @@ func TestCLIBackendExecutionContracts(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				mat.Args = append([]string{"-test.run=^TestNodeCLIHelperProcess$", "--"}, mat.Args...)
+
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				childPID := 0
@@ -104,7 +71,7 @@ func TestCLIBackendExecutionContracts(t *testing.T) {
 					t.Fatal("missing managed child PID")
 				}
 				if scenario == "success" || scenario == "resume" {
-					if err != nil || result == nil || result.Status != string(team.RunDone) || result.SessionID != "native-session" || result.FinalText != "native result" {
+					if err != nil || result == nil || result.Status != string(team.RunDone) || result.SessionID != map[bool]string{true: "existing-session", false: "native-session"}[scenario == "resume"] || result.FinalText != "native result" {
 						t.Fatalf("result=%+v err=%v", result, err)
 					}
 
@@ -119,6 +86,10 @@ func TestCLIBackendExecutionContracts(t *testing.T) {
 					}
 				} else if err == nil || result == nil || result.Status != string(team.RunFailed) {
 					t.Fatalf("failure result=%+v err=%v", result, err)
+				}
+
+				if scenario == "no-terminal" && (result.FinalText != "native result" || result.SessionID == "" || !strings.HasPrefix(result.Reason, "runtime_exit_before_turn_completed:")) {
+					t.Fatalf("missing terminal lost recovery state: %+v", result)
 				}
 				if scenario != "success" && scenario != "resume" {
 					if _, err := os.Stat(filepath.Join(dir, "standing-prompts")); err == nil {

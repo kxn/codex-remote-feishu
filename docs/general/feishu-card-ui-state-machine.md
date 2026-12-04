@@ -2,9 +2,11 @@
 
 > Type: `general`
 > Updated: `2026-12-05`
-> Summary: 同步角色状态卡使用执行节点实际工具箱、同步恢复反馈及不可读状态；沿用既有卡片 owner、旧卡 fencing 和 append/replace 规则。
+> Summary: 记录卡片 owner、旧卡 fencing、append/replace 及角色实际节点状态；同步团队恢复反馈与预算耗尽语义。
 
 ## 1. 文档定位
+
+2026-12-05 补充（团队缺终态恢复）：明确的原生终态缺失先保存文本、会话及业务文件，在同 inbox 预算内续接；恢复过程沿用既有运行/队列事实，不把失败伪造为“已完成”。预算耗尽通过既有运行失败反馈说明可恢复现场，不新增阻塞 modal，不改变 callback payload、inline replace 或旧卡 fencing。工作区迁移与 Seed 重建使用运行提示说明恢复状态，详细边界见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 
 2026-12-04 补充（角色状态与恢复反馈）：绑定角色的 `/status` 读取其实际执行节点的 Skill/工具和同步反馈；节点不可读时显示“当前无法读取执行节点”，不把 Hub 镜像或空数量冒充节点实际状态。工具版本冲突、大依赖需要节点安装等反馈与任务继续执行并存，不新增阻塞 modal 或单聊回退。该状态卡继续使用既有独立回复与旧卡 fencing；回调 payload 和 inline-replace 语义不变。执行合同见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 

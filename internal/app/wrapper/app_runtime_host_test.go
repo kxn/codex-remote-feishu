@@ -236,7 +236,7 @@ func TestWrapperClaudeThreadHistoryReadUsesLocalTranscriptHistory(t *testing.T) 
 	}
 }
 
-func TestWrapperReconcilesCompletedTurnWhenChildExitsAfterFinalOutput(t *testing.T) {
+func TestWrapperRetainsOutputAndRetriesWhenChildExitsWithoutTerminal(t *testing.T) {
 	_, eventsCh, _, stdout, stderr, done := startWrapperRuntimeTestApp(t, Config{
 		CodexRealBinary: installMockCodexHelper(t),
 		Args: []string{
@@ -253,7 +253,7 @@ func TestWrapperReconcilesCompletedTurnWhenChildExitsAfterFinalOutput(t *testing
 			return event.Kind == agentproto.EventItemCompleted && event.ItemKind == "agent_message"
 		},
 		func(event agentproto.Event) bool {
-			return event.Kind == agentproto.EventTurnCompleted && event.Status == "completed" && strings.TrimSpace(event.ErrorMessage) == "" && event.Problem == nil
+			return event.Kind == agentproto.EventTurnCompleted && event.Status == "failed" && event.Problem != nil && event.Problem.Code == "runtime_exit_before_turn_completed" && event.Problem.Retryable
 		},
 	)
 }

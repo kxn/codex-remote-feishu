@@ -21,7 +21,7 @@ const (
 
 func (a *App) buildCodexChildLaunch(baseArgs []string) ([]string, []string) {
 	args := append([]string{}, baseArgs...)
-	env := childEnvWithProxy(a.config.ChildProxyEnv, args)
+	env := a.codexChildEnv(args)
 	args, env = a.applyCodexFeishuMCPPublication(args, env)
 	return args, env
 }

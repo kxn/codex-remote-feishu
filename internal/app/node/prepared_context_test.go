@@ -13,6 +13,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/testkit/nativesession"
 )
 
 func init() {
@@ -21,7 +22,7 @@ func init() {
 	}
 	args := strings.Join(os.Args, " ")
 	token, err := os.ReadFile(os.Getenv("TEAMCTL_AUTH_FILE"))
-	if !strings.Contains(args, "legacy standing guidance") || err != nil || strings.TrimSpace(string(token)) != "legacy-token" {
+	if !strings.Contains(args, "app-server") || err != nil || strings.TrimSpace(string(token)) != "legacy-token" {
 		os.Exit(21)
 	}
 	if os.Getenv("CODEX_REMOTE_TEAM_HOME") != os.Getenv("NODE_PREPARED_EXPECT_TEAM") {
@@ -31,10 +32,11 @@ func init() {
 	if len(paths) == 0 || paths[0] != filepath.Join(os.Getenv("NODE_PREPARED_EXPECT_RUNTIME"), "bin") {
 		os.Exit(23)
 	}
-	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
-	send(map[string]any{"type": "thread.started", "thread_id": "legacy-session"})
-	send(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": "legacy context recovered"}})
-	send(map[string]any{"type": "turn.completed"})
+	fixture := nativesession.Fixture{Backend: "codex", Text: "legacy context recovered", SessionID: "legacy-session"}
+	if err := fixture.Run(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	os.Exit(0)
 }
 

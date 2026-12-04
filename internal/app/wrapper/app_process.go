@@ -8,9 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-
-	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
-	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 func parseBoolEnv(key string) bool {
@@ -56,13 +53,6 @@ func startChild(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, io.ReadCloser, er
 	_ = stdoutWriter.Close()
 	_ = stderrWriter.Close()
 	return stdin, stdout, stderr, nil
-}
-
-func childEnvWithProxy(proxyEnv, args []string) []string {
-	if parseBoolEnv(codexprofile.CodexRuntimeResolvedEnv) {
-		return config.BuildCodexResolvedChildEnv(os.Environ(), proxyEnv, args)
-	}
-	return config.BuildCodexChildEnv(os.Environ(), proxyEnv, args)
 }
 
 func generateInstanceID() (string, error) {

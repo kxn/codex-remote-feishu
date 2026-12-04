@@ -9,6 +9,9 @@ import (
 
 const exchangeSelectColumns = `id, sha256, driver, storage_key, project_id, task_id, uploader_node_id, uploader_role_id, filename, mime_type, size_bytes, scope, pinned, expires_at, created_at, deleted_at`
 
+// SeedRetirementGrace begins when the last project releases its current seed.
+const SeedRetirementGrace = 24 * time.Hour
+
 func scanExchangeObject(r rowScanner) (ExchangeObject, error) {
 	var o ExchangeObject
 	var pinned int
@@ -203,6 +206,10 @@ func (s *Store) CollectExpiredExchangeObjects(ctx context.Context, now time.Time
 			  AND expires_at != ''
 			  AND expires_at <= ?
 			  AND created_at <= ?
+			  AND NOT EXISTS (
+			      SELECT 1 FROM projects
+			      WHERE projects.seed_object_id = exchange_objects.id
+			  )
 		`, nowStr, graceCutoffStr)
 		if qErr != nil {
 			return qErr

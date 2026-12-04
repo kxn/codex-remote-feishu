@@ -156,20 +156,18 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(roleHome, "claude-home", ".claude.json")); err != nil {
 					t.Fatalf("expected isolated claude onboarding file: %v", err)
 				}
-				joinedArgs := strings.Join(mat.Args, " ")
-				for _, want := range []string{"--dangerously-skip-permissions", "--output-format stream-json", "--verbose", "--model claude-4"} {
-					if !strings.Contains(joinedArgs, want) {
-						t.Fatalf("claude args missing %q: %v", want, mat.Args)
-					}
+				if strings.Join(mat.Args, " ") != "claude-app-server" || !strings.Contains(joined, "ANTHROPIC_MODEL=claude-4") {
+					t.Fatalf("Claude native materialization: args=%v", mat.Args)
 				}
 			}
 		})
 	}
 
-	codexLocalArgs := []string{"exec", "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--json", "sess-codex-1"}
+	codexLocalArgs := []string{"app-server"}
 	if runtime.GOOS != "windows" {
 		codexLocalArgs = append([]string{"-c", "allow_login_shell=false"}, codexLocalArgs...)
 	}
+
 	nodeLocalCases := []struct {
 		backend      string
 		sessionID    string
@@ -186,7 +184,7 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 			backend:      "claude",
 			sessionID:    "sess-claude-1",
 			forbiddenEnv: []string{"CLAUDE_CONFIG_DIR="},
-			wantArgs:     []string{"-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose", "--append-system-prompt-file", standing, "--resume", "sess-claude-1"},
+			wantArgs:     []string{"claude-app-server"},
 		},
 		{
 			backend:      "opencode",
@@ -284,41 +282,5 @@ func TestResolveEffectiveHubTeamAPIURL(t *testing.T) {
 		if got := resolveEffectiveHubTeamAPIURL(tc.nodeHubBase, tc.reqTeamURL); got != tc.want {
 			t.Errorf("resolveEffectiveHubTeamAPIURL(%q, %q) = %q, want %q", tc.nodeHubBase, tc.reqTeamURL, got, tc.want)
 		}
-	}
-}
-
-func TestDefaultCLIRunExecutorReapsBackgroundChildAfterResult(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX sh background child")
-	}
-	origGrace := turnFinishWaitGrace
-	turnFinishWaitGrace = 100 * time.Millisecond
-	t.Cleanup(func() { turnFinishWaitGrace = origGrace })
-
-	workDir := t.TempDir()
-	mat := &MaterializedBackendEnv{
-		Backend: "claude",
-		Binary:  "sh",
-		Args: []string{
-			"-c",
-			`sleep 30 & printf '{"type":"result","session_id":"sess-bg-1","result":"turn completed cleanly"}\n'`,
-		},
-	}
-	start := time.Now()
-	res, err := defaultCLIRunExecutor(
-		context.Background(),
-		NodeConfig{StateDir: t.TempDir()},
-		team.RunDispatchRequest{RunID: "run-bg-pipe", WorkDir: workDir},
-		mat,
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("expected clean completion after terminal result, got err=%v", err)
-	}
-	if time.Since(start) > 3*time.Second {
-		t.Fatalf("defaultCLIRunExecutor hung waiting on background child (%v)", time.Since(start))
-	}
-	if res == nil || res.Status != string(team.RunDone) || res.SessionID != "sess-bg-1" || res.FinalText != "turn completed cleanly" {
-		t.Fatalf("unexpected RunDispatchResult: %+v", res)
 	}
 }

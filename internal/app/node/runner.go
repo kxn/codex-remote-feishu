@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -11,8 +10,6 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/config"
-	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
 type RunExecutor func(ctx context.Context, cfg NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error)
@@ -308,139 +305,6 @@ func (m *RunManager) CancelAll() {
 			entry.cancel()
 		}
 	}
-}
-
-var turnFinishWaitGrace = 2 * time.Second
-
-func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
-	if mat.ACPOptions != nil {
-		return executeACPRun(ctx, cfg, req, mat, emit)
-	}
-	prompt, standingDispatch, err := prepareNodeRunPrompt(cfg, req, mat)
-	if err != nil {
-		return nil, err
-	}
-
-	args := append([]string(nil), mat.Args...)
-	args = append(args, prompt)
-	mergedEnv := config.SupplementDetachedPATH(append(os.Environ(), mat.Env...))
-	binary, err := resolveNodeCLIBinary(mat.Backend, mat.Binary, mergedEnv)
-	if err != nil {
-		return nil, err
-	}
-	cmd := execlaunch.CommandContextWithEnv(ctx, binary, mergedEnv, args...)
-	cmd.Stdin = nil
-	cleanupTree := execlaunch.PrepareHeadlessProcessTree(cmd)
-	stderrBuf := newCappedBuffer(64 * 1024)
-	cmd.Stderr = stderrBuf
-	if strings.TrimSpace(req.WorkDir) != "" {
-		cmd.Dir = req.WorkDir
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	observeNodeProcess(ctx, cmd.Process.Pid)
-	defer cleanupTree()
-
-	acc := newCLIStreamAccumulator(mat.Backend)
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		acc.ConsumeLine(sc.Text(), req.RunID, emit)
-		if acc.TurnFinished() {
-			break
-		}
-	}
-	if sc.Err() != nil {
-		cleanupTree()
-	}
-	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
-	var (
-		waitErr           error
-		reapedAfterResult bool
-	)
-	if acc.TurnFinished() {
-		timer := time.NewTimer(turnFinishWaitGrace)
-		select {
-		case waitErr = <-waitCh:
-			timer.Stop()
-		case <-timer.C:
-			reapedAfterResult = true
-			appendNodeRunLog(cfg.StateDir, req.RunID, "[runner] process held open after terminal result; cleaned up process group")
-			cleanupTree()
-			select {
-			case waitErr = <-waitCh:
-			case <-time.After(2 * time.Second):
-			}
-		}
-	} else {
-		waitErr = <-waitCh
-	}
-	stderrText := strings.TrimSpace(execlaunch.DecodeConsoleOutput(stderrBuf.Bytes()))
-	if stderrText != "" {
-		appendNodeRunLog(cfg.StateDir, req.RunID, "[stderr] "+stderrText)
-	}
-	text := acc.FinalText()
-	sessionID := acc.SessionID(req.SessionID)
-	if detail := strings.TrimSpace(acc.ErrorSummary()); detail != "" && ctx.Err() == nil {
-		return &team.RunDispatchResult{
-			RunID:     req.RunID,
-			SessionID: sessionID,
-			FinalText: text,
-			Status:    string(team.RunFailed),
-			Reason:    detail,
-		}, fmt.Errorf("%s", detail)
-	}
-	if reapedAfterResult && ctx.Err() == nil {
-		waitErr = nil
-	}
-	if acc.isStructured() && !acc.TurnFinished() && waitErr == nil {
-		waitErr = fmt.Errorf("%s exited without terminal protocol result", mat.Backend)
-	}
-	if sc.Err() != nil && waitErr == nil {
-		waitErr = fmt.Errorf("read backend stream: %w", sc.Err())
-	}
-	if ctx.Err() != nil && waitErr == nil {
-		waitErr = ctx.Err()
-	}
-	if waitErr != nil {
-		status := string(team.RunFailed)
-		if ctx.Err() == context.Canceled {
-			status = string(team.RunCanceled)
-		}
-		reason := waitErr.Error()
-		detail := strings.TrimSpace(acc.ErrorSummary())
-		if detail == "" && stderrText != "" {
-			detail = strings.TrimSpace(RedactSecrets(stderrText))
-			if len(detail) > 400 {
-				detail = detail[len(detail)-400:]
-			}
-		}
-		if detail != "" {
-			reason = fmt.Sprintf("%s: %s", reason, detail)
-		}
-		return &team.RunDispatchResult{
-			RunID:     req.RunID,
-			SessionID: sessionID,
-			FinalText: text,
-			Status:    status,
-			Reason:    reason,
-		}, waitErr
-	}
-	standingDispatch.commit(sessionID)
-	return &team.RunDispatchResult{
-		RunID:     req.RunID,
-		SessionID: sessionID,
-		FinalText: text,
-		Status:    string(team.RunDone),
-	}, nil
 }
 
 func appendNodeRunLog(stateDir, runID, text string) {

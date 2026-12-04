@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
@@ -21,8 +21,10 @@ import (
 )
 
 type App struct {
-	config  Config
-	runtime backendRuntime
+	config            Config
+	runtime           backendRuntime
+	policyMu          sync.RWMutex
+	nativeCodexPolicy *agentproto.CodexResumePolicy
 }
 
 const (
@@ -87,6 +89,9 @@ type Config struct {
 	Branch                         string
 	BuildFingerprint               string
 	BinaryPath                     string
+	CodexTargetPolicyFromConfig    bool
+	CodexTargetInstructions        string
+	ChildEnv                       []string
 	ChildProxyEnv                  []string
 	DaemonBinaryPath               string
 	DaemonUseSystemProxy           bool
@@ -222,6 +227,13 @@ func LoadConfig(args []string, version, branch string) (Config, error) {
 }
 
 func New(cfg Config) *App {
+	if cfg.ChildEnv == nil {
+		cfg.ChildEnv = os.Environ()
+	} else {
+		cfg.ChildEnv = append([]string(nil), cfg.ChildEnv...)
+	}
+	cfg.Args = append([]string(nil), cfg.Args...)
+	cfg.ChildProxyEnv = append([]string(nil), cfg.ChildProxyEnv...)
 	if backend, ok := agentproto.ParseBackend(cfg.Backend); ok {
 		cfg.Backend = backend
 	} else {
@@ -252,7 +264,6 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	if rawLogger != nil {
 		defer rawLogger.Close()
 	}
-	defer cleanupBackendRuntime(a.runtime)
 
 	manager := relayruntime.NewManager(relayruntime.ManagerConfig{
 		RelayServerURL: a.config.RelayServerURL,
@@ -275,14 +286,9 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 	a.debugf("runtime ready: relay=%s instance=%s workspace=%s", a.config.RelayServerURL, a.config.InstanceID, a.config.WorkspaceRoot)
 
-	writeCh := make(chan []byte, 128)
 	errCh := make(chan error, 8)
 	problems := &problemReporter{}
-	commandResponses := newCommandResponseTracker()
-	turnTracker := newRuntimeTurnTracker()
-	var activeChildGeneration int64 = 1
 	shutdownCh := make(chan shutdownRequest, 1)
-	restartCh := make(chan restartRequest, 1)
 	hostExitCh := make(chan struct{}, 1)
 
 	if err := startHostLifetimeWatcher(ctx, a.config, func() {
@@ -295,7 +301,7 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 
 	var client *relayws.Client
-	var activeChild *childSession
+	var native *NativeSession
 	connectedOnce := false
 	client = relayws.NewClient(a.config.RelayServerURL, a.relayHello(), relayws.ClientCallbacks{
 		OnWelcome: func(_ context.Context, welcome agentproto.Welcome) error {
@@ -327,169 +333,17 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 				}
 				return nil
 			}
-			if command.Kind == agentproto.CommandProcessChildRestart {
-				a.debugf("relay child restart command received: command=%s", command.CommandID)
-				if activeChild == nil {
-					return agentproto.ErrorInfo{
-						Code:      "child_restart_not_supported",
-						Layer:     "wrapper",
-						Stage:     "restart_child_launch",
-						Operation: string(agentproto.CommandProcessChildRestart),
-						Message:   "当前 backend 没有可重启的 provider child。",
-						CommandID: command.CommandID,
-					}
-				}
-				request := restartRequest{
-					CommandID:   command.CommandID,
-					CodexResume: agentproto.CloneCodexResumePolicy(command.CodexResume),
-					EmitEvent:   true,
-					ResultCh:    make(chan error, 1),
-				}
-				select {
-				case restartCh <- request:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				select {
-				case err := <-request.ResultCh:
-					return err
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-			a.debugf(
-				"relay command received: command=%s kind=%s thread=%s turn=%s cwd=%s surface=%s inputs=%d",
-				command.CommandID,
-				command.Kind,
-				command.Target.ThreadID,
-				command.Target.TurnID,
-				command.Target.CWD,
-				xutil.FirstNonEmpty(command.Origin.Surface, command.Origin.ChatID),
-				len(command.Prompt.Inputs),
-			)
-			result, err := a.runtime.TranslateCommand(command)
-			if err != nil {
-				a.debugf("relay command translation failed: command=%s err=%v", command.CommandID, err)
-				if problem, ok := err.(agentproto.ErrorInfo); ok {
-					return problem.Normalize()
-				}
-				return agentproto.ErrorInfo{
-					Code:             "translate_command_failed",
-					Layer:            "wrapper",
-					Stage:            "translate_command",
-					Operation:        string(command.Kind),
-					Message:          "wrapper 无法把 relay 命令转换成当前 backend 的 provider 请求。",
-					Details:          err.Error(),
-					SurfaceSessionID: command.Origin.Surface,
-					CommandID:        command.CommandID,
-					ThreadID:         command.Target.ThreadID,
-					TurnID:           command.Target.TurnID,
-				}
-			}
-			if result.Restart != nil {
-				if activeChild == nil {
-					return agentproto.ErrorInfo{
-						Code:             "child_restart_not_supported",
-						Layer:            "wrapper",
-						Stage:            "prepare_child_restart",
-						Operation:        string(command.Kind),
-						Message:          "当前 Claude runtime 无法在不重启 child 的情况下切换到目标会话。",
-						SurfaceSessionID: command.Origin.Surface,
-						CommandID:        command.CommandID,
-						ThreadID:         command.Target.ThreadID,
-						TurnID:           command.Target.TurnID,
-					}
-				}
-				request := restartRequest{
-					CommandID:    command.CommandID,
-					DispatchPlan: &result.Restart.DispatchPlan,
-					EmitEvent:    false,
-					ResultCh:     make(chan error, 1),
-				}
-				select {
-				case restartCh <- request:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				select {
-				case err := <-request.ResultCh:
-					if err != nil {
-						return err
-					}
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				result, err = a.runtime.TranslateCommand(command)
-				if err != nil {
-					if problem, ok := err.(agentproto.ErrorInfo); ok {
-						return problem.Normalize()
-					}
-					return agentproto.ErrorInfo{
-						Code:             "translate_command_failed",
-						Layer:            "wrapper",
-						Stage:            "translate_command",
-						Operation:        string(command.Kind),
-						Message:          "wrapper 无法把 relay 命令转换成当前 backend 的 provider 请求。",
-						Details:          err.Error(),
-						SurfaceSessionID: command.Origin.Surface,
-						CommandID:        command.CommandID,
-						ThreadID:         command.Target.ThreadID,
-						TurnID:           command.Target.TurnID,
-					}
-				}
-				if result.Restart != nil {
-					return agentproto.ErrorInfo{
-						Code:             "command_restart_not_converged",
-						Layer:            "wrapper",
-						Stage:            "translate_command",
-						Operation:        string(command.Kind),
-						Message:          "Claude 会话切换后仍未收敛到目标会话，当前无法继续发送请求。",
-						SurfaceSessionID: command.Origin.Surface,
-						CommandID:        command.CommandID,
-						ThreadID:         command.Target.ThreadID,
-						TurnID:           command.Target.TurnID,
-					}
-				}
-			}
-			a.debugf(
-				"relay command translated: command=%s events=%s phases=%d frames=%s",
-				command.CommandID,
-				summarizeEventKinds(result.Events),
-				len(result.Phases),
-				summarizeFrames(flattenRuntimeCommandPhaseFrames(result.Phases)),
-			)
-			turnTracker.ObserveEvents(result.Events)
-			if len(result.Events) != 0 {
-				if sendErr := client.SendEvents(result.Events); sendErr != nil {
-					return agentproto.ErrorInfoFromError(sendErr, agentproto.ErrorInfo{
-						Code:             "relay_send_local_command_events_failed",
-						Layer:            "wrapper",
-						Stage:            "translate_command",
-						Operation:        string(command.Kind),
-						Message:          "wrapper 无法把 Claude 本地 catalog/history 事件发送到 relay。",
-						Retryable:        true,
-						SurfaceSessionID: command.Origin.Surface,
-						CommandID:        command.CommandID,
-						ThreadID:         command.Target.ThreadID,
-						TurnID:           command.Target.TurnID,
-					})
-				}
-			}
-			if err := executeCommandPhases(ctx, writeCh, commandResponses, command.CommandID, result.Phases, a.debugf); err != nil {
-				return err
-			}
-			turnTracker.ObserveCommand(command)
-			return nil
+			return native.Send(ctx, command)
 		},
 	})
 	problems.SetClient(client)
 	client.SetRawLogger(rawLogger)
 
-	activeChild, err = a.runtime.Launch(ctx, a, rawLogger, problems.Emit)
+	native, err = a.startNativeSession(ctx, NativeSessionOptions{Events: client, Stdout: stdout, Stderr: stderr, RawLogger: rawLogger, ReportProblem: problems.Emit})
 	if err != nil {
 		return 1, err
 	}
-	startChildSessionIO(ctx, activeChild, stdout, stderr, writeCh, a.runtime, client, commandResponses, turnTracker, &activeChildGeneration, 1, errCh, a.debugf, rawLogger, problems.Emit)
+	defer native.Close(context.Background())
 
 	go func() {
 		if err := runRelayClient(ctx, a.config.RelayServerURL, client, manager, func() bool { return connectedOnce }); err != nil && err != context.Canceled {
@@ -497,20 +351,13 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		}
 	}()
 
-	if activeChild != nil {
-		go stdinLoop(ctx, stdin, writeCh, a.runtime, client, errCh, a.debugf, rawLogger, problems.Emit)
-	}
+	go native.ForwardInput(ctx, stdin)
 
 	for {
-		var waitErrCh <-chan error
-		if activeChild != nil {
-			waitErrCh = activeChild.waitErr
-		}
+
 		select {
-		case err := <-waitErrCh:
-			waitForSessionStdoutStopped(activeChild, wrapperChildWaitTimeout)
-			closeChildSessionPipes(activeChild)
-			emitRuntimeExitReconciliation(client, turnTracker, err, problems.Emit)
+		case <-native.Done():
+			err := native.Err()
 			drainAndCloseRelayClient(client, problems.Emit)
 			if err == nil {
 				return 0, nil
@@ -521,33 +368,24 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 			return 1, err
 		case err := <-errCh:
 			drainAndCloseRelayClient(client, problems.Emit)
-			stopChildSession(activeChild, a.debugf)
+			_ = native.Close(context.Background())
 			if err == nil || err == context.Canceled {
 				return 0, nil
 			}
 			return 1, err
 		case request := <-shutdownCh:
 			a.debugf("wrapper shutdown requested by daemon: command=%s", request.CommandID)
-			stopChildSession(activeChild, a.debugf)
+			_ = native.Close(context.Background())
 			drainAndCloseRelayClient(client, problems.Emit)
 			return 0, nil
-		case request := <-restartCh:
-			a.debugf("wrapper child restart requested by daemon: command=%s", request.CommandID)
-			nextGeneration := atomic.LoadInt64(&activeChildGeneration) + 1
-			nextChild, err := a.restartChildSession(ctx, request, activeChild, stdout, stderr, writeCh, client, commandResponses, turnTracker, &activeChildGeneration, nextGeneration, errCh, rawLogger, problems.Emit)
-			if nextChild != nil {
-				activeChild = nextChild
-			}
-			request.ResultCh <- err
-			close(request.ResultCh)
 		case <-hostExitCh:
 			a.debugf("wrapper shutdown requested by host exit: lifetime=%s parentPid=%d", a.config.Lifetime, a.config.ParentPID)
-			stopChildSession(activeChild, a.debugf)
+			_ = native.Close(context.Background())
 			drainAndCloseRelayClient(client, problems.Emit)
 			return 0, nil
 		case <-ctx.Done():
 			drainAndCloseRelayClient(client, problems.Emit)
-			stopChildSession(activeChild, a.debugf)
+			_ = native.Close(context.Background())
 			return 0, ctx.Err()
 		}
 	}

@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-05`
-> Summary: 同步团队节点的运行隔离、按连接运行快照恢复、会话回写 fencing、升级延期及本地/远端共用恢复合同。
+> Summary: 记录远程面状态、团队共用原生执行、目录隔离与迁移、快照引用生命周期及有界续接；保持连接、队列和源发布一致性。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -13,6 +13,8 @@
 2026-08-13 #887 补充：detached review 不再把普通聊天框输入自动路由到 review thread。ready 结果卡显式提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`；只有第一个动作会开启一次性纯文字 capture，其他普通文字、图片、文件均被 Review overlay gate 拦截。
 
 ## 1. 文档定位
+
+2026-12-05 补充（团队执行统一与恢复审计）：Hub wrapper 与 Edge 共用 NativeSession；子进程 exit 0 和 assistant 消息完成不足以判定 turn 完成。缺失真实终态按明确协议错误保留会话/产物并对同 inbox 有界续接，不释放后重放未知工具动作。默认工作区统一串行角色与隔离任务作用域；旧远端共享目录完整复制至各项目副本、保留原目录，仅迁移一次。当前 Seed 按项目引用保活，旧 Seed 最后释放后重新起算 24 小时；历史缺包可从权威源自动重建，缓存可用时继续运行。具体合同及兼容边界见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 
 2026-12-04 补充（团队节点执行与恢复）：当前合同详见 [团队本地与跨机器运行合同](./team-node-runtime-contracts.md)。角色长期目录与项目笔记保持稳定；常驻提示、令牌、模型临时配置和 `teamctl` 启动器按 `run_id` 隔离，避免并行项目互相覆盖。角色切换后端/节点时，保存与旧会话清理同一事务提交；迟到完成仍需核对当前后端、节点、任务所有者或 DM 会话代次，不能重新写回被清理的会话。
 

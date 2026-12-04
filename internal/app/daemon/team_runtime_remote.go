@@ -198,6 +198,12 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 
 	tr := r.app.activeTeamRuntime()
 	if tr != nil && tr.Store != nil {
+		if !req.IsDirectChat && req.PreviousWorktreePath == "" {
+			path, previousErr := tr.Store.LastRunWorkspaceOnNode(ctx, req.ProjectID, req.RoleID, nodeID, req.RunID)
+			if previousErr == nil {
+				req.PreviousWorktreePath = path
+			}
+		}
 		if roleRow, rErr := tr.Store.GetRole(ctx, req.RoleID); rErr == nil {
 			roleName = roleRow.Name
 		}
@@ -222,6 +228,7 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 				if req.WorkspaceIdentity != "" && req.WorkspaceIdentity != team.ProjectWorkspaceIdentity(proj) {
 					return 0, team.ErrWorkspaceChanged
 				}
+				proj = r.app.recoverProjectSeedLocked(ctx, proj)
 				synced := false
 				if team.NormalizeNodeID(proj.PrimaryWorkspaceNodeID) == team.LocalNodeID && strings.TrimSpace(proj.WorkspaceRoot) != "" {
 					if isLocalDirGitRepo(ctx, proj.WorkspaceRoot) && nh.GitRelay() != nil {
@@ -288,6 +295,9 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		RunID:                req.RunID,
 		ProjectID:            req.ProjectID,
 		TaskID:               req.TaskID,
+		TaskIsolated:         &req.TaskIsolated,
+		ProjectWorkspace:     !req.IsDirectChat,
+		PreviousWorktreePath: req.PreviousWorktreePath,
 		Mode:                 modeLabelForDM(req.IsDirectChat),
 		RoleID:               req.RoleID,
 		RoleName:             roleName,
@@ -324,6 +334,11 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 	}
 	if !req.IsDirectChat && prepRes.WorkDir != "" && tr != nil && tr.Store != nil {
 		if strings.TrimSpace(req.TaskID) != "" && req.TaskIsolated {
+			if prepRes.EffectiveSessionID == "" && req.SessionID != "" {
+				if err := tr.Store.ClearPreparedTaskSession(ctx, req.ProjectID, req.TaskID, req.RoleID, req.SessionID); err != nil {
+					return 0, err
+				}
+			}
 			_ = tr.Store.UpdateTaskWorkspace(ctx, req.TaskID, prepRes.WorkDir, worktreeBranch)
 		} else if strings.TrimSpace(req.ProjectID) != "" && strings.TrimSpace(req.RoleID) != "" {
 			_ = tr.Store.UpdateMemberSessionAndWorktree(ctx, req.ProjectID, req.RoleID, "", prepRes.WorkDir)
@@ -408,6 +423,7 @@ func (r *TeamCarrierRuntime) sendRemotePrompt(ctx context.Context, slot *teamCar
 		RunID:              slot.remoteRunID,
 		ProjectID:          slot.projectID,
 		TaskID:             slot.taskID,
+		TaskIsolated:       &slot.taskIsolated,
 		RoleID:             slot.roleID,
 		Backend:            string(slot.backend),
 		Prompt:             effPrompt,

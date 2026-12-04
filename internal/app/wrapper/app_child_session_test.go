@@ -369,7 +369,7 @@ func TestRestartChildSessionStopsCurrentIOBeforeLaunchingReplacement(t *testing.
 	app := &App{runtime: runtime}
 	writeCh := make(chan []byte, 1)
 	errCh := make(chan error, 1)
-	var activeGeneration int64
+	activeGeneration := childGeneration{current: 1}
 
 	restarted, err := app.restartChildSession(ctx, restartRequest{CommandID: "cmd-restart"}, current, io.Discard, io.Discard, writeCh, nil, newCommandResponseTracker(), newRuntimeTurnTracker(), &activeGeneration, 2, errCh, nil, nil)
 	if err != nil {

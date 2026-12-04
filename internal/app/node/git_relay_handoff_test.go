@@ -154,3 +154,95 @@ func TestNodeGitFetchFailureContinuesCachedWorkspaceAndReportsStaleness(t *testi
 		t.Fatal("first run without source or cache should fail")
 	}
 }
+
+func TestExplicitSerialIsolationKeepsRoleWorktreeAcrossTaskIDs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tmp, store, srv, _, relay := setupNodeTestHub(t, ctx)
+	cfg := registerTestNodeConfig(t, ctx, store, srv, tmp, "serial-workspace-node")
+	if _, err := relay.EnsureBareRepo(ctx, "project"); err != nil {
+		t.Fatal(err)
+	}
+	source := remoteGitTestSource(t, ctx, tmp)
+	if _, err := BootstrapRemoteGitRepo(ctx, cfg, team.GitBootstrapRequest{ProjectID: "project", LocalPath: source}); err != nil {
+		t.Fatal(err)
+	}
+	serial := false
+	req := team.PrepareRunRequest{ProjectID: "project", RoleID: "dev", TaskID: "first", TaskIsolated: &serial, WorktreeBranch: "team/project/retained-work"}
+	first, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(first, "unfinished.txt"), []byte("keep next turn"), 0644)
+	req.TaskID = "second"
+	second, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil || second != first {
+		t.Fatalf("serial task changed role workspace: %s %s %v", first, second, err)
+	}
+	assertDefaultFile(t, second, "unfinished.txt", "keep next turn")
+	parallel := true
+	req.TaskIsolated = &parallel
+	req.TaskID = "parallel"
+	req.WorktreeBranch = "team/project/parallel"
+	isolated, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil || isolated == first {
+		t.Fatalf("parallel task did not isolate: %s %v", isolated, err)
+	}
+}
+
+func TestExplicitTaskIsolationWithoutBranchCreatesIndependentGitScopes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tmp, store, srv, _, relay := setupNodeTestHub(t, ctx)
+	cfg := registerTestNodeConfig(t, ctx, store, srv, tmp, "missing-task-branch-node")
+	if _, err := relay.EnsureBareRepo(ctx, "project"); err != nil {
+		t.Fatal(err)
+	}
+	source := remoteGitTestSource(t, ctx, tmp)
+	if _, err := BootstrapRemoteGitRepo(ctx, cfg, team.GitBootstrapRequest{ProjectID: "project", LocalPath: source}); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	req := team.PrepareRunRequest{ProjectID: "project", RoleID: "dev", TaskID: "first", TaskIsolated: &yes}
+	first, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(first, "private.txt"), []byte("first task work"), 0644)
+	req.TaskID = "second"
+	second, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil || second == first {
+		t.Fatalf("explicit tasks without branches shared workspace: %s %s %v", first, second, err)
+	}
+	a, _ := runGitCmd(ctx, first, "symbolic-ref", "--short", "HEAD")
+	b, _ := runGitCmd(ctx, second, "symbolic-ref", "--short", "HEAD")
+	if a == b || a == "" || b == "" {
+		t.Fatalf("tasks without branches shared/detached Git branch: %s %s", a, b)
+	}
+	if _, err := os.Stat(filepath.Join(second, "private.txt")); !os.IsNotExist(err) {
+		t.Fatalf("task saw another task's uncommitted output: %v", err)
+	}
+	req.TaskID = "third"
+	req.WorktreeBranch = "team/project/dev"
+	third, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil || third == first || third == second {
+		t.Fatalf("role branch accidentally disabled explicit task isolation: %s %v", third, err)
+	}
+	c, _ := runGitCmd(ctx, third, "symbolic-ref", "--short", "HEAD")
+	if c == "team/project/dev" || c == a || c == b {
+		t.Fatalf("task retained shared role branch: %s", c)
+	}
+	// Older peers missing the field retain their historical role-branch default.
+	req.TaskIsolated = nil
+	req.WorktreeBranch = ""
+	req.TaskID = "legacy-one"
+	legacyFirst, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.TaskID = "legacy-two"
+	legacySecond, _, err := SyncProjectGitWorktree(ctx, cfg, req)
+	if err != nil || legacyFirst != legacySecond {
+		t.Fatalf("old peer compatibility changed: %s %s %v", legacyFirst, legacySecond, err)
+	}
+}

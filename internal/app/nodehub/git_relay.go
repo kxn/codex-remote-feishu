@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kxn/codex-remote-feishu/internal/app/gitworkspace"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 )
 
@@ -155,29 +154,7 @@ func (g *GitRelay) EnsureBareRepo(ctx context.Context, projectID string) (string
 
 // SeedLocalRepoToRelay pushes local HEAD into the bare relay at `refs/team/base`.
 func (g *GitRelay) SeedLocalRepoToRelay(ctx context.Context, localRepoPath, bareDir string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	revCmd := execlaunch.CommandContext(ctx, "git", "-C", localRepoPath, "rev-parse", "HEAD")
-	headRaw, err := revCmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("resolve local HEAD: %w (%s)", err, strings.TrimSpace(execlaunch.DecodeConsoleOutput(headRaw)))
-	}
-	headSHA := strings.TrimSpace(execlaunch.DecodeConsoleOutput(headRaw))
-	rw := g.projectLock(strings.TrimSuffix(filepath.Base(bareDir), ".git"))
-	rw.Lock()
-	defer rw.Unlock()
-	err = gitworkspace.UpdateTeamSource(ctx, bareDir, func() error {
-		pushCmd := execlaunch.CommandContext(ctx, "git", "-C", localRepoPath, "push", "--force", bareDir, "HEAD:refs/team/base")
-		if out, pushErr := pushCmd.CombinedOutput(); pushErr != nil {
-			return fmt.Errorf("seed bare relay from local repo: %w (%s)", pushErr, strings.TrimSpace(execlaunch.DecodeConsoleOutput(out)))
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return headSHA, nil
+	return g.PublishRepoRefToRelay(ctx, localRepoPath, "HEAD", bareDir, nil)
 }
 
 // MountRoutes mounts authenticated Git Smart HTTP endpoints on mux.

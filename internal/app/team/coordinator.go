@@ -13,36 +13,37 @@ import (
 )
 
 type CarrierLaunchRequest struct {
-	InstanceID          string
-	ProjectID           string
-	RoleID              string
-	TaskID              string
-	TaskIsolated        bool
-	RunID               string
-	NodeID              string
-	ModelSource         string
-	LocalProfileName    string
-	HubProviderID       string
-	PreviousSessionNode string
-	WorkspaceIdentity   string
-	Backend             agentproto.Backend
-	ModelProfile        string
-	WorktreePath        string
-	GitBranch           string
-	SessionID           string
-	IsFreshSession      bool
-	AttachmentsJSON     string
-	ToolBaseURL         string
-	ToolToken           string
-	TokenFilePath       string
-	TeamctlPath         string
-	TeamBinDir          string
-	TeamHomeDir         string
-	RoleHomeDir         string
-	IsDirectChat        bool
-	RecycleReason       string
-	StandingPrompt      string
-	Prompt              string
+	InstanceID           string
+	ProjectID            string
+	RoleID               string
+	TaskID               string
+	TaskIsolated         bool
+	RunID                string
+	NodeID               string
+	ModelSource          string
+	LocalProfileName     string
+	HubProviderID        string
+	PreviousSessionNode  string
+	WorkspaceIdentity    string
+	PreviousWorktreePath string
+	Backend              agentproto.Backend
+	ModelProfile         string
+	WorktreePath         string
+	GitBranch            string
+	SessionID            string
+	IsFreshSession       bool
+	AttachmentsJSON      string
+	ToolBaseURL          string
+	ToolToken            string
+	TokenFilePath        string
+	TeamctlPath          string
+	TeamBinDir           string
+	TeamHomeDir          string
+	RoleHomeDir          string
+	IsDirectChat         bool
+	RecycleReason        string
+	StandingPrompt       string
+	Prompt               string
 }
 
 type CarrierRuntime interface {
@@ -559,35 +560,36 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 
 	prevSessionNode := previousRunSessionNode(member, taskPtr, execCtx.taskIsolated)
 	pid, err := c.runtime.Launch(ctx, CarrierLaunchRequest{
-		InstanceID:          instanceID,
-		ProjectID:           project.ID,
-		RoleID:              role.ID,
-		TaskID:              msg.TaskID,
-		TaskIsolated:        execCtx.taskIsolated,
-		RunID:               run.ID,
-		NodeID:              targetNodeID,
-		ModelSource:         NormalizeModelSource(role.ModelSource),
-		LocalProfileName:    role.LocalProfileName,
-		HubProviderID:       role.HubProviderID,
-		PreviousSessionNode: prevSessionNode,
-		WorkspaceIdentity:   ProjectWorkspaceIdentity(project),
-		Backend:             backend,
-		ModelProfile:        role.ModelProfile,
-		WorktreePath:        worktreePath,
-		GitBranch:           execCtx.gitBranch,
-		SessionID:           sessionID,
-		IsFreshSession:      isFreshSession,
-		AttachmentsJSON:     msg.AttachmentsJSON,
-		ToolBaseURL:         c.toolBaseURL(),
-		ToolToken:           token,
-		TokenFilePath:       tokenFilePath,
-		TeamctlPath:         c.cfg.TeamctlPath,
-		TeamBinDir:          teamBinDir,
-		TeamHomeDir:         teamHomeDir,
-		RoleHomeDir:         roleHomeDir,
-		RecycleReason:       recycleReason,
-		StandingPrompt:      standingPrompt,
-		Prompt:              prompt,
+		InstanceID:           instanceID,
+		ProjectID:            project.ID,
+		RoleID:               role.ID,
+		TaskID:               msg.TaskID,
+		TaskIsolated:         execCtx.taskIsolated,
+		RunID:                run.ID,
+		NodeID:               targetNodeID,
+		ModelSource:          NormalizeModelSource(role.ModelSource),
+		LocalProfileName:     role.LocalProfileName,
+		HubProviderID:        role.HubProviderID,
+		PreviousSessionNode:  prevSessionNode,
+		WorkspaceIdentity:    ProjectWorkspaceIdentity(project),
+		PreviousWorktreePath: previousRunWorkspace(member, taskPtr, execCtx.taskIsolated, targetNodeID),
+		Backend:              backend,
+		ModelProfile:         role.ModelProfile,
+		WorktreePath:         worktreePath,
+		GitBranch:            execCtx.gitBranch,
+		SessionID:            sessionID,
+		IsFreshSession:       isFreshSession,
+		AttachmentsJSON:      msg.AttachmentsJSON,
+		ToolBaseURL:          c.toolBaseURL(),
+		ToolToken:            token,
+		TokenFilePath:        tokenFilePath,
+		TeamctlPath:          c.cfg.TeamctlPath,
+		TeamBinDir:           teamBinDir,
+		TeamHomeDir:          teamHomeDir,
+		RoleHomeDir:          roleHomeDir,
+		RecycleReason:        recycleReason,
+		StandingPrompt:       standingPrompt,
+		Prompt:               prompt,
 	})
 	if err != nil {
 		if errors.Is(err, ErrWorkspaceChanged) {

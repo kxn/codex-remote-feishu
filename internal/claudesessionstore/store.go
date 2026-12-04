@@ -23,6 +23,7 @@ const (
 )
 
 type RuntimeStateSnapshot struct {
+	ConfigDir            string
 	SessionID            string
 	CWD                  string
 	Model                string
@@ -119,7 +120,7 @@ func ListSessionMeta(workspaceRoot string, includeAll bool) ([]SessionMeta, erro
 }
 
 func listSessionThreads(workspaceRoot string, includeAll bool, runtime RuntimeStateSnapshot) ([]agentproto.ThreadSnapshotRecord, error) {
-	dirs, strictWorkspaceFilter, err := sessionProjectDirs(workspaceRoot, includeAll)
+	dirs, strictWorkspaceFilter, err := sessionProjectDirs(workspaceRoot, includeAll, runtime.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
@@ -220,8 +221,8 @@ func buildSessionThreadSnapshot(meta claudeSessionMeta, runtime RuntimeStateSnap
 	}
 }
 
-func sessionProjectDirs(workspaceRoot string, includeAll bool) ([]string, bool, error) {
-	projectsDir := claudeProjectsDir()
+func sessionProjectDirs(workspaceRoot string, includeAll bool, configDirs ...string) ([]string, bool, error) {
+	projectsDir := claudeProjectsDir(configDirs...)
 	if projectsDir == "" {
 		return nil, false, nil
 	}
@@ -257,8 +258,14 @@ func sessionProjectDirs(workspaceRoot string, includeAll bool) ([]string, bool, 
 	return all, true, nil
 }
 
-func claudeProjectsDir() string {
-	configDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+func claudeProjectsDir(configDirs ...string) string {
+	configDir := ""
+	if len(configDirs) > 0 {
+		configDir = strings.TrimSpace(configDirs[0])
+	}
+	if configDir == "" {
+		configDir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
 	if configDir == "" {
 		home := claudeutil.ClaudeHomeDir()
 		if home == "" {
