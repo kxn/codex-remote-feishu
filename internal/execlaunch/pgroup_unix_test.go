@@ -40,3 +40,56 @@ func TestPrepareHeadlessProcessTreeKillsGrandchildrenOnCleanup(t *testing.T) {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	t.Fatalf("grandchild pid %d still alive after cleanup", pid)
 }
+
+func TestPrepareHeadlessProcessTreeKillsDetachedSessionGrandchildren(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "setsid_child.pid")
+	script := fmt.Sprintf(`
+if command -v setsid >/dev/null 2>&1; then
+  setsid sh -c 'echo $$ > %q; exec sleep 30' </dev/null >/dev/null 2>&1 &
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import os,time; os.setsid(); open(%q,"w").write(str(os.getpid())); time.sleep(30)' </dev/null >/dev/null 2>&1 &
+else
+  sh -c 'echo $$ > %q; exec sleep 30' </dev/null >/dev/null 2>&1 &
+fi
+sleep 30
+`, pidFile, pidFile, pidFile)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := CommandContext(ctx, "sh", "-c", script)
+	cleanup := PrepareHeadlessProcessTree(cmd)
+	defer cleanup()
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+
+	var pid int
+	waitPIDDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitPIDDeadline) {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && parsed > 0 {
+				pid = parsed
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if pid <= 0 {
+		cancel()
+		_ = cmd.Wait()
+		t.Fatal("timed out waiting for detached grandchild pid file")
+	}
+
+	cancel()
+	_ = cmd.Wait()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatalf("detached session grandchild pid %d still alive after context cancel", pid)
+}

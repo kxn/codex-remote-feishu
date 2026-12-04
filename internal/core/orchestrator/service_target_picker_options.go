@@ -73,11 +73,18 @@ func (s *Service) targetPickerWorkspaceEntriesForMode(surface *state.SurfaceCons
 	s.mergeWorkspaceSelectionRecencyFromOnlineThreads(surface, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
 	s.mergeWorkspaceSelectionRecencyFromPersistedWorkspaces(surface, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
 
+	currentWorkspaceKey := ""
+	if surface != nil {
+		currentWorkspaceKey = normalizeWorkspaceClaimKey(s.surfaceCurrentWorkspaceKey(surface))
+	}
 	entries := make([]workspaceSelectionEntry, 0, len(visibleWorkspaces))
 	seenWorkspaceKeys := map[string]struct{}{}
 	for workspaceKey := range visibleWorkspaces {
 		workspaceKey = normalizeWorkspaceClaimKey(workspaceKey)
 		if workspaceKey == "" {
+			continue
+		}
+		if isInternalTeamWorkspacePath(workspaceKey) && workspaceKey != currentWorkspaceKey {
 			continue
 		}
 		if _, exists := seenWorkspaceKeys[workspaceKey]; exists {
@@ -238,4 +245,16 @@ func targetPickerDefaultSessionValueFromRoute(surface *state.SurfaceConsoleRecor
 		return targetPickerNewThreadValue
 	}
 	return ""
+}
+
+func isInternalTeamWorkspacePath(workspaceKey string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(workspaceKey), "\\", "/"))
+	normalized = strings.TrimRight(normalized, "/")
+	if normalized == "" {
+		return false
+	}
+	return strings.Contains(normalized, "/team-worktrees/") ||
+		strings.Contains(normalized, "/team-homes/") ||
+		strings.HasSuffix(normalized, "/team-worktrees") ||
+		strings.HasSuffix(normalized, "/team-homes")
 }
