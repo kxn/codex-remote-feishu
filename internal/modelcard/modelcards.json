@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-03T01:46:26Z",
+  "updatedAt": "2026-12-04T03:58:38Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1246,6 +1246,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "deepseek-v4.1-flash-maas",
+      "displayName": "DeepSeek V4.1 Flash",
+      "family": "deepseek-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "doubao-seed-2-0-lite-260428",
       "displayName": "Seed 2.0 Lite",
       "family": "seed-lite",
@@ -2092,6 +2107,21 @@
       "id": "glm-5-3-flash-260828",
       "displayName": "GLM-5.3-Flash",
       "family": "glm-flash",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5-4-261123",
+      "displayName": "GLM-5.4",
+      "family": "glm",
       "contextWindow": 1000000,
       "maxOutputTokens": 131072,
       "vision": true,
@@ -3413,7 +3443,7 @@
       "displayName": "MiniMax-M3",
       "family": "minimax-m",
       "contextWindow": 1048576,
-      "maxOutputTokens": 512000,
+      "maxOutputTokens": 524288,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3428,7 +3458,7 @@
       "displayName": "MiniMax-M3.1-Flash",
       "family": "minimax-m-flash",
       "contextWindow": 1000000,
-      "maxOutputTokens": 512000,
+      "maxOutputTokens": 524288,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3443,7 +3473,22 @@
       "displayName": "MiniMax-M3.1-Flash-Preview",
       "family": "minimax-m-flash",
       "contextWindow": 1000000,
-      "maxOutputTokens": 512000,
+      "maxOutputTokens": 524288,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m4",
+      "displayName": "MiniMax-M4",
+      "family": "minimax-m",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -4340,7 +4385,7 @@
       "family": "glm",
       "contextWindow": 1048576,
       "maxOutputTokens": 128000,
-      "vision": false,
+      "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
         "low",
