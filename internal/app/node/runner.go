@@ -136,6 +136,9 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 	if secret := strings.TrimSpace(m.cfg.NodeSecret); secret != "" {
 		mat.Env = append(mat.Env, "TEAMCTL_NODE_SECRET="+secret)
 	}
+	if projID := strings.TrimSpace(req.ProjectID); projID != "" {
+		mat.Env = append(mat.Env, "TEAMCTL_PROJECT_ID="+projID)
+	}
 	runCtx, cancel := context.WithCancel(parentCtx)
 	entry := &managedRunEntry{
 		info: team.ManagedProcInfo{
@@ -259,7 +262,9 @@ func (m *RunManager) CancelAll() {
 	}
 }
 
-func defaultCLIRunExecutor(ctx context.Context, _ NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+var turnFinishWaitGrace = 2 * time.Second
+
+func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
 	prompt := req.Prompt
 	if strings.TrimSpace(req.SessionID) == "" &&
 		mat.Backend != "claude" &&
@@ -275,6 +280,10 @@ func defaultCLIRunExecutor(ctx context.Context, _ NodeConfig, req team.RunDispat
 	args = append(args, prompt)
 	mergedEnv := append(os.Environ(), mat.Env...)
 	cmd := execlaunch.CommandContextWithEnv(ctx, mat.Binary, mergedEnv, args...)
+	cmd.Stdin = nil
+	cleanupTree := execlaunch.PrepareHeadlessProcessTree(cmd)
+	stderrBuf := newCappedBuffer(64 * 1024)
+	cmd.Stderr = stderrBuf
 	if strings.TrimSpace(req.WorkDir) != "" {
 		cmd.Dir = req.WorkDir
 	}
@@ -285,41 +294,87 @@ func defaultCLIRunExecutor(ctx context.Context, _ NodeConfig, req team.RunDispat
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	defer cleanupTree()
 
-	var outBuf strings.Builder
+	acc := newCLIStreamAccumulator(mat.Backend)
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
-		line := sc.Text()
-		outBuf.WriteString(line)
-		outBuf.WriteByte('\n')
-		if emit != nil {
-			emit(team.RunStreamEvent{
-				RunID:  req.RunID,
-				Kind:   "delta",
-				ItemID: "stdout",
-				Text:   line + "\n",
-			})
+		acc.ConsumeLine(sc.Text(), req.RunID, emit)
+		if acc.TurnFinished() {
+			break
 		}
 	}
-	waitErr := cmd.Wait()
-	text := strings.TrimSpace(outBuf.String())
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+	var (
+		waitErr           error
+		reapedAfterResult bool
+	)
+	if acc.TurnFinished() {
+		timer := time.NewTimer(turnFinishWaitGrace)
+		select {
+		case waitErr = <-waitCh:
+			timer.Stop()
+		case <-timer.C:
+			reapedAfterResult = true
+			appendNodeRunLog(cfg.StateDir, req.RunID, "[runner] process held open after terminal result; cleaned up process group")
+			cleanupTree()
+			select {
+			case waitErr = <-waitCh:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	} else {
+		waitErr = <-waitCh
+	}
+	stderrText := strings.TrimSpace(execlaunch.DecodeConsoleOutput(stderrBuf.Bytes()))
+	if stderrText != "" {
+		appendNodeRunLog(cfg.StateDir, req.RunID, "[stderr] "+stderrText)
+	}
+	text := acc.FinalText()
+	sessionID := acc.SessionID(req.SessionID)
+	if reapedAfterResult && ctx.Err() == nil {
+		if detail := strings.TrimSpace(acc.ErrorSummary()); detail != "" {
+			return &team.RunDispatchResult{
+				RunID:     req.RunID,
+				SessionID: sessionID,
+				FinalText: text,
+				Status:    string(team.RunFailed),
+				Reason:    detail,
+			}, fmt.Errorf("%s", detail)
+		}
+		waitErr = nil
+	}
 	if waitErr != nil {
 		status := string(team.RunFailed)
 		if ctx.Err() == context.Canceled {
 			status = string(team.RunCanceled)
 		}
+		reason := waitErr.Error()
+		detail := strings.TrimSpace(acc.ErrorSummary())
+		if detail == "" && stderrText != "" {
+			detail = strings.TrimSpace(RedactSecrets(stderrText))
+			if len(detail) > 400 {
+				detail = detail[len(detail)-400:]
+			}
+		}
+		if detail != "" {
+			reason = fmt.Sprintf("%s: %s", reason, detail)
+		}
 		return &team.RunDispatchResult{
 			RunID:     req.RunID,
-			SessionID: req.SessionID,
+			SessionID: sessionID,
 			FinalText: text,
 			Status:    status,
-			Reason:    waitErr.Error(),
+			Reason:    reason,
 		}, waitErr
 	}
 	return &team.RunDispatchResult{
 		RunID:     req.RunID,
-		SessionID: req.SessionID,
+		SessionID: sessionID,
 		FinalText: text,
 		Status:    string(team.RunDone),
 	}, nil

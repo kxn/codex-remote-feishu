@@ -86,6 +86,33 @@ func (s *Store) ClearMemberSession(ctx context.Context, projectID, roleID string
 	})
 }
 
+// ClearRoleSessions invalidates native session IDs across all projects and non-terminal tasks
+// for a role whose backend or node binding changed.
+func (s *Store) ClearRoleSessions(ctx context.Context, roleID string) error {
+	if s == nil || strings.TrimSpace(roleID) == "" {
+		return nil
+	}
+	rid := strings.TrimSpace(roleID)
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE project_members
+			SET native_session_id = '',
+			    session_turn_count = 0,
+			    session_started_at = ''
+			WHERE role_id = ?
+		`, rid); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+			UPDATE tasks
+			SET native_session_id = ''
+			WHERE assignee_role_id = ?
+			  AND status NOT IN ('done', 'failed', 'canceled')
+		`, rid)
+		return err
+	})
+}
+
 // ShouldRecycleSessionWithUsage aligns with Raft RFC 070 wake_recycle:
 // recycle when prompt cache has expired AND retained token volume is large,
 // or when context pressure/turn/age hard caps are reached.

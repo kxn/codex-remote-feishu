@@ -416,9 +416,14 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	stateDir := c.resolveStateDir()
 	roleHome := ""
 	var kit team.RoleKitSnapshot
+	if stateDir != "" {
+		kit = team.InspectRoleKit(stateDir, role.ID)
+	}
 	if !isRemote {
 		roleHome, _ = team.EnsureRoleKitDirs(stateDir, role.ID)
-		kit = team.InspectRoleKit(stateDir, role.ID)
+		if stateDir != "" {
+			kit = team.InspectRoleKit(stateDir, role.ID)
+		}
 	}
 	rec := c.loadEffectiveSessionRecord(role, sessionKey)
 	workDir := c.effectiveWorkDirForRole(role, roleHome, rec)
@@ -461,7 +466,8 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	}
 	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDirLabel)
 	if isRemote {
-		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`", nodeLabel)
+		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`\n", nodeLabel)
+		fmt.Fprintf(&b, "- 已同步专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
 	} else {
 		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
 		fmt.Fprintf(&b, "- 已装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
@@ -614,15 +620,19 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	rec := c.loadEffectiveSessionRecord(role, sessionKey)
 	workDir := c.effectiveWorkDirForRole(role, roleHome, rec)
 
+	kitHome := roleHome
+	if isRemote && stateDir != "" {
+		kitHome = team.RoleHomeDir(stateDir, role.ID)
+	}
 	isFresh := strings.TrimSpace(rec.NativeSessionID) == ""
-	standingPrompt := team.BuildRoleDMSystemPrompt(role, roleHome, workDir)
+	standingPrompt := team.BuildRoleDMSystemPromptForNode(role, kitHome, workDir, isRemote)
 
 	var promptBuf strings.Builder
 	if isFresh {
 		if backend == agentproto.BackendOpenCode && standingPrompt != "" {
 			fmt.Fprintf(&promptBuf, "<standing-instructions>\n%s\n</standing-instructions>\n\n", standingPrompt)
 		}
-		if memBlock := c.buildRoleDMStartupMemoryBlock(role.ID, roleHome); memBlock != "" {
+		if memBlock := c.buildRoleDMStartupMemoryBlock(role.ID, kitHome); memBlock != "" {
 			promptBuf.WriteString(memBlock)
 			promptBuf.WriteString("\n\n")
 		}
@@ -747,6 +757,7 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		if sameSessionGen {
 			c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 				r.NodeID = team.NormalizeNodeID(role.NodeID)
+				r.Backend = strings.ToLower(strings.TrimSpace(string(backend)))
 				if result.sessionID != "" {
 					r.NativeSessionID = result.sessionID
 				}

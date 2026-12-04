@@ -755,6 +755,13 @@ func (c *Coordinator) checkDueReminders(ctx context.Context) {
 				taskID = t.ID
 			}
 		}
+		if taskID != "" {
+			task, tErr := c.store.GetTask(ctx, taskID)
+			if tErr != nil || IsTerminalTaskStatus(task.Status) {
+				_, _ = c.reminders.Cancel(rem.ID, rem.ProjectID, rem.RoleID, true)
+				continue
+			}
+		}
 		taskID = resolveInboxTaskBinding(ctx, c.store, rem.ProjectID, rem.RoleID, taskID)
 		_, inserted, enqErr := c.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("reminder:%s:%d", rem.ID, item.FireSeq),

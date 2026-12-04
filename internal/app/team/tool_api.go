@@ -1,6 +1,7 @@
 package team
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,7 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 				writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "team coordinator is not initialized")
 				return
 			}
-			caller, status, code, msg := authenticateCaller(r.Context(), coord, r.Header.Get("Authorization"))
+			caller, status, code, msg := authenticateCaller(r.Context(), coord, r.Header.Get("Authorization"), r)
 			if status != 0 {
 				writeJSONError(w, status, code, msg)
 				return
@@ -68,6 +69,9 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	}))
 	mux.HandleFunc("POST /api/team/v1/memory/revoke", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
 		handleMemoryRevoke(w, r, coord, caller)
+	}))
+	mux.HandleFunc("GET /api/team/v1/git/info", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
+		handleGitInfo(w, r, coord, caller)
 	}))
 	registerManualRoutes(mux, withCaller)
 	registerRaftToolRoutes(mux, withCaller, coord)
@@ -153,14 +157,40 @@ func classifyToolReadPath(path string) bool {
 		"/api/team/v1/reminder/log",
 		"/api/team/v1/exchange/ls",
 		"/api/team/v1/exchange/get",
-		"/api/team/v1/exchange/stats":
+		"/api/team/v1/exchange/stats",
+		"/api/team/v1/git/info":
 		return true
 	default:
 		return false
 	}
 }
 
-func authenticateCaller(ctx context.Context, coord *Coordinator, authHeader string) (callerContext, int, string, string) {
+func requestHasDiscardDraft(r *http.Request) bool {
+	if r == nil || r.Body == nil || r.Method != http.MethodPost || !classifyToolHeldWritePath(r.URL.Path) {
+		return false
+	}
+	origBody := r.Body
+	peek, err := io.ReadAll(io.LimitReader(origBody, 256*1024))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{
+		Reader: io.MultiReader(bytes.NewReader(peek), origBody),
+		Closer: origBody,
+	}
+	if err != nil || len(peek) == 0 {
+		return false
+	}
+	var probe struct {
+		DiscardDraft string `json:"discard_draft"`
+	}
+	if json.Unmarshal(peek, &probe) != nil {
+		return false
+	}
+	return strings.TrimSpace(probe.DiscardDraft) != ""
+}
+
+func authenticateCaller(ctx context.Context, coord *Coordinator, authHeader string, r *http.Request) (callerContext, int, string, string) {
 	const prefix = "Bearer "
 	if len(authHeader) <= len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
 		return callerContext{}, http.StatusUnauthorized, "unauthorized", "missing bearer token"
@@ -190,11 +220,20 @@ func authenticateCaller(ctx context.Context, coord *Coordinator, authHeader stri
 	}
 	var taskPtr *Task
 	if auth.TaskID != "" {
+		urlPath := ""
+		if r != nil && r.URL != nil {
+			urlPath = r.URL.Path
+		}
 		task, err := coord.store.GetTask(ctx, auth.TaskID)
 		if err != nil || task.SpecVersion != auth.SpecVersion || IsTerminalTaskStatus(task.Status) {
-			return callerContext{}, http.StatusConflict, "run_superseded", "task spec changed or task already terminal"
+			if err == nil && (classifyToolReadPath(urlPath) || requestHasDiscardDraft(r)) {
+				taskPtr = &task
+			} else {
+				return callerContext{}, http.StatusConflict, "run_superseded", "task spec changed or task already terminal"
+			}
+		} else {
+			taskPtr = &task
 		}
-		taskPtr = &task
 	}
 	return callerContext{
 		Auth:    auth,
@@ -317,6 +356,12 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		enqueueTaskAnchorSync(r.Context(), coord, caller.Role.GatewayID, caller.Project, updated)
 	}
 	notifyTarget := resolveTaskCompletionNotifyRole(r.Context(), coord.store, caller, updated)
+	if updated.Status == TaskReview || IsTerminalTaskStatus(updated.Status) {
+		_, _ = coord.store.CancelPendingTaskInboxForRole(r.Context(), caller.Project.ID, updated.ID, caller.Role.ID)
+	}
+	if IsTerminalTaskStatus(updated.Status) && coord.reminders != nil {
+		coord.reminders.CancelByTask(caller.Project.ID, updated.ID, workroomTarget, "task_"+string(updated.Status))
+	}
 	var gitReport string
 	var allTasks []Task
 	if updated.Status == TaskReview || updated.Status == TaskDone {
@@ -345,7 +390,7 @@ func handleTaskUpdate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		}
 		allClosed = openCount == 0
 		if allClosed {
-			closureReminder = "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to #group --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
+			closureReminder = "\n\n【项目终局收口提醒】当前项目下全部任务均已进入终态。请核查验收证据后，务必使用 `teamctl msg send --to '#group' --card --title \"✅ <标题>\" --subtitle \"<一句话结论>\" --theme success --mention-owner` 在主群最底部向人类发出最终总结卡片（若有验收通过的关键验证截图或最终成品包，可一并附 `--image`/`--file`），发完即结束本轮。"
 		}
 	}
 	if notifyTarget != "" {
@@ -799,4 +844,44 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 		"error":   code,
 		"message": message,
 	})
+}
+
+func handleGitInfo(w http.ResponseWriter, _ *http.Request, _ *Coordinator, caller callerContext) {
+	bareDir := strings.TrimSpace(caller.Project.GitRelayBareDir)
+	repoStem := sanitizeGitRelayRepoName(caller.Project.ID)
+	gitRelayEnabled := bareDir != "" && repoStem != ""
+	gitRelayPath := ""
+	if gitRelayEnabled {
+		gitRelayPath = "/api/node/v1/git/" + repoStem + ".git"
+	}
+	taskBranch := ""
+	if caller.Task != nil {
+		taskBranch = strings.TrimSpace(caller.Task.GitBranch)
+	}
+	writeJSONOK(w, map[string]any{
+		"ok":              true,
+		"projectId":       caller.Project.ID,
+		"primaryNodeId":   NormalizeNodeID(caller.Project.PrimaryWorkspaceNodeID),
+		"gitRelayEnabled": gitRelayEnabled,
+		"gitRelayPath":    gitRelayPath,
+		"bareDir":         bareDir,
+		"taskBranch":      taskBranch,
+	})
+}
+
+func sanitizeGitRelayRepoName(projectID string) string {
+	raw := strings.TrimSpace(projectID)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b.WriteByte(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "_")
 }

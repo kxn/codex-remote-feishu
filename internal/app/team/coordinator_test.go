@@ -327,3 +327,110 @@ func TestCoordinatorRequeuesInboxWithoutCrashBreakerOnUpgrade(t *testing.T) {
 		t.Fatalf("expected dispatch to succeed after upgrade finishes, got (%d, %v)", n, err)
 	}
 }
+
+func TestStopAllActiveRunsRequeuesInterruptedWorkForRestart(t *testing.T) {
+	store := openTestStore(t)
+	proj, _, eng := seedTestProject(t, store)
+	wsMgr := NewWorkspaceManager(t.TempDir())
+	tokens := NewTokenRegistry()
+	rt := &fakeCarrierRuntime{}
+	coord := NewCoordinator(store, nil, wsMgr, tokens, rt, CoordinatorConfig{
+		ToolBaseURL: "http://127.0.0.1:9999",
+		TeamctlPath: "/usr/local/bin/codex-remote",
+	})
+	ctx := context.Background()
+
+	task, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID:   proj.ID,
+		Title:       "Graceful restart requeue",
+		Description: "continue interrupted work",
+		OwnerRoleID: eng.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("expected initial dispatch (1, nil), got (%d, %v)", n, err)
+	}
+
+	coord.StopAllActiveRuns(ctx, "daemon_shutdown")
+
+	if pending := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); pending != 1 {
+		t.Fatalf("expected interrupted inbox requeued to pending after StopAllActiveRuns, got %d", pending)
+	}
+	rep, err := store.RecoverOnStartup(ctx, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.RequeuedTasks != 1 {
+		t.Fatalf("expected RecoverOnStartup to reset running task with requeued inbox, got %+v", rep)
+	}
+	gotTask, err := store.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotTask.Status != TaskPending {
+		t.Fatalf("expected task reset to pending after restart, got %s", gotTask.Status)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("expected interrupted work to re-dispatch immediately after restart, got (%d, %v)", n, err)
+	}
+}
+
+func TestClaimNextInboxBlocksTaskRunWhileUnscopedRoleRunActive(t *testing.T) {
+	store := openTestStore(t)
+	proj, _, eng := seedTestProject(t, store)
+	eng.MaxConcurrency = 3
+	if _, err := store.UpsertRole(context.Background(), eng); err != nil {
+		t.Fatal(err)
+	}
+	wsMgr := NewWorkspaceManager(t.TempDir())
+	tokens := NewTokenRegistry()
+	rt := &fakeCarrierRuntime{}
+	coord := NewCoordinator(store, nil, wsMgr, tokens, rt, CoordinatorConfig{
+		ToolBaseURL: "http://127.0.0.1:9999",
+		TeamctlPath: "/usr/local/bin/codex-remote",
+	})
+	ctx := context.Background()
+
+	// 1. Dispatch an unscoped (task_id="") run for eng first.
+	if _, _, err := store.EnqueueInbox(ctx, InboxMessage{
+		DedupKey:     "msg:unscoped:1",
+		ProjectID:    proj.ID,
+		TargetRoleID: eng.ID,
+		Content:      "general reply",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("expected unscoped run launch (1, nil), got (%d, %v)", n, err)
+	}
+	rt.mu.Lock()
+	unscopedRun := rt.launches[0]
+	rt.mu.Unlock()
+
+	// 2. While unscoped run is still running, taskA and taskB for the same role must NOT launch concurrently.
+	taskA, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID: proj.ID, Title: "Task A", Description: "A", OwnerRoleID: eng.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskB, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID: proj.ID, Title: "Task B", Description: "B", OwnerRoleID: eng.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("expected active unscoped run to block task runs, got (%d, %v)", n, err)
+	}
+
+	// 3. Complete unscoped run -> taskA and taskB still launch concurrently (MaxConcurrency=3).
+	if err := coord.HandleCarrierTurnCompleted(ctx, unscopedRun.RunID, "sess-unscoped", RunDone, "completed"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 2 {
+		t.Fatalf("expected taskA=%s and taskB=%s to dispatch concurrently after unscoped exit, got (%d, %v)", taskA.ID, taskB.ID, n, err)
+	}
+}

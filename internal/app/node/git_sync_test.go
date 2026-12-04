@@ -133,6 +133,9 @@ func TestPureRemoteGitBootstrapSyncVerifyAndZeroSecretConfig(t *testing.T) {
 	if err != nil || string(gotApp) != "v1 remote\n" {
 		t.Fatalf("NodeB app.txt=%q err=%v", string(gotApp), err)
 	}
+	if _, rErr := runGitCmd(ctx, prepB.WorkDir, "rev-parse", "--verify", "refs/remotes/origin/base"); rErr != nil {
+		t.Fatalf("expected mirror fetch to populate refs/remotes/origin/base: %v", rErr)
+	}
 
 	// Verify git command runner inside synced worktree.
 	vRes, err := RunGitVerify(ctx, team.GitVerifyRequest{
@@ -276,5 +279,119 @@ func TestNonGitSeedAndPreviewFetchWithExchangeFallback(t *testing.T) {
 	}
 	if fetchRes.Items[2].Status != "too_large" || fetchRes.Items[2].ExchangeID == "" {
 		t.Fatalf("item[2]=%#v, want too_large with ExchangeID", fetchRes.Items[2])
+	}
+}
+
+func TestSyncProjectGitWorktreePreservesBranchCommitsAcrossRoleAndTaskRuns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tmp, store, srv, _, relay := setupNodeTestHub(t, ctx)
+	cfgA := registerTestNodeConfig(t, ctx, store, srv, tmp, "node-a")
+	const projID = "proj-rework-branch"
+	if _, err := relay.EnsureBareRepo(ctx, projID); err != nil {
+		t.Fatalf("EnsureBareRepo: %v", err)
+	}
+
+	repoA := filepath.Join(tmp, "repo-init")
+	if _, err := runGitCmd(ctx, "", "init", repoA); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runGitCmd(ctx, repoA, "config", "user.email", "a@example.com")
+	_, _ = runGitCmd(ctx, repoA, "config", "user.name", "NodeA")
+	if err := os.WriteFile(filepath.Join(repoA, "README.md"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runGitCmd(ctx, repoA, "add", "README.md")
+	if _, err := runGitCmd(ctx, repoA, "commit", "-m", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BootstrapRemoteGitRepo(ctx, cfgA, team.GitBootstrapRequest{ProjectID: projID, LocalPath: repoA}); err != nil {
+		t.Fatalf("BootstrapRemoteGitRepo: %v", err)
+	}
+
+	// Simulate Task #1 on role-scoped branch, commit & push.
+	roleBranch := "team/" + projID + "/role_design"
+	prep1, err := PrepareRunContext(ctx, cfgA, team.PrepareRunRequest{
+		ProjectID:      projID,
+		TaskID:         "task_1",
+		Mode:           "team",
+		RoleID:         "role_design",
+		Backend:        "claude",
+		WorkspaceKind:  "git",
+		WorktreeBranch: roleBranch,
+		RoleToken:      "tok-1",
+		HubTeamAPIURL:  srv.BaseURL(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRunContext task_1: %v", err)
+	}
+	_, _ = runGitCmd(ctx, prep1.WorkDir, "config", "user.email", "d@example.com")
+	_, _ = runGitCmd(ctx, prep1.WorkDir, "config", "user.name", "Design")
+	if err := os.WriteFile(filepath.Join(prep1.WorkDir, "spec.md"), []byte("spec v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runGitCmd(ctx, prep1.WorkDir, "add", "spec.md")
+	if _, err := runGitCmd(ctx, prep1.WorkDir, "commit", "-m", "spec v1"); err != nil {
+		t.Fatal(err)
+	}
+	specCommit, _ := runGitCmd(ctx, prep1.WorkDir, "rev-parse", "HEAD")
+	if err := PushWorktreeBranchToRelay(ctx, cfgA, projID, prep1.WorkDir, roleBranch); err != nil {
+		t.Fatalf("PushWorktreeBranchToRelay: %v", err)
+	}
+
+	// Simulate room wakeup (TaskID == "") AND Task #2 rework on the same roleBranch.
+	prepWake, err := PrepareRunContext(ctx, cfgA, team.PrepareRunRequest{
+		ProjectID:     projID,
+		TaskID:        "",
+		Mode:          "team",
+		RoleID:        "role_design",
+		Backend:       "claude",
+		WorkspaceKind: "git",
+		RoleToken:     "tok-2",
+		HubTeamAPIURL: srv.BaseURL(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRunContext room wakeup: %v", err)
+	}
+	if prepWake.ResolvedWorktreeSHA != specCommit {
+		t.Fatalf("room wakeup SHA=%q, want %q (must preserve task_1 commit)", prepWake.ResolvedWorktreeSHA, specCommit)
+	}
+
+	prep2, err := PrepareRunContext(ctx, cfgA, team.PrepareRunRequest{
+		ProjectID:      projID,
+		TaskID:         "task_2",
+		Mode:           "team",
+		RoleID:         "role_design",
+		Backend:        "claude",
+		WorkspaceKind:  "git",
+		WorktreeBranch: roleBranch,
+		RoleToken:      "tok-3",
+		HubTeamAPIURL:  srv.BaseURL(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRunContext task_2 rework: %v", err)
+	}
+	if prep2.ResolvedWorktreeSHA != specCommit {
+		t.Fatalf("task_2 SHA=%q, want %q", prep2.ResolvedWorktreeSHA, specCommit)
+	}
+
+	// Also verify distinct worktree for task-scoped branch collides safely via sibling detach.
+	prepTaskX, err := PrepareRunContext(ctx, cfgA, team.PrepareRunRequest{
+		ProjectID:      projID,
+		TaskID:         "task_x",
+		Mode:           "team",
+		RoleID:         "role_qa",
+		Backend:        "codex",
+		WorkspaceKind:  "git",
+		WorktreeBranch: roleBranch,
+		RoleToken:      "tok-4",
+		HubTeamAPIURL:  srv.BaseURL(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRunContext qa sharing roleBranch: %v", err)
+	}
+	if prepTaskX.ResolvedWorktreeSHA != specCommit {
+		t.Fatalf("task_x QA SHA=%q, want %q", prepTaskX.ResolvedWorktreeSHA, specCommit)
 	}
 }

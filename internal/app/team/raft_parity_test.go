@@ -270,6 +270,55 @@ func TestR5LiveStallEvaluationAndCoordinatorRecovery(t *testing.T) {
 	}
 }
 
+func TestRecordRunPhasePreventsRemoteLiveStall(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	proj, _, eng := seedTestProject(t, store)
+
+	var muNow sync.Mutex
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	rt := &fakeCarrierRuntime{}
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), rt, CoordinatorConfig{
+		Now: func() time.Time {
+			muNow.Lock()
+			defer muNow.Unlock()
+			return now
+		},
+		StopTimeout: 50 * time.Millisecond,
+		LiveStall:   LiveStallConfig{StdinStallTimeout: 40 * time.Millisecond, NonStdinStallTimeout: 80 * time.Millisecond, MaxRestarts: 2},
+		Guards:      GuardConfig{StallThreshold: time.Hour},
+	})
+
+	runID := "remote-live-phase-1"
+	inbox1, _, _ := store.EnqueueInbox(ctx, InboxMessage{DedupKey: "rphase:1", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "working"})
+	inbox2, _, _ := store.EnqueueInbox(ctx, InboxMessage{DedupKey: "rphase:2", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "pending"})
+	_ = inbox2
+	_, _ = store.CreateRun(ctx, AgentRun{ID: runID, ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-remote-1", Status: RunRunning})
+	coord.mu.Lock()
+	coord.activeRuns[runID] = &activeRunHandle{
+		run:       AgentRun{ID: runID, ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-remote-1", Status: RunRunning},
+		backend:   agentproto.BackendCodex,
+		inboxID:   inbox1.ID,
+		startedAt: now,
+		openTools: map[string]struct{}{},
+		doneCh:    make(chan struct{}),
+	}
+	coord.mu.Unlock()
+
+	muNow.Lock()
+	now = now.Add(30 * time.Millisecond)
+	muNow.Unlock()
+	coord.RecordRunPhase(runID, "执行工具中…")
+
+	muNow.Lock()
+	now = now.Add(25 * time.Millisecond) // 55ms since start > 40ms threshold, but only 25ms since last phase
+	muNow.Unlock()
+	coord.checkLiveStalledRuns(ctx, now)
+	if coord.getActiveRun(runID) == nil {
+		t.Fatalf("expected active remote run with recent RecordRunPhase not to be stopped as stalled_with_work")
+	}
+}
+
 func TestR5RFC070ColdCacheRecycleAndStandingPromptRefresh(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	policy := DefaultSessionRecyclePolicy()
@@ -477,6 +526,53 @@ func TestR5RemindersPersistenceAndCoordinatorFire(t *testing.T) {
 	}
 	if active := coord.Reminders().List(proj.ID, eng.ID, false); len(active) != 0 {
 		t.Fatalf("expected 0 active reminders after cancel, got %+v", active)
+	}
+
+	// Verify terminal task cancels bound reminders and skips due ones cleanly.
+	taskBound, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID: proj.ID, Title: "Bounded Task", Description: "d", OwnerRoleID: eng.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskRef := fmt.Sprintf("#group:#%d", taskBound.TaskNumber)
+	r1, err := coord.Reminders().Schedule(ReminderScheduleRequest{
+		ProjectID: proj.ID, RoleID: eng.ID, Target: taskRef, Message: "check task by target", In: 2 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := coord.Reminders().Schedule(ReminderScheduleRequest{
+		ProjectID: proj.ID, RoleID: eng.ID, Target: "#group", TaskID: taskBound.ID, Message: "check task by TaskID", In: 2 * time.Minute, RepeatEvery: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskTok := coord.Tokens().Issue(RunAuth{RunID: run.ID, ProjectID: proj.ID, RoleID: eng.ID, TaskID: taskBound.ID, SpecVersion: taskBound.SpecVersion})
+	if err := RunCLIWithIO(ctx, []string{"task", "update", "--id", taskBound.ID, "--status", "done", "--summary", "done"}, []string{"TEAMCTL_URL=" + srv.URL, "TEAMCTL_TOKEN=" + taskTok}, nil, &out, &out); err != nil {
+		t.Fatalf("task update done failed: %v out=%s", err, out.String())
+	}
+	if active := coord.Reminders().List(proj.ID, eng.ID, false); len(active) != 0 {
+		t.Fatalf("expected all bound reminders canceled on task done, got %+v (r1=%s r2=%s)", active, r1.ID, r2.ID)
+	}
+
+	// Schedule another reminder targeting the already-done task and advance clock: checkDueReminders must cancel & skip without enqueuing inbox.
+	beforeDueCheck := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID)
+	r3, err := coord.Reminders().Schedule(ReminderScheduleRequest{
+		ProjectID: proj.ID, RoleID: eng.ID, Target: taskRef, Message: "should never fire", In: time.Minute, RepeatEvery: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	muNow.Lock()
+	now = now.Add(2 * time.Minute)
+	muNow.Unlock()
+	coord.checkDueReminders(ctx)
+	if afterInbox := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); afterInbox != beforeDueCheck {
+		t.Fatalf("expected terminal-task reminder NOT to enqueue inbox, got before=%d after=%d", beforeDueCheck, afterInbox)
+	}
+	if active := coord.Reminders().List(proj.ID, eng.ID, false); len(active) != 0 {
+		t.Fatalf("expected due terminal-task reminder %s to be canceled, got %+v", r3.ID, active)
 	}
 }
 

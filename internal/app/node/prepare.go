@@ -265,15 +265,43 @@ func writeTeamctlWrapperShim(binDir string, cfg NodeConfig, hubTeamAPIURL, token
 	}
 	effectiveURL := resolveEffectiveHubTeamAPIURL(cfg.HubBaseURL, hubTeamAPIURL)
 	if runtime.GOOS == "windows" {
-		cmdPath := filepath.Join(binDir, "teamctl.cmd")
-		body := fmt.Sprintf("@echo off\r\nif not defined TEAMCTL_URL set \"TEAMCTL_URL=%s\"\r\nif not defined TEAMCTL_TOKEN_FILE set \"TEAMCTL_TOKEN_FILE=%s\"\r\nif not defined TEAMCTL_NODE_ID set \"TEAMCTL_NODE_ID=%s\"\r\nif not defined TEAMCTL_NODE_SECRET set \"TEAMCTL_NODE_SECRET=%s\"\r\n\"%s\" teamctl %%*\r\n",
-			effectiveURL, tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
-		return atomicfile.Write(cmdPath, []byte(body), 0o700)
+		// Remove legacy .cmd wrapper so cmd.exe CP936 never mangles Chinese argv;
+		// launch a native teamctl.exe binary instead (recognized via argv0).
+		_ = os.Remove(filepath.Join(binDir, "teamctl.cmd"))
+		exePath := filepath.Join(binDir, "teamctl.exe")
+		if err := installTeamctlBinary(exe, exePath); err != nil {
+			return err
+		}
+		return nil
 	}
 	shPath := filepath.Join(binDir, "teamctl")
 	body := fmt.Sprintf("#!/bin/sh\n: \"${TEAMCTL_URL:=%s}\"\n: \"${TEAMCTL_TOKEN_FILE:=%s}\"\n: \"${TEAMCTL_NODE_ID:=%s}\"\n: \"${TEAMCTL_NODE_SECRET:=%s}\"\nexport TEAMCTL_URL TEAMCTL_TOKEN_FILE TEAMCTL_NODE_ID TEAMCTL_NODE_SECRET\nexec %q teamctl \"$@\"\n",
 		effectiveURL, tokenFilePath, cfg.NodeID, cfg.NodeSecret, exe)
 	return atomicfile.Write(shPath, []byte(body), 0o700)
+}
+
+func installTeamctlBinary(srcExe, dstExe string) error {
+	srcInfo, err := os.Stat(srcExe)
+	if err != nil {
+		return fmt.Errorf("stat codex-remote executable for teamctl: %w", err)
+	}
+	if dstInfo, err := os.Stat(dstExe); err == nil {
+		if os.SameFile(srcInfo, dstInfo) {
+			return nil
+		}
+		if dstInfo.Size() == srcInfo.Size() && dstInfo.ModTime().Equal(srcInfo.ModTime()) {
+			return nil
+		}
+	}
+	_ = os.Remove(dstExe)
+	if err := os.Link(srcExe, dstExe); err == nil {
+		return nil
+	}
+	data, err := os.ReadFile(srcExe)
+	if err != nil {
+		return fmt.Errorf("read codex-remote executable for teamctl: %w", err)
+	}
+	return atomicfile.Write(dstExe, data, 0o755)
 }
 
 func sanitizeNodeToken(raw, fallback string) string {

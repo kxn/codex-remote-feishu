@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
@@ -135,10 +136,44 @@ func NewTeamOutboxSentHook(store *Store) func(context.Context, OutboxItem, strin
 }
 
 // NewTeamOutboxFailedHook surfaces permanent delivery failures for blocking human
-// decision cards by falling back to a plain-text group prompt so waiting tasks do not stall silently.
+// decision cards and media attachments by falling back to a plain-text prompt so
+// waiting tasks or failed deliveries do not disappear silently.
 func NewTeamOutboxFailedHook(store *Store) func(context.Context, OutboxItem, string) {
 	return func(ctx context.Context, item OutboxItem, errMsg string) {
-		if store == nil || item.MsgKind != OutboxKindCard || strings.TrimSpace(item.ChatID) == "" || strings.TrimSpace(item.GatewayID) == "" {
+		if store == nil || strings.TrimSpace(item.ChatID) == "" || strings.TrimSpace(item.GatewayID) == "" {
+			return
+		}
+		if item.MsgKind == OutboxKindFile || item.MsgKind == OutboxKindImage {
+			var mediaPayload struct {
+				Path      string `json:"path"`
+				LocalPath string `json:"localPath"`
+				TaskID    string `json:"taskId"`
+				RoleID    string `json:"roleId"`
+			}
+			_ = json.Unmarshal([]byte(item.PayloadJSON), &mediaPayload)
+			label := firstNonEmptyTrimmed(mediaPayload.LocalPath, mediaPayload.Path)
+			if base := filepath.Base(label); base != "" && base != "." {
+				label = base
+			}
+			kindLabel := "文件"
+			if item.MsgKind == OutboxKindImage {
+				kindLabel = "图片"
+			}
+			fallbackPayload, _ := json.Marshal(map[string]any{
+				"text":   fmt.Sprintf("⚠️ %s投递失败（%s）：%s", kindLabel, firstNonEmptyTrimmed(label, "附件"), firstNonEmptyTrimmed(errMsg, "发送失败")),
+				"taskId": mediaPayload.TaskID,
+				"roleId": mediaPayload.RoleID,
+			})
+			_, _ = store.EnqueueOutbox(ctx, OutboxItem{
+				GatewayID:   item.GatewayID,
+				ChatID:      item.ChatID,
+				ThreadID:    item.ThreadID,
+				MsgKind:     OutboxKindText,
+				PayloadJSON: string(fallbackPayload),
+			})
+			return
+		}
+		if item.MsgKind != OutboxKindCard {
 			return
 		}
 		var payload outboxCardPayload

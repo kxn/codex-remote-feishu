@@ -107,6 +107,9 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if handled, err := dispatchExchangeCLI(ctx, group, action, rest, baseURL, token, stdout, stderr); handled {
 		return err
 	}
+	if handled, err := dispatchGitCLI(ctx, group, action, rest, baseURL, token, stdout, stderr); handled {
+		return err
+	}
 
 	switch {
 	case group == "msg" && action == "send":
@@ -145,6 +148,8 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 	targetAlias := fs.String("target", "", "Alias for --to")
 	threadID := fs.String("thread", "", "Thread root message ID")
 	text := fs.String("text", "", "Message text (reads stdin if omitted)")
+	bodyAlias := fs.String("body", "", "Alias for --text")
+	bodyFile := fs.String("body-file", "", "Read message text from UTF-8 file (BOM stripped)")
 	card := fs.Bool("card", false, "Send as formatted Feishu interactive card instead of plain text")
 	cardTitle := fs.String("title", "", "Card header title (implies --card)")
 	cardSubtitle := fs.String("subtitle", "", "Card header subtitle")
@@ -158,31 +163,21 @@ func runMsgSend(ctx context.Context, args []string, baseURL, token string, stdin
 		return err
 	}
 	resolvedTo := firstNonEmptyTrimmed(*to, *targetAlias)
-	msgText := *text
 	useCard := *card || strings.TrimSpace(*cardTitle) != ""
-	if strings.TrimSpace(msgText) == "" &&
-		strings.TrimSpace(*sendDraft) == "" &&
+	allowStdin := strings.TrimSpace(*sendDraft) == "" &&
 		strings.TrimSpace(*discardDraft) == "" &&
-		(useCard || (strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*imagePath) == "")) {
-		msgText = readOptionalStdinText(stdin)
+		(useCard || (strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*imagePath) == ""))
+	msgText, err := resolveCLITextBody(*text, *bodyAlias, *bodyFile, stdin, allowStdin)
+	if err != nil {
+		return err
 	}
-	resolvedFile := resolveCLIMediaPath(*filePath)
-	resolvedImage := resolveCLIMediaPath(*imagePath)
-	if isRemoteTeamctlContext(ctx) {
-		if resolvedFile != "" && !strings.HasPrefix(resolvedFile, "exchange://") {
-			uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, resolvedFile, "handoff")
-			if err != nil {
-				return fmt.Errorf("upload file to exchange: %w", err)
-			}
-			resolvedFile = uri
-		}
-		if resolvedImage != "" && !strings.HasPrefix(resolvedImage, "exchange://") {
-			uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, resolvedImage, "handoff")
-			if err != nil {
-				return fmt.Errorf("upload image to exchange: %w", err)
-			}
-			resolvedImage = uri
-		}
+	resolvedFile, err := resolveAndUploadCLIMedia(ctx, baseURL, token, *filePath, "file")
+	if err != nil {
+		return err
+	}
+	resolvedImage, err := resolveAndUploadCLIMedia(ctx, baseURL, token, *imagePath, "image")
+	if err != nil {
+		return err
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/msg/send", map[string]any{
 		"to":            resolvedTo,
@@ -553,5 +548,46 @@ func teamctlUsage() string {
   teamctl memory get [--scope ...] [--scope-id ...] [--key ...]
   teamctl memory revoke [--id <mem_id>] [--scope ...] [--scope-id ...] [--key ...]
   teamctl exchange put|get|ls|rm|pin|stats ...
+  teamctl git sync [--repo <path>]
+  teamctl git push [--branch <name>] [--repo <path>]
+  Note: teamctl msg send supports --text <text> | --body <text> | --body-file <utf8-path>
 `
+}
+
+// resolveCLITextBody resolves text from --text/--body, --body-file (BOM-stripped UTF-8), or optional stdin.
+func resolveCLITextBody(textFlag, bodyAlias, bodyFileFlag string, stdin io.Reader, allowStdin bool) (string, error) {
+	msgText := firstNonEmptyTrimmed(textFlag, bodyAlias)
+	if strings.TrimSpace(bodyFileFlag) != "" {
+		if strings.TrimSpace(msgText) != "" {
+			return "", fmt.Errorf("use either --text/--body or --body-file, not both")
+		}
+		resolvedBodyPath := resolveCLIMediaPath(bodyFileFlag)
+		rawBody, err := os.ReadFile(resolvedBodyPath)
+		if err != nil {
+			return "", fmt.Errorf("read --body-file %s: %w", resolvedBodyPath, err)
+		}
+		return strings.TrimPrefix(execlaunch.DecodeConsoleOutput(rawBody), "\ufeff"), nil
+	}
+	if textFlag != "" {
+		msgText = textFlag
+	} else if bodyAlias != "" {
+		msgText = bodyAlias
+	}
+	if strings.TrimSpace(msgText) == "" && allowStdin {
+		msgText = readOptionalStdinText(stdin)
+	}
+	return msgText, nil
+}
+
+// resolveAndUploadCLIMedia normalizes a local media path and uploads it to Exchange when running on a remote node.
+func resolveAndUploadCLIMedia(ctx context.Context, baseURL, token, rawPath, label string) (string, error) {
+	resolved := resolveCLIMediaPath(rawPath)
+	if resolved != "" && !strings.HasPrefix(resolved, "exchange://") && isRemoteTeamctlContext(ctx) {
+		uri, err := uploadLocalFileForTeamctl(ctx, baseURL, token, resolved, "handoff")
+		if err != nil {
+			return "", fmt.Errorf("upload %s to exchange: %w", label, err)
+		}
+		return uri, nil
+	}
+	return resolved, nil
 }

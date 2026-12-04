@@ -18,6 +18,7 @@ import (
 type roleDMSessionRecord struct {
 	ChatID          string    `json:"chatId"`
 	NodeID          string    `json:"nodeId,omitempty"`
+	Backend         string    `json:"backend,omitempty"`
 	NativeSessionID string    `json:"nativeSessionId,omitempty"`
 	WorkDir         string    `json:"workDir,omitempty"`
 	TurnCount       int       `json:"turnCount,omitempty"`
@@ -307,20 +308,75 @@ func (c *RoleDMController) isNodeOnline(ctx context.Context, nodeID string) bool
 func (c *RoleDMController) loadEffectiveSessionRecord(role team.Role, sessionKey string) roleDMSessionRecord {
 	rec := c.loadSessionRecord(role.ID, sessionKey)
 	targetNode := team.NormalizeNodeID(role.NodeID)
+	targetBackend := strings.ToLower(strings.TrimSpace(role.Backend))
 	prevNode := strings.TrimSpace(rec.NodeID)
-	if prevNode != "" && prevNode != targetNode {
+	prevBackend := strings.ToLower(strings.TrimSpace(rec.Backend))
+
+	nodeChanged := prevNode != "" && prevNode != targetNode
+	backendChanged := prevBackend != "" && targetBackend != "" && prevBackend != targetBackend
+
+	if nodeChanged || backendChanged {
 		rec.NativeSessionID = ""
-		rec.WorkDir = ""
+		if nodeChanged {
+			rec.WorkDir = ""
+		}
 		rec.NodeID = targetNode
+		if targetBackend != "" {
+			rec.Backend = targetBackend
+		}
 		c.updateSessionRecord(role.ID, sessionKey, func(r *roleDMSessionRecord) {
 			r.NodeID = targetNode
+			if targetBackend != "" {
+				r.Backend = targetBackend
+			}
 			r.NativeSessionID = ""
-			r.WorkDir = ""
+			if nodeChanged {
+				r.WorkDir = ""
+			}
 		})
-	} else if prevNode == "" {
-		rec.NodeID = targetNode
+	} else {
+		if prevNode == "" {
+			rec.NodeID = targetNode
+		}
+		if prevBackend == "" && targetBackend != "" {
+			rec.Backend = targetBackend
+		}
 	}
 	return rec
+}
+
+// InvalidateRoleSessions clears stored native session IDs (and optionally workdirs)
+// for all DM chats belonging to a role when its backend or node binding changes.
+func (c *RoleDMController) InvalidateRoleSessions(roleID string, clearWorkDir bool) {
+	if c == nil || strings.TrimSpace(roleID) == "" {
+		return
+	}
+	path := c.sessionsFilePath(roleID)
+	if path == "" {
+		return
+	}
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	records := readDMSessionRecords(path)
+	if len(records) == 0 {
+		return
+	}
+	now := time.Now().UTC()
+	changed := false
+	for k, rec := range records {
+		if rec.NativeSessionID != "" || (clearWorkDir && rec.WorkDir != "") {
+			rec.NativeSessionID = ""
+			if clearWorkDir {
+				rec.WorkDir = ""
+			}
+			rec.UpdatedAt = now
+			records[k] = rec
+			changed = true
+		}
+	}
+	if changed {
+		_ = writeDMSessionRecordsAtomic(path, records)
+	}
 }
 
 func (c *RoleDMController) replyDirectChatDisabledCard(ctx context.Context, role team.Role, chatID, actorOpenID string, action control.Action) {

@@ -26,7 +26,7 @@ var secretRedactRules = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(Authorization:\s*Bearer\s+)[^\s"']+`),
 	regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._\-]{8,}`),
 	regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{8,}`),
-	regexp.MustCompile(`(?i)((?:OPENAI|ANTHROPIC|DEEPSEEK|GEMINI|TEAMCTL)_[A-Z0-9_]*(?:KEY|SECRET|TOKEN)\s*[:=]\s*)[^\s"']+`),
+	regexp.MustCompile(`(?i)((?:OPENAI|ANTHROPIC|DEEPSEEK|GEMINI|TEAMCTL|CODEX_REMOTE)_[A-Z0-9_]*(?:KEY|SECRET|TOKEN)\s*[:=]\s*)[^\s"']+`),
 	regexp.MustCompile(`(?i)(X-Node-Secret\s*:\s*)[^\s"']+`),
 	regexp.MustCompile(`(?i)("(?:nodeSecret|node_secret|apiKey|api_key|secretHash)"\s*:\s*")[^"]+(")`),
 }

@@ -454,14 +454,17 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		return err
 	}
 
-	var stateDir, teamBinDir, teamHomeDir, roleHomeDir string
+	var stateDir, teamBinDir, teamHomeDir, roleHomeDir, localRoleHome string
+	stateDir = c.resolveStateDir()
 	if targetNodeID == LocalNodeID {
-		stateDir = c.resolveStateDir()
 		teamBinDir, _ = EnsureTeamctlWrapper(stateDir, c.cfg.TeamctlPath)
 		if stateDir != "" {
 			teamHomeDir, _ = EnsureProjectRoleHome(stateDir, project.ID, role.ID)
 			roleHomeDir, _ = EnsureRoleKitDirs(stateDir, role.ID)
+			localRoleHome = roleHomeDir
 		}
+	} else if stateDir != "" {
+		roleHomeDir = RoleHomeDir(stateDir, role.ID)
 	}
 	roster := c.buildProjectRoster(ctx, project.ID)
 	var candidates []Role
@@ -481,7 +484,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 			c.ledger.ResetSession(project.ID, role.ID)
 		}
 		var memBlocks []string
-		if roleMem := strings.TrimSpace(ReadRoleStartupMemoryIndex(roleHomeDir)); roleMem != "" {
+		if roleMem := strings.TrimSpace(ReadRoleStartupMemoryIndex(localRoleHome)); roleMem != "" {
 			memBlocks = append(memBlocks, roleMem)
 		}
 		if projMem := strings.TrimSpace(ReadStartupMemoryIndex(teamHomeDir)); projMem != "" {
@@ -976,7 +979,7 @@ func (c *Coordinator) StopAllActiveRuns(ctx context.Context, reason string) {
 		return
 	}
 	for _, run := range runs {
-		c.stopRun(ctx, run, RunCanceled, reason, false)
+		c.stopRun(ctx, run, RunCanceled, reason, true)
 	}
 	c.releaseAllWarm()
 }

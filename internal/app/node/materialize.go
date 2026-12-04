@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
@@ -40,10 +41,13 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 		}
 	}
 
-	env := make([]string, 0, 12)
+	env := make([]string, 0, 14)
 	env = append(env, "CODEX_REMOTE_ROLE_HOME="+roleHome)
 	if workDir != "" {
 		env = append(env, "CODEX_REMOTE_WORK_DIR="+workDir)
+	}
+	if runtime.GOOS == "windows" {
+		env = append(env, "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	}
 	binDir := filepath.Join(roleHome, "bin")
 	if curPath := os.Getenv("PATH"); curPath != "" {
@@ -64,20 +68,31 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	switch backend {
 	case "codex":
 		mat.Binary = "codex"
+		extraLoginCfg := ""
+		if runtime.GOOS != "windows" {
+			extraLoginCfg = "allow_login_shell = false\n"
+			mat.Args = append(mat.Args, "-c", "allow_login_shell=false")
+		}
 		if isHubDispatch && req.HubProvider != nil {
 			codexHome := filepath.Join(roleHome, "codex-home")
 			if err := os.MkdirAll(codexHome, 0o755); err != nil {
 				return nil, err
 			}
-			mat.Env = append(mat.Env, "CODEX_HOME="+codexHome)
+			apiKey := strings.TrimSpace(req.HubProvider.APIKey)
+			mat.Env = append(mat.Env,
+				"CODEX_HOME="+codexHome,
+				"CODEX_REMOTE_HUB_API_KEY="+apiKey,
+			)
 			cfgPath := filepath.Join(codexHome, "config.toml")
 			authPath := filepath.Join(codexHome, "auth.json")
-			tomlBody := fmt.Sprintf("model_provider = %q\nmodel = %q\n\n[model_providers.%s]\nname = %q\nbase_url = %q\nwire_api = \"responses\"\n",
-				"hub_dispatch", req.HubProvider.Model, "hub_dispatch", req.HubProvider.ProviderID, req.HubProvider.BaseURL)
+			tomlBody := fmt.Sprintf(
+				"model_provider = %q\nmodel = %q\ncli_auth_credentials_store = \"ephemeral\"\n%s\n[model_providers.%s]\nname = %q\nbase_url = %q\nwire_api = \"responses\"\nenv_key = \"CODEX_REMOTE_HUB_API_KEY\"\nrequires_openai_auth = false\nsupports_websockets = false\n",
+				"hub_dispatch", req.HubProvider.Model, extraLoginCfg, "hub_dispatch", req.HubProvider.ProviderID, req.HubProvider.BaseURL,
+			)
 			if err := atomicfile.Write(cfgPath, []byte(tomlBody), 0o600); err != nil {
 				return nil, err
 			}
-			authBytes, _ := json.MarshalIndent(map[string]any{"OPENAI_API_KEY": req.HubProvider.APIKey}, "", "  ")
+			authBytes, _ := json.MarshalIndent(map[string]any{"OPENAI_API_KEY": apiKey}, "", "  ")
 			if err := atomicfile.Write(authPath, append(authBytes, '\n'), 0o600); err != nil {
 				return nil, err
 			}
@@ -87,12 +102,14 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 		}
 		mat.Args = append(mat.Args, "exec")
 		if sessionID != "" {
-			mat.Args = append(mat.Args, "resume", sessionID)
+			mat.Args = append(mat.Args, "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--json", sessionID)
+		} else {
+			mat.Args = append(mat.Args, "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--json")
 		}
 
 	case "claude":
 		mat.Binary = "claude"
-		mat.Args = append(mat.Args, "-p")
+		mat.Args = append(mat.Args, "-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose")
 		if standingPromptPath != "" {
 			mat.Args = append(mat.Args, "--append-system-prompt-file", standingPromptPath)
 		}
@@ -101,13 +118,20 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
 				return nil, err
 			}
+			claudeStatePath := filepath.Join(claudeDir, ".claude.json")
+			if _, statErr := os.Stat(claudeStatePath); os.IsNotExist(statErr) {
+				if err := atomicfile.Write(claudeStatePath, []byte("{\"hasCompletedOnboarding\":true}\n"), 0o600); err != nil {
+					return nil, err
+				}
+			}
 			mat.Env = append(mat.Env, "CLAUDE_CONFIG_DIR="+claudeDir)
 			mat.Env = append(mat.Env,
 				"ANTHROPIC_BASE_URL="+strings.TrimSpace(req.HubProvider.BaseURL),
 				"ANTHROPIC_AUTH_TOKEN="+strings.TrimSpace(req.HubProvider.APIKey),
 			)
-			if strings.TrimSpace(req.HubProvider.Model) != "" {
-				mat.Env = append(mat.Env, "ANTHROPIC_MODEL="+strings.TrimSpace(req.HubProvider.Model))
+			if model := strings.TrimSpace(req.HubProvider.Model); model != "" {
+				mat.Env = append(mat.Env, "ANTHROPIC_MODEL="+model)
+				mat.Args = append(mat.Args, "--model", model)
 			}
 		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
 			mat.Args = append(mat.Args, "--profile", prof)

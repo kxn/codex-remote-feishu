@@ -209,7 +209,7 @@ func StageRemotePreview(
 		case "too_large":
 			if item.ExchangeID != "" {
 				notice := formatExchangeOverflowNotice(item.Path, item.SizeBytes, item.ExchangeID)
-				stagedBody = replaceRawTargetOccurrences(stagedBody, item.Path, notice)
+				stagedBody = replaceTooLargeTargetOccurrences(stagedBody, item.Path, notice)
 			}
 		case "ok":
 			rawBytes, decErr := base64.StdEncoding.DecodeString(item.ContentBase64)
@@ -432,6 +432,27 @@ func joinRemoteDir(dirPath, rel string) string {
 		return cleanRel
 	}
 	return path.Clean(cleanDir + "/" + cleanRel)
+}
+
+func replaceTooLargeTargetOccurrences(text, rawTarget, notice string) string {
+	if strings.TrimSpace(rawTarget) == "" {
+		return text
+	}
+	q := regexp.QuoteMeta(rawTarget)
+	re := regexp.MustCompile("!?\\[([^\\]]*)\\]\\(" + q + "\\)|`" + q + "`|" + q)
+	return re.ReplaceAllStringFunc(text, func(m string) string {
+		if strings.HasPrefix(m, "![") || strings.HasPrefix(m, "[") {
+			openIdx := strings.IndexByte(m, '[')
+			closeIdx := strings.LastIndex(m, "](")
+			if openIdx >= 0 && closeIdx > openIdx {
+				label := strings.TrimSpace(m[openIdx+1 : closeIdx])
+				if label != "" {
+					return label + " (`" + notice + "`)"
+				}
+			}
+		}
+		return "`" + notice + "`"
+	})
 }
 
 func replaceRawTargetOccurrences(text, rawTarget, replacement string) string {

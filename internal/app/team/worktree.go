@@ -159,6 +159,7 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	if !isGit {
 		return cleanRoot, nil
 	}
+	m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 	branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
 	return m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
@@ -235,6 +236,7 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if !isGit {
 		return cleanRoot, "", nil
 	}
+	m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) && sameGitRepo(ctx, existingWT, cleanRoot) {
 		return existingWT, branch, nil
 	}
@@ -244,6 +246,17 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 		return "", "", err
 	}
 	return wt, branch, nil
+}
+
+func (m *WorkspaceManager) syncLocalRepoFromGitRelay(ctx context.Context, project Project, cleanRoot string) {
+	bareDir := strings.TrimSpace(project.GitRelayBareDir)
+	if bareDir == "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(bareDir, "HEAD")); err != nil {
+		return
+	}
+	_, _, _ = runGit(ctx, cleanRoot, "fetch", "--prune", bareDir, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*")
 }
 
 // CollectTaskGitReport summarizes committed/working-tree file changes on a task's

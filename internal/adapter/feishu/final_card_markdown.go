@@ -174,6 +174,29 @@ func renderFinalCardMarkdownInline(text string) string {
 			i = close + run
 			continue
 		}
+		if text[i] == '!' && i+1 < len(text) && text[i+1] == '[' {
+			end, label, target, ok := markdown.ParseMarkdownLinkAt(text, i+1)
+			if ok {
+				switch {
+				case isFeishuCardImageKey(target):
+					out.WriteString(text[i:end])
+				case shouldNeutralizeFinalMarkdownTarget(target):
+					out.WriteString(renderNeutralizedLocalMarkdownLink(label, target))
+				default:
+					display := strings.TrimSpace(label)
+					if display == "" {
+						display = strings.TrimSpace(target)
+					}
+					out.WriteByte('[')
+					out.WriteString(display)
+					out.WriteString("](")
+					out.WriteString(strings.TrimSpace(target))
+					out.WriteByte(')')
+				}
+				i = end
+				continue
+			}
+		}
 		if text[i] == '[' {
 			end, label, target, ok := markdown.ParseMarkdownLinkAt(text, i)
 			if ok && shouldNeutralizeFinalMarkdownTarget(target) {
@@ -193,6 +216,14 @@ func renderFinalCardMarkdownInline(text string) string {
 	return out.String()
 }
 
+func isFeishuCardImageKey(target string) bool {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "img_") {
+		return false
+	}
+	return !strings.ContainsAny(trimmed, " \t\r\n/\\:")
+}
+
 func shouldNeutralizeFinalMarkdownTarget(target string) bool {
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -204,7 +235,12 @@ func shouldNeutralizeFinalMarkdownTarget(target string) bool {
 	if target == "" || strings.HasPrefix(target, "#") {
 		return false
 	}
-	if strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
+	lower := strings.ToLower(target)
+	if strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "mailto:") ||
+		strings.HasPrefix(lower, "feishu://") ||
+		strings.HasPrefix(lower, "lark://") {
 		return false
 	}
 	return true

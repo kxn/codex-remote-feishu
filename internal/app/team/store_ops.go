@@ -640,7 +640,14 @@ func (s *Store) ClaimNextInboxFiltered(ctx context.Context, now time.Time, filte
 			      WHERE r3.project_id = im.project_id
 			        AND r3.task_id = im.task_id
 			        AND r3.status IN ('starting', 'running', 'stopping')
-			  ))`
+			  ))
+			  AND NOT EXISTS (
+			      SELECT 1 FROM agent_runs r4
+			      WHERE r4.project_id = im.project_id
+			        AND r4.role_id = im.target_role_id
+			        AND r4.task_id = ''
+			        AND r4.status IN ('starting', 'running', 'stopping')
+			  )`
 		args := []any{string(InboxPending), string(ProjectActive), string(MemberActive), MaxRoleConcurrencyLimit, MaxRoleConcurrencyLimit}
 		for _, pair := range filter.SkipRolePairs {
 			pID := strings.TrimSpace(pair[0])
@@ -746,6 +753,25 @@ func (s *Store) CancelPendingTaskInbox(ctx context.Context, projectID, taskID st
 	var affected int64
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND status = ?`, string(InboxCanceled), projectID, taskID, string(InboxPending))
+		if err != nil {
+			return err
+		}
+		affected, _ = res.RowsAffected()
+		return nil
+	})
+	return affected, err
+}
+
+func (s *Store) CancelPendingTaskInboxForRole(ctx context.Context, projectID, taskID, targetRoleID string) (int64, error) {
+	projectID = strings.TrimSpace(projectID)
+	taskID = strings.TrimSpace(taskID)
+	targetRoleID = strings.TrimSpace(targetRoleID)
+	if projectID == "" || taskID == "" || targetRoleID == "" {
+		return 0, nil
+	}
+	var affected int64
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE inbox_messages SET status = ? WHERE project_id = ? AND task_id = ? AND target_role_id = ? AND status = ?`, string(InboxCanceled), projectID, taskID, targetRoleID, string(InboxPending))
 		if err != nil {
 			return err
 		}

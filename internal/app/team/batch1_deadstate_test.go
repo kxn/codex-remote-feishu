@@ -371,3 +371,36 @@ func TestTeam7OutboxFailedDecisionCardEmitsTextFallback(t *testing.T) {
 		t.Fatalf("expected plain-text fallback outbox delivery after card failure, got %+v", sent)
 	}
 }
+
+func TestTeam7OutboxFailedMediaEmitsTextFallback(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	proj, leader, _ := seedTestProject(t, store)
+
+	if _, err := store.EnqueueOutbox(ctx, OutboxItem{
+		GatewayID:   leader.GatewayID,
+		ChatID:      proj.ChatID,
+		MsgKind:     OutboxKindFile,
+		PayloadJSON: `{"localPath":"/tmp/release.zip","path":"/tmp/release.zip","roleId":"` + leader.ID + `"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var sent []OutboxItem
+	worker := NewOutboxWorker(store, OutboxSenderFunc(func(_ context.Context, it OutboxItem) (string, bool, error) {
+		sent = append(sent, it)
+		if it.MsgKind == OutboxKindFile {
+			return "", false, errors.New("code=234006 size exceed")
+		}
+		return "om_media_fallback", false, nil
+	}), OutboxConfig{
+		OnFailed: NewTeamOutboxFailedHook(store),
+	})
+	if _, err := worker.DrainOnce(ctx); err != nil {
+		t.Fatalf("DrainOnce: %v", err)
+	}
+
+	if len(sent) != 2 || sent[1].MsgKind != OutboxKindText || !strings.Contains(sent[1].PayloadJSON, "release.zip") || !strings.Contains(sent[1].PayloadJSON, "234006") {
+		t.Fatalf("expected plain-text fallback notice after permanent file outbox failure, got %+v", sent)
+	}
+}

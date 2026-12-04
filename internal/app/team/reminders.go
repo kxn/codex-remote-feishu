@@ -411,6 +411,41 @@ func (s *ReminderStore) Cancel(id, projectID, callerRoleID string, allowOverride
 	})
 }
 
+// CancelByTask cancels all active reminders in projectID bound to taskID or taskRef.
+func (s *ReminderStore) CancelByTask(projectID, taskID, taskRef, reason string) int {
+	if s == nil {
+		return 0
+	}
+	projectID = strings.TrimSpace(projectID)
+	taskID = strings.TrimSpace(taskID)
+	taskRef = strings.TrimSpace(taskRef)
+	if projectID == "" || (taskID == "" && taskRef == "") {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	canceled := 0
+	for _, r := range s.reminders {
+		if r == nil || r.ProjectID != projectID || r.Status != ReminderActive {
+			continue
+		}
+		matchTask := taskID != "" && strings.TrimSpace(r.TaskID) == taskID
+		matchRef := taskRef != "" && strings.EqualFold(strings.TrimSpace(r.Target), taskRef)
+		if !matchTask && !matchRef {
+			continue
+		}
+		r.Status = ReminderCanceled
+		r.UpdatedAt = now
+		s.appendLogLocked(r.ID, r.ProjectID, r.RoleID, "canceled", firstNonEmpty(strings.TrimSpace(reason), "task_terminal"), now)
+		canceled++
+	}
+	if canceled > 0 {
+		_ = s.saveLocked()
+	}
+	return canceled
+}
+
 func (s *ReminderStore) GetLog(projectID, reminderID string, limit int) []ReminderLogEntry {
 	if s == nil {
 		return nil

@@ -367,15 +367,33 @@ func DeleteRoleTool(stateDir, roleID, name string) error {
 // FormatRoleKitPromptSection renders the compact Role Kit prompt block describing
 // `$CODEX_REMOTE_ROLE_HOME`, isolation boundaries, and discovered skills/tools.
 func FormatRoleKitPromptSection(roleHomeDir string, forDirectChat bool) string {
+	return FormatRoleKitPromptSectionForNode(roleHomeDir, forDirectChat, false)
+}
+
+// FormatRoleKitPromptSectionForNode scans skills/ and bin/ from Hub's roleHomeDir
+// while substituting symbolic `$CODEX_REMOTE_ROLE_HOME` paths for remote nodes so
+// Hub-local absolute paths never leak onto remote Linux/Windows workers.
+func FormatRoleKitPromptSectionForNode(roleHomeDir string, forDirectChat, isRemote bool) string {
 	roleHomeDir = strings.TrimSpace(roleHomeDir)
-	if roleHomeDir == "" {
+	if roleHomeDir == "" && !isRemote {
 		return ""
 	}
-	skills := scanRoleSkillsDir(filepath.Join(roleHomeDir, "skills"))
-	tools := scanRoleBinDir(filepath.Join(roleHomeDir, "bin"))
+	var skills []RoleSkillSummary
+	var tools []RoleToolSummary
+	if roleHomeDir != "" {
+		skills = scanRoleSkillsDir(filepath.Join(roleHomeDir, "skills"))
+		tools = scanRoleBinDir(filepath.Join(roleHomeDir, "bin"))
+	}
+
+	displayHome := roleHomeDir
+	skillsRootDisplay := filepath.Join(roleHomeDir, "skills")
+	if isRemote {
+		displayHome = "$CODEX_REMOTE_ROLE_HOME"
+		skillsRootDisplay = "$CODEX_REMOTE_ROLE_HOME/skills"
+	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "- 本角色专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`): `%s`\n", roleHomeDir)
+	fmt.Fprintf(&b, "- 本角色专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`): `%s`\n", displayHome)
 	b.WriteString("  - `skills/<name>/SKILL.md`：本角色专属 Skill（跨后端通用；已兼容映射 `.claude/skills` 与 `.agents/skills`）。\n")
 	b.WriteString("  - `bin/`：本角色专属可执行命令/包装脚本（已自动前置到本角色 `PATH`；若存在 `venv/bin` 或 `.venv/bin` 也会自动前置）。\n")
 	b.WriteString("  - `tools/`：本角色专属源码、工具包与 Python `venv` 目录。\n")
@@ -391,14 +409,18 @@ func FormatRoleKitPromptSection(roleHomeDir string, forDirectChat bool) string {
 			limit = maxRoleKitPromptSkills
 		}
 		for _, sk := range skills[:limit] {
+			skPath := sk.Path
+			if isRemote {
+				skPath = "$CODEX_REMOTE_ROLE_HOME/skills/" + sk.DirName + "/SKILL.md"
+			}
 			if sk.Description != "" {
-				fmt.Fprintf(&b, "  - `%s`: %s（`%s`）\n", sk.Name, sk.Description, sk.Path)
+				fmt.Fprintf(&b, "  - `%s`: %s（`%s`）\n", sk.Name, sk.Description, skPath)
 			} else {
-				fmt.Fprintf(&b, "  - `%s`（`%s`）\n", sk.Name, sk.Path)
+				fmt.Fprintf(&b, "  - `%s`（`%s`）\n", sk.Name, skPath)
 			}
 		}
 		if len(skills) > limit {
-			fmt.Fprintf(&b, "  - ……（等共 %d 个 Skill，可按需列目录查看 `%s`）\n", len(skills), filepath.Join(roleHomeDir, "skills"))
+			fmt.Fprintf(&b, "  - ……（等共 %d 个 Skill，可按需列目录查看 `%s`）\n", len(skills), skillsRootDisplay)
 		}
 	}
 
@@ -423,6 +445,12 @@ func FormatRoleKitPromptSection(roleHomeDir string, forDirectChat bool) string {
 // BuildRoleDMSystemPrompt constructs the 1-on-1 direct-chat system instruction
 // for a specialist bot with `DirectChatEnabled` enabled.
 func BuildRoleDMSystemPrompt(role Role, roleHomeDir, workDir string) string {
+	return BuildRoleDMSystemPromptForNode(role, roleHomeDir, workDir, NormalizeNodeID(role.NodeID) != LocalNodeID)
+}
+
+// BuildRoleDMSystemPromptForNode constructs the 1-on-1 direct-chat system instruction
+// for either a local or remote specialist node without leaking Hub filesystem paths.
+func BuildRoleDMSystemPromptForNode(role Role, roleHomeDir, workDir string, isRemote bool) string {
 	var b strings.Builder
 	b.WriteString("# AI 团队角色私聊工作室\n\n")
 	b.WriteString("## 1. 你的角色身份\n")
@@ -451,8 +479,9 @@ func BuildRoleDMSystemPrompt(role Role, roleHomeDir, workDir string) string {
 	b.WriteString("3. **角色工具与 Skill 养成**：当人类让你安装工具、搭建独立环境或沉淀专属 Skill 时，必须全部落盘到 `$CODEX_REMOTE_ROLE_HOME`（`skills/<name>/SKILL.md` 带 YAML frontmatter `name`/`description`、`bin/`、`tools/`、`venv/`），安装完成后实际跑一遍最小命令验证再汇报。\n")
 	b.WriteString("4. **跨项目经验沉淀**：与本角色相关的长期个人习惯或踩坑经验，可整理写入 `$CODEX_REMOTE_ROLE_HOME/MEMORY.md`（保持 ≤ 200 行索引，细节拆入 `notes/<topic>.md`），后续进入任意项目群时均会自动携带。\n")
 	b.WriteString("5. **诚实汇报**：只陈述亲自查看、运行或验证过的文件与结果；无法验证时直白说明边界。\n")
+	b.WriteString("6. **预览链接与文件交付铁律**：当用户需要查看 HTML 网页原型、报告、图表或截图预览时，**严禁**启动长驻本地或后台 HTTP 服务（如 `python3 -m http.server`、`vite`、`npm run dev` 或 `setsid` 守护进程），也**严禁**启动任何内网穿透/公网隧道（如 `ssh -R`、`localhost.run`、`pinggy`、`ngrok`），更严禁在回复中输出 `http://localhost:...`、`127.0.0.1`、节点内网 IP 或临时隧道域名链接；只需将文件落盘到工作区，然后在回复里直接写相对 Markdown 链接（例如 `[打开 HTML 预览](report.html)` 或 `![页面截图](shot.png)`），系统会自动通过 Exchange 托管并重写为浏览器可直接打开的在线预览/下载链接或图片。若仅在单次命令中为无头浏览器验收临时拉起本地端口，必须在同一命令结束前清理终止该进程。\n")
 
-	if rk := strings.TrimSpace(FormatRoleKitPromptSection(roleHomeDir, true)); rk != "" {
+	if rk := strings.TrimSpace(FormatRoleKitPromptSectionForNode(roleHomeDir, true, isRemote)); rk != "" {
 		b.WriteString("\n## 4. 角色专属工具箱与技能（Role Kit）\n")
 		b.WriteString(rk)
 		b.WriteByte('\n')

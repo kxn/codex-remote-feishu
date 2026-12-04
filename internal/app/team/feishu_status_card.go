@@ -370,7 +370,8 @@ func (s *statusCardController) now() time.Time {
 }
 
 // RecordRunPhase updates the coarse live phase displayed on the pinned status
-// card when a carrier starts a new tool or reasoning item.
+// card when a carrier starts a new tool or reasoning item, and refreshes live-stall
+// progress so actively streaming local or remote workers are not flagged stalled.
 func (c *Coordinator) RecordRunPhase(runID, phase string) {
 	if c == nil {
 		return
@@ -380,17 +381,23 @@ func (c *Coordinator) RecordRunPhase(runID, phase string) {
 	if runID == "" || phase == "" {
 		return
 	}
-	var projectID string
+	now := c.cfg.Now().UTC()
+	var projectID, roleID string
 	var changed bool
 	c.mu.Lock()
 	if handle := c.activeRuns[runID]; handle != nil {
+		handle.lastEventAt = now
 		if handle.phase != phase {
 			handle.phase = phase
 			changed = true
 		}
 		projectID = handle.run.ProjectID
+		roleID = handle.run.RoleID
 	}
 	c.mu.Unlock()
+	if c.liveStall != nil && projectID != "" && roleID != "" {
+		c.liveStall.RecordProgress(projectID, roleID)
+	}
 	if changed && projectID != "" {
 		c.NotifyStatusCard(projectID, false)
 	}

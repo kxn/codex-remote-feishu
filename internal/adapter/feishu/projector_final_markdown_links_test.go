@@ -191,3 +191,23 @@ func renderedMarkdownElementContents(t *testing.T, operation Operation) []string
 	}
 	return values
 }
+
+func TestFormatFinalCardMarkdownSanitizesPreviewImageURLsAndExchangeLinks(t *testing.T) {
+	in := "图片: ![preview](http://10.10.10.9:9512/g/grant/item?t=tok) 与合法 key: ![ok](img_v3_02ad_123) 与大文件: [bigfile](exchange://obj_b05ce5faa5d1d152) 与本地图: ![local](./e2e.png)"
+	got := FormatFinalCardMarkdown(in)
+	if strings.Contains(got, "![preview](http://") {
+		t.Fatalf("expected HTTP preview image syntax to be stripped of leading !, got %q", got)
+	}
+	if !strings.Contains(got, "[preview](http://10.10.10.9:9512/g/grant/item?t=tok)") {
+		t.Fatalf("expected clickable web link for preview image, got %q", got)
+	}
+	if !strings.Contains(got, "![ok](img_v3_02ad_123)") {
+		t.Fatalf("expected real img_v3 key to remain intact, got %q", got)
+	}
+	if strings.Contains(got, "](exchange://") || !strings.Contains(got, "bigfile (`exchange://obj_b05ce5faa5d1d152`)") {
+		t.Fatalf("expected exchange:// link to be neutralized cleanly, got %q", got)
+	}
+	if !strings.Contains(got, "local (`./e2e.png`)") {
+		t.Fatalf("expected unresolved local image syntax to be neutralized without !, got %q", got)
+	}
+}

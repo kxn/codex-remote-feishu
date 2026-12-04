@@ -13,6 +13,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
+	"github.com/kxn/codex-remote-feishu/internal/app/node"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -595,12 +596,35 @@ func TestRoleDMOfflineRemoteNodeRejectsWithoutQueueAndNodeReassignInvalidatesSes
 	// Verify session invalidation when a role moves between nodes.
 	tr.RoleDM.updateSessionRecord(role.ID, "oc_p2p_win", func(r *roleDMSessionRecord) {
 		r.NodeID = team.LocalNodeID
+		r.Backend = "codex"
 		r.NativeSessionID = "sess-linux-old"
 		r.WorkDir = "/tmp/linux-old"
 	})
 	eff := tr.RoleDM.loadEffectiveSessionRecord(role, "oc_p2p_win")
 	if eff.NativeSessionID != "" || eff.WorkDir != "" || eff.NodeID != "win-offline" {
 		t.Fatalf("expected stale session/workdir invalidated after node move, got %+v", eff)
+	}
+
+	// Verify session invalidation when a role switches backend on the same node.
+	tr.RoleDM.updateSessionRecord(role.ID, "oc_p2p_win", func(r *roleDMSessionRecord) {
+		r.NodeID = "win-offline"
+		r.Backend = "claude"
+		r.NativeSessionID = "claude-uuid-123"
+		r.WorkDir = `C:\work\dir`
+	})
+	effBackend := tr.RoleDM.loadEffectiveSessionRecord(role, "oc_p2p_win")
+	if effBackend.NativeSessionID != "" || effBackend.Backend != "codex" || effBackend.WorkDir != `C:\work\dir` {
+		t.Fatalf("expected stale session invalidated (and workDir preserved) after backend switch, got %+v", effBackend)
+	}
+
+	// Verify InvalidateRoleSessions clears NativeSessionID cleanly.
+	tr.RoleDM.updateSessionRecord(role.ID, "oc_p2p_win", func(r *roleDMSessionRecord) {
+		r.NativeSessionID = "codex-uuid-456"
+	})
+	tr.RoleDM.InvalidateRoleSessions(role.ID, false)
+	afterInv := tr.RoleDM.loadSessionRecord(role.ID, "oc_p2p_win")
+	if afterInv.NativeSessionID != "" || afterInv.WorkDir != `C:\work\dir` {
+		t.Fatalf("expected InvalidateRoleSessions(false) to clear NativeSessionID only, got %+v", afterInv)
 	}
 }
 
@@ -663,4 +687,139 @@ func TestRoleDMExpiredOldCardEmitsNoticeAndOldInboundStaysSilent(t *testing.T) {
 	if opsAfter := gw.snapshotOps(); len(opsAfter) != 1 {
 		t.Fatalf("expected old message replay to stay silent, got ops=%+v", opsAfter)
 	}
+}
+
+func TestRemoteRoleDMStatusMemoryAndStopCancelsRemoteRun(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		seenPrompt string
+		startedCh  = make(chan struct{}, 1)
+		canceledCh = make(chan struct{}, 1)
+	)
+	app, tr, gw, _, _ := setupRemoteE2EHubAndNode(t, "linux-dm-node", func(runCtx context.Context, _ node.NodeConfig, req team.RunDispatchRequest, _ *node.MaterializedBackendEnv, emit func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		mu.Lock()
+		seenPrompt = req.Prompt
+		mu.Unlock()
+		select {
+		case startedCh <- struct{}{}:
+		default:
+		}
+		<-runCtx.Done()
+		select {
+		case canceledCh <- struct{}{}:
+		default:
+		}
+		return &team.RunDispatchResult{
+			RunID:  req.RunID,
+			Status: string(team.RunCanceled),
+			Reason: "canceled_by_stop",
+		}, runCtx.Err()
+	})
+
+	ctx := context.Background()
+	stateDir := tr.RoleDM.resolveStateDir()
+	roleID := "role-remote-dm"
+	roleHome, err := team.EnsureRoleKitDirs(stateDir, roleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillDir := filepath.Join(roleHome, "skills", "cua-helper")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: cua-helper\ndescription: Remote helper skill\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roleHome, "bin", "probe-tool"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roleHome, "MEMORY.md"), []byte("# MEMORY.md\n- Keep remote paths under $CODEX_REMOTE_ROLE_HOME\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	role, err := tr.Store.UpsertRole(ctx, team.Role{
+		ID:                roleID,
+		Name:              "远端测试员",
+		Backend:           "codex",
+		GatewayID:         "gw-rem-dm",
+		NodeID:            "linux-dm-node",
+		DirectChatEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. /status must include synced Role Kit skills & tools without leaking Hub local roleHome path.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionStatus,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-rem-dm:user:ou_u1",
+		ChatID:           "oc_p2p_rem",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_stat_1",
+	}); !handled {
+		t.Fatal("expected remote /status to be handled")
+	}
+	ops := gw.snapshotOps()
+	if len(ops) == 0 {
+		t.Fatal("expected status reply card")
+	}
+	statBody := ops[len(ops)-1].CardBody
+	for _, want := range []string{"linux-dm-node", "在线", "cua-helper", "probe-tool"} {
+		if !strings.Contains(statBody, want) {
+			t.Fatalf("expected remote /status card to include %q, got:\n%s", want, statBody)
+		}
+	}
+	if strings.Contains(statBody, roleHome) {
+		t.Fatalf("remote /status leaked Hub local roleHome %q:\n%s", roleHome, statBody)
+	}
+
+	// 2. Fresh remote turn must include Hub role MEMORY.md startup index, and /stop must cancel the Edge Node run.
+	if _, handled := tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-rem-dm:user:ou_u1",
+		ChatID:           "oc_p2p_rem",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_msg_1",
+		Text:             "run long remote task",
+	}); !handled {
+		t.Fatal("expected remote DM text to be handled")
+	}
+	select {
+	case <-startedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for remote DM executor start")
+	}
+	mu.Lock()
+	promptSnapshot := seenPrompt
+	mu.Unlock()
+	if !strings.Contains(promptSnapshot, "Keep remote paths under $CODEX_REMOTE_ROLE_HOME") {
+		t.Fatalf("expected remote DM fresh turn prompt to include Hub MEMORY.md index, got:\n%s", promptSnapshot)
+	}
+
+	// Queue a follow-up message while busy, then issue /stop -> must cancel remote run AND clear queued follow-up.
+	tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionTextMessage,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-rem-dm:user:ou_u1",
+		ChatID:           "oc_p2p_rem",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_msg_2",
+		Text:             "queued follow-up",
+	})
+	tr.RoleDM.TryHandleDirectAction(ctx, control.Action{
+		Kind:             control.ActionStop,
+		GatewayID:        role.GatewayID,
+		SurfaceSessionID: "feishu:gw-rem-dm:user:ou_u1",
+		ChatID:           "oc_p2p_rem",
+		ActorUserID:      "ou_u1",
+		MessageID:        "om_stop_1",
+	})
+	select {
+	case <-canceledCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for remote DM run cancellation via /stop")
+	}
+	_ = app
 }

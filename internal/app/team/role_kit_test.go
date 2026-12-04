@@ -137,10 +137,23 @@ func TestRoleKitDirsInspectDeleteAndPromptIsolation(t *testing.T) {
 		t.Fatalf("expected teammate/leader standing prompt NOT to include specialist SystemPrompt or Role Kit, got:\n%s", leadStanding)
 	}
 
-	// Role DM system prompt forbids teamctl and includes system prompt + Role Kit.
+	// Role DM system prompt forbids teamctl, includes preview guidance, system prompt, and Role Kit.
 	dmPrompt := BuildRoleDMSystemPrompt(reRole, roleHome, filepath.Join(roleHome, "workspace"))
-	if !strings.Contains(dmPrompt, secretPrompt) || !strings.Contains(dmPrompt, "严禁调用或提及 `teamctl`") || !strings.Contains(dmPrompt, "apk-unpack") {
+	if !strings.Contains(dmPrompt, secretPrompt) || !strings.Contains(dmPrompt, "严禁调用或提及 `teamctl`") || !strings.Contains(dmPrompt, "apk-unpack") || !strings.Contains(dmPrompt, "预览链接与文件交付铁律") {
 		t.Fatalf("unexpected BuildRoleDMSystemPrompt:\n%s", dmPrompt)
+	}
+
+	// Remote specialist standing prompt & DM prompt must surface synced Role Kit items
+	// using $CODEX_REMOTE_ROLE_HOME instead of leaking Hub's local roleHome path.
+	remoteRole := reRole
+	remoteRole.NodeID = "win-10-12"
+	remoteStanding := BuildStandingPromptWithRoleKit(proj, remoteRole, roster, nil, "", roleHome)
+	if !strings.Contains(remoteStanding, "apk-unpack") || !strings.Contains(remoteStanding, "frida-wrap") || !strings.Contains(remoteStanding, "$CODEX_REMOTE_ROLE_HOME/skills/") || strings.Contains(remoteStanding, roleHome) {
+		t.Fatalf("unexpected remote standing prompt:\n%s", remoteStanding)
+	}
+	remoteDM := BuildRoleDMSystemPromptForNode(remoteRole, roleHome, "", true)
+	if !strings.Contains(remoteDM, "apk-unpack") || !strings.Contains(remoteDM, "frida-wrap") || !strings.Contains(remoteDM, "$CODEX_REMOTE_ROLE_HOME/skills/") || strings.Contains(remoteDM, roleHome) {
+		t.Fatalf("unexpected remote DM prompt:\n%s", remoteDM)
 	}
 
 	// Path-traversal / hidden deletes must be rejected.

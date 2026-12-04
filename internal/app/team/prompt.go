@@ -82,6 +82,9 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 			fmt.Fprintf(&b, "- 当前工作目录: `%s`\n", curDir)
 		}
 	}
+	if NormalizeNodeID(role.NodeID) != LocalNodeID || NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID || strings.TrimSpace(project.GitRelayBareDir) != "" {
+		b.WriteString("- 跨机同步提示: 拉取跨机同事分支请先执行 `teamctl git sync` 后再访问 `origin/<branch>`；跨机文件先用 `teamctl exchange get exchange://obj_... --out .` 下载到本地当前目录；提交代码后请执行 `teamctl git push` 确保入中继。\n")
+	}
 
 	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {
 		fmt.Fprintf(&b, "\n## 同项目活跃成员\n")

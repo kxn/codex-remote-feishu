@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -262,6 +263,9 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 			env = projectedEnv
 			launchArgs = projectedArgs
 			slot.codexResumePolicy = buildTeamCodexResumePolicy(projection, req.StandingPrompt)
+		}
+		if runtime.GOOS != "windows" {
+			launchArgs = append(launchArgs, "-c", "allow_login_shell=false")
 		}
 	case agentproto.BackendClaude:
 		profileID := state.NormalizeBackendProfileID(backend, req.ModelProfile)

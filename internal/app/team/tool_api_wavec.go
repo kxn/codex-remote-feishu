@@ -587,10 +587,32 @@ func filterMentionUnreadSummaries(ctx context.Context, store *Store, projectID s
 	return filtered, nil
 }
 
+const (
+	feishuMaxUploadImageBytes int64 = 10 << 20
+	feishuMaxUploadFileBytes  int64 = 30 << 20
+)
+
 type teamMediaSendItem struct {
-	Kind OutboxMsgKind
-	Path string
-	Name string
+	Kind      OutboxMsgKind
+	Path      string
+	Name      string
+	SizeBytes int64
+}
+
+func validateFeishuMediaLimits(media []teamMediaSendItem) error {
+	for _, m := range media {
+		switch m.Kind {
+		case OutboxKindImage:
+			if m.SizeBytes > feishuMaxUploadImageBytes {
+				return fmt.Errorf("image %q is %.1f MiB, exceeding Feishu's 10 MiB image upload limit; resize or compress before sending", m.Name, float64(m.SizeBytes)/(1024*1024))
+			}
+		case OutboxKindFile:
+			if m.SizeBytes > feishuMaxUploadFileBytes {
+				return fmt.Errorf("file %q is %.1f MiB, exceeding Feishu's 30 MiB file upload limit (code 234006); split/compress or ship a smaller/framework-dependent package instead", m.Name, float64(m.SizeBytes)/(1024*1024))
+			}
+		}
+	}
+	return nil
 }
 
 func validateSingleMediaFile(ctx context.Context, coord *Coordinator, kind OutboxMsgKind, mediaType, rawPath string) (teamMediaSendItem, map[string]any, string, error) {
@@ -605,8 +627,12 @@ func validateSingleMediaFile(ctx context.Context, coord *Coordinator, kind Outbo
 			return teamMediaSendItem{}, nil, "", fmt.Errorf("%s exchange object invalid: %w", mediaType, err)
 		}
 		_ = rc.Close()
-		if meta != nil && meta.SizeBytes <= 0 {
-			return teamMediaSendItem{}, nil, "", fmt.Errorf("%s file is empty: %s", mediaType, trimmed)
+		var sizeBytes int64
+		if meta != nil {
+			sizeBytes = meta.SizeBytes
+			if sizeBytes <= 0 {
+				return teamMediaSendItem{}, nil, "", fmt.Errorf("%s file is empty: %s", mediaType, trimmed)
+			}
 		}
 		name := objID
 		if meta != nil && strings.TrimSpace(meta.Filename) != "" {
@@ -623,7 +649,7 @@ func validateSingleMediaFile(ctx context.Context, coord *Coordinator, kind Outbo
 			"path":      trimmed,
 			"localPath": trimmed,
 		}
-		return teamMediaSendItem{Kind: kind, Path: trimmed, Name: name}, att, label, nil
+		return teamMediaSendItem{Kind: kind, Path: trimmed, Name: name, SizeBytes: sizeBytes}, att, label, nil
 	}
 	clean := filepath.Clean(trimmed)
 	info, err := os.Stat(clean)
@@ -648,7 +674,7 @@ func validateSingleMediaFile(ctx context.Context, coord *Coordinator, kind Outbo
 		"path":      clean,
 		"localPath": clean,
 	}
-	return teamMediaSendItem{Kind: kind, Path: clean, Name: name}, att, label, nil
+	return teamMediaSendItem{Kind: kind, Path: clean, Name: name, SizeBytes: info.Size()}, att, label, nil
 }
 
 func validateTeamMediaAttachments(ctx context.Context, coord *Coordinator, filePath, imagePath string) (string, []teamMediaSendItem, string, error) {

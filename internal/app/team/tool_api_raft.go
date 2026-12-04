@@ -160,6 +160,10 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		writeJSONError(w, http.StatusBadRequest, "missing_gateway", "role has no configured gatewayId")
 		return
 	}
+	if limitErr := validateFeishuMediaLimits(mediaItems); limitErr != nil {
+		writeJSONError(w, http.StatusBadRequest, "media_too_large", limitErr.Error())
+		return
+	}
 	if ref.Kind == TargetGroup && coord.HasDecisionAsked(caller.Auth.RunID) {
 		writeJSONError(w, http.StatusConflict, "decision_already_posted", "本轮已向主群发出决策卡，禁止再往 #group 补发文本消息（避免卡先文字后倒挂刷屏）；请立即结束本轮等待人类拍板，或只往 #group:#N / dm:<role_id> 汇报。")
 		return

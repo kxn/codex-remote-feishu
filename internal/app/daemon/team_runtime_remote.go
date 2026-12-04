@@ -290,6 +290,9 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		return 0, err
 	}
 
+	if prepRes.WorkDir != "" && tr != nil && tr.Store != nil {
+		_ = tr.Store.UpdateRunWorktree(ctx, req.RunID, prepRes.WorkDir)
+	}
 	if !req.IsDirectChat && prepRes.WorkDir != "" && tr != nil && tr.Store != nil {
 		if strings.TrimSpace(req.TaskID) != "" && req.TaskIsolated {
 			_ = tr.Store.UpdateTaskWorkspace(ctx, req.TaskID, prepRes.WorkDir, worktreeBranch)
@@ -328,7 +331,7 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		remoteAttachmentPaths: prepRes.AttachmentPaths,
 		helloCh:               make(chan struct{}),
 	}
-	close(slot.helloCh)
+	slot.helloOnce.Do(func() { close(slot.helloCh) })
 
 	r.mu.Lock()
 	r.slots[req.InstanceID] = slot
@@ -440,25 +443,34 @@ func (r *TeamCarrierRuntime) HandleRemoteStreamEvent(nodeID string, ev team.RunS
 		if dmSink != nil {
 			dmSink.OnPhase(ev.Text)
 		} else if coord := r.getCoordinator(); coord != nil {
+			coord.RecordRunPhase(ev.RunID, ev.Text)
 			coord.RecordRunActivity(ev.RunID, false, false)
 		}
 	case "delta":
 		if dmSink != nil {
 			dmSink.OnAssistantDelta(ev.ItemID, ev.Text)
+		} else if coord := r.getCoordinator(); coord != nil && strings.TrimSpace(ev.Text) != "" {
+			coord.RecordRunEvent(ev.RunID, "", "", false, true)
 		}
 	case "final":
 		if dmSink != nil {
 			dmSink.OnAssistantItemCompleted(ev.ItemID, ev.Text)
+		} else if coord := r.getCoordinator(); coord != nil && strings.TrimSpace(ev.Text) != "" {
+			coord.RecordRunEvent(ev.RunID, "", "", false, true)
 		}
 	case "exit":
 		status := team.RunStatus(strings.TrimSpace(ev.Status))
 		if !team.IsTerminalRunStatus(status) {
 			status = team.RunDone
 		}
+		reason := strings.TrimSpace(ev.Reason)
+		if status == team.RunDone && reason == "" {
+			reason = "completed"
+		}
 		if dmSink != nil {
-			dmSink.OnCompleted(ctx, ev.SessionID, status, ev.Reason)
+			dmSink.OnCompleted(ctx, ev.SessionID, status, reason)
 		} else if coord := r.getCoordinator(); coord != nil {
-			_ = coord.HandleCarrierTurnCompleted(ctx, ev.RunID, ev.SessionID, status, ev.Reason)
+			_ = coord.HandleCarrierTurnCompleted(ctx, ev.RunID, ev.SessionID, status, reason)
 		}
 	}
 }

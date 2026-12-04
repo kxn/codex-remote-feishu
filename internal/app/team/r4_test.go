@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -261,6 +262,54 @@ func TestInPlaceFeishuDocBlockUpdateAndFallback(t *testing.T) {
 	}
 	if len(fc.appendReqs) != 1 || len(fc.appendReqs[0].Blocks) != 2 {
 		t.Fatalf("expected fallback append with separator + content, got %+v", fc.appendReqs)
+	}
+}
+
+func TestFeishuDocDeliveryBatchesOverFiftyBlocks(t *testing.T) {
+	ctx := context.Background()
+	paras := make([]string, 125)
+	for i := range paras {
+		paras[i] = fmt.Sprintf("段落 %d 内容", i+1)
+	}
+	longContent := strings.Join(paras, "\n\n")
+
+	fc := &fakeDocClient{}
+	deliverer := newFeishuDocDelivererClient(func(string) (projectDocumentClient, error) { return fc, nil })
+	res, err := deliverer.PublishDoc(ctx, DocPublishRequest{
+		GatewayID: "gw-1",
+		Title:     "LargeDoc",
+		Content:   longContent,
+	})
+	if err != nil || res.DocToken == "" {
+		t.Fatalf("PublishDoc large doc failed: res=%+v err=%v", res, err)
+	}
+	if len(fc.appendReqs) != 3 {
+		t.Fatalf("expected 3 batched AppendDocumentBlocks calls for 125 paragraphs, got %d", len(fc.appendReqs))
+	}
+	if len(fc.appendReqs[0].Blocks) != 50 || len(fc.appendReqs[1].Blocks) != 50 || len(fc.appendReqs[2].Blocks) != 25 {
+		t.Fatalf("unexpected batch sizes: %d, %d, %d", len(fc.appendReqs[0].Blocks), len(fc.appendReqs[1].Blocks), len(fc.appendReqs[2].Blocks))
+	}
+
+	textType := 2
+	fc2 := &fakeDocClient{}
+	for i := 0; i < 60; i++ {
+		id := fmt.Sprintf("blk_%d", i)
+		fc2.blocks = append(fc2.blocks, &larkdocx.Block{BlockId: &id, BlockType: &textType})
+	}
+	deliverer2 := newFeishuDocDelivererClient(func(string) (projectDocumentClient, error) { return fc2, nil })
+	if _, err := deliverer2.PublishDoc(ctx, DocPublishRequest{
+		GatewayID:        "gw-1",
+		ExistingDocToken: "dox_big",
+		Title:            "LargeDoc",
+		Content:          strings.Join(paras[:120], "\n\n"),
+	}); err != nil {
+		t.Fatalf("PublishDoc existing large doc failed: %v", err)
+	}
+	if len(fc2.updateReqs) != 2 || len(fc2.updateReqs[0].Requests) != 50 || len(fc2.updateReqs[1].Requests) != 10 {
+		t.Fatalf("expected 2 batched UpdateDocumentBlocks (50, 10), got %d calls", len(fc2.updateReqs))
+	}
+	if len(fc2.appendReqs) != 2 || len(fc2.appendReqs[0].Blocks) != 50 || len(fc2.appendReqs[1].Blocks) != 10 {
+		t.Fatalf("expected 2 batched AppendDocumentBlocks (50, 10), got %d calls", len(fc2.appendReqs))
 	}
 }
 

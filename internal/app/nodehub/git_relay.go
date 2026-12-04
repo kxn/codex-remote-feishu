@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	GitRelayPrefix        = "/api/node/v1/git/"
-	maxReceivePackInspect = 256 * 1024
+	GitRelayPrefix         = "/api/node/v1/git/"
+	maxReceivePackInspect  = 256 * 1024
+	maxGitRelayBodyBytes   = 256 << 20
+	gitRelayMemorySpoolCap = 2 << 20
 )
 
 // GitRelay serves bare Git repositories to authenticated Edge Nodes via git-http-backend CGI.
@@ -204,6 +206,26 @@ func (g *GitRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Method == http.MethodPost && (r.ContentLength < 0 || len(r.TransferEncoding) > 0) {
+		cleanupBody, spoolErr := spoolChunkedGitRelayRequest(r)
+		if cleanupBody != nil {
+			defer cleanupBody()
+		}
+		if spoolErr != nil {
+			status := http.StatusBadRequest
+			errCode := "invalid_git_body"
+			if strings.Contains(spoolErr.Error(), "exceeds limit") {
+				status = http.StatusRequestEntityTooLarge
+				errCode = "git_payload_too_large"
+			}
+			writeNodeJSON(w, status, map[string]any{
+				"error":   errCode,
+				"message": spoolErr.Error(),
+			})
+			return
+		}
+	}
+
 	isReceivePack := r.Method == http.MethodPost && subPath == "git-receive-pack"
 	if isReceivePack && !g.allowProtectedPush {
 		restoredBody, refs, inspectErr := inspectReceivePackRefs(r.Body, r.Header.Get("Content-Encoding"))
@@ -345,4 +367,83 @@ func parseReceivePackPktLineRefs(data []byte) []string {
 		}
 	}
 	return refs
+}
+
+// spoolChunkedGitRelayRequest buffers chunked HTTP POST bodies (which git sends above http.postBuffer)
+// and rewrites Content-Length so Go's net/http/cgi handler accepts them without returning HTTP 400.
+func spoolChunkedGitRelayRequest(r *http.Request) (func(), error) {
+	if r == nil || r.Body == nil {
+		return nil, nil
+	}
+	origBody := r.Body
+	defer origBody.Close()
+
+	var memBuf bytes.Buffer
+	var tmpFile *os.File
+	var totalBytes int64
+	buf := make([]byte, 32*1024)
+	cleanup := func() {
+		if tmpFile != nil {
+			name := tmpFile.Name()
+			_ = tmpFile.Close()
+			_ = os.Remove(name)
+		}
+	}
+
+	for {
+		n, readErr := origBody.Read(buf)
+		if n > 0 {
+			totalBytes += int64(n)
+			if totalBytes > maxGitRelayBodyBytes {
+				cleanup()
+				return nil, fmt.Errorf("git relay request body exceeds limit (%d bytes)", maxGitRelayBodyBytes)
+			}
+			chunk := buf[:n]
+			if tmpFile == nil && memBuf.Len()+n <= gitRelayMemorySpoolCap {
+				_, _ = memBuf.Write(chunk)
+			} else {
+				if tmpFile == nil {
+					f, err := os.CreateTemp("", "git-relay-body-*")
+					if err != nil {
+						return nil, fmt.Errorf("create git relay spool file: %w", err)
+					}
+					tmpFile = f
+					if memBuf.Len() > 0 {
+						if _, wErr := tmpFile.Write(memBuf.Bytes()); wErr != nil {
+							cleanup()
+							return nil, fmt.Errorf("write git relay spool header: %w", wErr)
+						}
+						memBuf.Reset()
+					}
+				}
+				if _, wErr := tmpFile.Write(chunk); wErr != nil {
+					cleanup()
+					return nil, fmt.Errorf("write git relay spool file: %w", wErr)
+				}
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			cleanup()
+			return nil, fmt.Errorf("read git relay request body: %w", readErr)
+		}
+	}
+
+	if tmpFile != nil {
+		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("rewind git relay spool file: %w", err)
+		}
+		r.Body = io.NopCloser(tmpFile)
+	} else {
+		data := memBuf.Bytes()
+		r.Body = io.NopCloser(bytes.NewReader(data))
+	}
+	r.ContentLength = totalBytes
+	r.TransferEncoding = nil
+	r.Header.Del("Transfer-Encoding")
+	r.Header.Set("Content-Length", strconv.FormatInt(totalBytes, 10))
+	return cleanup, nil
 }

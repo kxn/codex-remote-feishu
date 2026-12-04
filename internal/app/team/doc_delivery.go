@@ -141,14 +141,7 @@ func (d *FeishuDocDeliverer) PublishDoc(ctx context.Context, req DocPublishReque
 	}
 
 	if blocks := buildDocxParagraphBlocks(req.Content); len(blocks) > 0 {
-		if _, err := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
-			DocumentID:    docID,
-			ParentBlockID: string(docID),
-			RevisionID:    -1,
-			Index:         -1,
-			ClientToken:   NewID("docblk"),
-			Blocks:        blocks,
-		}); err != nil {
+		if err := appendDocxBlocksBatched(ctx, api, docID, blocks); err != nil {
 			return DocPublishResult{}, err
 		}
 	}
@@ -174,15 +167,7 @@ func syncExistingDocBlocks(ctx context.Context, api projectDocumentClient, docID
 		// Graceful fallback: append updated section rather than failing delivery when
 		// block-list permission is missing or the existing document has no text blocks yet.
 		fallbackParas := append([]string{"--- 更新版本 ---"}, paragraphs...)
-		_, appendErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
-			DocumentID:    docID,
-			ParentBlockID: string(docID),
-			RevisionID:    -1,
-			Index:         -1,
-			ClientToken:   NewID("docblk"),
-			Blocks:        buildDocxBlocksFromParagraphs(fallbackParas),
-		})
-		return appendErr
+		return appendDocxBlocksBatched(ctx, api, docID, buildDocxBlocksFromParagraphs(fallbackParas))
 	}
 
 	updateCount := min(len(existingTextIDs), len(paragraphs))
@@ -212,36 +197,22 @@ func syncExistingDocBlocks(ctx context.Context, api projectDocumentClient, docID
 		})
 	}
 
-	if len(updateReqs) > 0 {
+	for start := 0; start < len(updateReqs); start += maxDocxBlocksPerBatch {
+		end := min(start+maxDocxBlocksPerBatch, len(updateReqs))
 		if _, uErr := api.UpdateDocumentBlocks(ctx, feishu.ProjectUpdateDocumentBlocksRequest{
 			DocumentID:  docID,
 			RevisionID:  -1,
 			ClientToken: NewID("docupd"),
-			Requests:    updateReqs,
+			Requests:    updateReqs[start:end],
 		}); uErr != nil {
 			fallbackParas := append([]string{"--- 更新版本 ---"}, paragraphs...)
-			_, appendErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
-				DocumentID:    docID,
-				ParentBlockID: string(docID),
-				RevisionID:    -1,
-				Index:         -1,
-				ClientToken:   NewID("docblk"),
-				Blocks:        buildDocxBlocksFromParagraphs(fallbackParas),
-			})
-			return appendErr
+			return appendDocxBlocksBatched(ctx, api, docID, buildDocxBlocksFromParagraphs(fallbackParas))
 		}
 	}
 
 	if len(paragraphs) > len(existingTextIDs) {
 		extra := buildDocxBlocksFromParagraphs(paragraphs[len(existingTextIDs):])
-		if _, aErr := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
-			DocumentID:    docID,
-			ParentBlockID: string(docID),
-			RevisionID:    -1,
-			Index:         -1,
-			ClientToken:   NewID("docblk"),
-			Blocks:        extra,
-		}); aErr != nil {
+		if aErr := appendDocxBlocksBatched(ctx, api, docID, extra); aErr != nil {
 			return aErr
 		}
 	}
@@ -281,20 +252,70 @@ func listEditableDocTextBlockIDs(ctx context.Context, api projectDocumentClient,
 	return ids, nil
 }
 
+const (
+	maxDocxBlocksPerBatch = 50
+	maxDocxTextRunRunes   = 4000
+)
+
+func appendDocxBlocksBatched(ctx context.Context, api projectDocumentClient, docID feishu.ProjectDocumentID, blocks []*larkdocx.Block) error {
+	for start := 0; start < len(blocks); start += maxDocxBlocksPerBatch {
+		end := min(start+maxDocxBlocksPerBatch, len(blocks))
+		if _, err := api.AppendDocumentBlocks(ctx, feishu.ProjectAppendDocumentBlocksRequest{
+			DocumentID:    docID,
+			ParentBlockID: string(docID),
+			RevisionID:    -1,
+			Index:         -1,
+			ClientToken:   NewID("docblk"),
+			Blocks:        blocks[start:end],
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func splitDocParagraphs(content string) []string {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil
 	}
-	raw := strings.Split(content, "\n\n")
+	raw := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n\n")
 	out := make([]string, 0, len(raw))
 	for _, p := range raw {
 		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
+		if p == "" {
+			continue
+		}
+		for _, chunk := range splitParagraphByMaxRunes(p, maxDocxTextRunRunes) {
+			out = append(out, chunk)
 		}
 	}
 	return out
+}
+
+func splitParagraphByMaxRunes(p string, maxRunes int) []string {
+	runes := []rune(p)
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return []string{p}
+	}
+	var parts []string
+	for len(runes) > maxRunes {
+		cut := maxRunes
+		for i := maxRunes; i > maxRunes*3/4; i-- {
+			if runes[i-1] == '\n' {
+				cut = i
+				break
+			}
+		}
+		if chunk := strings.TrimSpace(string(runes[:cut])); chunk != "" {
+			parts = append(parts, chunk)
+		}
+		runes = []rune(strings.TrimLeft(string(runes[cut:]), "\n"))
+	}
+	if tail := strings.TrimSpace(string(runes)); tail != "" {
+		parts = append(parts, tail)
+	}
+	return parts
 }
 
 func buildDocxParagraphBlocks(content string) []*larkdocx.Block {

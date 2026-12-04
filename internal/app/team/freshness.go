@@ -306,11 +306,7 @@ func resolveDraftRequest[T any](
 	applySaved func(draftID string, saved T),
 ) (minBaseline int64, handled bool) {
 	if discardID := strings.TrimSpace(discardDraft); discardID != "" {
-		_, popped, kindMismatch := ledger.PopDraftOfKind(discardID, caller.Project.ID, caller.Role.ID, expectedKind)
-		if kindMismatch {
-			writeJSONError(w, http.StatusBadRequest, "draft_kind_mismatch", "held draft belongs to a different command kind")
-			return 0, true
-		}
+		_, popped := ledger.PopDraft(discardID, caller.Project.ID, caller.Role.ID)
 		writeJSONOK(w, map[string]any{"ok": true, "discarded": popped, "draftId": discardID})
 		return 0, true
 	}

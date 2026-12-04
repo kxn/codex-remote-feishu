@@ -25,7 +25,8 @@ func HubGitProjectURL(hubBaseURL, projectID string) string {
 }
 
 func gitNodeAuthArgs(cfg NodeConfig, args ...string) []string {
-	out := make([]string, 0, len(args)+4)
+	out := make([]string, 0, len(args)+6)
+	out = append(out, "-c", "http.postBuffer=67108864")
 	if strings.TrimSpace(cfg.NodeSecret) != "" {
 		out = append(out, "-c", "http.extraHeader=Authorization: Bearer "+cfg.NodeSecret)
 	}
@@ -109,48 +110,110 @@ func SyncProjectGitWorktree(ctx context.Context, cfg NodeConfig, req team.Prepar
 
 	hubURL := HubGitProjectURL(cfg.HubBaseURL, req.ProjectID)
 	if hubURL != "" {
-		fetchArgs := append([]string{"--git-dir", mirrorDir}, gitNodeAuthArgs(cfg, "fetch", "--prune", hubURL, "+refs/team/*:refs/team/*")...)
+		fetchArgs := append([]string{"--git-dir", mirrorDir}, gitNodeAuthArgs(cfg, "fetch", "--prune", hubURL, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*")...)
 		if _, fErr := runGitCmd(ctx, "", fetchArgs...); fErr != nil {
 			return "", "", fmt.Errorf("fetch refs/team/* from hub relay: %w", fErr)
 		}
 	}
 
-	baseRef := strings.TrimSpace(req.BaseCommitSHA)
-	if baseRef != "" {
-		if _, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", baseRef+"^{commit}"); err != nil {
-			baseRef = ""
-		}
-	}
-	if baseRef == "" {
-		if _, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", "refs/team/base^{commit}"); err == nil {
-			baseRef = "refs/team/base"
-		}
-	}
-
 	branch := strings.TrimSpace(req.WorktreeBranch)
 	branch = strings.TrimPrefix(branch, "refs/heads/")
+	roleToken := sanitizeNodeToken(req.RoleID, "role")
 	if branch == "" {
-		roleToken := sanitizeNodeToken(req.RoleID, "role")
 		branch = fmt.Sprintf("team/%s/%s", projToken, roleToken)
 	}
 
-	wtToken := sanitizeNodeToken(req.RoleID, "role")
-	if strings.TrimSpace(req.TaskID) != "" {
+	wtToken := roleToken
+	roleBranch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
+	if strings.TrimSpace(req.TaskID) != "" && branch != roleBranch {
 		wtToken = "task_" + sanitizeNodeToken(req.TaskID, "task")
 	}
 	wtDir := filepath.Join(projBase, "wt-"+wtToken)
 
 	_, _ = runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "prune")
+	startRef := resolveSyncStartRef(ctx, mirrorDir, strings.TrimSpace(req.BaseCommitSHA), branch)
 	if _, err := os.Stat(filepath.Join(wtDir, ".git")); err != nil {
-		if baseRef == "" {
+		if startRef == "" {
 			return "", "", fmt.Errorf("no base commit or refs/team/base available in mirror for project %s", req.ProjectID)
 		}
-		if _, wtErr := runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "add", "--force", "-B", branch, wtDir, baseRef); wtErr != nil {
+		detachSiblingWorktreesOnBranch(ctx, mirrorDir, branch, wtDir)
+		if _, wtErr := runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "add", "--force", "-B", branch, wtDir, startRef); wtErr != nil {
 			return "", "", fmt.Errorf("git worktree add %s: %w", wtDir, wtErr)
 		}
+	} else {
+		syncExistingWorktree(ctx, mirrorDir, wtDir, branch, startRef)
 	}
 	headSHA, _ = runGitCmd(ctx, wtDir, "rev-parse", "HEAD")
 	return wtDir, headSHA, nil
+}
+
+func resolveSyncStartRef(ctx context.Context, mirrorDir, explicitBaseSHA, branch string) string {
+	candidates := []string{}
+	if explicitBaseSHA != "" {
+		candidates = append(candidates, explicitBaseSHA)
+	}
+	if branch != "" {
+		candidates = append(candidates, "refs/team/"+branch, "refs/heads/"+branch)
+	}
+	candidates = append(candidates, "refs/team/base")
+	for _, ref := range candidates {
+		if _, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
+			return ref
+		}
+	}
+	return ""
+}
+
+func detachSiblingWorktreesOnBranch(ctx context.Context, mirrorDir, branch, keepWTDir string) {
+	raw, err := runGitCmd(ctx, "", "--git-dir", mirrorDir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return
+	}
+	wantBranch := "refs/heads/" + branch
+	keepClean := filepath.Clean(keepWTDir)
+	var curPath, curBranch string
+	flush := func() {
+		if curPath != "" && curBranch == wantBranch && filepath.Clean(curPath) != keepClean {
+			if _, statErr := os.Stat(curPath); statErr == nil {
+				_, _ = runGitCmd(ctx, curPath, "checkout", "--detach")
+			}
+		}
+		curPath = ""
+		curBranch = ""
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "worktree ") {
+			curPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
+		} else if strings.HasPrefix(line, "branch ") {
+			curBranch = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+		}
+	}
+	flush()
+}
+
+func syncExistingWorktree(ctx context.Context, mirrorDir, wtDir, branch, startRef string) {
+	statusOut, err := runGitCmd(ctx, wtDir, "status", "--porcelain")
+	if err != nil || strings.TrimSpace(statusOut) != "" {
+		return
+	}
+	curBranch, _ := runGitCmd(ctx, wtDir, "symbolic-ref", "--short", "HEAD")
+	if curBranch != branch && branch != "" && startRef != "" {
+		detachSiblingWorktreesOnBranch(ctx, mirrorDir, branch, wtDir)
+		_, _ = runGitCmd(ctx, wtDir, "checkout", "-B", branch, startRef)
+		return
+	}
+	if relayRef := "refs/team/" + branch; branch != "" {
+		if _, vErr := runGitCmd(ctx, "", "--git-dir", mirrorDir, "rev-parse", "--verify", relayRef+"^{commit}"); vErr == nil {
+			if _, ancErr := runGitCmd(ctx, wtDir, "merge-base", "--is-ancestor", "HEAD", relayRef); ancErr == nil {
+				_, _ = runGitCmd(ctx, wtDir, "merge", "--ff-only", relayRef)
+			}
+		}
+	}
 }
 
 // RunGitVerify executes verification commands inside a node's worktree directory.

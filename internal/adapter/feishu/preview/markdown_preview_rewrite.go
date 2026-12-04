@@ -287,24 +287,28 @@ func (p *DriveMarkdownPreviewer) rewriteMarkdownLinksPlain(
 	)
 	last := 0
 	for i := 0; i < len(text); {
-		if text[i] == '[' {
-			end, label, rawTarget, ok := markdown.ParseMarkdownLinkAt(text, i)
+		isImg := text[i] == '!' && i+1 < len(text) && text[i+1] == '['
+		if isImg || text[i] == '[' {
+			linkStart := i
+			shift := 3
+			if isImg {
+				linkStart = i + 1
+				shift = 4
+			}
+			end, label, rawTarget, ok := markdown.ParseMarkdownLinkAt(text, linkStart)
 			if ok {
 				builder.WriteString(text[last:i])
 				replacement, rewrittenChanged, rewrittenErrs := p.rewritePreviewReferenceTarget(
-					ctx,
-					req,
-					principals,
-					runtime,
-					scopeKey,
-					rewrittenTargets,
-					rawTarget,
-					baseOffset+i+len(label)+3,
-					baseOffset+i+len(label)+3+len(rawTarget),
+					ctx, req, principals, runtime, scopeKey, rewrittenTargets,
+					rawTarget, baseOffset+i+len(label)+shift, baseOffset+i+len(label)+shift+len(rawTarget),
 				)
 				if rewrittenChanged {
+					display := label
+					if isImg && strings.TrimSpace(display) == "" {
+						display = strings.TrimSpace(rawTarget)
+					}
 					builder.WriteByte('[')
-					builder.WriteString(label)
+					builder.WriteString(display)
 					builder.WriteString("](")
 					builder.WriteString(replacement)
 					builder.WriteByte(')')

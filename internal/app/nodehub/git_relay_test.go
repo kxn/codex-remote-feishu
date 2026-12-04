@@ -152,5 +152,29 @@ func TestGitRelayAuthRefGuardAndZeroSecretConfig(t *testing.T) {
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request for corrupt gzip git-receive-pack, got %d", badResp.StatusCode)
 	}
+
+	// 6. Chunked git-receive-pack body (ContentLength = -1, >1 MiB) must be spooled so Go CGI succeeds.
+	bigFile := make([]byte, 1200*1024)
+	for i := range bigFile {
+		bigFile[i] = byte('A' + (i % 26))
+	}
+	if err := os.WriteFile(filepath.Join(srcRepo, "large.bin"), bigFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, srcRepo, "add", "large.bin")
+	runTestGit(t, srcRepo, "commit", "-m", "large commit")
+	largeSHA := runTestGit(t, srcRepo, "rev-parse", "HEAD")
+	runTestGit(t, srcRepo,
+		"-c", "http.postBuffer=524288",
+		"-c", "http.extraHeader=Authorization: Bearer "+secret,
+		"-c", "http.extraHeader=X-Node-ID: "+nodeID,
+		"push", remoteURL, "HEAD:refs/team/chunked-test")
+	runTestGit(t, mirrorB,
+		"-c", "http.extraHeader=Authorization: Bearer "+secret,
+		"-c", "http.extraHeader=X-Node-ID: "+nodeID,
+		"fetch", remoteURL, "refs/team/*:refs/team/*")
+	if gotLarge := runTestGit(t, mirrorB, "rev-parse", "refs/team/chunked-test"); gotLarge != largeSHA {
+		t.Fatalf("expected chunked push SHA %s, got %s", largeSHA, gotLarge)
+	}
 	_ = time.Now()
 }

@@ -374,6 +374,16 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		})
 		return
 	}
+	if existing != nil {
+		nodeChanged := team.NormalizeNodeID(existing.NodeID) != team.NormalizeNodeID(saved.NodeID)
+		backendChanged := !strings.EqualFold(strings.TrimSpace(existing.Backend), strings.TrimSpace(saved.Backend))
+		if nodeChanged || backendChanged {
+			_ = tr.Store.ClearRoleSessions(ctx, saved.ID)
+			if tr.RoleDM != nil {
+				tr.RoleDM.InvalidateRoleSessions(saved.ID, nodeChanged)
+			}
+		}
+	}
 	if tr.Carrier != nil {
 		tr.Carrier.ReleaseRoleWarmCarriers(saved.ID)
 	}

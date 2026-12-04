@@ -334,6 +334,8 @@ func runTaskReply(ctx context.Context, args []string, baseURL, token string, std
 	bindCommonFlags(fs, &baseURL, &token)
 	taskRef := fs.String("task", "", "Task number (#3) or ID")
 	text := fs.String("text", "", "Message body (reads stdin if omitted)")
+	bodyAlias := fs.String("body", "", "Alias for --text")
+	bodyFile := fs.String("body-file", "", "Read message body from UTF-8 file (BOM stripped)")
 	filePath := fs.String("file", "", "Local file path to upload and send")
 	imagePath := fs.String("image", "", "Local image path to upload and send")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
@@ -341,19 +343,27 @@ func runTaskReply(ctx context.Context, args []string, baseURL, token string, std
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	body := *text
-	if strings.TrimSpace(body) == "" &&
-		strings.TrimSpace(*sendDraft) == "" &&
+	allowStdin := strings.TrimSpace(*sendDraft) == "" &&
 		strings.TrimSpace(*discardDraft) == "" &&
 		strings.TrimSpace(*filePath) == "" &&
-		strings.TrimSpace(*imagePath) == "" {
-		body = readOptionalStdinText(stdin)
+		strings.TrimSpace(*imagePath) == ""
+	body, err := resolveCLITextBody(*text, *bodyAlias, *bodyFile, stdin, allowStdin)
+	if err != nil {
+		return err
+	}
+	resolvedFile, err := resolveAndUploadCLIMedia(ctx, baseURL, token, *filePath, "file")
+	if err != nil {
+		return err
+	}
+	resolvedImage, err := resolveAndUploadCLIMedia(ctx, baseURL, token, *imagePath, "image")
+	if err != nil {
+		return err
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/task/reply", map[string]any{
 		"task":          *taskRef,
 		"text":          body,
-		"file":          resolveCLIMediaPath(*filePath),
-		"image":         resolveCLIMediaPath(*imagePath),
+		"file":          resolvedFile,
+		"image":         resolvedImage,
 		"send_draft":    *sendDraft,
 		"discard_draft": *discardDraft,
 	}, stdout)
@@ -374,13 +384,13 @@ func firstNonEmptyTrimmed(values ...string) string {
 
 func raftTeamctlUsageLines() string {
 	return `  teamctl inbox check [--view all|mentions]
-  teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | stdin] [--card --title <title> [--subtitle <sub>] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
+  teamctl msg send --to #group|#group:<short>|#group:#<N>|dm:<role> [--text <msg> | --body <msg> | --body-file <utf8-path> | stdin] [--card --title <title> [--subtitle <sub>] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id> | --discard-draft <id>]
   teamctl msg read --target <target> [--unread] [--around <shortId>] [--limit N]
   teamctl msg search --query <keywords> [--target <target>]
   teamctl msg react --msg <id|shortId|om_...> --emoji <type> [--remove]
   teamctl channel members
   teamctl channel invite --role <name|id> [--role ...]
   teamctl thread|task follow|unfollow [--target <target> | --task <#N>]
-  teamctl task list|view|create|claim|unclaim|assign|unassign|update|amend|delete|reply|read|history|convert|receipt ...
+  teamctl task list|view|create|claim|unclaim|assign|unassign|update|amend|delete|reply|read|history|convert|receipt ... (task reply supports --body-file <utf8-path>)
   teamctl reminder schedule|list|snooze|update|cancel|log ...`
 }

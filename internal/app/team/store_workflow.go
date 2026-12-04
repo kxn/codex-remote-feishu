@@ -84,6 +84,20 @@ func (s *Store) MarkRunRunning(ctx context.Context, runID, sessionID, turnID str
 	})
 }
 
+func (s *Store) UpdateRunWorktree(ctx context.Context, runID, worktreePath string) error {
+	runID = strings.TrimSpace(runID)
+	worktreePath = strings.TrimSpace(worktreePath)
+	if runID == "" || worktreePath == "" {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE agent_runs SET worktree_path = ? WHERE id = ?
+		`, worktreePath, runID)
+		return err
+	})
+}
+
 func (s *Store) MarkRunStopping(ctx context.Context, runID, reason string) error {
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
@@ -600,10 +614,10 @@ func (s *Store) RecoverOnStartup(ctx context.Context, now time.Time) (RecoveryRe
 				)
 				OR EXISTS (
 					SELECT 1 FROM inbox_messages im
-					WHERE im.task_id = tasks.id AND im.status = ?
+					WHERE im.task_id = tasks.id AND im.status IN (?, ?)
 				)
 			)
-		`, string(TaskPending), nowStr, string(TaskRunning), string(InboxClaimed)); err != nil {
+		`, string(TaskPending), nowStr, string(TaskRunning), string(InboxClaimed), string(InboxPending)); err != nil {
 			return err
 		} else if n, err := res.RowsAffected(); err == nil {
 			rep.RequeuedTasks = int(n)
