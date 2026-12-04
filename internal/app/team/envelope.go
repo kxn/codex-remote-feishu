@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
 // FormatMessageEnvelope formats a TeamMessage in compact Raft RFC-5424 structured XML-like form.
@@ -109,4 +111,51 @@ func hasMentionToken(lowerText, token string) bool {
 		}
 		idx = end
 	}
+}
+
+func stripLeadingMentionLabelsForAction(text string, inbound *control.ActionInboundMeta) string {
+	rest := strings.TrimSpace(text)
+	var labels []string
+	if inbound != nil && len(inbound.MentionedLabels) > 0 {
+		seen := map[string]struct{}{}
+		for _, raw := range inbound.MentionedLabels {
+			label := strings.TrimSpace(raw)
+			if label == "" {
+				continue
+			}
+			if !strings.HasPrefix(label, "@") {
+				label = "@" + label
+			}
+			lower := strings.ToLower(label)
+			if _, ok := seen[lower]; ok {
+				continue
+			}
+			seen[lower] = struct{}{}
+			labels = append(labels, label)
+		}
+		sort.SliceStable(labels, func(i, j int) bool {
+			return len([]rune(labels[i])) > len([]rune(labels[j]))
+		})
+	}
+	for strings.HasPrefix(rest, "@") {
+		matched := false
+		for _, label := range labels {
+			if len(rest) >= len(label) && strings.EqualFold(rest[:len(label)], label) {
+				if len(rest) == len(label) || strings.IndexAny(rest[len(label):len(label)+1], " \t\r\n") == 0 {
+					rest = strings.TrimSpace(rest[len(label):])
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			continue
+		}
+		idx := strings.IndexAny(rest, " \t\r\n")
+		if idx < 0 {
+			return ""
+		}
+		rest = strings.TrimSpace(rest[idx+1:])
+	}
+	return rest
 }

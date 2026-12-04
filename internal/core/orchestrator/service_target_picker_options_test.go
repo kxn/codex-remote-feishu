@@ -16,8 +16,9 @@ func TestTargetPickerExcludesInternalTeamWorkspacePaths(t *testing.T) {
 	svc := newServiceForTest(&now)
 	regularWorkspace := filepath.Join(t.TempDir(), "regular-repo")
 	teamWorktree := filepath.Join(t.TempDir(), "state", "team-worktrees", "proj_1", "role_abc")
+	teamWorkspace := filepath.Join(t.TempDir(), "state", "team-workspaces", "proj_2", "role_lead")
 	teamHomeWS := filepath.Join(t.TempDir(), "state", "team-homes", "role_abc", "workspace")
-	for _, dir := range []string{regularWorkspace, teamWorktree, teamHomeWS} {
+	for _, dir := range []string{regularWorkspace, teamWorktree, teamWorkspace, teamHomeWS} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
@@ -38,6 +39,15 @@ func TestTargetPickerExcludesInternalTeamWorkspacePaths(t *testing.T) {
 		WorkspaceRoot: teamWorktree,
 		WorkspaceKey:  teamWorktree,
 		ShortName:     "role_abc",
+		Online:        true,
+		Threads:       map[string]*state.ThreadRecord{},
+	})
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-team-ws",
+		DisplayName:   "role_lead",
+		WorkspaceRoot: teamWorkspace,
+		WorkspaceKey:  teamWorkspace,
+		ShortName:     "role_lead",
 		Online:        true,
 		Threads:       map[string]*state.ThreadRecord{},
 	})

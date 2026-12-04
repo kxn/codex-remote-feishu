@@ -254,7 +254,9 @@ func isInternalTeamWorkspacePath(workspaceKey string) bool {
 		return false
 	}
 	return strings.Contains(normalized, "/team-worktrees/") ||
+		strings.Contains(normalized, "/team-workspaces/") ||
 		strings.Contains(normalized, "/team-homes/") ||
 		strings.HasSuffix(normalized, "/team-worktrees") ||
+		strings.HasSuffix(normalized, "/team-workspaces") ||
 		strings.HasSuffix(normalized, "/team-homes")
 }

@@ -378,3 +378,101 @@ func TestWorktreeUnavailableWrapIncludesOSMessage(t *testing.T) {
 		t.Fatalf("expected not a directory ErrWorkspaceUnavailable, got %v", err)
 	}
 }
+
+func TestEvaluateStalledTaskCooldownAndReadToolsDoNotResetStallRestarts(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	proj, lead, eng := seedTestProject(t, store)
+
+	task, _, err := store.CreateTask(ctx, CreateTaskRequest{
+		ProjectID:   proj.ID,
+		Title:       "Android Build",
+		Description: "Waiting for review",
+		OwnerRoleID: eng.ID,
+		FromActor:   "role:" + lead.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateTaskStatus(ctx, task.ID, TaskReview, "submitted for review"); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := NewGuardTracker(GuardConfig{StallThreshold: 5 * time.Minute, MaxStallRestarts: 2})
+	t0 := time.Now().UTC().Add(10 * time.Minute)
+
+	// 1st stall wake fires cleanly.
+	acts1 := tracker.EvaluateStalledTask(ctx, store, t0)
+	if len(acts1) != 1 || acts1[0].EscalateMax {
+		t.Fatalf("expected first stall wake, got %+v", acts1)
+	}
+
+	// Simulate woken role checking inbox and replying in workroom without mutating task state.
+	runID := NewID("run")
+	tracker.StartRun(RunTelemetry{RunID: runID, ProjectID: proj.ID, RoleID: eng.ID, TaskID: task.ID})
+	tracker.RecordReadToolCall(runID)
+	tracker.RecordLocalToolCall(runID)
+	tracker.RecordToolActivity(runID, true, false)
+
+	// Re-evaluating within StallThreshold must respect cooldown (0 actions).
+	if actsCool := tracker.EvaluateStalledTask(ctx, store, t0.Add(15*time.Second)); len(actsCool) != 0 {
+		t.Fatalf("expected cooldown within StallThreshold, got %+v", actsCool)
+	}
+
+	// After StallThreshold elapses, streak advances to #2 (was NOT reset by read/chat activity).
+	t1 := t0.Add(6 * time.Minute)
+	acts2 := tracker.EvaluateStalledTask(ctx, store, t1)
+	if len(acts2) != 1 || acts2[0].EscalateMax {
+		t.Fatalf("expected second stall wake before escalation, got %+v", acts2)
+	}
+
+	// Simulate another read/chat wake without task mutation.
+	runID2 := NewID("run")
+	tracker.StartRun(RunTelemetry{RunID: runID2, ProjectID: proj.ID, RoleID: eng.ID, TaskID: task.ID})
+	tracker.RecordReadToolCall(runID2)
+	tracker.RecordToolActivity(runID2, true, false)
+
+	// Third trigger hits MaxStallRestarts escalation.
+	t2 := t1.Add(6 * time.Minute)
+	acts3 := tracker.EvaluateStalledTask(ctx, store, t2)
+	if len(acts3) != 1 || !acts3[0].EscalateMax {
+		t.Fatalf("expected third stall trigger to escalate, got %+v", acts3)
+	}
+
+	// Further evaluations without task update do not loop.
+	if acts4 := tracker.EvaluateStalledTask(ctx, store, t2.Add(6*time.Minute)); len(acts4) != 0 {
+		t.Fatalf("expected 0 actions after escalation, got %+v", acts4)
+	}
+
+	// Explicit task mutation resets stall tracking cleanly.
+	runID3 := NewID("run")
+	tracker.StartRun(RunTelemetry{RunID: runID3, ProjectID: proj.ID, RoleID: eng.ID, TaskID: task.ID})
+	tracker.RecordToolActivity(runID3, false, true)
+	actsReset := tracker.EvaluateStalledTask(ctx, store, t2.Add(7*time.Minute))
+	if len(actsReset) != 1 || actsReset[0].EscalateMax {
+		t.Fatalf("expected stall tracker to reset after task mutation, got %+v", actsReset)
+	}
+}
+
+func TestStripLeadingMentionLabelsHandlesHyphenatedAndMultiWordBotNames(t *testing.T) {
+	inbound := &control.ActionInboundMeta{
+		MentionedOpenIDs: []string{"ou_mimo"},
+		MentionedLabels:  []string{"@Claude - Mimo", "@Windows CUA测试"},
+	}
+	content, _, ok := ExtractInboundActionContent(control.Action{
+		Kind:    control.ActionTextMessage,
+		Text:    "@Claude - Mimo 请确保 Export CSV 正常",
+		Inbound: inbound,
+	})
+	if !ok || content != "请确保 Export CSV 正常" {
+		t.Fatalf("expected multi-word mention stripped cleanly, got ok=%v content=%q", ok, content)
+	}
+	cmd, arg, matched := parseGroupControlCommand(control.Action{
+		Kind:    control.ActionTextMessage,
+		Text:    "@Windows CUA测试 /workspace /tmp/edgepulse-cs",
+		Inbound: inbound,
+	})
+	if !matched || cmd != "workspace" || arg != "/tmp/edgepulse-cs" {
+		t.Fatalf("expected hyphen/multi-word mention command parsed cleanly, got matched=%v cmd=%q arg=%q", matched, cmd, arg)
+	}
+}

@@ -39,6 +39,11 @@ func InboundMetaFromMessageEvent(event *larkim.P2MessageReceiveV1) *control.Acti
 					meta.MentionedOpenIDs = append(meta.MentionedOpenIDs, openID)
 				}
 			}
+			for _, item := range feishuMentionReplacements(msg.Mentions) {
+				if label := strings.TrimSpace(item.label); label != "" {
+					meta.MentionedLabels = append(meta.MentionedLabels, label)
+				}
+			}
 		}
 	}
 	return meta

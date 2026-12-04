@@ -48,6 +48,8 @@ type roleGuardState struct {
 	ParkedMsgs      map[string]bool
 	ParkReasons     map[string]string
 	StallRestarts   map[string]int
+	StallLastAt     map[string]time.Time
+	StallTaskStamp  map[string]string
 	AntiSilenceSent map[string]int
 	ConfirmNudged   map[string]bool
 	ContextTokens   int
@@ -108,6 +110,8 @@ func (g *GuardTracker) roleStateLocked(projectID, roleID string) *roleGuardState
 			ParkedMsgs:      map[string]bool{},
 			ParkReasons:     map[string]string{},
 			StallRestarts:   map[string]int{},
+			StallLastAt:     map[string]time.Time{},
+			StallTaskStamp:  map[string]string{},
 			AntiSilenceSent: map[string]int{},
 			ConfirmNudged:   map[string]bool{},
 		}
@@ -126,11 +130,13 @@ func (g *GuardTracker) StartRun(t RunTelemetry) {
 	g.mu.Unlock()
 }
 
-func (g *GuardTracker) resetProgressStateLocked(st *roleGuardState, taskID string) {
+func (g *GuardTracker) resetProgressStateLocked(st *roleGuardState, taskID string, clearStall bool) {
 	st.MsgStreaks = map[string]int{}
 	st.MsgBackoffUntil = map[string]time.Time{}
-	if taskID != "" {
+	if clearStall && taskID != "" {
 		delete(st.StallRestarts, taskID)
+		delete(st.StallLastAt, taskID)
+		delete(st.StallTaskStamp, taskID)
 	}
 }
 
@@ -152,7 +158,7 @@ func (g *GuardTracker) RecordToolActivity(runID string, outbound, taskMutated bo
 		rt.ConfirmHintPending = false
 	}
 	if outbound || taskMutated {
-		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID, taskMutated)
 	}
 }
 
@@ -163,7 +169,7 @@ func (g *GuardTracker) RecordLocalToolCall(runID string) {
 	g.mu.Lock()
 	if rt := g.runs[runID]; rt != nil {
 		rt.LocalToolCalls++
-		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID, false)
 	}
 	g.mu.Unlock()
 }
@@ -175,7 +181,7 @@ func (g *GuardTracker) RecordReadToolCall(runID string) {
 	g.mu.Lock()
 	if rt := g.runs[runID]; rt != nil {
 		rt.ReadToolCalls++
-		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID)
+		g.resetProgressStateLocked(g.roleStateLocked(rt.ProjectID, rt.RoleID), rt.TaskID, false)
 	}
 	g.mu.Unlock()
 }
@@ -299,6 +305,8 @@ func (g *GuardTracker) ClearPark(projectID, roleID string) {
 	st.ParkedMsgs = map[string]bool{}
 	st.ParkReasons = map[string]string{}
 	st.StallRestarts = map[string]int{}
+	st.StallLastAt = map[string]time.Time{}
+	st.StallTaskStamp = map[string]string{}
 	g.mu.Unlock()
 }
 
@@ -375,7 +383,7 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 
 	madeLoopProgress := rt.OutboundToolCalls > 0 || rt.TaskMutations > 0 || rt.LocalToolCalls > 0 || rt.ReadToolCalls > 0
 	if madeLoopProgress {
-		g.resetProgressStateLocked(st, rt.TaskID)
+		g.resetProgressStateLocked(st, rt.TaskID, rt.TaskMutations > 0)
 	} else if status == RunDone || status == RunFailed {
 		// Only count unexpected/idle endings (not explicit cancellation from human/spec change).
 		msgKey := firstNonEmpty(rt.MsgKey, rt.SourceMsgID)
@@ -509,12 +517,29 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 				g.mu.Unlock()
 				continue
 			}
+			if st.StallLastAt == nil {
+				st.StallLastAt = map[string]time.Time{}
+			}
+			if st.StallTaskStamp == nil {
+				st.StallTaskStamp = map[string]string{}
+			}
+			stamp := fmt.Sprintf("%s:%d", t.Status, t.UpdatedAt.UTC().UnixNano())
+			if st.StallTaskStamp[t.ID] != stamp {
+				st.StallTaskStamp[t.ID] = stamp
+				delete(st.StallRestarts, t.ID)
+				delete(st.StallLastAt, t.ID)
+			}
+			if lastAt, ok := st.StallLastAt[t.ID]; ok && now.UTC().Sub(lastAt) < g.cfg.StallThreshold {
+				g.mu.Unlock()
+				continue
+			}
 			streak := st.StallRestarts[t.ID]
 			if streak > g.cfg.MaxStallRestarts {
 				g.mu.Unlock()
 				continue
 			}
 			st.StallRestarts[t.ID] = streak + 1
+			st.StallLastAt[t.ID] = now.UTC()
 			g.mu.Unlock()
 
 			actions = append(actions, struct {

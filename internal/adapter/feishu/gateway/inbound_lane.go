@@ -633,6 +633,9 @@ func cloneInboundMeta(meta *control.ActionInboundMeta) *control.ActionInboundMet
 	if len(meta.MentionedOpenIDs) != 0 {
 		cloned.MentionedOpenIDs = append([]string(nil), meta.MentionedOpenIDs...)
 	}
+	if len(meta.MentionedLabels) != 0 {
+		cloned.MentionedLabels = append([]string(nil), meta.MentionedLabels...)
+	}
 	return &cloned
 }
 

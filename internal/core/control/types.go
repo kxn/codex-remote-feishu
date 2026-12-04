@@ -128,6 +128,7 @@ type ActionInboundMeta struct {
 	RootMessageID         string
 	ParentMessageID       string
 	MentionedOpenIDs      []string
+	MentionedLabels       []string
 }
 
 type ActionTeamDecisionResponse struct {

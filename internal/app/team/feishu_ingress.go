@@ -372,19 +372,19 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 	case control.ActionPrimaryCommand:
 		return "ping", "", true
 	case control.ActionStop:
-		return "stop", stripCommandPrefix(action.Text, "/stop"), true
+		return "stop", stripCommandPrefix(action.Text, "/stop", action.Inbound), true
 	case control.ActionStatus:
 		return "status", "", true
 	case control.ActionShowCommandHelp:
 		return "help", "", true
 	case control.ActionWorkspaceRoot:
-		arg := stripCommandPrefix(action.Text, "/workspace")
+		arg := stripCommandPrefix(action.Text, "/workspace", action.Inbound)
 		if arg == "" {
 			arg = strings.TrimSpace(action.LocalPath)
 		}
 		return "workspace", arg, true
 	case control.ActionTextMessage:
-		trimmed := stripLeadingMentionLabels(action.Text)
+		trimmed := stripLeadingMentionLabelsForAction(action.Text, action.Inbound)
 		if trimmed == "" {
 			if strings.TrimSpace(action.Text) != "" && action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 {
 				return "ping", "", true
@@ -427,8 +427,12 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 	}
 }
 
-func stripCommandPrefix(raw, cmd string) string {
-	trimmed := stripLeadingMentionLabels(raw)
+func stripCommandPrefix(raw, cmd string, inbound ...*control.ActionInboundMeta) string {
+	var meta *control.ActionInboundMeta
+	if len(inbound) > 0 {
+		meta = inbound[0]
+	}
+	trimmed := stripLeadingMentionLabelsForAction(raw, meta)
 	fields := strings.Fields(trimmed)
 	if len(fields) > 0 && strings.EqualFold(fields[0], cmd) {
 		return strings.TrimSpace(trimmed[len(fields[0]):])
@@ -437,15 +441,7 @@ func stripCommandPrefix(raw, cmd string) string {
 }
 
 func stripLeadingMentionLabels(text string) string {
-	rest := strings.TrimSpace(text)
-	for strings.HasPrefix(rest, "@") {
-		idx := strings.IndexAny(rest, " \t\r\n")
-		if idx < 0 {
-			return ""
-		}
-		rest = strings.TrimSpace(rest[idx+1:])
-	}
-	return rest
+	return stripLeadingMentionLabelsForAction(text, nil)
 }
 
 func (g *GroupIngress) claimControlCommand(chatID, msgID string) bool {
@@ -845,7 +841,7 @@ func ExtractInboundActionContent(action control.Action) (content, attachmentsJSO
 func extractInboundContent(action control.Action) (content, attachmentsJSON string, ok bool) {
 	switch action.Kind {
 	case control.ActionTextMessage:
-		text := strings.TrimSpace(stripLeadingMentionLabels(action.Text))
+		text := strings.TrimSpace(stripLeadingMentionLabelsForAction(action.Text, action.Inbound))
 		if text == "" {
 			text = strings.TrimSpace(action.Text)
 		}
