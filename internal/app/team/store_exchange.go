@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const exchangeSelectColumns = `id, sha256, driver, storage_key, project_id, task_id, uploader_node_id, uploader_role_id, filename, mime_type, size_bytes, scope, pinned, expires_at, created_at, deleted_at`
+const exchangeSelectColumns = `id, sha256, driver, storage_key, project_id, task_id, uploader_node_id, uploader_role_id, filename, display_name, source_path, mime_type, size_bytes, scope, pinned, expires_at, created_at, deleted_at`
 
 // SeedRetirementGrace begins when the last project releases its current seed.
 const SeedRetirementGrace = 24 * time.Hour
@@ -18,7 +18,7 @@ func scanExchangeObject(r rowScanner) (ExchangeObject, error) {
 	var expiresAt, createdAt, deletedAt string
 	if err := r.Scan(
 		&o.ID, &o.SHA256, &o.Driver, &o.StorageKey, &o.ProjectID, &o.TaskID,
-		&o.UploaderNodeID, &o.UploaderRoleID, &o.Filename, &o.MimeType,
+		&o.UploaderNodeID, &o.UploaderRoleID, &o.Filename, &o.DisplayName, &o.SourcePath, &o.MimeType,
 		&o.SizeBytes, &o.Scope, &pinned, &expiresAt, &createdAt, &deletedAt,
 	); err != nil {
 		return ExchangeObject{}, err
@@ -58,11 +58,11 @@ func (s *Store) InsertExchangeObject(ctx context.Context, obj ExchangeObject) (E
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO exchange_objects (
 				id, sha256, driver, storage_key, project_id, task_id,
-				uploader_node_id, uploader_role_id, filename, mime_type,
+				uploader_node_id, uploader_role_id, filename, display_name, source_path, mime_type,
 				size_bytes, scope, pinned, expires_at, created_at, deleted_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
 		`, obj.ID, obj.SHA256, obj.Driver, obj.StorageKey, strings.TrimSpace(obj.ProjectID), strings.TrimSpace(obj.TaskID),
-			strings.TrimSpace(obj.UploaderNodeID), strings.TrimSpace(obj.UploaderRoleID), strings.TrimSpace(obj.Filename), obj.MimeType,
+			strings.TrimSpace(obj.UploaderNodeID), strings.TrimSpace(obj.UploaderRoleID), strings.TrimSpace(obj.Filename), strings.TrimSpace(obj.DisplayName), strings.TrimSpace(obj.SourcePath), obj.MimeType,
 			obj.SizeBytes, obj.Scope, boolToInt(obj.Pinned), formatTime(obj.ExpiresAt), formatTime(obj.CreatedAt))
 		return err
 	})
@@ -75,6 +75,30 @@ func (s *Store) GetExchangeObject(ctx context.Context, objectID string) (Exchang
 		FROM exchange_objects
 		WHERE id = ? AND deleted_at = ''
 	`, strings.TrimSpace(objectID))
+}
+
+func (s *Store) GetExchangeObjectAny(ctx context.Context, objectID string) (ExchangeObject, error) {
+	return queryOne(ctx, s, scanExchangeObject, `
+		SELECT `+exchangeSelectColumns+`
+		FROM exchange_objects
+		WHERE id = ?
+	`, strings.TrimSpace(objectID))
+}
+
+func (s *Store) ExtendExchangeExpiry(ctx context.Context, objectID string, minExpiresAt time.Time) error {
+	objectID = strings.TrimSpace(objectID)
+	if objectID == "" || minExpiresAt.IsZero() {
+		return nil
+	}
+	target := formatTime(minExpiresAt.UTC())
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE exchange_objects
+			SET expires_at = ?
+			WHERE id = ? AND deleted_at = '' AND pinned = 0 AND expires_at != '' AND expires_at < ?
+		`, target, objectID, target)
+		return err
+	})
 }
 
 func (s *Store) FindActiveExchangeBySHA256(ctx context.Context, sha string) (ExchangeObject, bool, error) {

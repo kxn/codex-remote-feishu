@@ -109,6 +109,18 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 	if err := ensureColumnTx(ctx, tx, "agent_runs", "node_id", "TEXT NOT NULL DEFAULT 'node:local'"); err != nil {
 		return err
 	}
+	exchangeMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "display_name", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "source_path", def: "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range exchangeMigrations {
+		if err := ensureColumnTx(ctx, tx, "exchange_objects", m.col, m.def); err != nil {
+			return err
+		}
+	}
 	if err := ensureLocalNodeRowTx(ctx, tx, formatTime(s.nowUTC())); err != nil {
 		return err
 	}

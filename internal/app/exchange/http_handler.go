@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 )
 
 const NodeExchangePrefix = "/api/node/v1/exchange/"
@@ -44,6 +46,8 @@ func handlePutObject(store ObjectStore) http.HandlerFunc {
 			UploaderNodeID: strings.TrimSpace(r.Header.Get("X-Node-ID")),
 			UploaderRoleID: strings.TrimSpace(r.Header.Get("X-Role-ID")),
 			Filename:       strings.TrimSpace(r.Header.Get("X-Filename")),
+			DisplayName:    strings.TrimSpace(r.Header.Get("X-Display-Name")),
+			SourcePath:     strings.TrimSpace(r.Header.Get("X-Source-Path")),
 			MimeType:       strings.TrimSpace(r.Header.Get("Content-Type")),
 			Scope:          strings.TrimSpace(r.Header.Get("X-Scope")),
 			Pinned:         pinned,
@@ -52,6 +56,12 @@ func handlePutObject(store ObjectStore) http.HandlerFunc {
 		}
 		if meta.Filename == "" {
 			meta.Filename = strings.TrimSpace(r.URL.Query().Get("filename"))
+		}
+		if meta.DisplayName == "" {
+			meta.DisplayName = strings.TrimSpace(r.URL.Query().Get("display_name"))
+		}
+		if meta.SourcePath == "" {
+			meta.SourcePath = strings.TrimSpace(r.URL.Query().Get("source_path"))
 		}
 		stored, err := store.Put(r.Context(), meta, r.Body)
 		if err != nil {
@@ -180,8 +190,9 @@ func setObjectHeaders(w http.ResponseWriter, meta *StoredObjectMeta) {
 	}
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", meta.SizeBytes))
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if meta.Filename != "" {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(meta.Filename, `"`, "")))
+		w.Header().Set("Content-Disposition", team.ContentDispositionHeader("attachment", meta.Filename))
 	}
 }
 

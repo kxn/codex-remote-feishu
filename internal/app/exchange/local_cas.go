@@ -111,13 +111,17 @@ func (s *LocalCASStore) Put(ctx context.Context, meta PutMeta, r io.Reader) (*St
 	}()
 
 	h := sha256.New()
-	written, err := io.Copy(io.MultiWriter(tmpFile, h), r)
+	sniff := newSniffCaptureWriter(512)
+	written, err := io.Copy(io.MultiWriter(tmpFile, h, sniff), r)
 	if err != nil {
 		return nil, fmt.Errorf("read upload stream: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
 		return nil, err
 	}
+	filename, mimeType := team.DetectExchangeMeta(meta.Filename, meta.MimeType, sniff.Bytes())
+	displayName := strings.TrimSpace(meta.DisplayName)
+	sourcePath := team.SanitizeExchangeSourcePath(meta.SourcePath)
 
 	sumHex := hex.EncodeToString(h.Sum(nil))
 	if exp := strings.ToLower(strings.TrimSpace(meta.ExpectedSHA256)); exp != "" && exp != sumHex {
@@ -178,8 +182,10 @@ func (s *LocalCASStore) Put(ctx context.Context, meta PutMeta, r io.Reader) (*St
 		TaskID:         strings.TrimSpace(meta.TaskID),
 		UploaderNodeID: strings.TrimSpace(meta.UploaderNodeID),
 		UploaderRoleID: strings.TrimSpace(meta.UploaderRoleID),
-		Filename:       filepath.Base(strings.TrimSpace(meta.Filename)),
-		MimeType:       strings.TrimSpace(meta.MimeType),
+		Filename:       filename,
+		DisplayName:    displayName,
+		SourcePath:     sourcePath,
+		MimeType:       mimeType,
 		SizeBytes:      written,
 		Scope:          scope,
 		Pinned:         pinned,
@@ -210,10 +216,31 @@ func (s *LocalCASStore) Head(ctx context.Context, objectID string) (*StoredObjec
 		}
 		return nil, err
 	}
+	if strings.TrimSpace(obj.MimeType) == "" || strings.EqualFold(strings.TrimSpace(obj.MimeType), "application/octet-stream") {
+		var sample []byte
+		if p, pErr := s.blobPath(obj.StorageKey); pErr == nil {
+			if f, oErr := os.Open(p); oErr == nil {
+				var buf [512]byte
+				if n, _ := io.ReadFull(f, buf[:]); n > 0 {
+					sample = buf[:n]
+				}
+				_ = f.Close()
+			}
+		}
+		obj.MimeType = team.EffectiveExchangeMIME(obj.Filename, obj.MimeType, sample)
+	}
 	return &StoredObjectMeta{
 		ExchangeObject: obj,
 		URI:            FormatURI(obj.ID),
 	}, nil
+}
+
+func (s *LocalCASStore) ExtendExpiryAtLeast(ctx context.Context, objectID string, minExpiresAt time.Time) error {
+	id := ParseObjectID(objectID)
+	if id == "" || minExpiresAt.IsZero() {
+		return nil
+	}
+	return s.db.ExtendExchangeExpiry(ctx, id, minExpiresAt)
 }
 
 func (s *LocalCASStore) Open(ctx context.Context, objectID string) (io.ReadCloser, *StoredObjectMeta, error) {
@@ -233,6 +260,30 @@ func (s *LocalCASStore) Open(ctx context.Context, objectID string) (io.ReadClose
 		return nil, nil, err
 	}
 	return f, meta, nil
+}
+
+type sniffCaptureWriter struct {
+	buf []byte
+	max int
+}
+
+func newSniffCaptureWriter(maxBytes int) *sniffCaptureWriter {
+	return &sniffCaptureWriter{max: maxBytes}
+}
+
+func (w *sniffCaptureWriter) Write(p []byte) (int, error) {
+	if rem := w.max - len(w.buf); rem > 0 {
+		n := len(p)
+		if n > rem {
+			n = rem
+		}
+		w.buf = append(w.buf, p[:n]...)
+	}
+	return len(p), nil
+}
+
+func (w *sniffCaptureWriter) Bytes() []byte {
+	return w.buf
 }
 
 func (s *LocalCASStore) Delete(ctx context.Context, objectID string) error {

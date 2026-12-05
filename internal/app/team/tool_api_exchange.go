@@ -23,6 +23,8 @@ type ExchangePutInput struct {
 	UploaderNodeID string
 	UploaderRoleID string
 	Filename       string
+	DisplayName    string
+	SourcePath     string
 	MimeType       string
 	Scope          string
 	Pinned         bool
@@ -30,18 +32,20 @@ type ExchangePutInput struct {
 }
 
 type ExchangeObjectView struct {
-	ID        string    `json:"id"`
-	URI       string    `json:"uri"`
-	SHA256    string    `json:"sha256"`
-	ProjectID string    `json:"projectId,omitempty"`
-	TaskID    string    `json:"taskId,omitempty"`
-	Filename  string    `json:"filename,omitempty"`
-	MimeType  string    `json:"mimeType,omitempty"`
-	SizeBytes int64     `json:"sizeBytes"`
-	Scope     string    `json:"scope"`
-	Pinned    bool      `json:"pinned"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID          string    `json:"id"`
+	URI         string    `json:"uri"`
+	SHA256      string    `json:"sha256"`
+	ProjectID   string    `json:"projectId,omitempty"`
+	TaskID      string    `json:"taskId,omitempty"`
+	Filename    string    `json:"filename,omitempty"`
+	DisplayName string    `json:"displayName,omitempty"`
+	SourcePath  string    `json:"sourcePath,omitempty"`
+	MimeType    string    `json:"mimeType,omitempty"`
+	SizeBytes   int64     `json:"sizeBytes"`
+	Scope       string    `json:"scope"`
+	Pinned      bool      `json:"pinned"`
+	ExpiresAt   time.Time `json:"expiresAt,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 type ExchangeStatsView struct {
@@ -103,6 +107,8 @@ func registerExchangeToolRoutes(mux *http.ServeMux, withCaller func(func(http.Re
 			UploaderNodeID: NormalizeNodeID(caller.Role.NodeID),
 			UploaderRoleID: caller.Role.ID,
 			Filename:       strings.TrimSpace(r.URL.Query().Get("filename")),
+			DisplayName:    strings.TrimSpace(r.URL.Query().Get("display_name")),
+			SourcePath:     strings.TrimSpace(r.URL.Query().Get("source_path")),
 			MimeType:       strings.TrimSpace(r.Header.Get("Content-Type")),
 			Scope:          strings.TrimSpace(r.URL.Query().Get("scope")),
 			Pinned:         pinned,
@@ -110,6 +116,12 @@ func registerExchangeToolRoutes(mux *http.ServeMux, withCaller func(func(http.Re
 		}
 		if in.Filename == "" {
 			in.Filename = strings.TrimSpace(r.Header.Get("X-Filename"))
+		}
+		if in.DisplayName == "" {
+			in.DisplayName = strings.TrimSpace(r.Header.Get("X-Display-Name"))
+		}
+		if in.SourcePath == "" {
+			in.SourcePath = strings.TrimSpace(r.Header.Get("X-Source-Path"))
 		}
 		view, err := backend.PutStream(r.Context(), in, r.Body)
 		if err != nil {
@@ -145,8 +157,9 @@ func registerExchangeToolRoutes(mux *http.ServeMux, withCaller func(func(http.Re
 			w.Header().Set("Content-Type", view.MimeType)
 		}
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", view.SizeBytes))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if view.Filename != "" {
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(view.Filename, `"`, "")))
+			w.Header().Set("Content-Disposition", ContentDispositionHeader("attachment", view.Filename))
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, rc)

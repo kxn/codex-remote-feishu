@@ -138,3 +138,6 @@
 4. **状态卡置顶降级一次性引导与 `/pin-status` 重钉（[feishu_status_pin.go](../../internal/app/team/feishu_status_pin.go)、[feishu_ingress.go](../../internal/app/team/feishu_ingress.go)、[feishu_status_card.go](../../internal/app/team/feishu_status_card.go)）**：
    - `top_notice` 遇到缺权限（`99991672`）或“仅群主可置顶”（`232014`）降级时，发出一次性明确引导提示（说明原因与开启方式/群设置），不再完全静默；
    - 群内支持 `/pin-status` 指令及状态卡 `[刷新]` 触发重新尝试置顶。
+5. **出站卡片 `exchange://` 产物可读预览与零拷贝下载闭环（[exchange_meta.go](../../internal/app/team/exchange_meta.go)、[feishu_card_preview_exchange.go](../../internal/app/team/feishu_card_preview_exchange.go)、[external_artifact_preview.go](../../internal/adapter/feishu/preview/external_artifact_preview.go)、[team_preview_exchange.go](../../internal/app/daemon/team_preview_exchange.go)）**：
+   - `exchange_objects` 幂等补列 `display_name`、`source_path` 并由服务端按扩展名/文件头统一确定权威 MIME；`teamctl exchange put` 支持 `--name`/`--mime` 并自动探测；
+   - 仅面向人类的飞书出站卡片（总结卡/交付卡/决策卡等）自动将 `exchange://obj_...` 改写为 `[可读文件名](链接)`（同名紧邻前缀如 `report.py：exchange://...` 自动合并为 `[report.py](链接)`，纯文本消息及代码块/命令行内原样保留）：`.md` 自动入飞书 Drive（含 Web 预览兜底）、源码/图片/PDF 进 Web 预览页、压缩包/二进制直出零拷贝流式下载页并按需续期 TTL。

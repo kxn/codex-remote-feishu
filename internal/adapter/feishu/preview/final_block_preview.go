@@ -74,14 +74,17 @@ type PreviewPlan struct {
 }
 
 type PreparedPreviewArtifact struct {
-	SourcePath   string
-	DisplayName  string
-	ContentHash  string
-	ArtifactKind string
-	MIMEType     string
-	RendererKind string
-	Text         string
-	Bytes        []byte
+	SourcePath      string
+	DisplayName     string
+	ContentHash     string
+	ArtifactKind    string
+	MIMEType        string
+	RendererKind    string
+	Text            string
+	Bytes           []byte
+	SizeBytes       int64
+	ExternalBlobRef string
+	MetaNotice      string
 }
 
 type PreviewDeliveryKind string

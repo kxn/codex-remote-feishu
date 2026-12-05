@@ -206,6 +206,8 @@ var teamSchemaStatements = []string{
 		uploader_node_id TEXT NOT NULL DEFAULT '',
 		uploader_role_id TEXT NOT NULL DEFAULT '',
 		filename TEXT NOT NULL DEFAULT '',
+		display_name TEXT NOT NULL DEFAULT '',
+		source_path TEXT NOT NULL DEFAULT '',
 		mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
 		size_bytes INTEGER NOT NULL DEFAULT 0,
 		scope TEXT NOT NULL DEFAULT 'artifact',

@@ -28,6 +28,8 @@ func (a exchangeStoreAdapter) PutStream(ctx context.Context, in team.ExchangePut
 		UploaderNodeID: in.UploaderNodeID,
 		UploaderRoleID: in.UploaderRoleID,
 		Filename:       in.Filename,
+		DisplayName:    in.DisplayName,
+		SourcePath:     in.SourcePath,
 		MimeType:       in.MimeType,
 		Scope:          in.Scope,
 		Pinned:         in.Pinned,
@@ -108,18 +110,20 @@ func toExchangeObjectView(m *exchange.StoredObjectMeta) *team.ExchangeObjectView
 		return nil
 	}
 	return &team.ExchangeObjectView{
-		ID:        m.ID,
-		URI:       m.URI,
-		SHA256:    m.SHA256,
-		ProjectID: m.ProjectID,
-		TaskID:    m.TaskID,
-		Filename:  m.Filename,
-		MimeType:  m.MimeType,
-		SizeBytes: m.SizeBytes,
-		Scope:     m.Scope,
-		Pinned:    m.Pinned,
-		ExpiresAt: m.ExpiresAt,
-		CreatedAt: m.CreatedAt,
+		ID:          m.ID,
+		URI:         m.URI,
+		SHA256:      m.SHA256,
+		ProjectID:   m.ProjectID,
+		TaskID:      m.TaskID,
+		Filename:    m.Filename,
+		DisplayName: m.DisplayName,
+		SourcePath:  m.SourcePath,
+		MimeType:    m.MimeType,
+		SizeBytes:   m.SizeBytes,
+		Scope:       m.Scope,
+		Pinned:      m.Pinned,
+		ExpiresAt:   m.ExpiresAt,
+		CreatedAt:   m.CreatedAt,
 	}
 }
 

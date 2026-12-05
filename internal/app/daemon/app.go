@@ -389,6 +389,7 @@ func (a *App) SetFinalBlockPreviewer(previewer previewpkg.FinalBlockPreviewServi
 	if configurable, ok := previewer.(previewpkg.WebPreviewConfigurable); ok {
 		configurable.SetWebPreviewPublisher(daemonWebPreviewPublisher{app: a})
 	}
+	a.configureExternalBlobOpener(previewer)
 }
 
 func (a *App) SetDebugRelayFlow(enabled bool) {

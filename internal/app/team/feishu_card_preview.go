@@ -34,14 +34,15 @@ type ExchangeMediaResolver func(ctx context.Context, exchangeURI string) (tempLo
 // FeishuOutboxPreviewOptions configures local file/doc preview rewriting and
 // CardKit markdown safety formatting for outbound team cards.
 type FeishuOutboxPreviewOptions struct {
-	Previewer             previewpkg.FinalBlockPreviewService
-	RemotePreviewStager   RemotePreviewStager
-	ExchangeMediaResolver ExchangeMediaResolver
-	Store                 *Store
-	Workspaces            *WorkspaceManager
-	PreviewTimeout        time.Duration
-	SecondChanceTimeout   time.Duration
-	ApplyTimeout          time.Duration
+	Previewer               previewpkg.FinalBlockPreviewService
+	RemotePreviewStager     RemotePreviewStager
+	ExchangeMediaResolver   ExchangeMediaResolver
+	ExchangePreviewResolver ExchangePreviewResolver
+	Store                   *Store
+	Workspaces              *WorkspaceManager
+	PreviewTimeout          time.Duration
+	SecondChanceTimeout     time.Duration
+	ApplyTimeout            time.Duration
 }
 
 // ConfigureCardPreview attaches single-chat preview/Drive-upload rewriting and
@@ -53,6 +54,7 @@ func (s *FeishuOutboxSender) ConfigureCardPreview(opts FeishuOutboxPreviewOption
 	s.previewer = opts.Previewer
 	s.remotePreviewStager = opts.RemotePreviewStager
 	s.exchangeMediaResolver = opts.ExchangeMediaResolver
+	s.exchangePreviewResolver = opts.ExchangePreviewResolver
 	s.store = opts.Store
 	s.workspaces = opts.Workspaces
 	s.previewTimeout = opts.PreviewTimeout
@@ -62,12 +64,13 @@ func (s *FeishuOutboxSender) ConfigureCardPreview(opts FeishuOutboxPreviewOption
 }
 
 type teamCardPreviewPreparation struct {
-	rawBody        string
-	sentBody       string
-	previewReq     previewpkg.FinalBlockPreviewRequest
-	rewriteErr     error
-	decisionID     string
-	workroomTaskID string
+	rawBody           string
+	sentBody          string
+	previewReq        previewpkg.FinalBlockPreviewRequest
+	rewriteErr        error
+	decisionID        string
+	workroomTaskID    string
+	exchangeProjectID string
 }
 
 func (p teamCardPreviewPreparation) shouldScheduleSecondChance(op feishu.Operation, externalMsgID string) bool {
@@ -95,18 +98,24 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 	_ = json.Unmarshal([]byte(item.PayloadJSON), &payload)
 
 	rewrittenBody := rawBody
+	exchangeProjectID := ""
 	var (
 		previewReq previewpkg.FinalBlockPreviewRequest
 		rewriteErr error
 	)
-	if s.previewer != nil || s.remotePreviewStager != nil {
+	if s.previewer != nil || s.remotePreviewStager != nil || s.exchangePreviewResolver != nil {
 		actorUserID, threadCWD, workspaceRoot, extraRoots := resolveTeamCardPreviewContext(ctx, s.store, s.workspaces, item, payload)
+		if exchangeProjectID == "" && s.store != nil && strings.TrimSpace(item.ChatID) != "" {
+			if proj, pErr := s.store.GetProjectByChatID(ctx, item.ChatID); pErr == nil {
+				exchangeProjectID = strings.TrimSpace(proj.ID)
+			}
+		}
 		budget := teamCardPreviewBudget(ctx, s.previewTimeout)
 		previewCtx, cancel := context.WithTimeout(ctx, budget)
 
 		blockText := rawBody
 		cleanupRemote := func() {}
-		if s.remotePreviewStager != nil {
+		if s.remotePreviewStager != nil && (s.previewer != nil || s.remotePreviewStager != nil) {
 			if remoteNodeID, remoteBaseDir := resolveTeamCardRemoteTarget(ctx, s.store, item, payload); remoteNodeID != "" && remoteNodeID != LocalNodeID {
 				stagedDir, stagedBody, cl, stageErr := s.remotePreviewStager(previewCtx, remoteNodeID, remoteBaseDir, rawBody)
 				if cl != nil {
@@ -159,23 +168,43 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 				)
 			}
 		}
+		if s.exchangePreviewResolver != nil {
+			if exRewritten, exChanged, exErr := rewriteExchangeLinksInCard(previewCtx, rewrittenBody, exchangeProjectID, previewReq, s.exchangePreviewResolver); exErr != nil {
+				log.Printf(
+					"team card exchange preview rewrite failed (continuing): outbox=%s gateway=%s chat=%s err=%v",
+					strings.TrimSpace(item.ID),
+					strings.TrimSpace(op.GatewayID),
+					strings.TrimSpace(op.ChatID),
+					exErr,
+				)
+				if exChanged && strings.TrimSpace(exRewritten) != "" {
+					rewrittenBody = exRewritten
+				}
+				if rewriteErr == nil {
+					rewriteErr = exErr
+				}
+			} else if exChanged && strings.TrimSpace(exRewritten) != "" {
+				rewrittenBody = exRewritten
+			}
+		}
 		cleanupRemote()
 		cancel()
 	}
 
 	op.CardBody = feishu.FormatFinalCardMarkdown(rewrittenBody)
 	return teamCardPreviewPreparation{
-		rawBody:        rawBody,
-		sentBody:       op.CardBody,
-		previewReq:     previewReq,
-		rewriteErr:     rewriteErr,
-		decisionID:     strings.TrimSpace(payload.DecisionID),
-		workroomTaskID: strings.TrimSpace(payload.WorkroomTaskID),
+		rawBody:           rawBody,
+		sentBody:          op.CardBody,
+		previewReq:        previewReq,
+		rewriteErr:        rewriteErr,
+		decisionID:        strings.TrimSpace(payload.DecisionID),
+		workroomTaskID:    strings.TrimSpace(payload.WorkroomTaskID),
+		exchangeProjectID: exchangeProjectID,
 	}
 }
 
 func (s *FeishuOutboxSender) runSecondChanceCardPreviewPatch(prep teamCardPreviewPreparation, op feishu.Operation, externalMsgID string) {
-	if s == nil || s.client == nil || s.previewer == nil || strings.TrimSpace(externalMsgID) == "" {
+	if s == nil || s.client == nil || (s.previewer == nil && s.exchangePreviewResolver == nil) || strings.TrimSpace(externalMsgID) == "" {
 		return
 	}
 	secondTimeout := s.secondChanceTimeout
@@ -183,17 +212,36 @@ func (s *FeishuOutboxSender) runSecondChanceCardPreviewPatch(prep teamCardPrevie
 		secondTimeout = defaultTeamCardSecondChanceTimeout
 	}
 	previewCtx, cancelPreview := context.WithTimeout(context.Background(), secondTimeout)
-	result, err := s.previewer.RewriteFinalBlock(previewCtx, prep.previewReq)
-	cancelPreview()
+	defer cancelPreview()
 
-	nextRaw := strings.TrimSpace(result.Block.Text)
+	nextText := strings.TrimSpace(prep.previewReq.Block.Text)
+	if nextText == "" {
+		nextText = prep.rawBody
+	}
+	var err error
+	if s.previewer != nil {
+		result, rErr := s.previewer.RewriteFinalBlock(previewCtx, prep.previewReq)
+		err = rErr
+		if strings.TrimSpace(result.Block.Text) != "" {
+			nextText = result.Block.Text
+		}
+	}
+	if s.exchangePreviewResolver != nil {
+		if exRewritten, exChanged, exErr := rewriteExchangeLinksInCard(previewCtx, nextText, prep.exchangeProjectID, prep.previewReq, s.exchangePreviewResolver); exChanged && strings.TrimSpace(exRewritten) != "" {
+			nextText = exRewritten
+		} else if exErr != nil && err == nil {
+			err = exErr
+		}
+	}
+
+	nextRaw := strings.TrimSpace(nextText)
 	if nextRaw == "" {
 		if err != nil {
 			log.Printf("team card second-chance preview rewrite failed: gateway=%s chat=%s message=%s err=%v", op.GatewayID, op.ChatID, externalMsgID, err)
 		}
 		return
 	}
-	formattedNext := feishu.FormatFinalCardMarkdown(result.Block.Text)
+	formattedNext := feishu.FormatFinalCardMarkdown(nextText)
 	if formattedNext == prep.sentBody {
 		return
 	}

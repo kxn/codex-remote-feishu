@@ -52,6 +52,8 @@ Hub 与 Edge 共用 `workspaceseed.Materialize`，Hub 通过 Exchange 注入加�
 
 同步恢复报告通过 `workspacestatus.Read` 注入本地和远端的本轮提示，不只留在日志。自动报告不进入 Git 提交或下一轮资料快照。此外，每轮唤醒提示与常驻提示必须按项目实际工作区模式（Git 跨机中继 / 非 Git Seed 快照 / 默认隔离目录）下发准确的跨机交接指令，不得在非 Git 模式下误导远端节点依赖 `teamctl git sync/push`；`teamctl git sync|push` 在未启用 Git 中继时先于 `.git` 检查即明确返回 `skipped: true` 与 `teamctl exchange` 替代指引。
 
+Exchange 对象存储服务端按扩展名与文件头采样规范化 `filename`、`display_name`、`source_path` 与权威 `mime_type`（并对历史 `application/octet-stream` 记录懒惰补全 MIME），下载统一输出 RFC 5987 `Content-Disposition` 与 `X-Content-Type-Options: nosniff`；出站飞书卡片统一将可访问的 `exchange://` 引用按 MIME/体积三路分流（`.md` 自动入 Drive 含 Web 兜底、可预览文本/图片/PDF 走 WebPreview、二进制/大归档走零拷贝流式下载页）并将同名紧邻前缀合并为可读文件名链接，同时保持纯文本消息、代码块与命令行内原样 `exchange://` 不被改写。
+
 ### 3.3 角色工具箱
 
 共享工具箱合同包含 `skills/`、`bin/` 和 `tools/` 依赖及执行权限。同步跟踪 Hub 托管内容；不会删除节点自行安装的资产。预期内的环境/大文件排除（`venv`、`node_modules`、>8MB 文件）不将同步标记为 `partial` 也不阻断 Hub 删除托管项；冲突时继续使用现有工具箱，把新版本放入 `.hub-kit-pending` 并仍应用其余无冲突条目，冲突解决后清理过期的 `.hub-kit-pending`。大文件、外部链接和原生环境不能直接复制时，明确提示在节点安装或用 Exchange 传递，保留当前可用资产。

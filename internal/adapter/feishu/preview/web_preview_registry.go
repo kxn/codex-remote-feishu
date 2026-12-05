@@ -33,20 +33,22 @@ type webPreviewScopeManifest struct {
 }
 
 type webPreviewRecord struct {
-	PreviewID    string    `json:"previewID,omitempty"`
-	LineageKey   string    `json:"lineageKey,omitempty"`
-	PreviousID   string    `json:"previousPreviewID,omitempty"`
-	SourcePath   string    `json:"sourcePath,omitempty"`
-	DisplayName  string    `json:"displayName,omitempty"`
-	ArtifactKind string    `json:"artifactKind,omitempty"`
-	MIMEType     string    `json:"mimeType,omitempty"`
-	RendererKind string    `json:"rendererKind,omitempty"`
-	ContentHash  string    `json:"contentHash,omitempty"`
-	BlobKey      string    `json:"blobKey,omitempty"`
-	SizeBytes    int64     `json:"sizeBytes,omitempty"`
-	CreatedAt    time.Time `json:"createdAt,omitempty"`
-	LastUsedAt   time.Time `json:"lastUsedAt,omitempty"`
-	ExpiresAt    time.Time `json:"expiresAt,omitempty"`
+	PreviewID       string    `json:"previewID,omitempty"`
+	LineageKey      string    `json:"lineageKey,omitempty"`
+	PreviousID      string    `json:"previousPreviewID,omitempty"`
+	SourcePath      string    `json:"sourcePath,omitempty"`
+	DisplayName     string    `json:"displayName,omitempty"`
+	ArtifactKind    string    `json:"artifactKind,omitempty"`
+	MIMEType        string    `json:"mimeType,omitempty"`
+	RendererKind    string    `json:"rendererKind,omitempty"`
+	ContentHash     string    `json:"contentHash,omitempty"`
+	BlobKey         string    `json:"blobKey,omitempty"`
+	ExternalBlobRef string    `json:"externalBlobRef,omitempty"`
+	MetaNotice      string    `json:"metaNotice,omitempty"`
+	SizeBytes       int64     `json:"sizeBytes,omitempty"`
+	CreatedAt       time.Time `json:"createdAt,omitempty"`
+	LastUsedAt      time.Time `json:"lastUsedAt,omitempty"`
+	ExpiresAt       time.Time `json:"expiresAt,omitempty"`
 }
 
 type webPreviewArtifact struct {
@@ -159,7 +161,7 @@ func (p *DriveMarkdownPreviewer) publishWebPreviewArtifact(ctx context.Context, 
 		return WebPreviewPublishResult{}, fmt.Errorf("web preview cache dir is not configured")
 	}
 	artifact := req.Plan.Artifact
-	if strings.TrimSpace(artifact.SourcePath) == "" || len(artifact.Bytes) == 0 {
+	if strings.TrimSpace(artifact.SourcePath) == "" || (len(artifact.Bytes) == 0 && strings.TrimSpace(artifact.ExternalBlobRef) == "") {
 		return WebPreviewPublishResult{}, fmt.Errorf("web preview artifact is empty")
 	}
 	scopeKey := strings.TrimSpace(req.ScopeKey)
@@ -191,25 +193,33 @@ func (p *DriveMarkdownPreviewer) publishWebPreviewArtifact(ctx context.Context, 
 	lineageKey := previewLineageKey(scopeKey, artifact.SourcePath)
 	previewID := previewRecordID(scopeKey, artifact.SourcePath, artifact.ContentHash)
 	record := manifest.Records[previewID]
+	sizeBytes := artifact.SizeBytes
+	if sizeBytes <= 0 {
+		sizeBytes = int64(len(artifact.Bytes))
+	}
 	if record == nil {
 		record = &webPreviewRecord{
-			PreviewID:    previewID,
-			LineageKey:   lineageKey,
-			SourcePath:   artifact.SourcePath,
-			DisplayName:  xutil.FirstNonEmpty(strings.TrimSpace(artifact.DisplayName), filepath.Base(artifact.SourcePath)),
-			ArtifactKind: strings.TrimSpace(artifact.ArtifactKind),
-			MIMEType:     strings.TrimSpace(artifact.MIMEType),
-			RendererKind: xutil.FirstNonEmpty(strings.TrimSpace(artifact.RendererKind), previewRendererKind(artifact.SourcePath, artifact.ArtifactKind, artifact.MIMEType)),
-			ContentHash:  strings.TrimSpace(artifact.ContentHash),
-			BlobKey:      strings.TrimSpace(artifact.ContentHash),
-			SizeBytes:    int64(len(artifact.Bytes)),
-			CreatedAt:    now,
-			ExpiresAt:    now.Add(defaultPreviewRecordTTL),
+			PreviewID:       previewID,
+			LineageKey:      lineageKey,
+			SourcePath:      artifact.SourcePath,
+			DisplayName:     xutil.FirstNonEmpty(strings.TrimSpace(artifact.DisplayName), filepath.Base(artifact.SourcePath)),
+			ArtifactKind:    strings.TrimSpace(artifact.ArtifactKind),
+			MIMEType:        strings.TrimSpace(artifact.MIMEType),
+			RendererKind:    xutil.FirstNonEmpty(strings.TrimSpace(artifact.RendererKind), previewRendererKind(artifact.SourcePath, artifact.ArtifactKind, artifact.MIMEType)),
+			ContentHash:     strings.TrimSpace(artifact.ContentHash),
+			BlobKey:         strings.TrimSpace(artifact.ContentHash),
+			ExternalBlobRef: strings.TrimSpace(artifact.ExternalBlobRef),
+			MetaNotice:      strings.TrimSpace(artifact.MetaNotice),
+			SizeBytes:       sizeBytes,
+			CreatedAt:       now,
+			ExpiresAt:       now.Add(defaultPreviewRecordTTL),
 		}
 		if previous := findPreviousPreviewRecord(manifest, lineageKey, previewID); previous != nil {
 			record.PreviousID = previous.PreviewID
 		}
 		manifest.Records[previewID] = record
+	} else if strings.TrimSpace(artifact.MetaNotice) != "" {
+		record.MetaNotice = strings.TrimSpace(artifact.MetaNotice)
 	}
 	record.LastUsedAt = now
 	record.ExpiresAt = now.Add(defaultPreviewRecordTTL)
@@ -217,13 +227,15 @@ func (p *DriveMarkdownPreviewer) publishWebPreviewArtifact(ctx context.Context, 
 		record.RendererKind = previewRendererKind(artifact.SourcePath, artifact.ArtifactKind, artifact.MIMEType)
 	}
 	manifest.LastUsedAt = now
-	if err := p.ensurePreviewBlob(record.BlobKey, artifact.Bytes); err != nil {
-		p.webPreviewMu.Unlock()
-		return WebPreviewPublishResult{}, err
-	}
-	if err := p.touchPreviewBlob(record.BlobKey, now); err != nil {
-		p.webPreviewMu.Unlock()
-		return WebPreviewPublishResult{}, err
+	if strings.TrimSpace(record.ExternalBlobRef) == "" {
+		if err := p.ensurePreviewBlob(record.BlobKey, artifact.Bytes); err != nil {
+			p.webPreviewMu.Unlock()
+			return WebPreviewPublishResult{}, err
+		}
+		if err := p.touchPreviewBlob(record.BlobKey, now); err != nil {
+			p.webPreviewMu.Unlock()
+			return WebPreviewPublishResult{}, err
+		}
 	}
 	if err := p.saveWebPreviewScopeManifest(manifest); err != nil {
 		p.webPreviewMu.Unlock()
@@ -339,12 +351,15 @@ func (p *DriveMarkdownPreviewer) loadWebPreviewArtifact(scopePublicID, previewID
 	if !record.ExpiresAt.IsZero() && record.ExpiresAt.Before(now) {
 		return nil, errPreviewRecordExpired
 	}
-	content, err := os.ReadFile(p.previewBlobPath(record.BlobKey))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, errPreviewArtifactExpired
+	var content []byte
+	if strings.TrimSpace(record.ExternalBlobRef) == "" {
+		content, err = os.ReadFile(p.previewBlobPath(record.BlobKey))
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, errPreviewArtifactExpired
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	return &webPreviewArtifact{
 		ScopePublicID: scopePublicID,

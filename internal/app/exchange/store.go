@@ -24,6 +24,8 @@ type PutMeta struct {
 	UploaderNodeID string
 	UploaderRoleID string
 	Filename       string
+	DisplayName    string
+	SourcePath     string
 	MimeType       string
 	Scope          string // "artifact" | "seed" | "debug_bundle" | "pinned"
 	Pinned         bool
@@ -75,6 +77,7 @@ type ObjectStore interface {
 	Delete(ctx context.Context, objectID string) error
 	Pin(ctx context.Context, objectID string, pinned bool) (*StoredObjectMeta, error)
 	List(ctx context.Context, projectID, scope string, limit int) ([]StoredObjectMeta, error)
+	ExtendExpiryAtLeast(ctx context.Context, objectID string, minExpiresAt time.Time) error
 	UsageStats(ctx context.Context) (*StorageUsage, error)
 	RunGC(ctx context.Context, now time.Time) (*GCReport, error)
 }

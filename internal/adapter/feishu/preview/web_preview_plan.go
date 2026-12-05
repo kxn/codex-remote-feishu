@@ -26,6 +26,13 @@ func buildWebPreviewPage(current, previous *webPreviewArtifact, downloadHref str
 	page.Layout = plan.Layout
 	bodyHTML, planNoticeParts := executeWebPreviewRenderPlan(plan, input)
 	page.BodyHTML = bodyHTML
+	if meta := strings.TrimSpace(record.MetaNotice); meta != "" {
+		if len(planNoticeParts) > 0 {
+			planNoticeParts = append(planNoticeParts, " ", meta)
+		} else {
+			planNoticeParts = append(planNoticeParts, meta)
+		}
+	}
 	page.Notice = joinWebPreviewNoticeParts(planNoticeParts)
 	return page
 }

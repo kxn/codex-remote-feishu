@@ -62,6 +62,10 @@ func isRemoteTeamctlContext(ctx context.Context) bool {
 }
 
 func uploadFileViaTeamExchange(ctx context.Context, baseURL, token, filePath, scope string, ttlHours int, pinned bool) ([]byte, error) {
+	return uploadFileViaTeamExchangeWithMeta(ctx, baseURL, token, filePath, "", "", scope, ttlHours, pinned)
+}
+
+func uploadFileViaTeamExchangeWithMeta(ctx context.Context, baseURL, token, filePath, displayName, declaredMIME, scope string, ttlHours int, pinned bool) ([]byte, error) {
 	resolved := resolveCLIMediaPath(filePath)
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -69,8 +73,21 @@ func uploadFileViaTeamExchange(ctx context.Context, baseURL, token, filePath, sc
 	}
 	defer f.Close()
 
+	var sniff [512]byte
+	n, _ := io.ReadFull(f, sniff[:])
+	_, _ = f.Seek(0, io.SeekStart)
+
+	baseName, detectedMIME := DetectExchangeMeta(filepath.Base(resolved), declaredMIME, sniff[:n])
+	relSource := sanitizeExchangeUploadSourcePath(filePath)
+
 	q := url.Values{}
-	q.Set("filename", filepath.Base(resolved))
+	q.Set("filename", baseName)
+	if strings.TrimSpace(displayName) != "" {
+		q.Set("display_name", strings.TrimSpace(displayName))
+	}
+	if relSource != "" {
+		q.Set("source_path", relSource)
+	}
 	if strings.TrimSpace(scope) != "" {
 		q.Set("scope", strings.TrimSpace(scope))
 	}
@@ -90,7 +107,13 @@ func uploadFileViaTeamExchange(ctx context.Context, baseURL, token, filePath, sc
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
-	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Type", detectedMIME)
+	if strings.TrimSpace(displayName) != "" {
+		req.Header.Set("X-Display-Name", strings.TrimSpace(displayName))
+	}
+	if relSource != "" {
+		req.Header.Set("X-Source-Path", relSource)
+	}
 	applyTeamctlNodeHeaders(ctx, req)
 
 	client, cleanup := newExchangeHTTPClient()
@@ -105,6 +128,14 @@ func uploadFileViaTeamExchange(ctx context.Context, baseURL, token, filePath, sc
 		return nil, fmt.Errorf("team tool API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
 	}
 	return bodyBytes, nil
+}
+
+func sanitizeExchangeUploadSourcePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || filepath.IsAbs(trimmed) || (len(trimmed) >= 2 && trimmed[1] == ':') {
+		return ""
+	}
+	return SanitizeExchangeSourcePath(trimmed)
 }
 
 func uploadLocalFileForTeamctl(ctx context.Context, baseURL, token, localPath, scope string) (string, error) {
@@ -229,6 +260,8 @@ func runExchangePut(ctx context.Context, args []string, baseURL, token string, s
 	ttlStr := fs.String("ttl", "168h", "Object retention duration (e.g. 24h, 168h)")
 	pinned := fs.Bool("pin", false, "Pin object to exempt from TTL GC")
 	fileFlag := fs.String("file", "", "File path to upload")
+	nameFlag := fs.String("name", "", "Optional readable display name for Feishu preview links")
+	mimeFlag := fs.String("mime", "", "Optional explicit MIME content type")
 	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
 	}
@@ -237,7 +270,7 @@ func runExchangePut(ctx context.Context, args []string, baseURL, token string, s
 		filePath = strings.TrimSpace(fs.Arg(0))
 	}
 	if filePath == "" {
-		return fmt.Errorf("usage: teamctl exchange put <path> [--scope artifact|seed|pinned] [--ttl 168h] [--pin]")
+		return fmt.Errorf("usage: teamctl exchange put <path> [--name <label>] [--mime <type>] [--scope artifact|seed|pinned] [--ttl 168h] [--pin]")
 	}
 	ttlHours := 168
 	if parsed, err := time.ParseDuration(strings.TrimSpace(*ttlStr)); err == nil && parsed > 0 {
@@ -247,7 +280,7 @@ func runExchangePut(ctx context.Context, args []string, baseURL, token string, s
 		}
 	}
 
-	bodyBytes, err := uploadFileViaTeamExchange(ctx, baseURL, token, filePath, *scope, ttlHours, *pinned)
+	bodyBytes, err := uploadFileViaTeamExchangeWithMeta(ctx, baseURL, token, filePath, *nameFlag, *mimeFlag, *scope, ttlHours, *pinned)
 	if err != nil {
 		return err
 	}

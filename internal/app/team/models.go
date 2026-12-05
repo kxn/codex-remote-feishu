@@ -382,6 +382,8 @@ type ExchangeObject struct {
 	UploaderNodeID string    `json:"uploaderNodeId,omitempty"`
 	UploaderRoleID string    `json:"uploaderRoleId,omitempty"`
 	Filename       string    `json:"filename,omitempty"`
+	DisplayName    string    `json:"displayName,omitempty"`
+	SourcePath     string    `json:"sourcePath,omitempty"`
 	MimeType       string    `json:"mimeType,omitempty"`
 	SizeBytes      int64     `json:"sizeBytes"`
 	Scope          string    `json:"scope"`

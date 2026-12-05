@@ -25,15 +25,16 @@ type FeishuOutboxClient interface {
 }
 
 type FeishuOutboxSender struct {
-	client                FeishuOutboxClient
-	previewer             previewpkg.FinalBlockPreviewService
-	remotePreviewStager   RemotePreviewStager
-	exchangeMediaResolver ExchangeMediaResolver
-	store                 *Store
-	workspaces            *WorkspaceManager
-	previewTimeout        time.Duration
-	secondChanceTimeout   time.Duration
-	applyTimeout          time.Duration
+	client                  FeishuOutboxClient
+	previewer               previewpkg.FinalBlockPreviewService
+	remotePreviewStager     RemotePreviewStager
+	exchangeMediaResolver   ExchangeMediaResolver
+	exchangePreviewResolver ExchangePreviewResolver
+	store                   *Store
+	workspaces              *WorkspaceManager
+	previewTimeout          time.Duration
+	secondChanceTimeout     time.Duration
+	applyTimeout            time.Duration
 }
 
 func NewFeishuOutboxSender(client FeishuOutboxClient) *FeishuOutboxSender {

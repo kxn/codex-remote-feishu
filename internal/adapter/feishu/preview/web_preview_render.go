@@ -58,6 +58,32 @@ func (p *DriveMarkdownPreviewer) ServeWebPreview(w http.ResponseWriter, r *http.
 			})
 			return true
 		}
+		if strings.TrimSpace(current.Record.ExternalBlobRef) != "" {
+			if download {
+				return p.serveExternalBlobDownload(w, r, current)
+			}
+			if strings.TrimSpace(current.Record.RendererKind) != "download" && len(current.Content) == 0 {
+				content, loadErr := p.loadExternalBlobBytesForPreview(r.Context(), current.Record.ExternalBlobRef)
+				if loadErr != nil {
+					if os.IsNotExist(loadErr) {
+						writeWebPreviewPage(w, webPreviewPage{
+							Title:    "文件已过期或不存在",
+							Notice:   "对应的跨机交换对象已过期或已被清理。",
+							BodyHTML: "<p>请回到团队群查看最新交付，或让成员重新上传。</p>",
+							Status:   http.StatusGone,
+							Layout:   webPreviewLayoutMessage,
+						})
+						return true
+					}
+					current.Record.RendererKind = "download"
+					current.Record.MetaNotice = strings.TrimSpace(current.Record.MetaNotice + "（无法在线渲染，已切换为直接下载）")
+				} else {
+					current.Content = content
+				}
+			}
+			writeWebPreviewPage(w, buildWebPreviewPage(current, previous, previewRelativeDownloadHref(previewID), location))
+			return true
+		}
 		if download {
 			serveWebPreviewDownloadHTTP(w, r, current)
 		} else {
@@ -208,7 +234,7 @@ func serveWebPreviewDownloadHTTP(w http.ResponseWriter, r *http.Request, artifac
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, sanitizePreviewDownloadName(record.DisplayName)))
+	w.Header().Set("Content-Disposition", formatPreviewContentDisposition(disposition, record.DisplayName))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(artifact.Content)
 }
