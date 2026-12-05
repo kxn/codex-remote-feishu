@@ -1,8 +1,8 @@
 # Go 测试策略
 
 > Type: `general`
-> Updated: `2026-04-06`
-> Summary: 迁移到 `docs/general` 并统一文档元信息头，测试策略内容未做实质改动。
+> Updated: `2026-12-03`
+> Summary: 明确 daemon 测试清理继承配置路径，并通过真实迁移回归保护测试环境外的配置文件。
 
 ## 1. 目标
 
@@ -120,6 +120,14 @@
 ```bash
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy go test ./...
 ```
+
+### 4.1 配置路径隔离
+
+`CODEX_REMOTE_CONFIG` 的优先级高于 HOME / XDG 默认路径，单独替换 HOME 不足以隔离从运行中 bot 继承的配置。daemon 的 `TestMain` 在执行测试前清空该变量，并将 HOME、XDG 配置/数据/状态目录设为临时目录；测试内需要覆盖配置路径时，仍可用 `t.Setenv` 指向 `t.TempDir()` 下的文件。
+
+`TestDaemonTestEnvironmentIsolatesInheritedConfig` 用同一测试二进制的子进程重新经过 `TestMain`，再执行真实管理页初始化和配置迁移：父进程提供的临时外部配置必须保持原字节，不存在的外部路径不能被创建，迁移结果只能写入子进程自己的临时 XDG 配置。
+
+命令行验证也应使用临时配置与状态路径，不沿用在用服务传入的路径；不得用真实配置文件构造隔离回归。
 
 ## 5. 除了单元测试还应该做什么
 
