@@ -86,6 +86,7 @@ type MultiGatewayController struct {
 	startCtx            context.Context
 	actionHandler       ActionHandler
 	webPreviewPublisher previewpkg.WebPreviewPublisher
+	externalBlobOpener  previewpkg.ExternalBlobOpener
 
 	newGateway   func(GatewayAppConfig) gatewayRuntime
 	newPreviewer func(gatewayRuntime, GatewayAppConfig) gatewayPreviewRuntime

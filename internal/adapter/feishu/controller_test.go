@@ -2,6 +2,8 @@ package feishu
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -181,6 +183,87 @@ func TestMultiGatewayControllerRoutesPreviewByGatewayID(t *testing.T) {
 	app2Calls := previewers.get(t, "app-2").callsSnapshot()
 	if app1Calls != 0 || app2Calls != 1 {
 		t.Fatalf("unexpected previewer calls: app-1=%d app-2=%d", app1Calls, app2Calls)
+	}
+}
+
+func TestMultiGatewayControllerForwardsExternalPreviewAndOpener(t *testing.T) {
+	controller := NewMultiGatewayController()
+	runtimes := newFakeGatewayRuntimeRegistry()
+	previewers := newFakePreviewerRegistry()
+	controller.newGateway = func(cfg GatewayAppConfig) gatewayRuntime {
+		runtime := newFakeGatewayRuntime(cfg.GatewayID)
+		runtimes.set(cfg.GatewayID, runtime)
+		return runtime
+	}
+	controller.newPreviewer = func(_ gatewayRuntime, cfg GatewayAppConfig) gatewayPreviewRuntime {
+		previewer := &fakePreviewer{gatewayID: cfg.GatewayID}
+		previewers.set(cfg.GatewayID, previewer)
+		return previewer
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if err := controller.UpsertApp(ctx, GatewayAppConfig{
+		GatewayID: "app-1",
+		AppID:     "cli_app-1",
+		AppSecret: "secret_app-1",
+		Enabled:   true,
+	}); err != nil {
+		t.Fatalf("UpsertApp(app-1): %v", err)
+	}
+	go func() {
+		_ = controller.Start(ctx, func(context.Context, control.Action) *ActionResult { return nil })
+	}()
+	waitFakeGatewayStarted(t, runtimes.wait(t, "app-1"))
+
+	controller.SetExternalBlobOpener(func(_ context.Context, _ string) (io.ReadCloser, error) {
+		return nil, io.EOF
+	})
+
+	// Add app-2 AFTER SetExternalBlobOpener to verify newly started workers inherit it.
+	if err := controller.UpsertApp(ctx, GatewayAppConfig{
+		GatewayID: "app-2",
+		AppID:     "cli_app-2",
+		AppSecret: "secret_app-2",
+		Enabled:   true,
+	}); err != nil {
+		t.Fatalf("UpsertApp(app-2): %v", err)
+	}
+	waitFakeGatewayStarted(t, runtimes.wait(t, "app-2"))
+
+	for _, id := range []string{"app-1", "app-2"} {
+		p := previewers.get(t, id)
+		p.mu.Lock()
+		hasOpener := p.externalBlobOpener != nil
+		p.mu.Unlock()
+		if !hasOpener {
+			t.Fatalf("expected externalBlobOpener propagated to %s", id)
+		}
+	}
+
+	pubRes, err := controller.PublishPreparedPreview(ctx, previewpkg.FinalBlockPreviewRequest{
+		GatewayID: "app-2",
+		ChatID:    "oc_chat_1",
+	}, previewpkg.PreparedPreviewArtifact{
+		SourcePath: "exchange://obj_1/report.py",
+	})
+	if err != nil {
+		t.Fatalf("PublishPreparedPreview: %v", err)
+	}
+	if pubRes.URL != "https://preview.example/app-2/exchange://obj_1/report.py" {
+		t.Fatalf("unexpected PublishPreparedPreview url: %q", pubRes.URL)
+	}
+	p1 := previewers.get(t, "app-1")
+	p2 := previewers.get(t, "app-2")
+	p1.mu.Lock()
+	c1 := p1.preparedCalls
+	p1.mu.Unlock()
+	p2.mu.Lock()
+	c2 := p2.preparedCalls
+	p2.mu.Unlock()
+	if c1 != 0 || c2 != 1 {
+		t.Fatalf("unexpected preparedCalls: app-1=%d app-2=%d", c1, c2)
 	}
 }
 
@@ -894,6 +977,8 @@ type fakePreviewer struct {
 	mu                 sync.Mutex
 	gatewayID          string
 	calls              int
+	externalBlobOpener previewpkg.ExternalBlobOpener
+	preparedCalls      int
 	maintenanceStarted chan struct{}
 	maintenanceStopped chan struct{}
 }
@@ -945,6 +1030,22 @@ func (f *fakePreviewer) callsSnapshot() int {
 }
 
 func (f *fakePreviewer) SetWebPreviewPublisher(previewpkg.WebPreviewPublisher) {}
+
+func (f *fakePreviewer) SetExternalBlobOpener(opener previewpkg.ExternalBlobOpener) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.externalBlobOpener = opener
+}
+
+func (f *fakePreviewer) PublishPreparedPreview(_ context.Context, req previewpkg.FinalBlockPreviewRequest, artifact previewpkg.PreparedPreviewArtifact) (previewpkg.PreviewPublishResult, error) {
+	f.mu.Lock()
+	f.preparedCalls++
+	gatewayID := f.gatewayID
+	f.mu.Unlock()
+	return previewpkg.PreviewPublishResult{
+		URL: fmt.Sprintf("https://preview.example/%s/%s", gatewayID, artifact.SourcePath),
+	}, nil
+}
 
 func (f *fakePreviewer) ServeWebPreview(http.ResponseWriter, *http.Request, string, string, bool) bool {
 	return false

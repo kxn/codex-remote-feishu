@@ -3,10 +3,13 @@ package team
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 )
 
 type recordingCardOutboxClient struct {
@@ -158,5 +161,69 @@ func TestRewriteExchangeLinksInCardModesAndAdjacentMerge(t *testing.T) {
 	}
 	if len(client.ops) != 2 || client.ops[1].Kind != feishu.OperationSendText || client.ops[1].Text != "纯文本不改写 exchange://obj_py1" {
 		t.Fatalf("expected plain text message untouched, got: %+v", client.ops[1])
+	}
+}
+
+type fakeLocalPrefixPreviewer struct{}
+
+func (fakeLocalPrefixPreviewer) RewriteFinalBlock(_ context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
+	block := req.Block
+	// Simulate local previewer rewriting any bare backticked `summary.md` if it has not already become a markdown link.
+	block.Text = strings.ReplaceAll(block.Text, "`summary.md`", "[summary.md](https://local.example/summary.md)")
+	return previewpkg.FinalBlockPreviewResult{Block: block}, nil
+}
+
+func TestRewriteExchangeLinksRunsBeforeLocalPreviewerToPreserveAdjacentMerge(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	wsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wsDir, "summary.md"), []byte("# local summary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := store.CreateProject(ctx, Project{
+		Name:   "proj-order",
+		ChatID: "oc_exch_order_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &recordingCardOutboxClient{}
+	sender := NewFeishuOutboxSender(client).ConfigureCardPreview(FeishuOutboxPreviewOptions{
+		Store:     store,
+		Previewer: fakeLocalPrefixPreviewer{},
+		ExchangePreviewResolver: func(_ context.Context, req ExchangePreviewResolveRequest) (ExchangePreviewResolveResult, error) {
+			if req.ExchangeURI == "exchange://obj_md1" {
+				return ExchangePreviewResolveResult{
+					URL:      "https://my.feishu.cn/file/from-exchange",
+					Filename: "summary.md",
+					Kind:     "drive",
+				}, nil
+			}
+			return ExchangePreviewResolveResult{Missing: true}, nil
+		},
+	})
+
+	rawPayload, _ := json.Marshal(map[string]any{
+		"title": "交付",
+		"body":  "• `summary.md`：`exchange://obj_md1`",
+	})
+	if _, _, err := sender.Send(ctx, OutboxItem{
+		ID:          "out_order_1",
+		GatewayID:   "gw-lead",
+		ChatID:      proj.ChatID,
+		MsgKind:     OutboxKindCard,
+		PayloadJSON: string(rawPayload),
+	}); err != nil {
+		t.Fatalf("send card failed: %v", err)
+	}
+	if len(client.ops) != 1 {
+		t.Fatalf("expected 1 op, got %d", len(client.ops))
+	}
+	got := client.ops[0].CardBody
+	if !strings.Contains(got, "• [summary.md](https://my.feishu.cn/file/from-exchange)") {
+		t.Fatalf("expected exchange link merged cleanly before local previewer ran, got:\n%s", got)
+	}
+	if strings.Contains(got, "https://local.example/summary.md") || strings.Contains(got, "exchange://obj_md1") {
+		t.Fatalf("expected no double-rewrite or dangling exchange URI, got:\n%s", got)
 	}
 }

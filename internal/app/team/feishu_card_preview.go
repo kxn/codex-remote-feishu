@@ -152,22 +152,6 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 				Text:  blockText,
 			},
 		}
-		if s.previewer != nil {
-			result, err := s.previewer.RewriteFinalBlock(previewCtx, previewReq)
-			rewriteErr = err
-			if strings.TrimSpace(result.Block.Text) != "" {
-				rewrittenBody = result.Block.Text
-			}
-			if err != nil {
-				log.Printf(
-					"team card preview rewrite failed (continuing without full preview rewrite): outbox=%s gateway=%s chat=%s err=%v",
-					strings.TrimSpace(item.ID),
-					strings.TrimSpace(op.GatewayID),
-					strings.TrimSpace(op.ChatID),
-					err,
-				)
-			}
-		}
 		if s.exchangePreviewResolver != nil {
 			if exRewritten, exChanged, exErr := rewriteExchangeLinksInCard(previewCtx, rewrittenBody, exchangeProjectID, previewReq, s.exchangePreviewResolver); exErr != nil {
 				log.Printf(
@@ -180,11 +164,27 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 				if exChanged && strings.TrimSpace(exRewritten) != "" {
 					rewrittenBody = exRewritten
 				}
-				if rewriteErr == nil {
-					rewriteErr = exErr
-				}
+				rewriteErr = exErr
 			} else if exChanged && strings.TrimSpace(exRewritten) != "" {
 				rewrittenBody = exRewritten
+			}
+		}
+		if s.previewer != nil {
+			finalPreviewReq := previewReq
+			finalPreviewReq.Block.Text = rewrittenBody
+			result, err := s.previewer.RewriteFinalBlock(previewCtx, finalPreviewReq)
+			if strings.TrimSpace(result.Block.Text) != "" {
+				rewrittenBody = result.Block.Text
+			}
+			if err != nil {
+				rewriteErr = err
+				log.Printf(
+					"team card preview rewrite failed (continuing without full preview rewrite): outbox=%s gateway=%s chat=%s err=%v",
+					strings.TrimSpace(item.ID),
+					strings.TrimSpace(op.GatewayID),
+					strings.TrimSpace(op.ChatID),
+					err,
+				)
 			}
 		}
 		cleanupRemote()
@@ -219,18 +219,22 @@ func (s *FeishuOutboxSender) runSecondChanceCardPreviewPatch(prep teamCardPrevie
 		nextText = prep.rawBody
 	}
 	var err error
-	if s.previewer != nil {
-		result, rErr := s.previewer.RewriteFinalBlock(previewCtx, prep.previewReq)
-		err = rErr
-		if strings.TrimSpace(result.Block.Text) != "" {
-			nextText = result.Block.Text
-		}
-	}
 	if s.exchangePreviewResolver != nil {
 		if exRewritten, exChanged, exErr := rewriteExchangeLinksInCard(previewCtx, nextText, prep.exchangeProjectID, prep.previewReq, s.exchangePreviewResolver); exChanged && strings.TrimSpace(exRewritten) != "" {
 			nextText = exRewritten
-		} else if exErr != nil && err == nil {
+		} else if exErr != nil {
 			err = exErr
+		}
+	}
+	if s.previewer != nil {
+		retryReq := prep.previewReq
+		retryReq.Block.Text = nextText
+		result, rErr := s.previewer.RewriteFinalBlock(previewCtx, retryReq)
+		if rErr != nil {
+			err = rErr
+		}
+		if strings.TrimSpace(result.Block.Text) != "" {
+			nextText = result.Block.Text
 		}
 	}
 
