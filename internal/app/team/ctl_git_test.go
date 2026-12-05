@@ -205,3 +205,32 @@ func TestTeamctlGitPushPreservesLogicalNameAfterSourceRebind(t *testing.T) {
 		t.Fatalf("logical publication missing: %s %v", stderr, err)
 	}
 }
+
+func TestTeamctlGitSyncAndPushReportExchangeHintWhenRelayDisabled(t *testing.T) {
+	store, _, srv, token, project, _, _ := setupToolAPITest(t)
+	ctx := context.Background()
+	nonGitDir := t.TempDir()
+	if _, err := store.UpdateProjectWorkspaceBinding(ctx, project.ID, ProjectWorkspaceBinding{
+		WorkspaceRoot:          nonGitDir,
+		PrimaryWorkspaceNodeID: LocalNodeID,
+		WorkspaceKind:          "non_git",
+		SeedObjectID:           "obj_seed_only",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldWD, _ := os.Getwd()
+	if err := os.Chdir(nonGitDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+
+	pushOut := runCLIOK(t, srv.URL, token, "git", "push", "--repo", nonGitDir)
+	if !strings.Contains(pushOut, `"skipped": true`) || !strings.Contains(pushOut, `"pushed": false`) || !strings.Contains(pushOut, "teamctl exchange put") {
+		t.Fatalf("expected actionable non-git hint on teamctl git push, got:\n%s", pushOut)
+	}
+
+	syncOut := runCLIOK(t, srv.URL, token, "git", "sync", "--repo", nonGitDir)
+	if !strings.Contains(syncOut, `"skipped": true`) || !strings.Contains(syncOut, `"synced": false`) || !strings.Contains(syncOut, "teamctl exchange get") {
+		t.Fatalf("expected actionable non-git hint on teamctl git sync, got:\n%s", syncOut)
+	}
+}

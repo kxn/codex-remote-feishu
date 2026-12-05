@@ -139,10 +139,6 @@ func runGitSyncCLI(ctx context.Context, args []string, baseURL, token string, st
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	repoDir, err := resolveTeamctlGitRepo(ctx, *repoFlag)
-	if err != nil {
-		return err
-	}
 	info, err := fetchTeamGitInfo(ctx, baseURL, token)
 	if err != nil {
 		return err
@@ -155,8 +151,14 @@ func runGitSyncCLI(ctx context.Context, args []string, baseURL, token string, st
 		return writeCLIJSON(stdout, map[string]any{
 			"ok":      true,
 			"skipped": true,
+			"synced":  false,
 			"reason":  "git relay is not enabled for this project",
+			"hint":    "当前项目未启用 Git 中继（非 Git Seed 快照或未绑定外部仓库）；跨机拉取同事代码或产物请使用 teamctl exchange get exchange://obj_... --out .，或请人类执行 /workspace <git仓库路径> 绑定仓库。",
 		})
+	}
+	repoDir, err := resolveTeamctlGitRepo(ctx, *repoFlag)
+	if err != nil {
+		return err
 	}
 	_, fetchErrOut, fetchErr := runTeamctlGitCmd(ctx, repoDir, extraHeaders,
 		"fetch", "--prune", targetURL,
@@ -194,10 +196,6 @@ func runGitPushCLI(ctx context.Context, args []string, baseURL, token string, st
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	repoDir, err := resolveTeamctlGitRepo(ctx, *repoFlag)
-	if err != nil {
-		return err
-	}
 	info, err := fetchTeamGitInfo(ctx, baseURL, token)
 	if err != nil {
 		return err
@@ -210,8 +208,14 @@ func runGitPushCLI(ctx context.Context, args []string, baseURL, token string, st
 		return writeCLIJSON(stdout, map[string]any{
 			"ok":      true,
 			"skipped": true,
+			"pushed":  false,
 			"reason":  "git relay is not enabled for this project",
+			"hint":    "当前项目未启用 Git 中继（非 Git Seed 快照或未绑定外部仓库），本次未向任何节点推送代码；跨机交付代码或报告请改用 teamctl exchange put <path> 并在交接回复中附 exchange://obj_... URI。",
 		})
+	}
+	repoDir, err := resolveTeamctlGitRepo(ctx, *repoFlag)
+	if err != nil {
+		return err
 	}
 	branch := strings.TrimSpace(*branchFlag)
 	if branch == "" {

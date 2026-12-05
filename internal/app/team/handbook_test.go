@@ -334,3 +334,74 @@ func TestGroupOnboardingAsksUserWhenAnnouncementEmpty(t *testing.T) {
 		t.Fatalf("expected zero onboarding inbox when announcement already present, got %d", cnt)
 	}
 }
+
+func TestWorkspaceModeAwarePromptsAndHandbookCrossNodeRules(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	remoteRole := Role{
+		ID:       "dev-linux",
+		Name:     "后端开发",
+		NodeID:   "linux-deepl2",
+		Backend:  "codex",
+		IsLeader: false,
+	}
+	baseMsg := InboxMessage{
+		ID:        "inb_1",
+		FromActor: "user:ou_1",
+		Content:   "实现功能并交接",
+	}
+
+	// 1. Non-Git Seed mode must NOT advise `teamctl git sync/push`; must mandate `teamctl exchange put/get`.
+	nonGitProj := Project{
+		ID:                     "proj-seed",
+		Name:                   "非Git快照项目",
+		PrimaryWorkspaceNodeID: LocalNodeID,
+		SeedObjectID:           "obj_seed123",
+		HandbookContent:        "# 项目手册\n- Git/非Git按实际工作区模式",
+	}
+	nonGitStanding := BuildStandingPrompt(nonGitProj, remoteRole, nil, "/tmp/team")
+	if !strings.Contains(nonGitStanding, "非 Git 资料快照") || !strings.Contains(nonGitStanding, "手册公共信息跨机使用铁律") {
+		t.Fatalf("standing prompt missing non-git workspace summary or cross-node handbook rule: %s", nonGitStanding)
+	}
+	nonGitPrompt, err := BuildRunPromptWithOptions(ctx, store, nonGitProj, remoteRole, nil, baseMsg, RunPromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(nonGitPrompt, "切勿依赖 `teamctl git push/sync`") || !strings.Contains(nonGitPrompt, "teamctl exchange put <path>") {
+		t.Fatalf("expected non-git run prompt to warn against git push/sync and require exchange put/get, got:\n%s", nonGitPrompt)
+	}
+
+	// 2. Unbound remote default directory must also clarify no Git relay and exchange:// handoff.
+	defaultProj := Project{
+		ID:                     "proj-default",
+		Name:                   "未绑定默认项目",
+		PrimaryWorkspaceNodeID: LocalNodeID,
+	}
+	defaultPrompt, err := BuildRunPromptWithOptions(ctx, store, defaultProj, remoteRole, nil, baseMsg, RunPromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(defaultPrompt, "未启用 Git 中继") || !strings.Contains(defaultPrompt, "/workspace <git仓库路径>") {
+		t.Fatalf("expected unbound default run prompt to explain no git relay, got:\n%s", defaultPrompt)
+	}
+
+	// 3. Git relay mode explicitly enables git sync/push + exchange for artifacts.
+	gitProj := Project{
+		ID:                     "proj-git",
+		Name:                   "Git中继项目",
+		PrimaryWorkspaceNodeID: LocalNodeID,
+		GitRelayBareDir:        "/tmp/bare.git",
+	}
+	gitPrompt, err := BuildRunPromptWithOptions(ctx, store, gitProj, remoteRole, nil, baseMsg, RunPromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gitPrompt, "已启用 Git 中继；拉取跨机同事分支前先执行 `teamctl git sync`") || !strings.Contains(gitPrompt, "teamctl git push") {
+		t.Fatalf("expected git relay run prompt guidance, got:\n%s", gitPrompt)
+	}
+	for _, p := range ListHandbookPresets() {
+		if !strings.Contains(p.Template, "项目公共知识（跨机可读约定）") || !strings.Contains(p.Template, "teamctl exchange put/get") {
+			t.Fatalf("preset %q missing cross-machine public knowledge guidance: %s", p.ID, p.Template)
+		}
+	}
+}

@@ -131,9 +131,9 @@
    - `projects` 表幂等补列 `handbook_revision`、`handbook_content`、`handbook_hash`、`handbook_synced_at`（表数保持 12 张）；
    - 提供三档开局预设：`fine`（精管互动模式）、`standard`（标准研发闭环）、`result`（只看最终结果）；
    - 新群建群（`handleBotAdded`）发现群公告为空时，由 Leader 主动向人类发出交互引导（或通过决策卡询问），支持选三档预设或边聊边共建，再由 Leader 写入群公告。
-3. **工具命令、全员注入与轻量同步提示（[ctl_handbook.go](../../internal/app/team/ctl_handbook.go)、[tool_api_handbook.go](../../internal/app/team/tool_api_handbook.go)、[standing_prompt.go](../../internal/app/team/standing_prompt.go)）**：
+3. **工具命令、全员注入与轻量同步提示（[ctl_handbook.go](../../internal/app/team/ctl_handbook.go)、[tool_api_handbook.go](../../internal/app/team/tool_api_handbook.go)、[standing_prompt.go](../../internal/app/team/standing_prompt.go)、[prompt.go](../../internal/app/team/prompt.go)、[ctl_git.go](../../internal/app/team/ctl_git.go)）**：
    - 新增 `teamctl handbook get|presets|set`，仅 Leader 允许写/改项目手册（非 Leader 返回 `403`，支持 `--preset` / `--content` / `-`，写公告失败自动降级本地保存）；
-   - [standing_prompt.go](../../internal/app/team/standing_prompt.go) 通过 `## 1.8 本项目共享手册` 向全部角色（含远端节点）注入共享手册内容，明确高于默认工作流偏好；
+   - [standing_prompt.go](../../internal/app/team/standing_prompt.go) 通过 `## 1.8 本项目共享手册` 向全部角色（含远端节点）注入共享手册内容，明确高于默认工作流偏好，并叠加跨机可达铁律（禁用他机 `localhost`/未标注归属节点路径，按 Git 中继或非 Git `exchange://` 约定流转）；[prompt.go](../../internal/app/team/prompt.go) 与 [ctl_git.go](../../internal/app/team/ctl_git.go) 显式区分 Git 中继与非 Git Seed 模式；
    - `SyncProjectHandbook` 带 5 秒节流冷却与本系统写入哈希去重：人类在飞书界面手动编辑群公告并触发入站同步时，向主群发出不 `@` 人的轻量提示（`清凉提示`），且不因机器人自写重复刷屏。
 4. **状态卡置顶降级一次性引导与 `/pin-status` 重钉（[feishu_status_pin.go](../../internal/app/team/feishu_status_pin.go)、[feishu_ingress.go](../../internal/app/team/feishu_ingress.go)、[feishu_status_card.go](../../internal/app/team/feishu_status_card.go)）**：
    - `top_notice` 遇到缺权限（`99991672`）或“仅群主可置顶”（`232014`）降级时，发出一次性明确引导提示（说明原因与开启方式/群设置），不再完全静默；

@@ -63,6 +63,9 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		fmt.Fprintf(&b, "- 本项目专属记忆与笔记目录 (`CODEX_REMOTE_TEAM_HOME`): `%s`（按项目隔离，不会跨群串场）\n", teamHomeDir)
 	}
 	fmt.Fprintf(&b, "- 当前项目: %s (`%s`)\n", project.Name, project.ID)
+	if summary := formatProjectWorkspaceModeSummary(project); summary != "" {
+		fmt.Fprintf(&b, "- 工作区跨机模式: %s\n", summary)
+	}
 	if ws := strings.TrimSpace(project.WorkspaceRoot); ws != "" && role.IsLeader &&
 		NormalizeNodeID(role.NodeID) == NormalizeNodeID(project.PrimaryWorkspaceNodeID) {
 		fmt.Fprintf(&b, "- 项目主工作目录: `%s`（仅用于最终验收合流；派单给执行角色时只写相对路径，勿贴主目录绝对路径以免诱导越界修改）\n", ws)
@@ -82,10 +85,12 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		b.WriteString("\n## 1.8 本项目共享手册（群公告，优先级高于系统默认协作偏好）\n")
 		b.WriteString("以下是本项目人机共用的群公告规范与公共知识；其中关于协作粒度、谁可直接与人互动、何时汇报或发决策卡、以及项目环境/仓库信息的约定，**优先级高于下文 2.5/2.6 的系统默认偏好**（仅服从硬性隔离/安全红线及人类最新现场指令）：\n\n")
 		b.WriteString(handbook)
-		b.WriteByte('\n')
+		b.WriteString("\n\n**手册公共信息跨机使用铁律**：\n")
+		b.WriteString("- 若手册中的目录/路径只存在于某一台机器且未开启 Git 中继，其他节点严禁硬访问该本地绝对路径，须按本项目工作区模式通过 Git 中继（`teamctl git sync/push`）或文件交换区（`teamctl exchange put/get`）/ 云文档获取。\n")
+		b.WriteString("- 手册中记录的服务器、数据库或测试地址必须使用跨机可达的内网 IP/域名或明确标注所属节点名，不得把其他节点的 `localhost`/`127.0.0.1` 当成本机地址。\n")
 	} else if role.IsLeader {
 		b.WriteString("\n## 1.8 本项目共享手册（尚未初始化）\n")
-		b.WriteString("- 当前群公告项目手册为空。首次正式对接需求时，若人类尚未选定本项目协作风格，可主动用 `teamctl decision ask` 询问人类偏好哪一档预设（`fine` 精管互动 / `standard` 标准研发闭环 / `result` 只看最终结果）或边聊边定制，并用 `teamctl handbook set` 写回群公告。\n")
+		b.WriteString("- 当前群公告项目手册为空。首次正式对接需求时，若人类尚未选定本项目协作风格，可主动用 `teamctl decision ask` 询问人类偏好哪一档预设（`fine` 精管互动 / `standard` 标准研发闭环 / `result` 只看最终结果）或边聊边定制，并用 `teamctl handbook set` 写回群公告（引导人类写明 Git/非 Git 同步约定与跨机可达的服务器/测试命令）。\n")
 	}
 
 	b.WriteString("\n## 2. 团队通信与边界铁律\n")
@@ -267,4 +272,18 @@ func compactLine(raw string, maxRunes int) string {
 		return s
 	}
 	return string(runes[:maxRunes-1]) + "…"
+}
+
+func formatProjectWorkspaceModeSummary(project Project) string {
+	primary := NormalizeNodeID(project.PrimaryWorkspaceNodeID)
+	if strings.TrimSpace(project.GitRelayBareDir) != "" {
+		return fmt.Sprintf("Git 跨机中继（源节点=`%s`，支持 `teamctl git sync/push`）", primary)
+	}
+	if seedID := strings.TrimSpace(project.SeedObjectID); seedID != "" {
+		return fmt.Sprintf("非 Git 资料快照（源节点=`%s`，seed=`exchange://%s`，无 Git 中继，跨机交接须用 `teamctl exchange put/get`）", primary, seedID)
+	}
+	if strings.TrimSpace(project.WorkspaceRoot) != "" {
+		return fmt.Sprintf("已绑定目录（源节点=`%s`，未启用 Git 中继，跨机交接用 `teamctl exchange put/get`）", primary)
+	}
+	return "默认项目隔离目录（未绑定外部源，无 Git 中继，跨机交接用 `teamctl exchange put/get`）"
 }

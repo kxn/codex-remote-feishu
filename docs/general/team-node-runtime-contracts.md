@@ -50,7 +50,7 @@ Hub 与 Edge 共用 `workspaceseed.Materialize`，Hub 通过 Exchange 注入加�
 
 已缺失的历史 Seed 在权威源在线可读时自动重新打包并更新绑定，恢复本地及远端冷启动；判断实际 `Open`，不能只读 metadata。恢复失败时仍允许验证过的缓存继续执行，不能先于缓存检查把整个项目挡住。
 
-同步恢复报告通过 `workspacestatus.Read` 注入本地和远端的本轮提示，不只留在日志。自动报告不进入 Git 提交或下一轮资料快照。
+同步恢复报告通过 `workspacestatus.Read` 注入本地和远端的本轮提示，不只留在日志。自动报告不进入 Git 提交或下一轮资料快照。此外，每轮唤醒提示与常驻提示必须按项目实际工作区模式（Git 跨机中继 / 非 Git Seed 快照 / 默认隔离目录）下发准确的跨机交接指令，不得在非 Git 模式下误导远端节点依赖 `teamctl git sync/push`；`teamctl git sync|push` 在未启用 Git 中继时先于 `.git` 检查即明确返回 `skipped: true` 与 `teamctl exchange` 替代指引。
 
 ### 3.3 角色工具箱
 
