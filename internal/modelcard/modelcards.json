@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-04T03:58:38Z",
+  "updatedAt": "2026-12-05T11:36:48Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -2302,7 +2302,7 @@
       "id": "glm-5.4",
       "displayName": "GLM-5.4",
       "family": "glm",
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxOutputTokens": 131072,
       "vision": true,
       "reasoning": true,
@@ -4256,6 +4256,21 @@
       "family": "qwen-omni-flash",
       "contextWindow": 1000000,
       "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "displayName": "Qwen4 35B-A3B",
+      "family": "qwen",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
