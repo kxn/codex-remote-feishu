@@ -10,7 +10,7 @@ import (
 )
 
 func TestNodeStandingRefreshTracksProjectTaskAndSession(t *testing.T) {
-	for _, backend := range []string{"codex", "claude", "opencode", "deepseek", "antigravity"} {
+	for _, backend := range []string{"opencode", "deepseek", "antigravity"} {
 		t.Run(backend, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "standing.md")
@@ -60,6 +60,25 @@ func TestNodeStandingRefreshTracksProjectTaskAndSession(t *testing.T) {
 			differentSession, _, _ := prepareNodeRunPrompt(cfg, req, mat)
 			if !strings.Contains(differentSession, "role guidance v2") {
 				t.Fatal("native sessions shared ledger")
+			}
+		})
+	}
+	for _, backend := range []string{"codex", "claude"} {
+		t.Run(backend+"/native-channel-no-double-inject", func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "standing.md")
+			if err := os.WriteFile(path, []byte("native standing guidance"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, sessionID := range []string{"", "existing-session"} {
+				req := team.RunDispatchRequest{RoleHome: root, ProjectID: "p1", SessionID: sessionID, Prompt: "user task"}
+				got, _, err := prepareNodeRunPrompt(NodeConfig{NodeID: "node1"}, req, &MaterializedBackendEnv{Backend: backend, StandingPromptPath: path})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != "user task" {
+					t.Fatalf("backend=%s session=%q duplicated standing prompt into user prompt: %q", backend, sessionID, got)
+				}
 			}
 		})
 	}

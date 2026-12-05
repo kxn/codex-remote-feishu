@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,8 @@ import (
 )
 
 const defaultWorkspaceMarker = ".codex-team-default.json"
+
+var errForeignOrCorruptWorkspaceMarker = errors.New("foreign or corrupt workspace migration marker")
 
 type defaultWorkspaceStamp struct {
 	Version      int    `json:"version"`
@@ -54,11 +58,17 @@ func PrepareDefaultWorkspace(ctx context.Context, cfg NodeConfig, req team.Prepa
 	base := filepath.Join(root, "roles", roleToken)
 	taskID := team.ExecutionWorkspaceTaskID(req.TaskID, req.TaskIsolated)
 	target := ""
+	recovery := ""
 	if taskID != "" {
-		target = filepath.Join(root, "tasks", defaultWorkspaceToken(taskID, "task"))
+		taskToken := defaultWorkspaceToken(taskID, "task")
+		target = filepath.Join(root, "tasks", taskToken)
+		recovery = filepath.Join(root, "task-recovery", taskToken)
 		stamp := defaultWorkspaceStamp{Version: 1, ProjectID: req.ProjectID, TaskID: taskID}
 		if defaultWorkspaceReady(target, stamp) {
 			return target, false, "", nil
+		}
+		if defaultWorkspaceReady(recovery, stamp) {
+			return recovery, false, "", nil
 		}
 	}
 	key, _ := filepath.Abs(base)
@@ -66,6 +76,22 @@ func PrepareDefaultWorkspace(ctx context.Context, cfg NodeConfig, req team.Prepa
 	mu := entry.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	if target != "" {
+		tKey, _ := filepath.Abs(target)
+		if tKey != key {
+			tEntry, _ := defaultWorkspaceLocks.LoadOrStore(tKey, &sync.Mutex{})
+			tMu := tEntry.(*sync.Mutex)
+			tMu.Lock()
+			defer tMu.Unlock()
+		}
+		stamp := defaultWorkspaceStamp{Version: 1, ProjectID: req.ProjectID, TaskID: taskID}
+		if defaultWorkspaceReady(target, stamp) {
+			return target, false, "", nil
+		}
+		if defaultWorkspaceReady(recovery, stamp) {
+			return recovery, false, "", nil
+		}
+	}
 	eligible := sameDefaultWorkspace(req.PreviousWorktreePath, legacyRoleWorkspace) && usableDefaultWorkspace(legacyRoleWorkspace)
 	source := ""
 	if eligible {
@@ -76,6 +102,9 @@ func PrepareDefaultWorkspace(ctx context.Context, cfg NodeConfig, req team.Prepa
 	if baseErr != nil {
 		if ctx.Err() != nil {
 			return "", false, "", ctx.Err()
+		}
+		if errors.Is(baseErr, errForeignOrCorruptWorkspaceMarker) {
+			return "", false, "", baseErr
 		}
 		if taskID != "" {
 			return "", false, "", fmt.Errorf("task workspace initialization can be retried after project base recovery; base and legacy data were preserved: %w", baseErr)
@@ -105,7 +134,6 @@ func PrepareDefaultWorkspace(ctx context.Context, cfg NodeConfig, req team.Prepa
 		if defaultWorkspaceReady(target, taskStamp) {
 			return target, migrated, joinDefaultNotice(notice, fmt.Sprintf("任务继续使用已完成的独立目录 `%s`；初始化检查需重试：%v。", target, taskErr)), nil
 		}
-		recovery := filepath.Join(root, "task-recovery", defaultWorkspaceToken(taskID, "task"))
 		if _, retryErr := ensureDefaultWorkspace(ctx, recovery, base, taskStamp); retryErr == nil {
 			return recovery, migrated, joinDefaultNotice(notice, fmt.Sprintf("任务原目标 `%s` 初始化失败，已从项目base建立完整独立恢复副本 `%s`，不会共用base运行。原目标和base保持原样。原失败原因：%v。", target, recovery, taskErr)), nil
 		} else {
@@ -127,12 +155,12 @@ func ensureDefaultWorkspace(ctx context.Context, target, source string, stamp de
 		if err == nil {
 			var previous defaultWorkspaceStamp
 			if err := json.Unmarshal(raw, &previous); err != nil {
-				return false, fmt.Errorf("invalid workspace migration marker: %w", err)
+				return false, fmt.Errorf("%w: %v", errForeignOrCorruptWorkspaceMarker, err)
 			}
 			if previous.Version == 1 && previous.ProjectID == stamp.ProjectID && previous.TaskID == stamp.TaskID && (stamp.TaskID != "" || previous.RoleID == stamp.RoleID) {
 				return false, nil
 			}
-			return false, fmt.Errorf("workspace migration marker belongs to another project or owner: %s", target)
+			return false, fmt.Errorf("%w: %s", errForeignOrCorruptWorkspaceMarker, target)
 		}
 		if !os.IsNotExist(err) {
 			return false, err
@@ -157,7 +185,7 @@ func ensureDefaultWorkspace(ctx context.Context, target, source string, stamp de
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(stage)
+	defer removeDefaultStagingDir(stage)
 	tree := filepath.Join(stage, "workspace")
 	if source != "" {
 		if err := copyDefaultWorkspace(ctx, source, tree, target); err != nil {
@@ -190,6 +218,16 @@ func ensureDefaultWorkspace(ctx context.Context, target, source string, stamp de
 		return false, fmt.Errorf("commit default workspace migration: %w", err)
 	}
 	return true, nil
+}
+
+func removeDefaultStagingDir(stage string) {
+	_ = filepath.WalkDir(stage, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(stage)
 }
 
 func usableDefaultWorkspace(path string) bool {

@@ -349,15 +349,16 @@ func DeleteRoleTool(stateDir, roleID, name string) error {
 // DeleteRoleKitHomeEntry applies identical validation to local and remote kit management.
 func DeleteRoleKitHomeEntry(roleHome, kind, name string) error {
 	name, err := validateRoleKitEntryName(name)
-	if err != nil || (kind != "skills" && kind != "bin") || roleHome == "" {
+	if err != nil || (kind != "skills" && kind != "bin" && kind != "tools") || roleHome == "" {
 		return ErrInvalidArgument
 	}
 	unlock := lockRoleKit(roleHome)
 	defer unlock()
-	target, err := roleKitSyncPath(roleHome, kind+"/"+name)
+	parentDir, err := roleKitCategoryDir(roleHome, kind)
 	if err != nil {
 		return err
 	}
+	target := filepath.Join(parentDir, name)
 	if _, err := os.Lstat(target); err != nil {
 		if os.IsNotExist(err) {
 			return ErrNotFound

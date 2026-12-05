@@ -164,6 +164,18 @@ func DefaultManifest() Manifest {
 				DegradeMessage: "负责人无法把项目实时状态卡置顶到群顶部，仍可在群内直接查看状态卡。",
 			},
 			{
+				Scope:          "im:chat.announcement:read",
+				ScopeType:      "tenant",
+				Feature:        "project_handbook",
+				DegradeMessage: "机器人无法自动读取群公告「项目手册」，仍可使用本地项目规范继续协作。",
+			},
+			{
+				Scope:          "im:chat.announcement:write_only",
+				ScopeType:      "tenant",
+				Feature:        "project_handbook",
+				DegradeMessage: "负责人无法自动把项目手册写回群公告，可在群公告内手动粘贴或使用本地手册。",
+			},
+			{
 				Scope:     "im:message.p2p_msg:readonly",
 				ScopeType: "tenant",
 				Feature:   "p2p_chat",

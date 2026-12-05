@@ -229,3 +229,20 @@ func TestMaterializeSourceFileDirectoryTransitions(t *testing.T) {
 	assertSeedFile(t, dir, "asset/child.txt", "child")
 	assertSeedFile(t, dir, "folder", "replacement")
 }
+
+func TestMaterializeNestedDirectoryToFileReplacementAndDotDotEnv(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "workspace")
+	load := seedArchives(t, map[string]map[string]string{
+		"first":  {"pkg/": "", "pkg/sub/": "", "pkg/sub/file.txt": "nested", "..env": "keep"},
+		"second": {"pkg": "now-a-file", "..env": "keep"},
+	})
+	if err := Materialize(ctx, dir, "first", load); err != nil {
+		t.Fatal(err)
+	}
+	if err := Materialize(ctx, dir, "second", load); err != nil {
+		t.Fatalf("nested dir-to-file replacement failed: %v", err)
+	}
+	assertSeedFile(t, dir, "pkg", "now-a-file")
+	assertSeedFile(t, dir, "..env", "keep")
+}

@@ -17,12 +17,36 @@ import (
 // Nodes specify instance inputs; the shared wrapper owns native protocol,
 // bootstrap, target-profile restoration, permissions and child restarts.
 func nodeNativeConfig(req team.RunDispatchRequest, mat *MaterializedBackendEnv) (wrapper.Config, error) {
-	loaded, err := config.LoadAppConfig()
-	if err != nil {
-		return wrapper.Config{}, err
+	configPath := strings.TrimSpace(mat.ConfigPath)
+	codexRealBinary := strings.TrimSpace(mat.CodexRealBinary)
+	if configPath == "" {
+		loaded, err := config.LoadAppConfig()
+		if err != nil {
+			return wrapper.Config{}, err
+		}
+		configPath = loaded.Path
+		if codexRealBinary == "" {
+			codexRealBinary = loaded.Config.Wrapper.CodexRealBinary
+		}
 	}
-	env := config.SupplementDetachedPATH(append(os.Environ(), mat.Env...))
-	cfg := wrapper.Config{Backend: agentproto.Backend(mat.Backend), InstanceID: "team-edge-" + req.RunID, WorkspaceRoot: req.WorkDir, ConfigPath: loaded.Path, ChildEnv: env, ResumeThreadID: req.SessionID, Source: string(state.InstanceSourceHeadless), RuntimePaths: relayruntime.Paths{StateDir: req.RuntimeDir}, CodexProfileID: req.LocalProf}
+	base := os.Environ()
+	if len(mat.RemoveEnv) > 0 {
+		base = envutil.RemovePlatform(base, mat.RemoveEnv...)
+	}
+	env := append(base, mat.Env...)
+	cfg := wrapper.Config{
+		Backend:                  agentproto.Backend(mat.Backend),
+		InstanceID:               "team-edge-" + req.RunID,
+		WorkspaceRoot:            req.WorkDir,
+		ConfigPath:               configPath,
+		ChildEnv:                 env,
+		ResumeThreadID:           req.SessionID,
+		Source:                   string(state.InstanceSourceHeadless),
+		RuntimePaths:             relayruntime.Paths{StateDir: req.RuntimeDir},
+		CodexProfileID:           req.LocalProf,
+		DisableMCPPublish:        true,
+		DisablePromptSuggestions: true,
+	}
 	standing := ""
 	if mat.StandingPromptPath != "" {
 		raw, err := os.ReadFile(mat.StandingPromptPath)
@@ -34,7 +58,7 @@ func nodeNativeConfig(req team.RunDispatchRequest, mat *MaterializedBackendEnv) 
 	switch cfg.Backend {
 	case agentproto.BackendCodex:
 		cfg.Args = append([]string(nil), mat.Args...)
-		cfg.CodexRealBinary = loaded.Config.Wrapper.CodexRealBinary
+		cfg.CodexRealBinary = codexRealBinary
 		cfg.CodexTargetPolicyFromConfig = true
 		cfg.CodexTargetInstructions = standing
 	case agentproto.BackendClaude:
@@ -57,7 +81,7 @@ func nodeNativeConfig(req team.RunDispatchRequest, mat *MaterializedBackendEnv) 
 		cfg.Args = []string{"deepseek-acp"}
 		cfg.DeepSeekRuntimeAccessMode = agentproto.AccessModeFullAccess
 		cfg.DeepSeekTeamMode = true
-		cfg.DeepSeekHomeDir = envutil.LookupFoldOrEmpty(env, config.DeepSeekHomeDirEnv)
+		cfg.DeepSeekHomeDir = envutil.LookupPlatformOrEmpty(env, config.DeepSeekHomeDirEnv)
 		if mat.ACPOptions != nil {
 			cfg.DeepSeekModel = mat.ACPOptions.InitialModel
 			cfg.DeepSeekEffort = mat.ACPOptions.InitialEffort

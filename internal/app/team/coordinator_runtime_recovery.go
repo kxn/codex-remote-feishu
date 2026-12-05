@@ -32,6 +32,9 @@ func (c *Coordinator) planInterruptedTurnRecovery(ctx context.Context, run Agent
 	if status != RunFailed || run.Status == RunStopping || !isInterruptedTurnFailure(reason) || handle == nil || handle.inboxID == "" || handle.stopped {
 		return plan, nil
 	}
+	if run.TaskID == "" && c.guards != nil && c.guards.HasOutboundActivity(run.ID) {
+		return plan, nil
+	}
 	marker := fmt.Sprintf("[recovery-inbox-sha256:%x]", sha256.Sum256([]byte(handle.inboxID)))
 	err := c.store.WithTx(ctx, func(tx *sql.Tx) error {
 		role, err := getRoleTx(ctx, tx, run.RoleID)

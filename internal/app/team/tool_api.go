@@ -77,6 +77,7 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	registerRaftToolRoutes(mux, withCaller, coord)
 	registerWaveCToolRoutes(mux, withCaller, coord)
 	registerExchangeToolRoutes(mux, withCaller, coord)
+	registerHandbookToolRoutes(mux, withCaller, coord)
 	return mux
 }
 

@@ -37,6 +37,16 @@ func (s *Store) LastRunWorkspaceOnNode(ctx context.Context, projectID, roleID, n
 // RecordCompletedRunSession fences late completion against role moves, backend
 // changes and task reassignment in the same transaction as the session write.
 func (s *Store) RecordCompletedRunSession(ctx context.Context, run AgentRun, backend string, isolated bool, sessionID string, at time.Time, workspaceIdentity string) error {
+	return s.recordRunSession(ctx, run, backend, isolated, sessionID, at, workspaceIdentity, true)
+}
+
+// RecordInterruptedRunSession preserves a resumable native session without
+// inflating session_turn_count on a failed turn.
+func (s *Store) RecordInterruptedRunSession(ctx context.Context, run AgentRun, backend string, isolated bool, sessionID string, at time.Time, workspaceIdentity string) error {
+	return s.recordRunSession(ctx, run, backend, isolated, sessionID, at, workspaceIdentity, false)
+}
+
+func (s *Store) recordRunSession(ctx context.Context, run AgentRun, backend string, isolated bool, sessionID string, at time.Time, workspaceIdentity string, countTurn bool) error {
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		role, err := getRoleTx(ctx, tx, run.RoleID)
 		if errors.Is(err, ErrNotFound) {
@@ -65,8 +75,22 @@ func (s *Store) RecordCompletedRunSession(ctx context.Context, run AgentRun, bac
 			}
 			return updateTaskSessionTx(ctx, tx, run.TaskID, sessionID, NormalizeNodeID(run.NodeID))
 		}
-		return recordMemberSessionTurnTx(ctx, tx, run.ProjectID, run.RoleID, sessionID, NormalizeNodeID(run.NodeID), formatTime(at.UTC()))
+		if countTurn {
+			return recordMemberSessionTurnTx(ctx, tx, run.ProjectID, run.RoleID, sessionID, NormalizeNodeID(run.NodeID), formatTime(at.UTC()))
+		}
+		return recordMemberSessionOnlyTx(ctx, tx, run.ProjectID, run.RoleID, sessionID, NormalizeNodeID(run.NodeID), formatTime(at.UTC()))
 	})
+}
+
+func recordMemberSessionOnlyTx(ctx context.Context, tx *sql.Tx, projectID, roleID, sessionID, normNode, nowStr string) error {
+	_, err := tx.ExecContext(ctx, `
+			UPDATE project_members
+			SET native_session_id = CASE WHEN ? != '' THEN ? ELSE native_session_id END,
+			    session_node_id = CASE WHEN ? != '' THEN ? ELSE session_node_id END,
+			    last_active_at = ?
+			WHERE project_id = ? AND role_id = ?
+		`, strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), normNode, normNode, nowStr, strings.TrimSpace(projectID), strings.TrimSpace(roleID))
+	return err
 }
 
 func ProjectWorkspaceIdentity(project Project) string {

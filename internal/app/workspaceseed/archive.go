@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const MaxSeedExtractBytes int64 = 1 << 30
+
 func ExtractTarGzSafe(archivePath, dstDir string) error {
 	cleanDst := filepath.Clean(strings.TrimSpace(dstDir))
 	if err := os.MkdirAll(cleanDst, 0o755); err != nil {
@@ -27,7 +29,9 @@ func ExtractTarGzSafe(archivePath, dstDir string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	limited := io.LimitReader(gz, MaxSeedExtractBytes+1)
+	tr := tar.NewReader(limited)
+	var extracted int64
 	dstPrefix := cleanDst + string(filepath.Separator)
 	for {
 		hdr, err := tr.Next()
@@ -38,7 +42,7 @@ func ExtractTarGzSafe(archivePath, dstDir string) error {
 			return err
 		}
 		rel := strings.TrimPrefix(filepath.Clean(filepath.FromSlash(hdr.Name)), string(filepath.Separator))
-		if rel == "" || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(hdr.Name) {
+		if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(hdr.Name) {
 			return fmt.Errorf("unsafe tar entry path %q", hdr.Name)
 		}
 		target := filepath.Clean(filepath.Join(cleanDst, rel))
@@ -51,6 +55,9 @@ func ExtractTarGzSafe(archivePath, dstDir string) error {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
+			if hdr.Size < 0 || extracted+hdr.Size > MaxSeedExtractBytes {
+				return fmt.Errorf("seed archive exceeds maximum extracted size (%d bytes)", MaxSeedExtractBytes)
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
@@ -62,9 +69,15 @@ func ExtractTarGzSafe(archivePath, dstDir string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(out, tr); err != nil {
+			n, copyErr := io.Copy(out, io.LimitReader(tr, MaxSeedExtractBytes-extracted+1))
+			extracted += n
+			if copyErr != nil {
 				_ = out.Close()
-				return err
+				return copyErr
+			}
+			if extracted > MaxSeedExtractBytes {
+				_ = out.Close()
+				return fmt.Errorf("seed archive exceeds maximum extracted size (%d bytes)", MaxSeedExtractBytes)
 			}
 			if err := out.Close(); err != nil {
 				return err

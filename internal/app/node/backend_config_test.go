@@ -13,6 +13,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/envutil"
 )
 
 func TestClaudeNodeLocalProfileUsesSharedSettingsContract(t *testing.T) {
@@ -35,10 +36,17 @@ func TestClaudeNodeLocalProfileUsesSharedSettingsContract(t *testing.T) {
 		t.Fatal("Claude has no --profile flag")
 	}
 	env := strings.Join(mat.Env, "\n")
-	for _, want := range []string{config.ClaudeBaseURLEnv + "=https://node.example/v1", config.ClaudeAuthTokenEnv + "=node-test-token", config.ClaudeModelEnv + "=node-model", config.ClaudeDefaultHaikuModelEnv + "="} {
+	for _, want := range []string{config.ClaudeBaseURLEnv + "=https://node.example/v1", config.ClaudeAuthTokenEnv + "=node-test-token", config.ClaudeModelEnv + "=node-model"} {
 		if !strings.Contains(env, want) {
 			t.Fatalf("profile lost %s", want)
 		}
+	}
+	nativeCfg, err := nodeNativeConfig(req, mat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stillSet := envutil.Lookup(nativeCfg.ChildEnv, config.ClaudeDefaultHaikuModelEnv); stillSet {
+		t.Fatalf("removed ambient key %s should be unset in ChildEnv", config.ClaudeDefaultHaikuModelEnv)
 	}
 	raw, err := os.ReadFile(filepath.Join(req.RuntimeDir, "claude-system-prompt.md"))
 	if err != nil || !strings.Contains(string(raw), "Use the project convention") {
@@ -111,9 +119,9 @@ func TestHubDispatchUsesSharedProviderCompatibilityAndCompiler(t *testing.T) {
 					t.Fatal("Gemini protocol compiled as OpenAI chat")
 				}
 				if compatible && backend == "deepseek" && protocol == config.ModelProviderProtocolAnthropicMessages {
-					raw, err := os.ReadFile(filepath.Join(request.RuntimeDir, "deepseek-patch.yml"))
-					if err != nil || !strings.Contains(string(raw), "anthropic-messages") {
-						t.Fatalf("Anthropic protocol compiled incorrectly: %v", err)
+					nativeCfg, nErr := nodeNativeConfig(request, mat)
+					if nErr != nil || !strings.Contains(nativeCfg.DeepSeekLaunchJSON, config.DeepSeekProviderAnthropicCompatible) {
+						t.Fatalf("Anthropic protocol compiled incorrectly: %v json=%s", nErr, nativeCfg.DeepSeekLaunchJSON)
 					}
 				}
 			})

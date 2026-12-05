@@ -37,19 +37,20 @@ func (a *App) deleteTeamRoleKitEntry(ctx context.Context, role team.Role, stateD
 	unlock := lockTeamRoleKitDispatch(role.ID)
 	defer unlock()
 	if team.NormalizeNodeID(role.NodeID) != team.LocalNodeID {
+		// Remove the Hub-supplied template first so a failed or offline remote delete
+		// cannot resurrect the deleted entry on the next prepare.
+		hubErr := team.DeleteRoleKitHomeEntry(team.RoleHomeDir(stateDir, role.ID), kind, name)
+		hubMissing := errors.Is(hubErr, team.ErrNotFound)
+		if hubErr != nil && !hubMissing {
+			return hubErr
+		}
 		nh := a.activeNodeHub()
 		if nh == nil || !nh.Registry().IsOnline(role.NodeID) {
 			return team.ErrNodeOffline
 		}
 		_, err := nodehub.NewRemoteNodeProvider(role.NodeID, nh.Registry(), nh.BaseURL()).DeleteRoleKitEntry(ctx, team.RoleKitRequest{RoleID: role.ID, Kind: kind, Name: name})
-		if err != nil && !errors.Is(err, team.ErrNotFound) {
-			return err
-		}
-		remoteMissing := errors.Is(err, team.ErrNotFound)
-		// Remove a Hub-supplied template too, so the next prepare cannot reinstall it.
-		err = team.DeleteRoleKitHomeEntry(team.RoleHomeDir(stateDir, role.ID), kind, name)
 		if errors.Is(err, team.ErrNotFound) {
-			if remoteMissing {
+			if hubMissing {
 				return err
 			}
 			return nil

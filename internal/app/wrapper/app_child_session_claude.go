@@ -97,7 +97,7 @@ func probeClaudeSupportsPromptSuggestionsWithEnv(binary string, env []string) bo
 }
 
 func (a *App) claudePromptSuggestionsEligible(resume *claudeLaunchResumeTarget) bool {
-	if a != nil && strings.HasPrefix(strings.TrimSpace(a.config.InstanceID), "team-") {
+	if a != nil && (a.config.DisablePromptSuggestions || strings.HasPrefix(strings.TrimSpace(a.config.InstanceID), "team-")) {
 		return false
 	}
 	if resume != nil && (resume.ForkEphemeral || strings.TrimSpace(resume.ReviewerAgent) != "") {

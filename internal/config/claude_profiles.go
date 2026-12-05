@@ -255,9 +255,9 @@ func ApplyClaudeProfileLaunchEnv(baseEnv []string, profile ClaudeProfile) ([]str
 		return env, nil
 	}
 	if NormalizeClaudeAuthMode(profile.AuthMode) == ClaudeAuthModeInherit {
-		env = envutil.Remove(env, claudeProfileNonAuthLaunchEnvKeys...)
+		env = envutil.RemovePlatform(env, claudeProfileNonAuthLaunchEnvKeys...)
 	} else {
-		env = envutil.Remove(env, claudeProfileLaunchEnvKeys...)
+		env = envutil.RemovePlatform(env, claudeProfileLaunchEnvKeys...)
 	}
 	env = ApplyClaudeRuntimeSettingsEnv(env, ClaudeProfileRuntimeSettings(profile))
 	return env, nil

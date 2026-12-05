@@ -204,7 +204,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		requeueInbox = recovery.requeue
 		releaseWarm = true
 		skipGuards = true
-		skipCrashBreaker = true // This failure has a durable per-inbox retry budget.
+		if recovery.requeue {
+			skipCrashBreaker = true // Only bypass breaker while per-inbox retry budget remains.
+		}
 		sessionID = firstNonEmpty(sessionID, run.NativeSessionID)
 	}
 
@@ -217,13 +219,15 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 
 	// 3. Preserve completed or explicitly resumable native sessions through the
 	// same ownership fences before FinishRun / inbox settlement.
-	if status == RunDone || (recoveryErr == nil && recovery.matched) {
+	if status == RunDone {
 		if handle != nil {
 			_ = c.store.RecordCompletedRunSession(ctx, run, string(handle.backend), taskIsolated, sessionID, now, handle.workspaceIdentity)
 		}
-		if status == RunDone && c.liveStall != nil {
+		if c.liveStall != nil {
 			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
 		}
+	} else if recoveryErr == nil && recovery.matched && handle != nil {
+		_ = c.store.RecordInterruptedRunSession(ctx, run, string(handle.backend), taskIsolated, sessionID, now, handle.workspaceIdentity)
 	}
 
 	// 4. Transition inbox row before releasing the active-run gate in FinishRun.

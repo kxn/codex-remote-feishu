@@ -147,3 +147,58 @@ func TestRoleKitSyncValidatesBeforeWriting(t *testing.T) {
 		t.Fatal("invalid manifest was partially applied")
 	}
 }
+
+func TestRoleKitVenvWarningDoesNotDisableDeletionsAndPendingCleansUp(t *testing.T) {
+	hub, edge := t.TempDir(), t.TempDir()
+	writeKitTestFile(t, hub, "tools/venv/bin/python", "ignored")
+	writeKitTestFile(t, hub, "skills/keep/SKILL.md", "keep")
+	writeKitTestFile(t, hub, "skills/drop/SKILL.md", "drop")
+	items, warnings, partial, err := CollectRoleKitSyncManifestDetailed(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if partial || len(warnings) == 0 {
+		t.Fatalf("expected non-partial venv warning, partial=%v warnings=%v", partial, warnings)
+	}
+	if err := ReconcileRoleKit(edge, items, partial, warnings); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(hub, "skills", "drop")); err != nil {
+		t.Fatal(err)
+	}
+	items, warnings, partial, err = CollectRoleKitSyncManifestDetailed(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileRoleKit(edge, items, partial, warnings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(edge, "skills", "drop")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted skill directory was not pruned: %v", err)
+	}
+	// Single-file conflict must not block non-conflicting updates, and pending cleans up once resolved.
+	writeKitTestFile(t, edge, "skills/keep/SKILL.md", "local edit")
+	items[0].Content = []byte("hub v2")
+	items[0].SHA256 = kitHash(items[0].Content)
+	items = append(items, RoleKitSyncItem{RelPath: "tools/new.py", Content: []byte("print(1)")})
+	if err := ReconcileRoleKit(edge, items, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(edge, "tools", "new.py")); err != nil || string(body) != "print(1)" {
+		t.Fatalf("non-conflicting file blocked by unrelated conflict: %q %v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(edge, roleKitPendingDir, "skills", "keep", "SKILL.md")); err != nil {
+		t.Fatalf("conflicting file not staged in pending: %v", err)
+	}
+	// Once node aligns with hub, pending directory is removed.
+	writeKitTestFile(t, edge, "skills/keep/SKILL.md", "hub v2")
+	if err := ReconcileRoleKit(edge, items, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(edge, roleKitPendingDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale pending dir survived resolution: %v", err)
+	}
+	if err := DeleteRoleKitHomeEntry(edge, "tools", "new.py"); err != nil {
+		t.Fatalf("DeleteRoleKitHomeEntry(tools): %v", err)
+	}
+}

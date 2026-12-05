@@ -41,12 +41,17 @@ func (p *nativeRunProjection) fail(err error) (*team.RunDispatchResult, error) {
 	return p.result, err
 }
 func (p *nativeRunProjection) observe(event agentproto.Event) *agentproto.Command {
+	if p.finished {
+		return nil
+	}
 	// Codex events carry the request-correlated remote initiator rather than
 	// CommandID. Use a unique run surface token, never a shared thread heuristic.
 	correlated := event.Initiator.Kind == agentproto.InitiatorRemoteSurface && event.Initiator.SurfaceSessionID == "node-run:"+p.req.RunID
-	owned := event.CommandID == p.req.RunID || p.turns[event.TurnID] || correlated
+	owned := event.CommandID == p.req.RunID || (event.TurnID != "" && p.turns[event.TurnID]) || correlated
 	if event.Kind == agentproto.EventTurnStarted && (event.CommandID == p.req.RunID || correlated) {
-		p.turns[event.TurnID] = true
+		if event.TurnID != "" {
+			p.turns[event.TurnID] = true
+		}
 		owned = true
 	}
 	if event.Problem != nil && event.Problem.SurfaceSessionID == "node-run:"+p.req.RunID {
@@ -67,7 +72,7 @@ func (p *nativeRunProjection) observe(event agentproto.Event) *agentproto.Comman
 	if event.Problem != nil && (event.Problem.Severity == agentproto.ErrorSeverityError || event.Problem.Severity == "") {
 		p.finished = true
 		p.result.Status = string(team.RunFailed)
-		p.result.Reason = nativeProblemReason(event.Problem)
+		p.result.Reason = RedactSecrets(nativeProblemReason(event.Problem))
 		return nil
 	}
 	switch event.Kind {
@@ -107,11 +112,11 @@ func (p *nativeRunProjection) observe(event agentproto.Event) *agentproto.Comman
 		default:
 			p.result.Status = string(team.RunFailed)
 		}
-		if event.Problem != nil {
+		if event.Problem != nil && (event.Problem.Severity == agentproto.ErrorSeverityError || event.Problem.Severity == "") {
 			p.result.Status = string(team.RunFailed)
-			p.result.Reason = nativeProblemReason(event.Problem)
+			p.result.Reason = RedactSecrets(nativeProblemReason(event.Problem))
 		} else {
-			p.result.Reason = event.ErrorMessage
+			p.result.Reason = RedactSecrets(event.ErrorMessage)
 		}
 		if p.result.Status != string(team.RunDone) && p.result.Reason == "" {
 			p.result.Reason = fmt.Sprintf("native turn %s", event.Status)

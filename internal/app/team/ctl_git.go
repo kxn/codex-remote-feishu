@@ -161,10 +161,15 @@ func runGitSyncCLI(ctx context.Context, args []string, baseURL, token string, st
 	_, fetchErrOut, fetchErr := runTeamctlGitCmd(ctx, repoDir, extraHeaders,
 		"fetch", "--prune", targetURL,
 		"+refs/team/*:refs/team/*",
-		"+refs/team/*:refs/remotes/origin/*",
 	)
 	if fetchErr != nil {
 		return fmt.Errorf("git sync fetch failed: %s (%w)", fetchErrOut, fetchErr)
+	}
+	if _, originErrOut, originErr := runTeamctlGitCmd(ctx, repoDir, extraHeaders,
+		"fetch", targetURL,
+		"+refs/team/team/*:refs/remotes/origin/team/*",
+	); originErr != nil {
+		return fmt.Errorf("git sync origin team refs failed: %s (%w)", originErrOut, originErr)
 	}
 	refsRaw, _, _ := runTeamctlGitCmd(ctx, repoDir, nil, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
 	var branches []string

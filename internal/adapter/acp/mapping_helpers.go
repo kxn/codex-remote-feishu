@@ -45,8 +45,13 @@ func resolvePermissionOptionIDWithOptions(response map[string]any, options []per
 			for _, opt := range options {
 				kind := strings.ToLower(strings.TrimSpace(opt.Kind))
 				id := strings.ToLower(strings.TrimSpace(opt.ID))
-				if (strings.Contains(kind, "allow") && (strings.Contains(kind, "always") || strings.Contains(kind, "session"))) ||
-					strings.Contains(id, "always") || strings.Contains(id, "session") {
+				if strings.Contains(kind, "reject") || strings.Contains(kind, "deny") {
+					continue
+				}
+				if strings.Contains(kind, "allow") && (strings.Contains(kind, "always") || strings.Contains(kind, "session")) {
+					return opt.ID
+				}
+				if kind == "" && (strings.Contains(id, "always") || strings.Contains(id, "session")) {
 					return opt.ID
 				}
 			}
@@ -87,11 +92,13 @@ func permissionApprovalGrant(optionID string, options []permissionOption) string
 			return "once"
 		}
 		// Older peers may omit kind; keep their conventional ids compatible.
-		switch {
-		case strings.Contains(normalizedID, "always") || strings.Contains(normalizedID, "session"):
-			return "always"
-		case normalizedID == "once" || strings.Contains(normalizedID, "allow") || strings.Contains(normalizedID, "approve") || strings.Contains(normalizedID, "accept"):
-			return "once"
+		if kind == "" {
+			switch {
+			case strings.Contains(normalizedID, "always") || strings.Contains(normalizedID, "session"):
+				return "always"
+			case normalizedID == "once" || strings.Contains(normalizedID, "allow") || strings.Contains(normalizedID, "approve") || strings.Contains(normalizedID, "accept"):
+				return "once"
+			}
 		}
 		return ""
 	}

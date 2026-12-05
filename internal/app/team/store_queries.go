@@ -10,7 +10,7 @@ import (
 
 const (
 	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency, responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, node_id, model_source, local_profile_name, hub_provider_id, binding_generation, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
-	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, primary_workspace_node_id, git_relay_bare_dir, seed_object_id, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, status, created_at, updated_at`
+	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, primary_workspace_node_id, git_relay_bare_dir, seed_object_id, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, handbook_revision, handbook_content, handbook_hash, handbook_synced_at, status, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, session_node_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, decision, decided_by, decided_at`
 	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assigned_node_id, blocked_reason, artifact_refs_json, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`

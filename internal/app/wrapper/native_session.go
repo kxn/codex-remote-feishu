@@ -31,6 +31,7 @@ type NativeSession struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	writes     atomic.Value
+	restarting atomic.Bool
 	commands   chan struct{}
 	errCh      chan error
 	responses  *commandResponseTracker
@@ -79,7 +80,7 @@ func (a *App) startNativeSession(ctx context.Context, options NativeSessionOptio
 }
 
 func (s *NativeSession) startIO(child *childSession) {
-	if child != nil && child.cmd != nil && s.opts.OnProcess != nil {
+	if child != nil && child.cmd != nil && child.cmd.Process != nil && s.opts.OnProcess != nil {
 		s.opts.OnProcess(child.cmd.Process.Pid)
 	}
 	startChildSessionIO(s.ctx, child, s.opts.Stdout, s.opts.Stderr, s.currentWriteCh(), s.app.runtime, s.opts.Events, s.responses, s.turns, &s.generation, s.generation.id(), s.errCh, s.app.debugf, s.opts.RawLogger, s.opts.ReportProblem)
@@ -103,19 +104,23 @@ func (s *NativeSession) run(child *childSession) {
 			return
 		case err := <-s.errCh:
 			stopChildSession(child, s.app.debugf)
+			waitForSessionStdoutStopped(child, wrapperChildWaitTimeout)
+			emitRuntimeExitReconciliation(s.opts.Events, s.turns, err, s.opts.ReportProblem)
 			s.exitErr = err
 			return
 		case request := <-s.restartCh:
+			s.restarting.Store(true)
 			generation := s.generation.id() + 1
 			nextWrites := make(chan []byte, 128)
 			next, err := s.app.restartChildSession(s.ctx, request, child, s.opts.Stdout, s.opts.Stderr, nextWrites, s.opts.Events, s.responses, s.turns, &s.generation, generation, s.errCh, s.opts.RawLogger, s.opts.ReportProblem)
 			if next != nil {
 				s.writes.Store(nextWrites)
 				child = next
-				if s.opts.OnProcess != nil {
+				if next.cmd != nil && next.cmd.Process != nil && s.opts.OnProcess != nil {
 					s.opts.OnProcess(next.cmd.Process.Pid)
 				}
 			}
+			s.restarting.Store(false)
 			// A rejected Prepare leaves the current child usable. Once Prepare
 			// advances the generation, the old child has been stopped: launch or
 			// restore failure must close this session rather than admit dead writes.
@@ -194,6 +199,10 @@ func (s *NativeSession) acquireCommand(ctx context.Context) error {
 	case <-s.ctx.Done():
 		return s.ctx.Err()
 	case <-s.commands:
+		if s.restarting.Load() {
+			s.releaseCommand()
+			return context.Canceled
+		}
 		if err := ctx.Err(); err != nil {
 			s.releaseCommand()
 			return err

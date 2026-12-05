@@ -18,7 +18,7 @@ type nodeStandingDispatch struct{ root, hash string }
 // isolated task sessions never replace each other's standing-instruction hash.
 func prepareNodeRunPrompt(cfg NodeConfig, req team.RunDispatchRequest, mat *MaterializedBackendEnv) (string, *nodeStandingDispatch, error) {
 	prompt := req.Prompt
-	if mat.StandingPromptPath == "" {
+	if mat.StandingPromptPath == "" || mat.Backend == "codex" || mat.Backend == "claude" {
 		return prompt, nil, nil
 	}
 	raw, err := os.ReadFile(mat.StandingPromptPath)
@@ -32,7 +32,7 @@ func prepareNodeRunPrompt(cfg NodeConfig, req team.RunDispatchRequest, mat *Mate
 	sum := sha256.Sum256([]byte(standing))
 	dispatch := &nodeStandingDispatch{root: filepath.Join(req.RoleHome, "standing-prompts", sanitizeNodeToken(cfg.NodeID, "node"), sanitizeNodeToken(req.ProjectID, "dm"), sanitizeNodeToken(team.ExecutionWorkspaceTaskID(req.TaskID, req.TaskIsolated), "member"), sanitizeNodeToken(mat.Backend, "backend")), hash: hex.EncodeToString(sum[:])}
 	if req.SessionID == "" {
-		if mat.Backend != "claude" && !strings.Contains(prompt, standing) {
+		if !strings.Contains(prompt, standing) {
 			prompt = "<standing-instructions>\n" + standing + "\n</standing-instructions>\n\n" + prompt
 		}
 	} else {

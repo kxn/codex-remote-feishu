@@ -5,24 +5,24 @@ import (
 	"sync"
 )
 
-type projectWorkspaceSourceKey struct {
-	app       *App
-	projectID string
-}
-
-var projectWorkspaceSourceLocks sync.Map
-
 // Source binding and opportunistic base refresh are one per-project writer lane.
 // Callers acquire before reading the project, so a queued old launch rereads the
 // current binding rather than publishing an earlier source after a newer bind.
 func (a *App) lockProjectWorkspaceSource(projectID string) func() {
 	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
+	if a == nil || projectID == "" {
 		return func() {}
 	}
-	key := projectWorkspaceSourceKey{app: a, projectID: projectID}
-	entry, _ := projectWorkspaceSourceLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := entry.(*sync.Mutex)
+	a.workspaceSourceMu.Lock()
+	if a.workspaceSourceLocks == nil {
+		a.workspaceSourceLocks = map[string]*sync.Mutex{}
+	}
+	mu := a.workspaceSourceLocks[projectID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		a.workspaceSourceLocks[projectID] = mu
+	}
+	a.workspaceSourceMu.Unlock()
 	mu.Lock()
 	return mu.Unlock
 }

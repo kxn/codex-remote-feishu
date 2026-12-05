@@ -625,3 +625,55 @@ func TestStandingPromptCommunicationRulesAndLeaderSOP(t *testing.T) {
 		t.Fatal("non-leader operator should not receive section 2.6 coordinator SOP")
 	}
 }
+
+func TestStatusCardTopNoticePermissionNoticeAndPinStatusCommand(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	proj, lead, _ := seedTestProject(t, store)
+
+	gw := &fakeMultiBotFeishuGateway{}
+	surface := &fakeProjectSurfaceClient{
+		putTopErr: &feishu.APIError{API: "im.v1.chat.top_notice.put", Code: 232014, Msg: "only group owner"},
+	}
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), &fakeCarrierRuntime{}, CoordinatorConfig{
+		StateDir:         t.TempDir(),
+		StatusCardClient: gw,
+		SurfaceClient:    surface,
+	})
+	t.Cleanup(coord.CloseStatusCard)
+
+	if err := coord.FlushStatusCardNow(ctx, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := store.ListMessages(ctx, ListMessagesQuery{ProjectID: proj.ID, Target: "#group", Limit: 20})
+	foundDegradeNotice := false
+	for _, m := range msgs {
+		if strings.Contains(m.Body, "/pin-status") {
+			foundDegradeNotice = true
+			break
+		}
+	}
+	if !foundDegradeNotice {
+		t.Fatalf("expected actionable top_notice permission degrade notice mentioning /pin-status, got %+v", msgs)
+	}
+
+	// Restore permission and run /pin-status command -> clears latch & re-pins status card.
+	surface.mu.Lock()
+	surface.putTopErr = nil
+	surface.mu.Unlock()
+	ingress := NewGroupIngress(coord)
+	ingress.HandleGroupAction(ctx, control.Action{
+		Kind:      control.ActionTextMessage,
+		GatewayID: lead.GatewayID,
+		ChatID:    proj.ChatID,
+		MessageID: "om_cmd_pin",
+		Text:      "/pin-status",
+	})
+	calls := surface.snapshotTopCalls()
+	if len(calls) < 2 {
+		t.Fatalf("expected /pin-status to retry PutTopNotice, calls=%v", calls)
+	}
+	if coord.statusCard.projects[proj.ID].topNoticeDisabled {
+		t.Fatal("expected topNoticeDisabled cleared after /pin-status succeeded")
+	}
+}

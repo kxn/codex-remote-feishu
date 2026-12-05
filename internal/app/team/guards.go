@@ -231,6 +231,24 @@ func (g *GuardTracker) HasDecisionAsked(runID string) bool {
 	return false
 }
 
+// HasOutboundActivity reports whether the run already sent an outbound team
+// message or decision card before exiting.
+func (g *GuardTracker) HasOutboundActivity(runID string) bool {
+	runID = strings.TrimSpace(runID)
+	if g == nil || runID == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.decisionAsked[runID] {
+		return true
+	}
+	if rt := g.runs[runID]; rt != nil {
+		return rt.OutboundToolCalls > 0 || rt.DecisionAsked
+	}
+	return false
+}
+
 func (g *GuardTracker) RecordAssistantText(runID, text string) {
 	if g == nil || strings.TrimSpace(runID) == "" {
 		return

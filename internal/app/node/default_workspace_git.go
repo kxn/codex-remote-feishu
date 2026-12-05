@@ -138,7 +138,7 @@ func flattenDefaultAlternates(ctx context.Context, objects, target string, seen 
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		alternate := strings.TrimSpace(line)
-		if alternate == "" {
+		if alternate == "" || strings.HasPrefix(alternate, "#") {
 			continue
 		}
 		if strings.HasPrefix(alternate, "\"") {

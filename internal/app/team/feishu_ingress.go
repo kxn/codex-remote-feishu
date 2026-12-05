@@ -191,6 +191,7 @@ func (g *GroupIngress) handleBotAdded(ctx context.Context, action control.Action
 	msg := fmt.Sprintf("AI 团队已就绪（项目：%s）。\n当前成员：%s。\n可直接发送需求给 %s，或使用 `/workspace <目录>` 绑定代码仓库、`/status` 查看状态。",
 		project.Name, strings.Join(names, "、"), leader.Name)
 	g.enqueueTextNotice(ctx, replyGW, chatID, "", msg)
+	g.initProjectHandbookOnboarding(ctx, project, leader, replyGW)
 }
 
 func (g *GroupIngress) handleBotRemoved(ctx context.Context, action control.Action) {
@@ -417,6 +418,8 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 			return "tasks", arg, true
 		case "/ask":
 			return "ask", arg, true
+		case "/pin-status":
+			return "pin_status", arg, true
 		case "/help":
 			return "help", arg, true
 		default:
@@ -587,6 +590,9 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 	case "status", "ping":
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatStatusText(ctx, project, leader))
 
+	case "pin_status":
+		g.handlePinStatusCommand(ctx, replyGW, chatID, action.MessageID, project)
+
 	case "help":
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatHelpText(project, leader))
 	}
@@ -637,6 +643,7 @@ func (g *GroupIngress) formatHelpText(project Project, leader Role) string {
 			"- `/workspace [绝对路径]`：查看或切换绑定的代码目录/Git 仓库\n"+
 			"- `/update <#N|task_id> <新要求>`：调整指定任务需求并重新派发\n"+
 			"- `/pause` / `/resume`：暂停全部调度（暂存新消息）或恢复执行\n"+
+			"- `/pin-status`：重新将团队实时状态卡置顶到群顶部\n"+
 			"- `/stop [#N|task_id]`：停止并取消全部活跃任务或指定任务 `#N`\n"+
 			"提示：直接 `@%s` 或发需求消息即可驱动协作。",
 		firstNonEmptyTrimmed(project.Name, project.ID),

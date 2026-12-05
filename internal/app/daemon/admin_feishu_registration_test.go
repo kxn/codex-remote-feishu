@@ -66,6 +66,8 @@ func TestFeishuOnboardingRegistrationRunnerUpdatesSession(t *testing.T) {
 		"im:chat.tabs:read",
 		"im:chat.tabs:write_only",
 		"im:chat.top_notice:write_only",
+		"im:chat.announcement:read",
+		"im:chat.announcement:write_only",
 		"im:message.p2p_msg:readonly",
 		"im:message.reactions:read",
 		"im:message.reactions:write_only",

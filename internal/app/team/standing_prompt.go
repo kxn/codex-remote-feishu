@@ -78,6 +78,15 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		b.WriteString(rk)
 		b.WriteByte('\n')
 	}
+	if handbook := strings.TrimSpace(project.HandbookContent); handbook != "" {
+		b.WriteString("\n## 1.8 本项目共享手册（群公告，优先级高于系统默认协作偏好）\n")
+		b.WriteString("以下是本项目人机共用的群公告规范与公共知识；其中关于协作粒度、谁可直接与人互动、何时汇报或发决策卡、以及项目环境/仓库信息的约定，**优先级高于下文 2.5/2.6 的系统默认偏好**（仅服从硬性隔离/安全红线及人类最新现场指令）：\n\n")
+		b.WriteString(handbook)
+		b.WriteByte('\n')
+	} else if role.IsLeader {
+		b.WriteString("\n## 1.8 本项目共享手册（尚未初始化）\n")
+		b.WriteString("- 当前群公告项目手册为空。首次正式对接需求时，若人类尚未选定本项目协作风格，可主动用 `teamctl decision ask` 询问人类偏好哪一档预设（`fine` 精管互动 / `standard` 标准研发闭环 / `result` 只看最终结果）或边聊边定制，并用 `teamctl handbook set` 写回群公告。\n")
+	}
 
 	b.WriteString("\n## 2. 团队通信与边界铁律\n")
 	b.WriteString("1. **标准输出对群不可见**：你在对话输出/stdout 打印的任何文字都**不会**自动发给飞书群人类或同事。对群发言、话题回复、同僚私信、任务委派与状态回报，必须显式执行 `teamctl` 命令。\n")
@@ -217,6 +226,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target '#group:#N']`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
 	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`（按群物理隔离）\n")
+	b.WriteString("  - **项目共享手册（群公告，人机共读可改）**：`teamctl handbook get [--refresh]` / `teamctl handbook presets` / `teamctl handbook set [--preset fine|standard|result] [--file <path>]`（仅 Leader 可写入群公告，普通成员只读同步）\n")
 	b.WriteString("  - **跨机文件交换区与存储卫生 (`storage-hygiene`)**：大产物/跨机器传递中间件统一用 `teamctl exchange put <path>` 发布 `exchange://obj_...` 引用，用 `teamctl exchange get <uri> --out <dir>` 拉取；阶段收尾或上传新版覆盖旧版后，务必执行 `teamctl exchange rm <old-uri>` 清理废弃中间包与构建垃圾，避免撑爆存储配额（超限触发 HTTP 507）。\n")
 	b.WriteString("  - **跨机文件与 Git 协作铁律 (`cross-node-handoff`)**：\n")
 	b.WriteString("    1. **严禁跨机器贴绝对路径**：队友可能运行在其他操作系统或节点（Linux / Windows），**严禁**要求跨机队友访问你本机的 `/tmp/...`、`C:\\...`、`/home/...` 等绝对路径，也不得假设同一本地路径存在；任务描述与 `artifact` 只写仓库内相对路径或 `exchange://obj_...`。\n")

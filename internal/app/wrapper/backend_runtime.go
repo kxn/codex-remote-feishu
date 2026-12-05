@@ -12,6 +12,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/claude"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/codex"
 	"github.com/kxn/codex-remote-feishu/internal/claudesessionstore"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
@@ -983,13 +984,10 @@ func nativeClaudeConfigDir(env []string) string {
 	if len(env) == 0 {
 		return ""
 	}
-	if dir := envutil.LookupFoldOrEmpty(env, "CLAUDE_CONFIG_DIR"); dir != "" {
+	if dir := envutil.LookupPlatformOrEmpty(env, "CLAUDE_CONFIG_DIR"); dir != "" {
 		return dir
 	}
-	home := envutil.LookupFoldOrEmpty(env, "HOME")
-	if home == "" {
-		home = envutil.LookupFoldOrEmpty(env, "USERPROFILE")
-	}
+	home := config.HomeDirFromEnv(env)
 	if home == "" {
 		return ""
 	}

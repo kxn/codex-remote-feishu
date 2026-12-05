@@ -32,3 +32,23 @@ func TestPermissionDeclineUsesAdvertisedKind(t *testing.T) {
 		t.Fatalf("invented decline option %q", got)
 	}
 }
+
+func TestPermissionAlwaysIgnoresRejectAlwaysAndNonAllowCustomKinds(t *testing.T) {
+	options := []permissionOption{
+		{ID: "reject_always", Kind: "reject_always"},
+		{ID: "session_cancel", Kind: "cancel"},
+		{ID: "allow_always", Kind: "allow_always"},
+	}
+	if got := resolvePermissionOptionIDWithOptions(map[string]any{"decision": "always"}, options); got != "allow_always" {
+		t.Fatalf("always selected %q want allow_always", got)
+	}
+	if grant := permissionApprovalGrant("session_cancel", options); grant != "" {
+		t.Fatalf("non-allow custom kind granted %q want empty", grant)
+	}
+	if grant := permissionApprovalGrant("reject_always", options); grant != "" {
+		t.Fatalf("reject_always granted %q want empty", grant)
+	}
+	if grant := permissionApprovalGrant("allow_always", options); grant != "always" {
+		t.Fatalf("allow_always granted %q want always", grant)
+	}
+}

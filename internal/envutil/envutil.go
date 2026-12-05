@@ -1,6 +1,30 @@
 package envutil
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
+
+func platformFold() bool {
+	return runtime.GOOS == "windows"
+}
+
+// LookupPlatformOrEmpty returns the value of key in env using host-OS key
+// semantics (case-insensitive on Windows, case-sensitive on POSIX).
+func LookupPlatformOrEmpty(env []string, key string) string {
+	value, _ := lookup(env, key, platformFold())
+	return value
+}
+
+// UpsertPlatform returns a copy of env with key set to value using host-OS key semantics.
+func UpsertPlatform(env []string, key, value string) []string {
+	return upsert(env, key, value, platformFold())
+}
+
+// RemovePlatform returns a copy of env without entries matching keys using host-OS key semantics.
+func RemovePlatform(env []string, keys ...string) []string {
+	return remove(env, platformFold(), keys...)
+}
 
 // Lookup returns the value of the named environment variable from env using
 // last-wins semantics (matching exec.Cmd.Env) and reports whether it was found.

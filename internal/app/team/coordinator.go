@@ -54,26 +54,27 @@ type CarrierRuntime interface {
 }
 
 type CoordinatorConfig struct {
-	StateDir         string
-	ToolBaseURL      string
-	TeamctlPath      string
-	StopTimeout      time.Duration
-	RunTimeout       time.Duration
-	PollInterval     time.Duration
-	Now              func() time.Time
-	DocDeliverer     DocDeliverer
-	ReactionClient   ReactionClient
-	StatusCardClient FeishuOutboxClient
-	SurfaceClient    ProjectChatSurfaceClient
-	MemberInviter    ChatMemberInviter
-	StatusCard       StatusCardConfig
-	SideAskExecutor  SideAskExecutor
-	RecyclePolicy    SessionRecyclePolicy
-	Guards           GuardConfig
-	LiveStall        LiveStallConfig
-	Cleaner          MemoryCleanerConfig
-	CrashBreaker     CrashBreakerConfig
-	IdleGapBriefing  time.Duration
+	StateDir           string
+	ToolBaseURL        string
+	TeamctlPath        string
+	StopTimeout        time.Duration
+	RunTimeout         time.Duration
+	PollInterval       time.Duration
+	Now                func() time.Time
+	DocDeliverer       DocDeliverer
+	ReactionClient     ReactionClient
+	StatusCardClient   FeishuOutboxClient
+	SurfaceClient      ProjectChatSurfaceClient
+	AnnouncementClient ProjectAnnouncementClient
+	MemberInviter      ChatMemberInviter
+	StatusCard         StatusCardConfig
+	SideAskExecutor    SideAskExecutor
+	RecyclePolicy      SessionRecyclePolicy
+	Guards             GuardConfig
+	LiveStall          LiveStallConfig
+	Cleaner            MemoryCleanerConfig
+	CrashBreaker       CrashBreakerConfig
+	IdleGapBriefing    time.Duration
 }
 
 type Coordinator struct {
@@ -89,6 +90,7 @@ type Coordinator struct {
 	crashBreaker *WakeCrashLoopBreaker
 	sendIntents  *SendIntentTracker
 	statusCard   *statusCardController
+	handbook     *handbookController
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
@@ -156,6 +158,7 @@ func NewCoordinator(
 		cleaner:      NewMemoryCleaner(cfg.Cleaner),
 		crashBreaker: NewWakeCrashLoopBreaker(cfg.CrashBreaker),
 		sendIntents:  NewSendIntentTracker(cfg.ReactionClient),
+		handbook:     newHandbookController(cfg.AnnouncementClient),
 		runtime:      runtime,
 		cfg:          cfg,
 		activeRuns:   map[string]*activeRunHandle{},
@@ -428,6 +431,9 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	var candidates []Role
 	if role.IsLeader {
 		candidates = c.buildCandidateRoles(ctx, project.ID)
+	}
+	if syncedProj, _, syncErr := c.SyncProjectHandbook(ctx, project.ID, false); syncErr == nil && syncedProj.ID != "" {
+		project = syncedProj
 	}
 	standingPrompt, stableHash := BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, roleHomeDir)
 	var standingRefreshPrompt string

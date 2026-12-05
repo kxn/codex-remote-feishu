@@ -142,12 +142,14 @@ func (s *Store) CreateProject(ctx context.Context, p Project) (Project, error) {
 				primary_workspace_node_id, git_relay_bare_dir, seed_object_id,
 				participation_mode, doc_home_token, wiki_space_id,
 				status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id,
+				handbook_revision, handbook_content, handbook_hash, handbook_synced_at,
 				status, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, p.ID, p.Name, p.ChatID, p.LeaderRoleID, p.WorkspaceRoot, p.RepoOrigin,
 			p.PrimaryWorkspaceNodeID, p.GitRelayBareDir, p.SeedObjectID,
 			p.ParticipationMode, p.DocHomeToken, p.WikiSpaceID,
 			p.StatusCardMsgID, formatTime(p.StatusCardCreatedAt), p.DocTabID, p.OwnerOpenID,
+			p.HandbookRevision, p.HandbookContent, p.HandbookHash, formatTime(p.HandbookSyncedAt),
 			string(p.Status), formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
 		return err
 	})
@@ -177,12 +179,13 @@ func getProjectTx(ctx context.Context, tx *sql.Tx, projectID string) (Project, e
 
 func scanProject(r rowScanner) (Project, error) {
 	var p Project
-	var statusCardCreatedAt, status, c, u string
+	var statusCardCreatedAt, handbookSyncedAt, status, c, u string
 	err := r.Scan(
 		&p.ID, &p.Name, &p.ChatID, &p.LeaderRoleID, &p.WorkspaceRoot, &p.RepoOrigin,
 		&p.PrimaryWorkspaceNodeID, &p.GitRelayBareDir, &p.SeedObjectID,
 		&p.ParticipationMode, &p.DocHomeToken, &p.WikiSpaceID,
 		&p.StatusCardMsgID, &statusCardCreatedAt, &p.DocTabID, &p.OwnerOpenID,
+		&p.HandbookRevision, &p.HandbookContent, &p.HandbookHash, &handbookSyncedAt,
 		&status, &c, &u,
 	)
 	if err != nil {
@@ -190,6 +193,7 @@ func scanProject(r rowScanner) (Project, error) {
 	}
 	p.PrimaryWorkspaceNodeID = NormalizeNodeID(p.PrimaryWorkspaceNodeID)
 	p.StatusCardCreatedAt = parseTime(statusCardCreatedAt)
+	p.HandbookSyncedAt = parseTime(handbookSyncedAt)
 	p.Status = ProjectStatus(status)
 	p.CreatedAt = parseTime(c)
 	p.UpdatedAt = parseTime(u)

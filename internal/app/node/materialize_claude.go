@@ -13,15 +13,11 @@ import (
 
 // Claude profiles are runtime settings, not a --profile CLI option. Use the same
 // resolver and settings contract as the local wrapper, including native auth.
-func materializeClaudeProfile(mat *MaterializedBackendEnv, req team.RunDispatchRequest) error {
+func materializeClaudeProfile(mat *MaterializedBackendEnv, loaded config.LoadedAppConfig, req team.RunDispatchRequest) error {
 	profile := config.BuiltInClaudeProfile()
 	if team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch {
 		profile = config.ClaudeProfile{ClaudeProfileConfig: config.ClaudeProfileConfig{ID: "node-hub", AuthMode: config.ClaudeAuthModeAuthToken, BaseURL: req.HubProvider.BaseURL, AuthToken: req.HubProvider.APIKey, Model: req.HubProvider.Model}}
 	} else if name := strings.TrimSpace(req.LocalProf); name != "" && name != "default" {
-		loaded, err := config.LoadAppConfig()
-		if err != nil {
-			return err
-		}
 		id := name
 		for _, candidate := range config.ListClaudeProfiles(loaded.Config) {
 			if candidate.Name == name {
@@ -41,7 +37,7 @@ func materializeClaudeProfile(mat *MaterializedBackendEnv, req team.RunDispatchR
 	if err != nil {
 		return err
 	}
-	mat.Env = nodeEnvOverrides(os.Environ(), env)
+	mat.Env, mat.RemoveEnv = nodeEnvOverrides(os.Environ(), env)
 	if instruction := strings.TrimSpace(profile.Instruction); instruction != "" {
 		var standing []byte
 		if mat.StandingPromptPath != "" {

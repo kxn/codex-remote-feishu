@@ -96,6 +96,8 @@ type Config struct {
 	DaemonBinaryPath               string
 	DaemonUseSystemProxy           bool
 	RuntimePaths                   relayruntime.Paths
+	DisableMCPPublish              bool
+	DisablePromptSuggestions       bool
 	DebugRelayFlow                 bool
 	DebugRelayRaw                  bool
 	RawLogPath                     string

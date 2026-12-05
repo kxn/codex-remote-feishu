@@ -11,20 +11,15 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/deepseekprofile"
 	"github.com/kxn/codex-remote-feishu/internal/app/opencodeprofile"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 // ACP backends use the same dialects and profile compilers as the local wrapper.
 // Sessions, approvals and terminal results are protocol facts, never text heuristics.
-func materializeACPBackend(mat *MaterializedBackendEnv, roleHome, workDir string, req team.RunDispatchRequest) error {
-	loaded, err := config.LoadAppConfig()
-	if err != nil {
-		return fmt.Errorf("load node local backend configuration: %w", err)
-	}
+func materializeACPBackend(mat *MaterializedBackendEnv, loaded config.LoadedAppConfig, roleHome, workDir string, req team.RunDispatchRequest) error {
 	cfg := loaded.Config
-	baseEnv := config.SupplementDetachedPATH(append(os.Environ(), mat.Env...))
+	baseEnv := append(os.Environ(), mat.Env...)
 	options := &acpadapter.TranslatorOptions{}
 	runtimeDir := strings.TrimSpace(req.RuntimeDir)
 	if runtimeDir == "" {
@@ -64,7 +59,8 @@ func materializeACPBackend(mat *MaterializedBackendEnv, roleHome, workDir string
 			return err
 		}
 		mat.Binary = "opencode"
-		mat.Args, mat.Env = material.Args, nodeEnvOverrides(os.Environ(), material.Env)
+		mat.Args = material.Args
+		mat.Env, mat.RemoveEnv = nodeEnvOverrides(os.Environ(), material.Env)
 		options.InitialEffort = profile.ReasoningEffort
 	case "deepseek":
 		options.Dialect = acpadapter.DialectDeepSeek
@@ -91,25 +87,17 @@ func materializeACPBackend(mat *MaterializedBackendEnv, roleHome, workDir string
 				return fmt.Errorf("node DeepSeek profile %q unavailable: %s", localProfile, status)
 			}
 		}
-		mat.DeepSeekProfile = &profile.DeepSeekProfileConfig
 		material, err := deepseekprofile.CompileLaunchMaterial(deepseekprofile.CompileOptions{
 			HomeDir: home, Profile: profile, AccessMode: agentproto.AccessModeFullAccess, DenyEscalation: true, TeamMode: true,
 		})
 		if err != nil {
 			return err
 		}
+		mat.DeepSeekProfile = &profile.DeepSeekProfileConfig
 		mat.Binary = "dsh"
 		mat.Args = acpadapter.DeepSeekBaseACPArgs()
 		for key, value := range material.Env {
 			mat.Env = config.UpsertEnvValue(mat.Env, key, value)
-		}
-		if material.PatchYAML != "" {
-			patch := filepath.Join(runtimeDir, "deepseek-patch.yml")
-			if err := atomicfile.Write(patch, []byte(material.PatchYAML), 0600); err != nil {
-				return err
-			}
-			mat.Args = append(mat.Args, "--patch", patch)
-			mat.ConfigFiles = append(mat.ConfigFiles, patch)
 		}
 		options.InitialProvider, options.InitialModel, options.InitialEffort = material.InitialProvider, material.InitialModel, material.InitialReasoningEffort
 	case "antigravity":
@@ -150,8 +138,8 @@ func resolveNodeBackendBinary(backend string, env []string, cfg config.AppConfig
 	return resolved.Path, nil
 }
 
-// Keep only per-run overrides, not a second copy of the whole process environment.
-func nodeEnvOverrides(base, full []string) []string {
+// Keep only per-run overrides and removed keys, not a second copy of the whole process environment.
+func nodeEnvOverrides(base, full []string) (overrides []string, removed []string) {
 	// Windows keys have one identity regardless of spelling. A renamed key must
 	// not get a trailing deletion override that erases the new profile value.
 	keyIdentity := func(key string) string {
@@ -161,29 +149,32 @@ func nodeEnvOverrides(base, full []string) []string {
 		return key
 	}
 	inherited := map[string]string{}
+	inheritedOrig := map[string]string{}
 	for _, entry := range base {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok {
-			inherited[keyIdentity(key)] = value
+			id := keyIdentity(key)
+			inherited[id] = value
+			inheritedOrig[id] = key
 		}
 	}
-	var result []string
 	present := map[string]bool{}
 	for _, entry := range full {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok {
-			present[keyIdentity(key)] = true
-			if prev, exists := inherited[keyIdentity(key)]; !exists || prev != value {
-				result = append(result, entry)
+			id := keyIdentity(key)
+			present[id] = true
+			if prev, exists := inherited[id]; !exists || prev != value {
+				overrides = append(overrides, entry)
 			}
 		}
 	}
-	for key := range inherited {
-		if !present[key] {
-			result = append(result, key+"=")
+	for id, origKey := range inheritedOrig {
+		if !present[id] {
+			removed = append(removed, origKey)
 		}
 	}
-	return result
+	return overrides, removed
 }
 
 func nodeLocalProfileID(cfg config.AppConfig, backend, name string) string {

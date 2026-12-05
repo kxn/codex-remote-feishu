@@ -52,10 +52,10 @@ func ApplyClaudeRuntimeSettingsEnv(baseEnv []string, settings ClaudeRuntimeSetti
 			continue
 		}
 		if value == "" {
-			env = envutil.Remove(env, key)
+			env = envutil.RemovePlatform(env, key)
 			continue
 		}
-		env = envutil.Upsert(env, key, value)
+		env = envutil.UpsertPlatform(env, key, value)
 	}
 	return env
 }

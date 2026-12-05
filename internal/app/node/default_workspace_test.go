@@ -318,3 +318,41 @@ func TestDefaultWorkspaceDoesNotRecursivelyCopyIntoLegacyThroughSymlink(t *testi
 		t.Fatalf("migration created its own staging tree inside legacy input: %v", err)
 	}
 }
+
+func TestDefaultWorkspaceReusesTaskRecoveryAndRejectsForeignMarker(t *testing.T) {
+	cfg, legacy := defaultWorkspaceFixture(t)
+	req := defaultSerialRequest("proj-a", legacy)
+	req.TaskID = "task-recover"
+	isolated := true
+	req.TaskIsolated = &isolated
+
+	projectToken := defaultWorkspaceToken(req.ProjectID, "project")
+	taskToken := defaultWorkspaceToken(req.TaskID, "task")
+	recoveryDir := filepath.Join(cfg.WorkspaceRootDir, projectToken, "default", "task-recovery", taskToken)
+	if err := os.MkdirAll(recoveryDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recoveryDir, "work.txt"), []byte("recovered-work"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recoveryDir, defaultWorkspaceMarker), []byte(`{"version":1,"project_id":"proj-a","task_id":"task-recover"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gotDir, _, _, err := PrepareDefaultWorkspace(context.Background(), cfg, req, legacy)
+	if err != nil || gotDir != recoveryDir {
+		t.Fatalf("expected task-recovery dir %s to be reused, got %s (err=%v)", recoveryDir, gotDir, err)
+	}
+
+	// Foreign marker in base directory must not be returned as usable fallback.
+	foreignReq := defaultSerialRequest("proj-foreign", legacy)
+	foreignBase := filepath.Join(cfg.WorkspaceRootDir, defaultWorkspaceToken(foreignReq.ProjectID, "project"), "default", "roles", defaultWorkspaceToken(foreignReq.RoleID, "role"))
+	if err := os.MkdirAll(foreignBase, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(foreignBase, defaultWorkspaceMarker), []byte(`{"version":1,"project_id":"other-project","role_id":"other-role"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := PrepareDefaultWorkspace(context.Background(), cfg, foreignReq, legacy); err == nil {
+		t.Fatal("expected foreign marker error, got nil")
+	}
+}

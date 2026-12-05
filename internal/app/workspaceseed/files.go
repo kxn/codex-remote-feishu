@@ -152,7 +152,12 @@ func cloneWorkspace(ctx context.Context, src, dst string) error {
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		return nil
 	}
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+	type dirModeRestore struct {
+		path string
+		mode os.FileMode
+	}
+	var restores []dirModeRestore
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -169,7 +174,14 @@ func cloneWorkspace(ctx context.Context, src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.MkdirAll(target, info.Mode().Perm())
+			perm := info.Mode().Perm()
+			if err := os.MkdirAll(target, perm|0700); err != nil {
+				return err
+			}
+			if perm&0700 != 0700 {
+				restores = append(restores, dirModeRestore{path: target, mode: perm})
+			}
+			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			link, err := os.Readlink(path)
@@ -190,6 +202,15 @@ func cloneWorkspace(ctx context.Context, src, dst string) error {
 		}
 		return copyFile(path, target)
 	})
+	if err != nil {
+		return err
+	}
+	for i := len(restores) - 1; i >= 0; i-- {
+		if cErr := os.Chmod(restores[i].path, restores[i].mode); cErr != nil {
+			return cErr
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string) error {

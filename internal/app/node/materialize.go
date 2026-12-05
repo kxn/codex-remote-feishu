@@ -18,6 +18,9 @@ type MaterializedBackendEnv struct {
 	Binary             string                        `json:"binary"`
 	Args               []string                      `json:"args,omitempty"`
 	Env                []string                      `json:"env"`
+	RemoveEnv          []string                      `json:"removeEnv,omitempty"`
+	ConfigPath         string                        `json:"configPath,omitempty"`
+	CodexRealBinary    string                        `json:"codexRealBinary,omitempty"`
 	ConfigFiles        []string                      `json:"configFiles,omitempty"`
 	StandingPromptPath string                        `json:"standingPromptPath,omitempty"`
 	ACPOptions         *acpadapter.TranslatorOptions `json:"-"`
@@ -68,9 +71,16 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	}
 	env = append(env, "PATH="+strings.Join(pathEntries, string(os.PathListSeparator)))
 
+	loadedCfg, err := config.LoadAppConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load node local backend configuration: %w", err)
+	}
+
 	mat := &MaterializedBackendEnv{
 		Backend:            backend,
 		Env:                env,
+		ConfigPath:         loadedCfg.Path,
+		CodexRealBinary:    loadedCfg.Config.Wrapper.CodexRealBinary,
 		StandingPromptPath: standingPromptPath,
 	}
 
@@ -135,12 +145,12 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 				mat.Env = append(mat.Env, "ANTHROPIC_MODEL="+model)
 			}
 		}
-		if err := materializeClaudeProfile(mat, req); err != nil {
+		if err := materializeClaudeProfile(mat, loadedCfg, req); err != nil {
 			return nil, err
 		}
 
 	case "opencode", "deepseek", "antigravity":
-		if err := materializeACPBackend(mat, roleHome, workDir, req); err != nil {
+		if err := materializeACPBackend(mat, loadedCfg, roleHome, workDir, req); err != nil {
 			return nil, err
 		}
 

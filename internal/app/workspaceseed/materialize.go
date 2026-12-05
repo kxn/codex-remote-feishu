@@ -77,7 +77,7 @@ func Materialize(ctx context.Context, workDir, seedID string, load Loader) error
 		}
 	}
 	useExisting := func(reason error) error {
-		if oldID == "" {
+		if oldID == "" || baselineErr != nil {
 			return reason
 		}
 		notice := fmt.Sprintf("## Seed暂时使用旧源版本\n当前仍使用已验证快照 `%s`，请求的新快照 `%s` 尚未成功取得/应用，不代表已更新。当前文件及角色成果保留，可以继续基于旧版本执行。\n失败原因：%v\n请检查节点连接/Exchange对象后重新触发本任务，系统会重试同一快照；需要新资料时可执行 `teamctl exchange get exchange://%s --out seed-retry.tar.gz` 后在独立目录检查。", oldID, seedID, reason, seedID)
@@ -136,7 +136,7 @@ func Materialize(ctx context.Context, workDir, seedID string, load Loader) error
 		oldDirectories[rel] = true
 	}
 	for _, rel := range changes {
-		if _, managed := old.Files[rel]; !managed && !oldDirectories[rel] {
+		if _, managed := old.Files[rel]; !managed || oldDirectories[rel] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -149,6 +149,18 @@ func Materialize(ctx context.Context, workDir, seedID string, load Loader) error
 	}
 	if err := removeObsoleteEmptyDirectories(replacement, old.Dirs, next.Dirs); err != nil {
 		return err
+	}
+	for _, rel := range changes {
+		if !oldDirectories[rel] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		target := filepath.Join(replacement, filepath.FromSlash(rel))
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	for _, rel := range next.Dirs {
 		if err := os.MkdirAll(filepath.Join(replacement, filepath.FromSlash(rel)), 0755); err != nil {

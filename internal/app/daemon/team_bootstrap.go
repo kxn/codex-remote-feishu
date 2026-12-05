@@ -107,7 +107,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		docDeliverer = team.NewFeishuDocDeliverer(docProvider.ProjectDocumentAPI)
 	}
 
-	var surfaceClient team.ProjectChatSurfaceClient
+	var surfaceClient feishuChatSurfaceAdapter
 	var memberInviter team.ChatMemberInviter
 	chatProvider, hasChatProvider := a.gateway.(interface {
 		ProjectChatAPI(gatewayID string) (*feishu.ProjectChatAPI, error)
@@ -119,19 +119,26 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 
 	carrier := NewTeamCarrierRuntime(a, nil)
 	sideAskExec := NewClaudeForkSideAskExecutor(a, nil)
+	var statusSurface team.ProjectChatSurfaceClient
+	var announcementClient team.ProjectAnnouncementClient
+	if hasChatProvider {
+		statusSurface = surfaceClient
+		announcementClient = surfaceClient
+	}
 	coord := team.NewCoordinator(store, outboxWorker, workspaces, tokens, carrier, team.CoordinatorConfig{
-		StateDir:         stateDir,
-		ToolBaseURL:      opts.ToolBaseURL,
-		TeamctlPath:      opts.TeamctlPath,
-		StopTimeout:      opts.StopTimeout,
-		RunTimeout:       opts.RunTimeout,
-		PollInterval:     opts.PollInterval,
-		DocDeliverer:     docDeliverer,
-		ReactionClient:   a.gateway,
-		StatusCardClient: a.gateway,
-		SurfaceClient:    surfaceClient,
-		MemberInviter:    memberInviter,
-		SideAskExecutor:  sideAskExec,
+		StateDir:           stateDir,
+		ToolBaseURL:        opts.ToolBaseURL,
+		TeamctlPath:        opts.TeamctlPath,
+		StopTimeout:        opts.StopTimeout,
+		RunTimeout:         opts.RunTimeout,
+		PollInterval:       opts.PollInterval,
+		DocDeliverer:       docDeliverer,
+		ReactionClient:     a.gateway,
+		StatusCardClient:   a.gateway,
+		SurfaceClient:      statusSurface,
+		AnnouncementClient: announcementClient,
+		MemberInviter:      memberInviter,
+		SideAskExecutor:    sideAskExec,
 	})
 	exchCfg := config.DefaultNodeHubSettings().Exchange
 	if loaded, cfgErr := a.loadAdminConfig(); cfgErr == nil {
@@ -404,6 +411,30 @@ func (a feishuChatSurfaceAdapter) UpdateDocChatTab(ctx context.Context, gatewayI
 		return feishu.ProjectChatTab{}, err
 	}
 	return api.UpdateDocChatTab(ctx, chatID, tabID, tabName, docURL)
+}
+
+func (a feishuChatSurfaceAdapter) GetChatAnnouncement(ctx context.Context, gatewayID, chatID string) (feishu.ProjectChatAnnouncementMeta, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return feishu.ProjectChatAnnouncementMeta{}, err
+	}
+	return api.GetChatAnnouncement(ctx, chatID)
+}
+
+func (a feishuChatSurfaceAdapter) ReadChatAnnouncementText(ctx context.Context, gatewayID, chatID string) (feishu.ProjectChatAnnouncement, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return feishu.ProjectChatAnnouncement{}, err
+	}
+	return api.ReadChatAnnouncementText(ctx, chatID)
+}
+
+func (a feishuChatSurfaceAdapter) ReplaceChatAnnouncement(ctx context.Context, gatewayID, chatID, markdown string) (int, error) {
+	api, err := lookupProjectChatAPI(a.lookup, gatewayID)
+	if err != nil {
+		return 0, err
+	}
+	return api.ReplaceChatAnnouncement(ctx, chatID, markdown)
 }
 
 type feishuChatMemberInviter struct {

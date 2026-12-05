@@ -163,7 +163,14 @@ func resolveRemoteHubModel(app *App, backend agentproto.Backend, modelSource, mo
 }
 
 func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.CarrierLaunchRequest, backend agentproto.Backend, sink roleDMRunSink) (int, error) {
-	unlockSource := r.app.lockProjectWorkspaceSource(req.ProjectID)
+	sourceLocked := true
+	rawUnlockSource := r.app.lockProjectWorkspaceSource(req.ProjectID)
+	unlockSource := func() {
+		if sourceLocked {
+			sourceLocked = false
+			rawUnlockSource()
+		}
+	}
 	defer unlockSource()
 	nodeID := team.NormalizeNodeID(req.NodeID)
 	nh := r.app.activeNodeHub()
@@ -177,12 +184,13 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		return 0, err
 	}
 
-	unlockKit := lockTeamRoleKitDispatch(req.RoleID)
-	defer unlockKit()
 	var kitItems []team.RoleKitSyncItem
 	var kitWarnings []string
+	var kitPartial bool
 	if stateDir := strings.TrimSpace(r.app.snapshotHeadlessRuntime().Paths.StateDir); stateDir != "" {
-		kitItems, kitWarnings, err = team.CollectRoleKitSyncManifestWithWarnings(team.RoleHomeDir(stateDir, req.RoleID))
+		unlockKit := lockTeamRoleKitDispatch(req.RoleID)
+		kitItems, kitWarnings, kitPartial, err = team.CollectRoleKitSyncManifestDetailed(team.RoleHomeDir(stateDir, req.RoleID))
+		unlockKit()
 		if err != nil {
 			return 0, fmt.Errorf("collect role kit: %w", err)
 		}
@@ -309,7 +317,7 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		StandingPromptSHA256: hex.EncodeToString(standingSum[:]),
 		RoleKitSyncManifest:  kitItems,
 		RoleKitSyncWarnings:  kitWarnings,
-		RoleKitSyncPartial:   len(kitWarnings) > 0,
+		RoleKitSyncPartial:   kitPartial,
 		MemorySyncDelta:      memDelta,
 		WorkspaceKind:        workspaceKind,
 		WorkspacePath:        workspacePath,
@@ -322,6 +330,11 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 		PreviousSessionID:    strings.TrimSpace(req.SessionID),
 		PreviousSessionNode:  strings.TrimSpace(req.PreviousSessionNode),
 	}
+
+	// Release the per-project source writer lane before remote workspace
+	// materialization so parallel roles/tasks on remote nodes do not serialize
+	// behind each other's git clone / seed unpack / directory copy RPCs.
+	unlockSource()
 
 	provider := nodehub.NewRemoteNodeProvider(nodeID, nh.Registry(), nh.BaseURL())
 	prepRes, err := provider.PrepareRunContext(ctx, prepReq)
@@ -341,6 +354,11 @@ func (r *TeamCarrierRuntime) launchRemoteSlot(ctx context.Context, req team.Carr
 			}
 			_ = tr.Store.UpdateTaskWorkspace(ctx, req.TaskID, prepRes.WorkDir, worktreeBranch)
 		} else if strings.TrimSpace(req.ProjectID) != "" && strings.TrimSpace(req.RoleID) != "" {
+			if prepRes.EffectiveSessionID == "" && req.SessionID != "" {
+				if err := tr.Store.ClearPreparedMemberSession(ctx, req.ProjectID, req.RoleID, req.SessionID); err != nil {
+					return 0, err
+				}
+			}
 			_ = tr.Store.UpdateMemberSessionAndWorktree(ctx, req.ProjectID, req.RoleID, "", prepRes.WorkDir)
 			if strings.TrimSpace(req.TaskID) != "" {
 				_ = tr.Store.UpdateTaskWorkspace(ctx, req.TaskID, prepRes.WorkDir, worktreeBranch)

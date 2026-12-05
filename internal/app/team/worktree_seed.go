@@ -26,6 +26,12 @@ func (m *WorkspaceManager) SetSeedResolver(resolve func(context.Context, Project
 	m.seedResolver = resolve
 }
 
+func (m *WorkspaceManager) hasSeedResolver() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seedResolver != nil
+}
+
 func (m *WorkspaceManager) resolveSeedProject(ctx context.Context, project Project) Project {
 	m.mu.Lock()
 	resolve := m.seedResolver

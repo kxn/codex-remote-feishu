@@ -107,6 +107,9 @@ func (a *App) readFeishuMCPPublicationInfo() (toolservicecontract.ServiceInfo, b
 }
 
 func (a *App) feishuMCPPublicationEligible() bool {
+	if a.config.DisableMCPPublish {
+		return false
+	}
 	if state.IsInstanceSource(a.config.Source, state.InstanceSourceVSCode) {
 		return false
 	}

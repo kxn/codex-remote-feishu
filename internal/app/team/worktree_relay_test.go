@@ -107,3 +107,31 @@ func TestHubWorkspaceContinuesWhenRelayTemporarilyUnavailable(t *testing.T) {
 		t.Fatalf("stale source not visible: %s", note)
 	}
 }
+
+func TestSyncLocalRepoFromGitRelayPreservesRealOriginRefs(t *testing.T) {
+	ctx := context.Background()
+	source := initTempGitRepo(t)
+	headSHA, stderr, err := runGit(ctx, source, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatalf("rev-parse HEAD: %s (%v)", stderr, err)
+	}
+	headSHA = strings.TrimSpace(headSHA)
+	runTestGitTeam(t, source, "update-ref", "refs/remotes/origin/main", headSHA)
+
+	bare := filepath.Join(t.TempDir(), "relay.git")
+	runTestGitTeam(t, "", "init", "--bare", bare)
+	runTestGitTeam(t, source, "push", bare, "HEAD:refs/team/base", "HEAD:refs/team/team/project/dev")
+
+	wm := NewWorkspaceManager(t.TempDir())
+	if err := wm.syncLocalRepoFromGitRelay(ctx, Project{ID: "project", GitRelayBareDir: bare}, source); err != nil {
+		t.Fatalf("syncLocalRepoFromGitRelay: %v", err)
+	}
+	gotMain, stderr, err := runGit(ctx, source, "rev-parse", "--verify", "refs/remotes/origin/main")
+	if err != nil || strings.TrimSpace(gotMain) != headSHA {
+		t.Fatalf("real origin/main ref was clobbered: got=%q want=%q stderr=%s err=%v", gotMain, headSHA, stderr, err)
+	}
+	gotDev, stderr, err := runGit(ctx, source, "rev-parse", "--verify", "refs/remotes/origin/team/project/dev")
+	if err != nil || strings.TrimSpace(gotDev) != headSHA {
+		t.Fatalf("missing synced origin/team/project/dev ref: got=%q want=%q stderr=%s err=%v", gotDev, headSHA, stderr, err)
+	}
+}

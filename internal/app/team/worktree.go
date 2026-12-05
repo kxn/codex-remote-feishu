@@ -155,6 +155,9 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 		return "", err
 	}
 	if !isGit {
+		if m.hasSeedResolver() {
+			return "", fmt.Errorf("%w: non-Git authoritative workspace %q failed to materialize isolated seed copy", ErrWorkspaceUnavailable, cleanRoot)
+		}
 		return cleanRoot, nil
 	}
 	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
@@ -244,6 +247,9 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 		return "", "", err
 	}
 	if !isGit {
+		if m.hasSeedResolver() {
+			return "", "", fmt.Errorf("%w: non-Git authoritative workspace %q failed to materialize isolated seed copy", ErrWorkspaceUnavailable, cleanRoot)
+		}
 		return cleanRoot, "", nil
 	}
 	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
@@ -283,8 +289,11 @@ func (m *WorkspaceManager) syncLocalRepoFromGitRelay(ctx context.Context, projec
 	}
 	unlock := gitworkspace.LockRepository(cleanRoot)
 	defer unlock()
-	if _, stderr, err := runGit(ctx, cleanRoot, "fetch", "--prune", bareDir, "+refs/team/*:refs/team/*", "+refs/team/*:refs/remotes/origin/*"); err != nil {
+	if _, stderr, err := runGit(ctx, cleanRoot, "fetch", "--prune", bareDir, "+refs/team/*:refs/team/*"); err != nil {
 		return fmt.Errorf("sync local workspace from Git relay: %s (%w)", stderr, err)
+	}
+	if _, stderr, err := runGit(ctx, cleanRoot, "fetch", bareDir, "+refs/team/team/*:refs/remotes/origin/team/*"); err != nil {
+		return fmt.Errorf("sync local workspace team origin refs: %s (%w)", stderr, err)
 	}
 	return nil
 }

@@ -37,7 +37,10 @@ func stdinLoop(ctx context.Context, stdin io.Reader, writeCh chan<- []byte, runt
 		if err == io.EOF {
 			return
 		}
-		errCh <- err
+		select {
+		case errCh <- err:
+		case <-ctx.Done():
+		}
 		return
 	}
 }
@@ -191,7 +194,10 @@ func stdoutLoop(ctx context.Context, childStdout io.Reader, parentStdout io.Writ
 								Message:   runtimeWriteParentStdoutMessage(runtime, false),
 							}))
 						}
-						errCh <- writeErr
+						select {
+						case errCh <- writeErr:
+						case <-ctx.Done():
+						}
 						return
 					}
 				}
@@ -209,7 +215,10 @@ func stdoutLoop(ctx context.Context, childStdout io.Reader, parentStdout io.Writ
 								Message:   runtimeWriteParentStdoutMessage(runtime, true),
 							}))
 						}
-						errCh <- writeErr
+						select {
+						case errCh <- writeErr:
+						case <-ctx.Done():
+						}
 						return
 					}
 				}
@@ -227,7 +236,10 @@ func stdoutLoop(ctx context.Context, childStdout io.Reader, parentStdout io.Writ
 							Message:   runtimeWriteParentStdoutMessage(runtime, false),
 						}))
 					}
-					errCh <- writeErr
+					select {
+					case errCh <- writeErr:
+					case <-ctx.Done():
+					}
 					return
 				}
 			}
@@ -241,7 +253,10 @@ func stdoutLoop(ctx context.Context, childStdout io.Reader, parentStdout io.Writ
 		if ctx.Err() != nil || strings.Contains(err.Error(), "file already closed") {
 			return
 		}
-		errCh <- err
+		select {
+		case errCh <- err:
+		case <-ctx.Done():
+		}
 		return
 	}
 }
@@ -299,7 +314,10 @@ func writeLoop(ctx context.Context, childStdin io.WriteCloser, writeCh <-chan []
 				if ctx.Err() != nil {
 					return
 				}
-				errCh <- err
+				select {
+				case errCh <- err:
+				case <-ctx.Done():
+				}
 				return
 			}
 		}
@@ -345,9 +363,12 @@ func logRawFrame(rawLogger *debuglog.RawLogger, channel, direction string, paylo
 	})
 }
 
-func streamCopy(src io.Reader, dst io.Writer, errCh chan<- error, done chan<- struct{}) {
+func streamCopy(ctx context.Context, src io.Reader, dst io.Writer, errCh chan<- error, done chan<- struct{}) {
 	defer close(done)
-	if _, err := io.Copy(dst, src); err != nil && !strings.Contains(err.Error(), "file already closed") {
-		errCh <- err
+	if _, err := io.Copy(dst, src); err != nil && ctx.Err() == nil && !strings.Contains(err.Error(), "file already closed") {
+		select {
+		case errCh <- err:
+		case <-ctx.Done():
+		}
 	}
 }

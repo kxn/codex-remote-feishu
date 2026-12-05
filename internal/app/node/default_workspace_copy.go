@@ -10,12 +10,16 @@ import (
 	"strings"
 )
 
+const defaultMaxWorkspaceCopyBytes int64 = 2 << 30
+
 type defaultCopyOptions struct {
-	metadata   bool
-	merge      bool
-	sourceRoot string
-	finalRoot  string
-	gitRoots   *[]string
+	metadata    bool
+	merge       bool
+	sourceRoot  string
+	finalRoot   string
+	gitRoots    *[]string
+	copiedBytes *int64
+	maxBytes    int64
 }
 
 // Copy real bytes, never hardlinks: a project/task edit must not mutate another
@@ -33,7 +37,14 @@ func copyDefaultWorkspace(ctx context.Context, source, target, final string) err
 		return err
 	}
 	var gitRoots []string
-	options := defaultCopyOptions{sourceRoot: source, finalRoot: final, gitRoots: &gitRoots}
+	var copied int64
+	options := defaultCopyOptions{
+		sourceRoot:  source,
+		finalRoot:   final,
+		gitRoots:    &gitRoots,
+		copiedBytes: &copied,
+		maxBytes:    defaultMaxWorkspaceCopyBytes,
+	}
 	if err := copyDefaultTree(ctx, source, target, "", options, map[string]bool{}); err != nil {
 		return err
 	}
@@ -62,6 +73,9 @@ func copyDefaultTree(ctx context.Context, source, target, relative string, optio
 		return nil
 	}
 	if options.metadata && skipDefaultGitMetadata(relative) {
+		return nil
+	}
+	if !options.metadata && relative != "" && shouldSkipDefaultWorkspaceDir(relative) {
 		return nil
 	}
 	info, err := os.Lstat(source)
@@ -146,6 +160,12 @@ func copyDefaultTree(ctx context.Context, source, target, relative string, optio
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("cannot duplicate active/special workspace file %s (%s)", source, info.Mode())
 	}
+	if !options.metadata && options.copiedBytes != nil && options.maxBytes > 0 {
+		if *options.copiedBytes+info.Size() > options.maxBytes {
+			return fmt.Errorf("default workspace copy exceeds %d byte budget at %s", options.maxBytes, relative)
+		}
+		*options.copiedBytes += info.Size()
+	}
 	if options.merge {
 		if existing, err := os.Lstat(target); err == nil {
 			if existing.IsDir() {
@@ -179,6 +199,17 @@ func copyDefaultTree(ctx context.Context, source, target, relative string, optio
 		return closeErr
 	}
 	return os.Chtimes(target, info.ModTime(), info.ModTime())
+}
+
+func shouldSkipDefaultWorkspaceDir(rel string) bool {
+	slash := filepath.ToSlash(filepath.Clean(rel))
+	base := filepath.Base(rel)
+	switch base {
+	case "node_modules", ".venv", "venv", "__pycache__", ".cache":
+		return true
+	}
+	return slash == "target/debug" || slash == "target/release" ||
+		strings.HasSuffix(slash, "/target/debug") || strings.HasSuffix(slash, "/target/release")
 }
 
 type defaultContextReader struct {

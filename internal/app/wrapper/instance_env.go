@@ -17,7 +17,7 @@ func (a *App) childBaseEnv() []string {
 	return os.Environ()
 }
 func (a *App) childEnvValue(key string) string {
-	return envutil.LookupFoldOrEmpty(a.childBaseEnv(), key)
+	return envutil.LookupPlatformOrEmpty(a.childBaseEnv(), key)
 }
 func (a *App) codexChildEnv(args []string) []string {
 	base := a.childBaseEnv()

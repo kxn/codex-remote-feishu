@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -27,10 +26,19 @@ func (r *Registry) takeDisconnectedRunsLocked(nc *nodeConn) ([]string, func(stri
 	return runIDs, r.onNodeOffline
 }
 
-// Serializing this write with connection replacement prevents an old close from
-// overwriting a freshly registered node's online state. Never invokes runtime code.
-func (r *Registry) markNodeOfflineLocked(nodeID string) {
+// Serializing this write per-node with connection replacement prevents an old
+// close from overwriting a freshly registered node's online state without holding
+// the global registry lock across blocking SQLite I/O.
+func (r *Registry) markNodeOfflineIfDisconnected(nodeID string) {
 	if r.store == nil {
+		return
+	}
+	unlockDB := r.lockNodeDB(nodeID)
+	defer unlockDB()
+	r.mu.RLock()
+	_, reconnected := r.conns[nodeID]
+	r.mu.RUnlock()
+	if reconnected {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -56,11 +64,11 @@ func (r *Registry) Disconnect(nodeID string) {
 	if nc != nil {
 		delete(r.conns, normalized)
 		runIDs, offlineHook = r.takeDisconnectedRunsLocked(nc)
-		r.markNodeOfflineLocked(normalized)
 	}
 	r.mu.Unlock()
 	if nc != nil {
 		nc.closeConn()
+		r.markNodeOfflineIfDisconnected(normalized)
 		if offlineHook != nil {
 			go offlineHook(normalized, runIDs)
 		}
@@ -71,7 +79,7 @@ func (r *Registry) ServeWSConn(ctx context.Context, nodeID string, conn *websock
 	if r == nil || conn == nil {
 		return
 	}
-	nodeID = strings.TrimSpace(nodeID)
+	nodeID = team.NormalizeNodeID(nodeID)
 	now := r.now()
 	nc := &nodeConn{
 		id:           r.nextID.Add(1),
@@ -139,11 +147,11 @@ func (r *Registry) unregisterIfCurrent(nodeID string, connID uint64) {
 	if isCurrent {
 		delete(r.conns, nodeID)
 		runIDs, offlineHook = r.takeDisconnectedRunsLocked(cur)
-		r.markNodeOfflineLocked(nodeID)
 	}
 	r.mu.Unlock()
 
 	if isCurrent {
+		r.markNodeOfflineIfDisconnected(nodeID)
 		if offlineHook != nil {
 			go offlineHook(nodeID, runIDs)
 		}

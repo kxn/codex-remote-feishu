@@ -126,15 +126,17 @@ type App struct {
 	shutdownStarted   bool
 	shuttingDown      bool
 
-	commandSeq       uint64
-	mu               sync.Mutex
-	shutdownMu       sync.Mutex
-	adminConfigMu    sync.Mutex
-	feishuApplyMu    sync.Mutex
-	listenMu         sync.Mutex
-	ingressRunMu     sync.Mutex
-	relayConnMu      sync.Mutex
-	upgradeStateIOMu sync.Mutex
+	commandSeq           uint64
+	mu                   sync.Mutex
+	shutdownMu           sync.Mutex
+	adminConfigMu        sync.Mutex
+	feishuApplyMu        sync.Mutex
+	listenMu             sync.Mutex
+	ingressRunMu         sync.Mutex
+	relayConnMu          sync.Mutex
+	upgradeStateIOMu     sync.Mutex
+	workspaceSourceMu    sync.Mutex
+	workspaceSourceLocks map[string]*sync.Mutex
 
 	pendingGlobalRuntimeNotices   map[string][]eventcontract.Event
 	runtimeNoticeFlushes          map[string]*runtimeNoticeFlush

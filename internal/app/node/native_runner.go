@@ -65,6 +65,24 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 			return projection.result, ctx.Err()
 		case err := <-errors:
 			if err != nil {
+				for {
+					select {
+					case events := <-sink.events:
+						for _, event := range events {
+							projection.observe(event)
+						}
+					default:
+						goto errDrained
+					}
+				}
+			errDrained:
+				if projection.finished {
+					if projection.result.Status == string(team.RunDone) {
+						standing.commit(projection.result.SessionID)
+						return projection.result, nil
+					}
+					return projection.result, fmt.Errorf("%s", projection.result.Reason)
+				}
 				return projection.fail(err)
 			}
 		case events := <-sink.events:
@@ -83,11 +101,14 @@ func defaultCLIRunExecutor(ctx context.Context, cfg NodeConfig, req team.RunDisp
 		case <-native.Done():
 			// Drain native events delivered before child exit/reconciliation. Channel
 			// ordering preserves protocol ownership and never uses thread timing.
-			for {
+			for !projection.finished {
 				select {
 				case events := <-sink.events:
 					for _, event := range events {
 						projection.observe(event)
+						if projection.finished {
+							break
+						}
 					}
 				default:
 					goto drained

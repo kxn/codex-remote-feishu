@@ -201,3 +201,37 @@ func TestInterruptedTurnDoesNotResumeCanceledReassignedOrUntrustedFailures(t *te
 		})
 	}
 }
+
+func TestInterruptedTurnDoesNotReplayNonTaskRunWithOutboundActivity(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	project, _, role := seedTestProject(t, store)
+	inbox, _, err := store.EnqueueInbox(ctx, InboxMessage{
+		DedupKey:     "nontask-outbound-1",
+		ProjectID:    project.ID,
+		TargetRoleID: role.ID,
+		FromActor:    "human:user",
+		Content:      "Post update",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeCarrierRuntime{}
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(t.TempDir()), nil, runtime, CoordinatorConfig{StateDir: t.TempDir()})
+	t.Cleanup(coord.CloseStatusCard)
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("DispatchOnce: %d %v", n, err)
+	}
+	launch := runtime.launches[0]
+	coord.RecordRunActivity(launch.RunID, true, false)
+	if err := coord.HandleCarrierTurnCompleted(ctx, launch.RunID, "partial-session", RunFailed, interruptedTurnCode+": exit"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetInboxMessage(ctx, inbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != InboxDone {
+		t.Fatalf("expected non-task inbox with outbound activity to stay done, got %+v", got)
+	}
+}

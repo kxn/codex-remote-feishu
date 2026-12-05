@@ -30,3 +30,24 @@ func TestRejectedPreparedTaskSessionStaysClearedAndFencesNewContext(t *testing.T
 		}
 	}
 }
+
+func TestRejectedPreparedMemberSessionStaysClearedAndFencesNewContext(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	project, _, role := seedTestProject(t, store)
+	for _, tc := range []struct{ current, request, want string }{
+		{"old-cwd", "old-cwd", ""},
+		{"new-context", "old-cwd", "new-context"},
+	} {
+		if err := store.UpdateMemberSessionAndWorktree(ctx, project.ID, role.ID, tc.current, "/tmp/ws"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ClearPreparedMemberSession(ctx, project.ID, role.ID, tc.request); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.GetProjectMember(ctx, project.ID, role.ID)
+		if err != nil || got.NativeSessionID != tc.want {
+			t.Fatalf("current=%q request=%q got=%q want=%q err=%v", tc.current, tc.request, got.NativeSessionID, tc.want, err)
+		}
+	}
+}

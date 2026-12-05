@@ -242,6 +242,13 @@ func (g *GitRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rw.RLock()
 		defer rw.RUnlock()
 	}
+	if _, err := os.Stat(filepath.Join(repoDir, "HEAD")); err != nil {
+		writeNodeJSON(w, http.StatusNotFound, map[string]any{
+			"error":   "git_repo_not_found",
+			"message": "bare relay repository does not exist",
+		})
+		return
+	}
 
 	nodeID := strings.TrimSpace(r.Header.Get(HeaderNodeID))
 	if nodeID == "" {
@@ -324,26 +331,35 @@ func inspectReceivePackRefs(body io.ReadCloser, contentEncoding string) (io.Read
 		if gzErr != nil {
 			return restored, nil, gzErr
 		}
-		decompressed, _ := io.ReadAll(io.LimitReader(gz, maxReceivePackInspect))
+		decompressed, decompErr := io.ReadAll(io.LimitReader(gz, maxReceivePackInspect+1))
 		_ = gz.Close()
+		if decompErr != nil {
+			return restored, nil, decompErr
+		}
+		if len(decompressed) > maxReceivePackInspect {
+			return restored, nil, fmt.Errorf("receive-pack header exceeds inspection limit")
+		}
 		parseSlice = decompressed
 	}
 
-	refs := parseReceivePackPktLineRefs(parseSlice)
-	return restored, refs, nil
+	refs, parseErr := parseReceivePackPktLineRefs(parseSlice)
+	return restored, refs, parseErr
 }
 
-func parseReceivePackPktLineRefs(data []byte) []string {
+func parseReceivePackPktLineRefs(data []byte) ([]string, error) {
 	var refs []string
 	off := 0
 	for off+4 <= len(data) {
 		pktLenHex := string(data[off : off+4])
 		if pktLenHex == "0000" {
-			break
+			return refs, nil
 		}
 		pktLen, err := strconv.ParseInt(pktLenHex, 16, 32)
-		if err != nil || pktLen < 4 || off+int(pktLen) > len(data) {
-			break
+		if err != nil || pktLen < 4 {
+			return nil, fmt.Errorf("invalid receive-pack pkt-line header %q", pktLenHex)
+		}
+		if off+int(pktLen) > len(data) {
+			return nil, fmt.Errorf("truncated receive-pack pkt-line payload")
 		}
 		payload := data[off+4 : off+int(pktLen)]
 		off += int(pktLen)
@@ -356,7 +372,10 @@ func parseReceivePackPktLineRefs(data []byte) []string {
 			refs = append(refs, fields[2])
 		}
 	}
-	return refs
+	if len(data) > 0 && off < len(data) {
+		return nil, fmt.Errorf("incomplete receive-pack pkt-line header")
+	}
+	return refs, nil
 }
 
 // spoolChunkedGitRelayRequest buffers chunked HTTP POST bodies (which git sends above http.postBuffer)

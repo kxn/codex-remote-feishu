@@ -1,8 +1,8 @@
 # 飞书手机端 AI 团队可见性与默认协作升级设计
 
 > Type: `inprogress`
-> Updated: `2026-11-29`
-> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含单手刷新/暂停/多并发槽位展示与 13 天换卡兜底）、决策卡自包含对比/内置补充意见表单/群底纯文本自动闭环/同轮防重发硬拦与 @人强提醒、主云文档自动挂群 Tab、多模型专长与同角色并发池（Task 级目录/Git 分支/会话隔离与连续打回 3 轮负责人仲裁）。
+> Updated: `2026-12-05`
+> Summary: 面向手机端飞书群场景，补齐接单即亮 reaction、群置顶实时状态总控卡（含权限/仅群主降级一次性引导与 `/pin-status` 重钉）、决策卡自包含对比/内置补充意见表单/群底纯文本自动闭环/同轮防重发硬拦与 @人强提醒、主云文档自动挂群 Tab、多模型专长与同角色并发池（Task 级目录/Git 分支/会话隔离与连续打回 3 轮负责人仲裁），以及基于飞书新版群公告的项目共享手册（建群三档预设引导、全员常驻注入与轻量同步提示）。
 
 ## 1. 背景与目标场景
 
@@ -117,3 +117,24 @@
    - `tasks.reject_count` 统计审核退回次数；第 1–2 轮退回照常迭代，第 3 轮打回拦截拉锯并自动升级改派给项目负责人触发 `[连续打回仲裁]`（评估换强模型、补约束重修、微差覆盖放行或发决策卡请人拍板），负责人重新 `task assign` 后清零计数。
 5. **新成员入群即时回执与状态卡并发展示（[feishu_ingress.go](../../internal/app/team/feishu_ingress.go)、[feishu_status_card.go](../../internal/app/team/feishu_status_card.go)）**：
    - 向已有群临时拉入新机器人时在主群发轻量加入回执并刷新置顶状态卡；状态卡把多槽位并发成员聚合成 `角色 (busy/max)：#N 阶段(耗时)` 紧凑单行。
+
+---
+
+## 9. 项目共享手册（飞书新版群公告方案 B）与置顶降级引导
+
+为让每个项目群拥有人类可直接查看编辑、所有本地与远端机器人共享遵守的“项目版 `AGENTS.md`”（协作原则 + Git/服务器/命令等公共知识），并改善状态卡置顶权限失败时静默不可见的问题，落地以下能力：
+
+1. **飞书新版群公告载体（[project_announcement.go](../../internal/adapter/feishu/project_announcement.go)、[manifest.go](../../internal/feishuapp/manifest.go)、[app-template.json](../../deploy/feishu/app-template.json)）**：
+   - 通过 `FeishuCallBroker`（`DoSDK`）封装 `docx/v1/chats/:chat_id/announcement` 读取与区块整段替换（`ReadChatAnnouncementText` / `ReplaceChatAnnouncement`）；
+   - 清单与模板新增可选权限 `im:chat.announcement:read` 与 `im:chat.announcement:write_only`（缺权或“仅群主可改公告”时优雅降级为本地持久化，不阻塞团队运行）。
+2. **存储缓存与三档预设引导（[models.go](../../internal/app/team/models.go)、[store_migrate.go](../../internal/app/team/store_migrate.go)、[store_handbook.go](../../internal/app/team/store_handbook.go)、[handbook.go](../../internal/app/team/handbook.go)）**：
+   - `projects` 表幂等补列 `handbook_revision`、`handbook_content`、`handbook_hash`、`handbook_synced_at`（表数保持 12 张）；
+   - 提供三档开局预设：`fine`（精管互动模式）、`standard`（标准研发闭环）、`result`（只看最终结果）；
+   - 新群建群（`handleBotAdded`）发现群公告为空时，由 Leader 主动向人类发出交互引导（或通过决策卡询问），支持选三档预设或边聊边共建，再由 Leader 写入群公告。
+3. **工具命令、全员注入与轻量同步提示（[ctl_handbook.go](../../internal/app/team/ctl_handbook.go)、[tool_api_handbook.go](../../internal/app/team/tool_api_handbook.go)、[standing_prompt.go](../../internal/app/team/standing_prompt.go)）**：
+   - 新增 `teamctl handbook get|presets|set`，仅 Leader 允许写/改项目手册（非 Leader 返回 `403`，支持 `--preset` / `--content` / `-`，写公告失败自动降级本地保存）；
+   - [standing_prompt.go](../../internal/app/team/standing_prompt.go) 通过 `## 1.8 本项目共享手册` 向全部角色（含远端节点）注入共享手册内容，明确高于默认工作流偏好；
+   - `SyncProjectHandbook` 带 5 秒节流冷却与本系统写入哈希去重：人类在飞书界面手动编辑群公告并触发入站同步时，向主群发出不 `@` 人的轻量提示（`清凉提示`），且不因机器人自写重复刷屏。
+4. **状态卡置顶降级一次性引导与 `/pin-status` 重钉（[feishu_status_pin.go](../../internal/app/team/feishu_status_pin.go)、[feishu_ingress.go](../../internal/app/team/feishu_ingress.go)、[feishu_status_card.go](../../internal/app/team/feishu_status_card.go)）**：
+   - `top_notice` 遇到缺权限（`99991672`）或“仅群主可置顶”（`232014`）降级时，发出一次性明确引导提示（说明原因与开启方式/群设置），不再完全静默；
+   - 群内支持 `/pin-status` 指令及状态卡 `[刷新]` 触发重新尝试置顶。

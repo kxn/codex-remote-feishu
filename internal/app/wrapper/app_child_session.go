@@ -27,6 +27,7 @@ type childSession struct {
 	stderrClose io.Closer
 	generation  int64
 	waitErr     chan error
+	exited      chan struct{}
 	cancel      context.CancelFunc
 	ioCancel    context.CancelFunc
 	writeCancel context.CancelFunc
@@ -103,10 +104,12 @@ func (a *App) spawnBootstrappedChildSession(
 	}
 
 	waitErr := make(chan error, 1)
+	exited := make(chan struct{})
 	go func() {
 		err := cmd.Wait()
 		cleanupTree()
 		waitErr <- err
+		close(exited)
 	}()
 
 	return &childSession{
@@ -117,6 +120,7 @@ func (a *App) spawnBootstrappedChildSession(
 		stdoutClose: childStdout,
 		stderrClose: childStderr,
 		waitErr:     waitErr,
+		exited:      exited,
 		cancel:      childCancel,
 		cleanupTree: cleanupTree,
 	}, nil
@@ -167,7 +171,7 @@ func startChildSessionIO(ctx context.Context, session *childSession, parentStdou
 	session.stderrDone = make(chan struct{})
 	go writeLoop(writeCtx, session.stdin, writeCh, runtime, errCh, debugf, rawLogger, reportProblem, session.writeDone)
 	go stdoutLoop(ioCtx, session.stdout, parentStdout, writeCh, runtime, client, commandResponses, turnTracker, activeGeneration, generation, errCh, debugf, rawLogger, reportProblem, session.stdoutDone)
-	go streamCopy(session.stderr, parentStderr, errCh, session.stderrDone)
+	go streamCopy(ioCtx, session.stderr, parentStderr, errCh, session.stderrDone)
 }
 
 func signalStopChildSession(session *childSession, debugf func(string, ...any)) {
@@ -197,11 +201,29 @@ func stopChildSession(session *childSession, debugf func(string, ...any)) {
 		return
 	}
 	signalStopChildSession(session, debugf)
-	select {
-	case <-session.waitErr:
-	case <-time.After(wrapperChildWaitTimeout):
-	}
+	waitForChildSessionExit(session, wrapperChildWaitTimeout)
 	closeChildSessionPipes(session)
+}
+
+func waitForChildSessionExit(session *childSession, timeout time.Duration) {
+	if session == nil || timeout <= 0 {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	if session.exited != nil {
+		select {
+		case <-session.exited:
+		case <-timer.C:
+		}
+		return
+	}
+	if session.waitErr != nil {
+		select {
+		case <-session.waitErr:
+		case <-timer.C:
+		}
+	}
 }
 
 func closeChildSessionPipes(session *childSession) {
@@ -271,6 +293,7 @@ func (a *App) restartChildSession(ctx context.Context, request restartRequest, c
 	// so any old followups remain owned by the stopped child.
 	signalStopChildSession(current, a.debugf)
 	waitForSessionIOStopped(current, wrapperChildWaitTimeout)
+	waitForChildSessionExit(current, wrapperChildStopGrace)
 	closeChildSessionPipes(current)
 	next, err := a.runtime.Launch(ctx, a, rawLogger, reportProblem)
 	if err != nil {

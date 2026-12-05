@@ -225,6 +225,10 @@ type Project struct {
 	StatusCardCreatedAt    time.Time     `json:"statusCardCreatedAt,omitempty"`
 	DocTabID               string        `json:"docTabId,omitempty"`
 	OwnerOpenID            string        `json:"ownerOpenId,omitempty"`
+	HandbookRevision       int           `json:"handbookRevision,omitempty"`
+	HandbookContent        string        `json:"handbookContent,omitempty"`
+	HandbookHash           string        `json:"handbookHash,omitempty"`
+	HandbookSyncedAt       time.Time     `json:"handbookSyncedAt,omitempty"`
 	Status                 ProjectStatus `json:"status"`
 	CreatedAt              time.Time     `json:"createdAt"`
 	UpdatedAt              time.Time     `json:"updatedAt"`

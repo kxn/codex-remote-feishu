@@ -332,6 +332,7 @@ func (s *statusCardController) FlushProjectNow(ctx context.Context, projectID st
 				s.mu.Lock()
 				st.topNoticeDisabled = true
 				s.mu.Unlock()
+				s.coord.notifyTopNoticePermissionDegraded(ctx, projectID)
 			} else {
 				log.Printf("team top_notice pin failed (%s): %v", projectID, err)
 			}
@@ -839,6 +840,7 @@ func (g *GroupIngress) handleStatusControlAction(ctx context.Context, action con
 	case "resume":
 		_ = g.coord.ResumeProject(ctx, project.ID)
 	case "refresh":
+		_ = g.coord.RetryPinStatusCard(ctx, project.ID, true)
 	default:
 		return nil
 	}
