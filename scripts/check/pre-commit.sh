@@ -38,6 +38,7 @@ bash scripts/check/go-format.sh
 bash scripts/check/test-path-guard.sh || true
 
 bash scripts/check/release-track-version.sh
+bash scripts/check/release-track-version-isolation-selftest.sh
 
 validation_dir="$(git rev-parse --git-path codex-remote)"
 mkdir -p "${validation_dir}"

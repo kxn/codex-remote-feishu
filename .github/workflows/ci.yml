@@ -72,6 +72,9 @@ jobs:
       - name: Check release track versioning
         run: bash scripts/check/release-track-version.sh
 
+      - name: Check release self-test repository isolation
+        run: bash scripts/check/release-track-version-isolation-selftest.sh
+
       - name: Check release readiness script
         run: bash scripts/check/release-readiness-selftest.sh
 
