@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-05T11:36:48Z",
+  "updatedAt": "2026-12-06T11:30:36Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -2212,7 +2212,7 @@
       "id": "glm-5.3",
       "displayName": "GLM-5.3",
       "family": "glm",
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxOutputTokens": 131072,
       "vision": false,
       "reasoning": true,
@@ -2242,7 +2242,7 @@
       "id": "glm-5.3-flashx",
       "displayName": "GLM-5.3-FlashX",
       "family": "glm-flash",
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxOutputTokens": 131072,
       "vision": true,
       "reasoning": true,
@@ -3487,7 +3487,7 @@
       "id": "minimax-m4",
       "displayName": "MiniMax-M4",
       "family": "minimax-m",
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
@@ -4301,6 +4301,21 @@
       "family": "step-flash",
       "contextWindow": 262144,
       "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "step-5",
+      "displayName": "Step 5",
+      "family": "step",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
