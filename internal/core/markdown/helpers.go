@@ -14,6 +14,13 @@ type FenceSegment struct {
 // SplitFenceSegments splits text into alternating fenced / non-fenced segments
 // by scanning for markdown code fence markers (``` or ~~~).
 func SplitFenceSegments(text string) []FenceSegment {
+	if quoted := splitQuotedFenceSegments(text); quoted != nil {
+		return quoted
+	}
+	return splitPlainFenceSegments(text)
+}
+
+func splitPlainFenceSegments(text string) []FenceSegment {
 	if text == "" {
 		return nil
 	}
@@ -47,7 +54,7 @@ func SplitFenceSegments(text string) []FenceSegment {
 			fenceLen = count
 		case inFence:
 			current.WriteString(line)
-			if ok && char == fenceChar && count >= fenceLen {
+			if IsClosingFence(line, fenceChar, fenceLen) {
 				flush(true)
 				inFence = false
 				fenceChar = 0
@@ -83,6 +90,17 @@ func FenceMarker(line string) (byte, int, bool) {
 	return 0, 0, false
 }
 
+// IsClosingFence reports whether line closes a fence with the given character
+// and minimum length. A closing fence may only be followed by whitespace.
+func IsClosingFence(line string, fenceChar byte, fenceLen int) bool {
+	char, count, ok := FenceMarker(line)
+	if !ok || char != fenceChar || count < fenceLen {
+		return false
+	}
+	trimmed := strings.TrimLeft(line, " \t")
+	return strings.Trim(trimmed[count:], " \t\r\n") == ""
+}
+
 // ConsecutiveByteRun counts how many consecutive bytes starting at position
 // start in text equal to target.
 func ConsecutiveByteRun(text string, start int, target byte) int {
@@ -100,9 +118,11 @@ func ClosingBacktickRun(text string, start, run int) int {
 		if text[i] != '`' {
 			continue
 		}
-		if ConsecutiveByteRun(text, i, '`') == run {
+		count := ConsecutiveByteRun(text, i, '`')
+		if count == run {
 			return i
 		}
+		i += count - 1
 	}
 	return -1
 }

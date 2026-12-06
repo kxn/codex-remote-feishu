@@ -81,6 +81,45 @@ func TestSplitFenceSegmentsMultipleFences(t *testing.T) {
 	}
 }
 
+func TestSplitFenceSegmentsKeepsFenceContentAfterMarkerWithText(t *testing.T) {
+	tests := []struct {
+		name   string
+		text   string
+		before string
+		code   string
+	}{
+		{
+			name:   "backticks",
+			text:   "before\n```go\ncode\n```not-a-close\nstill code\n``` \t\nafter",
+			before: "before\n",
+			code:   "```go\ncode\n```not-a-close\nstill code\n``` \t\n",
+		},
+		{
+			name:   "tildes with CRLF",
+			text:   "before\r\n~~~go\r\ncode\r\n~~~ not-a-close\r\nstill code\r\n~~~~ \t\r\nafter",
+			before: "before\r\n",
+			code:   "~~~go\r\ncode\r\n~~~ not-a-close\r\nstill code\r\n~~~~ \t\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			segments := SplitFenceSegments(tt.text)
+			if len(segments) != 3 {
+				t.Fatalf("got %d segments, want 3: %#v", len(segments), segments)
+			}
+			if segments[0].Fenced || segments[0].Text != tt.before {
+				t.Fatalf("leading segment = %#v, want non-fenced text %q", segments[0], tt.before)
+			}
+			if !segments[1].Fenced || segments[1].Text != tt.code {
+				t.Fatalf("code segment = %#v, want fenced text %q", segments[1], tt.code)
+			}
+			if segments[2].Fenced || segments[2].Text != "after" {
+				t.Fatalf("trailing segment = %#v, want non-fenced text after", segments[2])
+			}
+		})
+	}
+}
+
 func TestFenceMarkerBackticks(t *testing.T) {
 	char, count, ok := FenceMarker("```go\n")
 	if !ok || char != '`' || count != 3 {
@@ -116,6 +155,35 @@ func TestFenceMarkerPlainText(t *testing.T) {
 	}
 }
 
+func TestIsClosingFence(t *testing.T) {
+	tests := []struct {
+		name  string
+		line  string
+		char  byte
+		count int
+		want  bool
+	}{
+		{name: "backticks", line: "```", char: '`', count: 3, want: true},
+		{name: "longer backticks", line: "````\n", char: '`', count: 3, want: true},
+		{name: "indented", line: " \t``` \t\n", char: '`', count: 3, want: true},
+		{name: "CRLF", line: "~~~ \t\r\n", char: '~', count: 3, want: true},
+		{name: "too short", line: "```\n", char: '`', count: 4},
+		{name: "invalid marker", line: "``\n", char: '`', count: 2},
+		{name: "different character", line: "~~~~\n", char: '`', count: 3},
+		{name: "backtick info", line: "```go\n", char: '`', count: 3},
+		{name: "tilde info", line: "~~~go\r\n", char: '~', count: 3},
+		{name: "text after spaces", line: "``` \tnot-a-close\n", char: '`', count: 3},
+		{name: "plain text", line: "code\n", char: '`', count: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsClosingFence(tt.line, tt.char, tt.count); got != tt.want {
+				t.Fatalf("IsClosingFence(%q, %q, %d) = %v, want %v", tt.line, tt.char, tt.count, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestConsecutiveByteRun(t *testing.T) {
 	if got := ConsecutiveByteRun("aaabbb", 0, 'a'); got != 3 {
 		t.Fatalf("ConsecutiveByteRun(aaa) = %d, want 3", got)
@@ -145,6 +213,28 @@ func TestClosingBacktickRunNotFound(t *testing.T) {
 	got := ClosingBacktickRun(text, 0, 3)
 	if got != -1 {
 		t.Fatalf("ClosingBacktickRun = %d, want -1", got)
+	}
+}
+
+func TestClosingBacktickRunSkipsLongerRuns(t *testing.T) {
+	tests := []struct {
+		name  string
+		text  string
+		start int
+		run   int
+		want  int
+	}{
+		{name: "single skips double", text: "`foo``bar`", start: 1, run: 1, want: 9},
+		{name: "double skips triple", text: "``foo```bar``", start: 2, run: 2, want: 11},
+		{name: "longer is not single closing", text: "foo``", run: 1, want: -1},
+		{name: "longer is not double closing", text: "foo```", run: 2, want: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ClosingBacktickRun(tt.text, tt.start, tt.run); got != tt.want {
+				t.Fatalf("ClosingBacktickRun(%q, %d, %d) = %d, want %d", tt.text, tt.start, tt.run, got, tt.want)
+			}
+		})
 	}
 }
 

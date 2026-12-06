@@ -27,19 +27,92 @@ func FormatFinalCardMarkdown(text string) string {
 }
 
 func renderFinalCardMarkdown(text string) string {
-	segments := markdown.SplitFenceSegments(text)
-	if len(segments) == 0 {
-		return ""
-	}
+	return renderFinalCardMarkdownUnit(parseFinalReplyUnit(text))
+}
+
+func renderFinalCardMarkdownUnit(unit finalReplyUnit) string {
 	var out strings.Builder
-	for _, segment := range segments {
-		if segment.Fenced {
-			out.WriteString(segment.Text)
+	tableCount := 0
+	segments := unit.segments()
+	for i, segment := range segments {
+		text := renderFinalCardSourcePrefixes(segment.source, segment.prefixes)
+		if segment.fenced {
+			rendered := renderFinalCardFence(text)
+			if i+1 < len(segments) {
+				// A container can end an unclosed source fence. Flattening the
+				// container must not swallow the following prose into code.
+				rendered = closeFinalCardDisplayFence(rendered)
+			}
+			out.WriteString(rendered)
 			continue
 		}
-		out.WriteString(renderFinalCardMarkdownInline(segment.Text))
+		out.WriteString(renderFinalCardMarkdownInline(normalizeFinalCardMarkdownTables(text, &tableCount)))
 	}
 	return out.String()
+}
+
+func closeFinalCardDisplayFence(text string) string {
+	openingEnd := strings.IndexByte(text, '\n')
+	if openingEnd < 0 {
+		openingEnd = len(text)
+	}
+	char, count, ok := markdown.FenceMarker(text[:openingEnd])
+	if !ok {
+		return text
+	}
+	body := strings.TrimRight(text, "\r\n")
+	lastStart := strings.LastIndexByte(body, '\n') + 1
+	if lastStart > 0 && markdown.IsClosingFence(body[lastStart:], char, count) {
+		return text
+	}
+	newline := "\n"
+	if strings.HasSuffix(text[:openingEnd], "\r") {
+		newline = "\r\n"
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += newline
+	}
+	return text + strings.Repeat(string(char), count) + newline
+}
+
+func renderFinalCardFence(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	opening := strings.TrimLeft(lines[0], " \t")
+	indent := 0
+	for _, char := range lines[0][:len(lines[0])-len(opening)] {
+		if char == '\t' {
+			indent += 4 - indent%4
+		} else {
+			indent++
+		}
+	}
+	fenceChar, fenceCount, ok := markdown.FenceMarker(opening)
+	if !ok {
+		// Container prefixes are part of quoted code, whose outer quote
+		// indentation was already normalized before fence segmentation.
+		return text
+	}
+	for i, line := range lines {
+		if i == 0 || markdown.IsClosingFence(line, fenceChar, fenceCount) {
+			lines[i] = strings.TrimLeft(line, " \t")
+			continue
+		}
+		// Remove only the outer indent; a tab can leave relative indentation.
+		offset, columns := 0, 0
+		for offset < len(line) && columns < indent && (line[offset] == ' ' || line[offset] == '\t') {
+			if line[offset] == '\t' {
+				columns += 4 - columns%4
+			} else {
+				columns++
+			}
+			offset++
+		}
+		lines[i] = line[offset:]
+		if columns > indent {
+			lines[i] = strings.Repeat(" ", columns-indent) + lines[i]
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 func normalizeFinalCardSource(text string) string {
