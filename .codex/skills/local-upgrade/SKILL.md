@@ -41,7 +41,7 @@ For upgrading the daemon instance that is currently hosting the active Codex con
 - Natural-language debug/status/log/bug requests such as `debug 一下`, `看下当前实例状态`, `查日志`, or `报个 bug` default to the current daemon **self target**, not the repo-bound target.
 - Only use `bash scripts/install/repo-install-target.sh --format shell` or `bash scripts/install/repo-target-request.sh ...` when the user explicitly asks for:
   - the repo-bound target
-  - or a named install target such as `stable` / `beta` / `master`
+  - or a named install target such as `stable` / `master`
 - Explicit slash commands such as `/upgrade`, `/upgrade local`, `/upgrade latest`, and `/debug` remain direct daemon actions on the daemon that received that slash command.
 
 ## Variants
@@ -55,7 +55,7 @@ For upgrading the daemon instance that is currently hosting the active Codex con
 - Explicit target instance:
 
 ```bash
-./upgrade-local.sh --instance beta
+./upgrade-local.sh --instance stable
 ```
 
 - Upgrade the daemon that is currently hosting this Codex session:
@@ -76,6 +76,7 @@ For upgrading the daemon instance that is currently hosting the active Codex con
 
 ## Notes
 
+- The `beta` instance has been permanently retired and will not be recreated; `stable` (`codex-remote.service`) is the standard local target.
 - The built-in CLI entry is `codex-remote local-upgrade`.
 - The fixed artifact path is `~/.local/share/codex-remote/local-upgrade/codex-remote` for the default base dir.
 - For explanation or debugging of the current self-upgrade transaction, prefer `docs/general/local-self-upgrade-flow.md` before re-reading install code.
@@ -91,7 +92,7 @@ bash scripts/install/repo-target-request.sh admin /api/admin/bootstrap-state | j
 ```
 
 ```bash
-bash scripts/install/repo-target-request.sh --instance beta admin /v1/status | jq .
+bash scripts/install/repo-target-request.sh --instance stable admin /v1/status | jq .
 ```
 
 - For explicit current self-target debug/status HTTP calls, prefer:

@@ -14,7 +14,7 @@ target, then issue a localhost HTTP request to that instance.
 examples:
   scripts/install/repo-target-request.sh admin /v1/status
   scripts/install/repo-target-request.sh admin /api/admin/bootstrap-state
-  scripts/install/repo-target-request.sh --instance beta admin /v1/status
+  scripts/install/repo-target-request.sh --instance stable admin /v1/status
   scripts/install/repo-target-request.sh tool /healthz
   scripts/install/repo-target-request.sh admin /v1/status | jq .
 
