@@ -551,3 +551,122 @@ func TestThreadSettingsAndConfigObservedRefreshConfigCardsAndPreserveModelOnPlan
 		t.Fatalf("expected /plan page refresh on EventThreadSettingsUpdated PlanMode change, got %+v", planToggle)
 	}
 }
+
+func TestDetachedCodexAndAntigravityModelCatalogLivePatchAndIsolation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	now := time.Date(2026, 12, 8, 2, 15, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.MaterializeCodexProfiles([]state.CodexProfileSummary{
+		{ID: state.DefaultCodexProfileID, Kind: state.CodexProfileKindNative, Name: "本机默认", BuiltIn: true, Available: true},
+		{ID: "cp_fixed_api", Kind: state.CodexProfileKindAPI, Name: "Fixed", BaseURL: "https://example.invalid/v1", Model: "custom-fixed-model", Available: true},
+	})
+
+	// 1. Detached Codex default profile opens /model, binds message, then receives MaterializeDetachedModelCatalog -> live patch.
+	codexSurfaceID := "feishu:app-codex:user:user-1"
+	svc.MaterializeSurfaceResumeWithCodexProfile(codexSurfaceID, "app-codex", "user-1", "user-1", state.ProductModeNormal, agentproto.BackendCodex, state.DefaultCodexProfileID, "", "", "")
+	openModel := collectPageEvents(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: codexSurfaceID,
+		GatewayID:        "app-codex",
+		ChatID:           "user-1",
+		ActorUserID:      "user-1",
+		Text:             "/model",
+	}))
+	if len(openModel) != 1 || !openModel[0].Patchable || openModel[0].TrackingKey == "" {
+		t.Fatalf("expected patchable detached /model card, got %+v", openModel)
+	}
+	svc.RecordPageTrackingMessage(codexSurfaceID, openModel[0].TrackingKey, "om_detached_codex_1")
+
+	patchEvents := svc.MaterializeDetachedModelCatalog(agentproto.BackendCodex, state.DefaultCodexProfileID, &agentproto.ModelCatalogSnapshot{
+		Entries: []agentproto.ModelCatalogEntry{
+			{
+				ID:          "gpt-6.2-sol",
+				Model:       "gpt-6.2-sol",
+				DisplayName: "GPT-6.2 Sol",
+				IsDefault:   true,
+				SupportedReasoningEfforts: []agentproto.ReasoningEffortOption{
+					{ReasoningEffort: "low"},
+					{ReasoningEffort: "high"},
+					{ReasoningEffort: "ultra"},
+				},
+			},
+			{
+				ID:          defaultModel,
+				Model:       defaultModel,
+				DisplayName: "GPT-5.5",
+				SupportedReasoningEfforts: []agentproto.ReasoningEffortOption{
+					{ReasoningEffort: "low"},
+					{ReasoningEffort: "high"},
+					{ReasoningEffort: "ultra"},
+				},
+			},
+			{ID: "gpt-6.1-sol", Model: "gpt-6.1-sol", DisplayName: "GPT-6.1 Sol"},
+		},
+	})
+	patched := collectPageEvents(patchEvents)
+	if len(patched) != 1 || patched[0].MessageID != "om_detached_codex_1" {
+		t.Fatalf("expected live-patch on om_detached_codex_1, got %+v", patched)
+	}
+	summaryText := commandCatalogSummaryText(patched[0])
+	if strings.Contains(summaryText, "当前还没有接管 Codex 实例") {
+		t.Fatalf("expected no detached-warning once catalog materialized, got %q", summaryText)
+	}
+	opts := formFieldOptionValues(patched[0])
+	if len(opts) < 3 || opts[0] != "gpt-6.2-sol" || opts[2] != "gpt-6.1-sol" {
+		t.Fatalf("expected detached Codex dropdown options, got %v", opts)
+	}
+
+	// Detached /reasoning on default Codex uses the materialized catalog efforts without an attached instance.
+	reasonPages := collectPageEvents(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: codexSurfaceID,
+		GatewayID:        "app-codex",
+		ChatID:           "user-1",
+		ActorUserID:      "user-1",
+		Text:             "/reasoning",
+	}))
+	btns := strings.Join(collectButtonValues(reasonPages[0]), " ")
+	if !strings.Contains(btns, "/reasoning ultra") {
+		t.Fatalf("expected detached /reasoning buttons from catalog, got %q", btns)
+	}
+
+	// 2. Detached custom fixed-model API profile stays isolated and keeps only its fixed model.
+	fixedSurfaceID := "feishu:app-fixed:user:user-1"
+	svc.MaterializeSurfaceResumeWithCodexProfile(fixedSurfaceID, "app-fixed", "user-1", "user-1", state.ProductModeNormal, agentproto.BackendCodex, "cp_fixed_api", "", "", "")
+	fixedPages := collectPageEvents(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: fixedSurfaceID,
+		GatewayID:        "app-fixed",
+		ChatID:           "user-1",
+		ActorUserID:      "user-1",
+		Text:             "/model",
+	}))
+	if fixedOpts := formFieldOptionValues(fixedPages[0]); len(fixedOpts) != 1 || fixedOpts[0] != "custom-fixed-model" {
+		t.Fatalf("expected fixed API profile to keep only custom-fixed-model, got %v", fixedOpts)
+	}
+
+	// 3. Detached Antigravity surface inherits catalog from an online Antigravity instance.
+	_, _ = attachConfigRefreshBackendTestInstance(t, svc, agentproto.BackendAntigravity, "inst-agy-online", "/tmp/ws-agy-online", agentproto.DefaultCapabilitiesForBackend(agentproto.BackendAntigravity))
+	svc.ApplyAgentEvent("inst-agy-online", agentproto.Event{
+		Kind: agentproto.EventModelCatalogUpdated,
+		ModelCatalog: &agentproto.ModelCatalogSnapshot{
+			Entries: []agentproto.ModelCatalogEntry{
+				{ID: "gemini-4-neon", Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true},
+			},
+		},
+	})
+	agySurfaceID := "feishu:app-agy:user:user-1"
+	svc.MaterializeSurfaceResume(agySurfaceID, "app-agy", "user-1", "user-1", state.ProductModeNormal, agentproto.BackendAntigravity, "", "", "")
+	agyDetached := collectPageEvents(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: agySurfaceID,
+		GatewayID:        "app-agy",
+		ChatID:           "user-1",
+		ActorUserID:      "user-1",
+		Text:             "/model",
+	}))
+	if agyOpts := formFieldOptionValues(agyDetached[0]); len(agyOpts) != 1 || agyOpts[0] != "gemini-4-neon" {
+		t.Fatalf("expected detached Antigravity to inherit cached/online catalog, got %v", agyOpts)
+	}
+}

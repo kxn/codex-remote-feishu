@@ -156,6 +156,9 @@ type App struct {
 	probeClaudeNative             func([]string) (bool, string)
 	probeCodexNative              func([]string, state.CodexNativeConnectionEvidence, []string, state.CodexOAuthProfileState, bool) (bool, string)
 	probeOpenCodeNative           func([]string) (bool, string)
+	probeDetachedModelCatalog     func(context.Context, agentproto.Backend, string) (*agentproto.ModelCatalogSnapshot, error)
+	detachedModelProbeInFlight    map[string]bool
+	detachedModelProbeFetchedAt   map[string]time.Time
 	stopProcess                   func(int, time.Duration) error
 	sendAgentCommand              func(string, agentproto.Command) error
 	ingress                       *ingressPump
@@ -255,6 +258,8 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		probeClaudeNative:           probeClaudeNativeAvailability,
 		probeCodexNative:            probeCodexNativeAvailability,
 		probeOpenCodeNative:         probeOpenCodeNativeAvailability,
+		detachedModelProbeInFlight:  map[string]bool{},
+		detachedModelProbeFetchedAt: map[string]time.Time{},
 		stopProcess:                 relayruntime.TerminateProcess,
 		ingress:                     newIngressPump(),
 		relayConnections:            map[string]*relayConnectionState{},

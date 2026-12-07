@@ -218,6 +218,9 @@ func (s *Service) bindPendingRemoteCommand(surface *state.SurfaceConsoleRecord, 
 	if surface.ActiveQueueItemID != "" && binding.QueueItemID != surface.ActiveQueueItemID {
 		return true
 	}
+	if existing := strings.TrimSpace(binding.CommandID); existing != "" && existing != commandID {
+		return false
+	}
 	binding.CommandID = commandID
 	return true
 }

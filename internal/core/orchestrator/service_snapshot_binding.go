@@ -152,6 +152,7 @@ func commandAckProblem(surfaceID string, ack agentproto.CommandAck) agentproto.E
 
 func problemFromEvent(event agentproto.Event) agentproto.ErrorInfo {
 	defaults := agentproto.ErrorInfo{
+		CommandID: event.CommandID,
 		Message:   event.ErrorMessage,
 		ThreadID:  event.ThreadID,
 		TurnID:    event.TurnID,

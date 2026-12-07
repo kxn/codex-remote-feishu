@@ -429,6 +429,7 @@ func (a *App) inlineViewCurrentCardActionResultLocked(action control.Action, eve
 	if len(ops) != 1 || ops[0].Kind != feishu.OperationSendCard {
 		return nil, events
 	}
+	a.maybeRefreshDetachedModelCatalogForPage(event, true)
 	return &feishu.ActionResult{ReplaceCurrentCard: &ops[0]}, events[1:]
 }
 

@@ -62,6 +62,7 @@ type Service struct {
 	workspaceClaims           map[string]*workspaceClaimRecord
 	threadClaims              map[string]*threadClaimRecord
 	surfaceUIRuntime          map[string]*surfaceUIRuntimeRecord
+	detachedModelCatalogs     map[string]*agentproto.ModelCatalogSnapshot
 	turns                     *serviceTurnRuntime
 	pickers                   *servicePickerRuntime
 	catalog                   *serviceCatalogRuntime
@@ -260,6 +261,7 @@ func NewService(now func() time.Time, cfg Config, planner *renderer.Planner) *Se
 		workspaceClaims:       map[string]*workspaceClaimRecord{},
 		threadClaims:          map[string]*threadClaimRecord{},
 		surfaceUIRuntime:      map[string]*surfaceUIRuntimeRecord{},
+		detachedModelCatalogs: map[string]*agentproto.ModelCatalogSnapshot{},
 		activeNoticeCooldowns: map[string]time.Time{},
 	}
 	svc.turns = newServiceTurnRuntime(svc)
@@ -556,6 +558,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		s.applyModelCatalogUpdated(inst, event)
 		driftEvents := s.reconcileSurfacesOnModelCatalogUpdated(inst)
 		refreshEvents := s.refreshOpenConfigPagesForInstance(inst, true)
+		if backend, profileID, ok := s.cacheDetachedModelCatalogFromInstance(inst); ok {
+			refreshEvents = append(refreshEvents, s.refreshOpenConfigPagesForDetachedCatalog(backend, profileID)...)
+		}
 		return s.filterEventsForSurfaceVisibility(append(append(preface, driftEvents...), refreshEvents...))
 	case agentproto.EventThreadDiscovered:
 		s.maybePromoteWorkspaceRoot(inst, event.CWD)

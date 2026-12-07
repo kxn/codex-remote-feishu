@@ -310,7 +310,7 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 
 func (t *Translator) advancePromptConfigSequence(sessionID string, pending pendingRPC, result Result) Result {
 	nextIndex := pending.ConfigIndex + 1
-	for nextIndex < len(pending.ConfigSequence) && t.deepSeekShouldSkipNextConfigStep(sessionID, pending.ConfigSequence[nextIndex]) {
+	for nextIndex < len(pending.ConfigSequence) && t.shouldSkipNextConfigStep(sessionID, pending.ConfigSequence[nextIndex]) {
 		nextIndex++
 	}
 	if nextIndex < len(pending.ConfigSequence) {
@@ -495,7 +495,13 @@ func (t *Translator) observeRPCError(pending pendingRPC, errorPayload any, resul
 		})
 		delete(t.activeTurns, pending.Turn.ThreadID)
 	}
-	result.Events = append(result.Events, agentproto.Event{Kind: agentproto.EventSystemError, Problem: &problem})
+	result.Events = append(result.Events, agentproto.Event{
+		Kind:      agentproto.EventSystemError,
+		CommandID: problem.CommandID,
+		ThreadID:  problem.ThreadID,
+		TurnID:    problem.TurnID,
+		Problem:   &problem,
+	})
 	return result
 }
 

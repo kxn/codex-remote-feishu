@@ -434,3 +434,114 @@ func TestAntigravityReviewRestartFailureClearsPendingReviewSession(t *testing.T)
 		t.Fatalf("expected failed restart to clear pending ReviewSession, got %#v", surface.ReviewSession)
 	}
 }
+
+func TestAntigravityUnsupportedEffortModelsFailClosedAndAutoClearOverride(t *testing.T) {
+	now := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	surface, _ := attachAntigravityTestInstance(t, svc, t.TempDir(), "")
+
+	svc.ApplyAgentEvent("inst-agy-1", agentproto.Event{
+		Kind: agentproto.EventModelCatalogUpdated,
+		ModelCatalog: &agentproto.ModelCatalogSnapshot{
+			Entries: []agentproto.ModelCatalogEntry{
+				{
+					ID:          "gemini-4-neon",
+					Model:       "gemini-4-neon",
+					DisplayName: "Gemini 4 Neon",
+					IsDefault:   true,
+					SupportedReasoningEfforts: []agentproto.ReasoningEffortOption{
+						{ReasoningEffort: "low"},
+						{ReasoningEffort: "medium"},
+						{ReasoningEffort: "high"},
+						{ReasoningEffort: "xhigh"},
+					},
+				},
+				{
+					ID:          "gemini-pro-orchestrator-neon",
+					Model:       "gemini-pro-orchestrator-neon",
+					DisplayName: "Orchestrator (Neon)",
+				},
+			},
+		},
+	})
+
+	// Switch to gemini-pro-orchestrator-neon -> /reasoning must not suggest forcing <effort>.
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/model gemini-pro-orchestrator-neon",
+	})
+	bareReasoning := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/reasoning",
+	})
+	reasoningSummary := commandCatalogSummaryText(bareReasoning[0].PageView)
+	if !strings.Contains(reasoningSummary, "当前模型不支持手动设置思考强度") || strings.Contains(reasoningSummary, "可手动发送") {
+		t.Fatalf("expected clear non-forcible status for orchestrator-neon, got %q", reasoningSummary)
+	}
+
+	// /reasoning high must be rejected fail-closed.
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/reasoning high",
+	})
+	if surface.PromptOverride.ReasoningEffort != "" {
+		t.Fatalf("expected /reasoning high to be rejected on orchestrator-neon, got %#v", surface.PromptOverride)
+	}
+
+	// /model gemini-pro-orchestrator-neon high must also be rejected.
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/model gemini-pro-orchestrator-neon high",
+	})
+	if surface.PromptOverride.ReasoningEffort != "" {
+		t.Fatalf("expected /model ... high to be rejected, got %#v", surface.PromptOverride)
+	}
+
+	// Setting gemini-4-neon + /reasoning high then switching to gemini-pro-orchestrator-neon must auto-clear effort.
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/model gemini-4-neon",
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionReasoningCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/reasoning high",
+	})
+	if surface.PromptOverride.ReasoningEffort != "high" {
+		t.Fatalf("expected high reasoning override on gemini-4-neon, got %#v", surface.PromptOverride)
+	}
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: "surface-1",
+		GatewayID:        "app-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/model gemini-pro-orchestrator-neon",
+	})
+	if surface.PromptOverride.Model != "gemini-pro-orchestrator-neon" || surface.PromptOverride.ReasoningEffort != "" {
+		t.Fatalf("expected switching to orchestrator-neon to auto-clear reasoning override, got %#v", surface.PromptOverride)
+	}
+}

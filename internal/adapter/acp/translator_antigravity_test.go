@@ -745,3 +745,139 @@ func TestAntigravityModelListSkipsBeforeSessionAndPreservesCacheAfterClose(t *te
 		t.Fatalf("expected preserved non-unsupported model catalog after session close, got %#v", cat)
 	}
 }
+
+func antigravitySessionUpdateConfigWithoutEffortPayload() map[string]any {
+	return map[string]any{
+		"sessionId": "agy-ses-1",
+		"update": map[string]any{
+			"sessionUpdate": "config_option_update",
+			"configOptions": []any{
+				map[string]any{
+					"id":           "model",
+					"category":     "model",
+					"currentValue": "gemini-pro-orchestrator-neon",
+					"options": []any{
+						map[string]any{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+						map[string]any{"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+					},
+				},
+				map[string]any{
+					"id":           "mode",
+					"category":     "mode",
+					"currentValue": "default",
+					"options": []any{
+						map[string]any{"value": "default", "name": "Default"},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestAntigravityTranslatorClearsEffortAndSkipsInitialEffortWhenModelOmitsThoughtLevel(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{
+		InitialModel:  "gemini-pro-orchestrator-neon",
+		InitialEffort: "high",
+	})
+	initResp, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-prompt-1",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hello"}}},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand(prompt): %v", err)
+	}
+	newReq := decodeJSONFrame(t, initResp.OutboundToChild[0])
+	sessionPayload := antigravityRealSessionNewPayload()
+	// Start session on gemini-4-neon (which has thought_level=high), then step 1 switches model to orchestrator-neon.
+	obsNew, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  sessionPayload,
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(session/new): %v", err)
+	}
+	if len(obsNew.OutboundToChild) != 1 {
+		t.Fatalf("expected initial model set_config_option, got %d frames", len(obsNew.OutboundToChild))
+	}
+	setModelReq := decodeJSONFrame(t, obsNew.OutboundToChild[0])
+	if params, _ := setModelReq["params"].(map[string]any); params["value"] != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("expected set model to orchestrator-neon, got %#v", setModelReq)
+	}
+
+	// Model switch response returns configOptions WITHOUT thought_level (and update event also omits it).
+	if _, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params":  antigravitySessionUpdateConfigWithoutEffortPayload(),
+	})); err != nil {
+		t.Fatalf("ObserveServer(config_option_update): %v", err)
+	}
+	setModelResp, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      setModelReq["id"],
+		"result": map[string]any{
+			"configOptions": antigravitySessionUpdateConfigWithoutEffortPayload()["update"].(map[string]any)["configOptions"],
+		},
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(set_config model): %v", err)
+	}
+	// Initial effort ("high") must be skipped instead of sent and rejected, proceeding straight to session/prompt.
+	if len(setModelResp.OutboundToChild) != 1 || decodeJSONFrame(t, setModelResp.OutboundToChild[0])["method"] != "session/prompt" {
+		t.Fatalf("expected FromInitial effort to be skipped and proceed to session/prompt, got %#v", setModelResp.OutboundToChild)
+	}
+	var gotSettings *agentproto.ThreadSettingsUpdate
+	var gotCatalog *agentproto.ModelCatalogSnapshot
+	for _, ev := range setModelResp.Events {
+		if ev.Kind == agentproto.EventThreadSettingsUpdated && ev.ThreadSettings != nil {
+			gotSettings = ev.ThreadSettings
+		}
+		if ev.Kind == agentproto.EventModelCatalogUpdated && ev.ModelCatalog != nil {
+			gotCatalog = ev.ModelCatalog
+		}
+	}
+	if gotSettings == nil || gotSettings.Model != "gemini-pro-orchestrator-neon" || gotSettings.ReasoningEffort != "" {
+		t.Fatalf("expected cleared ReasoningEffort for orchestrator model, got %#v", gotSettings)
+	}
+	if gotCatalog == nil {
+		t.Fatalf("expected ModelCatalogUpdated")
+	}
+	for _, entry := range gotCatalog.Entries {
+		if entry.Model == "gemini-pro-orchestrator-neon" && (entry.DefaultReasoningEffort != "" || len(entry.SupportedReasoningEfforts) != 0) {
+			t.Fatalf("expected empty effort options/default for orchestrator-neon, got %#v", entry)
+		}
+	}
+
+	// Explicit incompatible effort override still emits EventSystemError with top-level CommandID + ThreadID matching Problem.
+	explicitRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-prompt-2",
+		Kind:      agentproto.CommandPromptSend,
+		Target:    agentproto.Target{ThreadID: "agy-ses-1"},
+		Overrides: agentproto.PromptOverrides{Model: "gemini-pro-orchestrator-neon", ReasoningEffort: "high"},
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand(explicit prompt): %v", err)
+	}
+	explicitReq := decodeJSONFrame(t, explicitRes.OutboundToChild[0])
+	errObs, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      explicitReq["id"],
+		"error": map[string]any{
+			"code":    -32602,
+			"message": `Thinking level "high" is not offered for model "Orchestrator (Neon)"`,
+		},
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(rpc error): %v", err)
+	}
+	if len(errObs.Events) != 1 || errObs.Events[0].Kind != agentproto.EventSystemError {
+		t.Fatalf("expected EventSystemError, got %#v", errObs.Events)
+	}
+	ev := errObs.Events[0]
+	if ev.CommandID != "cmd-prompt-2" || ev.ThreadID != "agy-ses-1" || ev.Problem == nil || ev.Problem.CommandID != "cmd-prompt-2" {
+		t.Fatalf("expected EventSystemError top-level CommandID and ThreadID matching Problem, got %#v", ev)
+	}
+}

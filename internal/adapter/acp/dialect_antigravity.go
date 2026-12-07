@@ -212,7 +212,7 @@ func (t *Translator) parseSessionStateFromPayload(existing sessionState, payload
 		existing.EffortConfigID = state.EffortConfigID
 		existing.EffortOptions = state.EffortOptions
 		existing.CurrentEffort = state.CurrentEffort
-	} else if t.isDeepSeek() && len(rawConfigOptions) > 0 {
+	} else if len(rawConfigOptions) > 0 {
 		existing.EffortConfigID = ""
 		existing.EffortOptions = nil
 		existing.CurrentEffort = ""

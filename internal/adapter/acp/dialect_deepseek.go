@@ -270,19 +270,22 @@ func (t *Translator) buildDeepSeekPromptConfigSequence(session sessionState, com
 	return sequence, nil
 }
 
-func (t *Translator) deepSeekShouldSkipNextConfigStep(sessionID string, nextSet configOptionSet) bool {
-	if !t.isDeepSeek() {
-		return false
-	}
+func (t *Translator) shouldSkipNextConfigStep(sessionID string, nextSet configOptionSet) bool {
 	session := t.sessions[sessionID]
 	if !isEffortConfigID(nextSet.ID, session.EffortConfigID) {
 		return false
 	}
-	if session.EffortConfigID == "" || len(session.EffortOptions) == 0 {
-		return true
+	if t.isDeepSeek() {
+		if session.EffortConfigID == "" || len(session.EffortOptions) == 0 {
+			return true
+		}
+		if nextSet.FromInitial && !containsEffortOption(session.EffortOptions, nextSet.Value) {
+			return true
+		}
+		return false
 	}
-	if nextSet.FromInitial && !containsEffortOption(session.EffortOptions, nextSet.Value) {
-		return true
+	if t.isAntigravity() && nextSet.FromInitial {
+		return session.EffortConfigID == "" || len(session.EffortOptions) == 0 || !containsEffortOption(session.EffortOptions, nextSet.Value)
 	}
 	return false
 }

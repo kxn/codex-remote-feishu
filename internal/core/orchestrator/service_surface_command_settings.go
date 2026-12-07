@@ -690,10 +690,11 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			}
 		})
 	}
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
 	effort := ""
 	modelReasoningWarning := ""
 	if len(parts) == 3 {
-		validation := s.validateReasoningEffortForPromptModel(inst, backend, parts[1], parts[2])
+		validation := s.validateReasoningEffortForPromptModel(catalogInst, backend, parts[1], parts[2])
 		if validation.Support == modelReasoningUnsupported {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				StatusKind:       "error",
@@ -713,14 +714,14 @@ func (s *Service) handleModelCommand(surface *state.SurfaceConsoleRecord, action
 			override.ReasoningEffort = effort
 			return
 		}
-		if _, found := modelCatalogEntryForModel(inst, parts[1]); !found {
-			modelReasoningWarning = modelReasoningLookupStatusText(inst, backend, parts[1])
+		if _, found := modelCatalogEntryForModel(catalogInst, parts[1]); !found {
+			modelReasoningWarning = modelReasoningLookupStatusText(catalogInst, backend, parts[1])
 		}
 		currentEffort := strings.TrimSpace(override.ReasoningEffort)
 		if currentEffort == "" {
 			return
 		}
-		validation := s.checkModelReasoningSupport(inst, backend, parts[1], currentEffort)
+		validation := s.checkModelReasoningSupport(catalogInst, backend, parts[1], currentEffort)
 		switch validation.Support {
 		case modelReasoningUnsupported:
 			override.ReasoningEffort = ""
@@ -799,16 +800,17 @@ func (s *Service) handleReasoningCommand(surface *state.SurfaceConsoleRecord, ac
 			}
 		}
 	}
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
 	effort := ""
 	reasoningWarning := ""
 	if len(parts) == 2 {
 		currentModel := s.resolveNextPromptSummary(inst, surface, "", "", state.ModelConfigRecord{}).EffectiveModel
 		if strings.TrimSpace(currentModel) == "" && agentproto.NormalizeBackend(backend) != agentproto.BackendOpenCode {
-			if entry, ok := defaultCatalogModelEntry(inst); ok {
+			if entry, ok := defaultCatalogModelEntry(catalogInst); ok {
 				currentModel = entry.Model
 			}
 		}
-		validation := s.validateReasoningEffortForPromptModel(inst, backend, currentModel, parts[1])
+		validation := s.validateReasoningEffortForPromptModel(catalogInst, backend, currentModel, parts[1])
 		if validation.Support == modelReasoningUnsupported {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				StatusKind:       "error",

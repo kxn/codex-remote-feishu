@@ -53,10 +53,12 @@ func (s *Service) applyModelCatalogUpdated(inst *state.InstanceRecord, event age
 		return
 	}
 	inst.ModelCatalog = incoming
+	s.cacheDetachedModelCatalogFromInstance(inst)
 }
 
 func (s *Service) modelCatalogCommandOptions(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) ([]control.CommandCatalogFormFieldOption, bool) {
-	if s.promptConfigBackend(inst, surface) == agentproto.BackendCodex {
+	backend := s.promptConfigBackend(inst, surface)
+	if backend == agentproto.BackendCodex {
 		profile, ok := s.surfaceCodexProfileSummary(surface)
 		if ok {
 			if model, fixed := fixedCodexAPIProfileModel(profile); fixed {
@@ -67,12 +69,13 @@ func (s *Service) modelCatalogCommandOptions(surface *state.SurfaceConsoleRecord
 			}
 		}
 	}
-	if inst == nil || inst.ModelCatalog == nil || len(inst.ModelCatalog.Entries) == 0 {
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
+	if catalogInst == nil || catalogInst.ModelCatalog == nil || len(catalogInst.ModelCatalog.Entries) == 0 {
 		return nil, false
 	}
-	entries := make([]agentproto.ModelCatalogEntry, 0, len(inst.ModelCatalog.Entries))
+	entries := make([]agentproto.ModelCatalogEntry, 0, len(catalogInst.ModelCatalog.Entries))
 	labelCounts := map[string]int{}
-	for _, entry := range inst.ModelCatalog.Entries {
+	for _, entry := range catalogInst.ModelCatalog.Entries {
 		model := strings.TrimSpace(entry.Model)
 		if model == "" || entry.Hidden {
 			continue
@@ -118,6 +121,7 @@ func (s *Service) modelReasoningCommandOptions(surface *state.SurfaceConsoleReco
 		}
 	}
 	model = strings.TrimSpace(model)
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
 	openCode := backend == agentproto.BackendOpenCode
 	var (
 		entry agentproto.ModelCatalogEntry
@@ -127,31 +131,34 @@ func (s *Service) modelReasoningCommandOptions(surface *state.SurfaceConsoleReco
 		if openCode {
 			return modelReasoningAutomaticOptions(), "info", "当前 OpenCode session 还没有观察到模型；暂时不能修改推理强度。"
 		}
-		if fallbackEntry, ok := defaultCatalogModelEntry(inst); ok {
+		if fallbackEntry, ok := defaultCatalogModelEntry(catalogInst); ok {
 			entry = fallbackEntry
 			found = true
 		} else {
 			return modelReasoningAutomaticOptions(), "info", "当前模型尚未明确；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
 		}
 	} else {
-		if modelReasoningCatalogUnavailable(inst) {
+		if modelReasoningCatalogUnavailable(catalogInst) {
 			if openCode {
-				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(catalogInst, model)
 			}
-			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
+			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(catalogInst, backend, model)
 		}
-		entry, found = modelCatalogEntryForModel(inst, model)
+		entry, found = modelCatalogEntryForModel(catalogInst, model)
 		if !found {
 			if openCode {
-				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(catalogInst, model)
 			}
-			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
+			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(catalogInst, backend, model)
 		}
 	}
 	efforts := modelReasoningSupportedEfforts(entry)
 	if len(efforts) == 0 {
 		if openCode {
 			return modelReasoningAutomaticOptions(), "info", "当前 OpenCode session/model 没有声明可用推理强度；暂时不能修改推理强度。"
+		}
+		if antigravityModelHasNoSupportedEfforts(catalogInst, backend, entry) {
+			return modelReasoningAutomaticOptions(), "info", "当前模型不支持手动设置思考强度，将保持自动。"
 		}
 		return modelReasoningAutomaticOptions(), "info", "当前模型没有声明可用推理强度；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
 	}
@@ -308,6 +315,11 @@ func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, backend
 	validation.DefaultEffort = normalizeModelReasoningEffort(entry.DefaultReasoningEffort)
 	validation.SupportedEfforts = modelReasoningSupportedEfforts(entry)
 	if len(validation.SupportedEfforts) == 0 {
+		if antigravityModelHasNoSupportedEfforts(inst, backend, entry) {
+			validation.Support = modelReasoningUnsupported
+			validation.Detail = "当前模型不支持手动设置思考强度，请保持自动（或发送 /reasoning clear）。"
+			return validation
+		}
 		validation.Detail = "当前模型没有声明可用推理强度，无法本地校验。"
 		return validation
 	}
@@ -321,6 +333,24 @@ func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, backend
 	validation.Support = modelReasoningUnsupported
 	validation.Detail = "当前模型不支持这个推理强度。"
 	return validation
+}
+
+func antigravityModelHasNoSupportedEfforts(inst *state.InstanceRecord, backend agentproto.Backend, entry agentproto.ModelCatalogEntry) bool {
+	if agentproto.NormalizeBackend(backend) != agentproto.BackendAntigravity {
+		return false
+	}
+	if modelReasoningCatalogUnavailable(inst) || len(modelReasoningSupportedEfforts(entry)) != 0 {
+		return false
+	}
+	if entry.IsDefault {
+		return true
+	}
+	for _, other := range inst.ModelCatalog.Entries {
+		if len(modelReasoningSupportedEfforts(other)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultCatalogModelEntry(inst *state.InstanceRecord) (agentproto.ModelCatalogEntry, bool) {
@@ -474,19 +504,20 @@ func (s *Service) maybeModelCatalogStatusText(surface *state.SurfaceConsoleRecor
 	if truncated {
 		return "info", "模型列表较长，当前只显示前 50 个；没有出现在下拉里的模型仍可手动输入完整名称。"
 	}
-	if inst == nil {
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
+	if catalogInst == nil {
 		return "info", "当前还没有接管 " + displayName + " 实例，暂时只能手动输入模型名。"
 	}
-	if inst.ModelCatalog == nil {
+	if catalogInst.ModelCatalog == nil {
 		return "info", "正在后台刷新可用模型列表；刷新完成前可手动输入模型名。"
 	}
-	if inst.ModelCatalog.Unsupported {
+	if catalogInst.ModelCatalog.Unsupported {
 		return "info", "当前 " + displayName + " 实例暂不支持动态模型列表；请手动输入模型名。"
 	}
-	if strings.TrimSpace(inst.ModelCatalog.ErrorMessage) != "" && len(inst.ModelCatalog.Entries) == 0 {
+	if strings.TrimSpace(catalogInst.ModelCatalog.ErrorMessage) != "" && len(catalogInst.ModelCatalog.Entries) == 0 {
 		return "info", "模型列表刷新失败；请手动输入模型名。"
 	}
-	if len(inst.ModelCatalog.Entries) == 0 {
+	if len(catalogInst.ModelCatalog.Entries) == 0 {
 		return "info", "当前模型列表为空；请手动输入模型名。"
 	}
 	return "", ""

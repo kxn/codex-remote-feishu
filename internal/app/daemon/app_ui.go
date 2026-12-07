@@ -56,11 +56,12 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 				summarizeRemoteStatuses(a.service.ActiveRemoteTurns()),
 				event.Command.Origin.MessageID,
 			)
-			if event.Command.Kind == agentproto.CommandReviewStart {
+			switch event.Command.Kind {
+			case agentproto.CommandReviewStart:
 				a.service.BindPendingReviewStartCommand(event.SurfaceSessionID, event.Command.CommandID)
-			} else if event.Command.Kind == agentproto.CommandThreadShellCommand {
+			case agentproto.CommandThreadShellCommand:
 				a.service.BindPendingShellCommand(event.SurfaceSessionID, event.Command.CommandID)
-			} else if !orchestrator.NonTurnAgentCommand(event.Command.Kind) {
+			case agentproto.CommandPromptSend, agentproto.CommandTurnSteer, agentproto.CommandThreadCompactStart:
 				a.service.BindPendingRemoteCommand(event.SurfaceSessionID, event.Command.CommandID)
 			}
 			a.debugf(
@@ -300,6 +301,7 @@ func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcont
 		return err
 	}
 	a.recordUIEventDelivery(event, operations)
+	a.maybeRefreshDetachedModelCatalogForPage(event, appLocked)
 	a.maybeApplyFinalSuggestionAnchor(ctx, event, operations, appLocked)
 	if didPreview {
 		a.maybeScheduleSecondChanceFinalPatchLocked(gatewayID, chatID, event, operations, previewReq, previewErr)

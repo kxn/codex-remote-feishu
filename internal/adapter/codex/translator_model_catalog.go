@@ -127,6 +127,11 @@ func isModelListUnsupportedError(message map[string]any, errMsg string) bool {
 		strings.Contains(normalized, "method_not_found")
 }
 
+// ParseModelCatalogSnapshot decodes a raw Codex model/list response into a canonical ModelCatalogSnapshot.
+func ParseModelCatalogSnapshot(result map[string]any, includeHidden bool) agentproto.ModelCatalogSnapshot {
+	return parseModelCatalogSnapshot(result, includeHidden)
+}
+
 func parseModelCatalogSnapshot(result map[string]any, includeHidden bool) agentproto.ModelCatalogSnapshot {
 	snapshot := agentproto.ModelCatalogSnapshot{
 		IncludeHidden: includeHidden,

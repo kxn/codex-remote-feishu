@@ -269,6 +269,11 @@ func (s *Service) HandleCommandDispatchFailure(surfaceID, commandID string, err 
 	if surface == nil || surface.ActiveQueueItemID == "" {
 		return nil
 	}
+	if binding, _, _ := s.pendingRemoteBindingRecord(surface.AttachedInstanceID); binding != nil && binding.SurfaceSessionID == surface.SurfaceSessionID {
+		if boundCmd := strings.TrimSpace(binding.CommandID); boundCmd != "" && strings.TrimSpace(commandID) != "" && boundCmd != strings.TrimSpace(commandID) {
+			return nil
+		}
+	}
 	item := surface.QueueItems[surface.ActiveQueueItemID]
 	if item == nil || item.Status != state.QueueItemDispatching {
 		return nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -150,64 +151,81 @@ func (s *Service) refreshOpenConfigPagesForInstance(inst *state.InstanceRecord, 
 		if record == nil {
 			continue
 		}
-		if !record.ExpiresAt.IsZero() && !record.ExpiresAt.After(now) {
-			s.clearSurfaceConfigPage(surface)
-			continue
-		}
 		if strings.TrimSpace(record.AttachedInstanceID) != instanceID {
 			s.clearSurfaceConfigPage(surface)
 			continue
 		}
-		if record.CatalogBackend != "" && agentproto.NormalizeBackend(s.promptConfigBackend(inst, surface)) != agentproto.NormalizeBackend(record.CatalogBackend) {
-			s.clearSurfaceConfigPage(surface)
+		if !configPageRefreshesOnEvent(record.CommandID, isCatalog) {
 			continue
 		}
-		if strings.TrimSpace(record.MessageID) == "" || !configPageRefreshesOnEvent(record.CommandID, isCatalog) {
-			continue
+		if ev, ok := s.refreshOpenConfigPageRecord(surface, inst, record, now); ok {
+			events = append(events, ev)
 		}
-		var relatedButtons []control.CommandCatalogButton
-		if record.FromMenu {
-			flow := s.activeCommandLauncherFlow(surface)
-			if flow == nil || flow.Role != frontstageFlowRoleLauncher ||
-				flow.LauncherPhase != commandLauncherPhaseConfig ||
-				strings.TrimSpace(flow.FlowID) != strings.TrimSpace(record.MenuFlowID) {
-				s.clearSurfaceConfigPage(surface)
-				continue
-			}
-			relatedButtons = []control.CommandCatalogButton{{
-				Label:       "返回菜单",
-				Kind:        control.CommandCatalogButtonAction,
-				CommandText: s.commandLauncherBackCommand(surface),
-			}}
-		}
-		flowDef, ok := control.FeishuConfigFlowDefinitionByCommandID(record.CommandID)
-		if !ok {
-			continue
-		}
-		view := s.buildConfigCommandViewState(surface, flowDef, control.FeishuCatalogConfigView{
-			CommandID:        record.CommandID,
-			CatalogFamilyID:  record.CatalogFamilyID,
-			CatalogVariantID: record.CatalogVariantID,
-			CatalogBackend:   record.CatalogBackend,
-			FormCursor:       record.FormCursor,
-			FormDefaultValue: record.FormDefaultValue,
-		})
-		if view.Config == nil || view.Config.RequiresAttachment || view.Config.Sealed {
-			continue
-		}
-		page := control.NormalizeFeishuPageView(s.commandPageFromView(surface, view))
-		page.RelatedButtons = relatedButtons
-		page.MessageID = strings.TrimSpace(record.MessageID)
-		page.TrackingKey = strings.TrimSpace(record.TrackingKey)
-		page.Patchable = true
-		page = control.NormalizeFeishuPageView(page)
-
-		fp := configPageRenderFingerprint(page)
-		if fp != "" && fp == record.LastRenderedFingerprint {
-			continue
-		}
-		record.LastRenderedFingerprint = fp
-		events = append(events, s.anchoredPageUpdateEvent(surface, page))
 	}
 	return events
+}
+
+func (s *Service) refreshOpenConfigPageRecord(
+	surface *state.SurfaceConsoleRecord,
+	inst *state.InstanceRecord,
+	record *activeConfigPageRecord,
+	now time.Time,
+) (eventcontract.Event, bool) {
+	if surface == nil || record == nil {
+		return eventcontract.Event{}, false
+	}
+	if !record.ExpiresAt.IsZero() && !record.ExpiresAt.After(now) {
+		s.clearSurfaceConfigPage(surface)
+		return eventcontract.Event{}, false
+	}
+	if record.CatalogBackend != "" && agentproto.NormalizeBackend(s.promptConfigBackend(inst, surface)) != agentproto.NormalizeBackend(record.CatalogBackend) {
+		s.clearSurfaceConfigPage(surface)
+		return eventcontract.Event{}, false
+	}
+	if strings.TrimSpace(record.MessageID) == "" {
+		return eventcontract.Event{}, false
+	}
+	var relatedButtons []control.CommandCatalogButton
+	if record.FromMenu {
+		flow := s.activeCommandLauncherFlow(surface)
+		if flow == nil || flow.Role != frontstageFlowRoleLauncher ||
+			flow.LauncherPhase != commandLauncherPhaseConfig ||
+			strings.TrimSpace(flow.FlowID) != strings.TrimSpace(record.MenuFlowID) {
+			s.clearSurfaceConfigPage(surface)
+			return eventcontract.Event{}, false
+		}
+		relatedButtons = []control.CommandCatalogButton{{
+			Label:       "返回菜单",
+			Kind:        control.CommandCatalogButtonAction,
+			CommandText: s.commandLauncherBackCommand(surface),
+		}}
+	}
+	flowDef, ok := control.FeishuConfigFlowDefinitionByCommandID(record.CommandID)
+	if !ok {
+		return eventcontract.Event{}, false
+	}
+	view := s.buildConfigCommandViewState(surface, flowDef, control.FeishuCatalogConfigView{
+		CommandID:        record.CommandID,
+		CatalogFamilyID:  record.CatalogFamilyID,
+		CatalogVariantID: record.CatalogVariantID,
+		CatalogBackend:   record.CatalogBackend,
+		FormCursor:       record.FormCursor,
+		FormDefaultValue: record.FormDefaultValue,
+	})
+	if view.Config == nil || view.Config.RequiresAttachment || view.Config.Sealed {
+		return eventcontract.Event{}, false
+	}
+	page := control.NormalizeFeishuPageView(s.commandPageFromView(surface, view))
+	page.RelatedButtons = relatedButtons
+	page.MessageID = strings.TrimSpace(record.MessageID)
+	page.TrackingKey = strings.TrimSpace(record.TrackingKey)
+	page.Patchable = true
+	page = control.NormalizeFeishuPageView(page)
+
+	fp := configPageRenderFingerprint(page)
+	if fp != "" && fp == record.LastRenderedFingerprint {
+		return eventcontract.Event{}, false
+	}
+	record.LastRenderedFingerprint = fp
+	return s.anchoredPageUpdateEvent(surface, page), true
 }
