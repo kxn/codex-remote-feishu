@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 func TestPrepareRunContextIsolationSessionResetAndOAuthGuard(t *testing.T) {
@@ -113,7 +114,7 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 		{
 			backend:     "antigravity",
 			modelSource: team.ModelSourceNodeLocal,
-			wantEnvKey:  "ANTIGRAVITY_ROLE_HOME=",
+			wantEnvKey:  "CODEX_REMOTE_ROLE_HOME=",
 		},
 	}
 
@@ -162,6 +163,18 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 			}
 		})
 	}
+
+	t.Setenv(config.UnifiedConfigEnvPath, filepath.Join(t.TempDir(), "absent.json"))
+	emptyHome := t.TempDir()
+	t.Setenv("HOME", emptyHome)
+	t.Setenv("USERPROFILE", emptyHome)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CODEX_API_KEY", "")
+	t.Setenv("CODEX_ACCESS_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 
 	codexLocalArgs := []string{"app-server"}
 	if runtime.GOOS != "windows" {

@@ -204,7 +204,7 @@ LIMIT ?
 				return err
 			}
 			workspaceKey := resolveAntigravityWorkspaceKey(workspaceURIs)
-			if workspaceKey == "" {
+			if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
 				continue
 			}
 			lastUsedAt := parseAntigravityTimestamp(rawModified)
@@ -326,7 +326,7 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 	}
 	threadID = strings.TrimSpace(threadID)
 	workspaceKey := resolveAntigravityWorkspaceKey(workspaceURIs)
-	if threadID == "" || workspaceKey == "" {
+	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
 		return nil, nil
 	}
 	title = strings.TrimSpace(title)

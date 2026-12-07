@@ -58,6 +58,11 @@ func materializeACPBackend(mat *MaterializedBackendEnv, loaded config.LoadedAppC
 		if err != nil {
 			return err
 		}
+		openCodeDir := filepath.Join(roleHome, "opencode")
+		if err := os.MkdirAll(openCodeDir, 0o700); err != nil {
+			return err
+		}
+		material.Env = config.UpsertEnvValue(material.Env, "OPENCODE_DB", filepath.Join(openCodeDir, "opencode.db"))
 		mat.Binary = "opencode"
 		mat.Args = material.Args
 		mat.Env, mat.RemoveEnv = nodeEnvOverrides(os.Environ(), material.Env)
@@ -87,13 +92,23 @@ func materializeACPBackend(mat *MaterializedBackendEnv, loaded config.LoadedAppC
 				return fmt.Errorf("node DeepSeek profile %q unavailable: %s", localProfile, status)
 			}
 		}
+		sessionStorageRoot := ""
+		if !isHub {
+			sessionStorageRoot = filepath.Join(roleHome, "deepseek-sessions")
+			for _, sub := range []string{"sessions", "storages"} {
+				if err := os.MkdirAll(filepath.Join(sessionStorageRoot, sub), 0o700); err != nil {
+					return err
+				}
+			}
+		}
 		material, err := deepseekprofile.CompileLaunchMaterial(deepseekprofile.CompileOptions{
-			HomeDir: home, Profile: profile, AccessMode: agentproto.AccessModeFullAccess, DenyEscalation: true, TeamMode: true,
+			HomeDir: home, Profile: profile, AccessMode: agentproto.AccessModeFullAccess, DenyEscalation: true, TeamMode: true, SessionStorageRoot: sessionStorageRoot,
 		})
 		if err != nil {
 			return err
 		}
 		mat.DeepSeekProfile = &profile.DeepSeekProfileConfig
+		mat.DeepSeekSessionStorageRoot = sessionStorageRoot
 		mat.Binary = "dsh"
 		mat.Args = acpadapter.DeepSeekBaseACPArgs()
 		for key, value := range material.Env {
@@ -111,7 +126,8 @@ func materializeACPBackend(mat *MaterializedBackendEnv, loaded config.LoadedAppC
 			}
 			options.InitialModel, options.InitialEffort = profile.Model, profile.ReasoningEffort
 		}
-		mat.Env = append(mat.Env, "ANTIGRAVITY_ROLE_HOME="+filepath.Join(roleHome, "antigravity"))
+		// Antigravity uses default --app-data-dir so OAuth credentials and installation_id
+		// stay intact without duplicating device identity; catalog reads filter team paths.
 	}
 	mat.ACPOptions = options
 	return nil

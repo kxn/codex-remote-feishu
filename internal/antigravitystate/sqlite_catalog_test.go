@@ -67,6 +67,8 @@ func TestSQLiteThreadCatalogReadOnlyQueriesAndFilters(t *testing.T) {
 			{"sess-empty", "Empty", "", 0, "0001-01-01 00:00:00+00:00", `["file:///tmp/ws-alpha"]`, "", 0, 0, "antigravity-cli"},
 			// Filtered: empty workspace_uris
 			{"sess-no-ws", "No WS", "", 3, "2026-11-26 23:00:00+00:00", `[]`, "", 0, 0, "antigravity-cli"},
+			// Filtered: internal AI team workspace
+			{"sess-team-ws", "AI 团队协作唤醒简报", "", 5, "2026-11-26 23:30:00+00:00", `["file:///data/dl/.local/state/codex-remote/team-workspaces/proj_1/role_1"]`, "", 0, 0, "antigravity-cli"},
 		}
 		for _, r := range rows {
 			if _, err := db.Exec(`

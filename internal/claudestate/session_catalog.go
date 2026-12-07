@@ -52,7 +52,7 @@ func (c *SessionCatalog) RecentWorkspaces(limit int) (map[string]time.Time, erro
 	workspaces := map[string]time.Time{}
 	for _, meta := range metas {
 		workspaceKey := state.ResolveWorkspaceKey(meta.WorkspaceKey, meta.CWD)
-		if workspaceKey == "" {
+		if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalTeamWorkspacePath(meta.CWD) {
 			continue
 		}
 		if current, ok := workspaces[workspaceKey]; !ok || meta.UpdatedAt.After(current) {
@@ -80,7 +80,7 @@ func sessionMetaToThreadRecord(meta claudesessionstore.SessionMeta) *state.Threa
 	threadID := strings.TrimSpace(meta.ID)
 	workspaceKey := state.ResolveWorkspaceKey(meta.WorkspaceKey, meta.CWD)
 	cwd := state.ResolveWorkspaceKey(meta.CWD, workspaceKey)
-	if threadID == "" || workspaceKey == "" {
+	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalTeamWorkspacePath(cwd) {
 		return nil
 	}
 	observedPlanMode := state.PlanModeSetting("")

@@ -219,7 +219,8 @@ CREATE TABLE session (
 ('ses_archived', 'proj_b', NULL, 'archived', ?, 'Archived OpenCode session', '1.0.0', NULL, 1700000000000, 1700000500000, 1700000600000),
 ('ses_empty', 'proj_b', NULL, 'empty', '', 'Empty directory', '1.0.0', NULL, 1700000000000, 1700000600000, NULL),
 ('ses_archived_zero', 'proj_b', NULL, 'archived-zero', ?, 'Zero archived OpenCode session', '1.0.0', NULL, 1700000000000, 1700000700000, 0),
-('ses_relative', 'proj_b', NULL, 'relative', 'relative/repo', 'Relative directory', '1.0.0', NULL, 1700000000000, 1700000800000, NULL)`, repoA, repoB, repoB, repoB, repoB)
+('ses_relative', 'proj_b', NULL, 'relative', 'relative/repo', 'Relative directory', '1.0.0', NULL, 1700000000000, 1700000800000, NULL),
+('ses_team_ws', 'proj_b', NULL, 'team-ws', ?, 'Team workspace session', '1.0.0', NULL, 1700000000000, 1700000900000, NULL)`, repoA, repoB, repoB, repoB, repoB, filepath.Join(filepath.Dir(repoB), "team-workspaces", "proj_1", "role_1"))
 	if _, err := os.Stat(dbPath); err != nil {
 		t.Fatalf("stat test DB: %v", err)
 	}

@@ -237,6 +237,8 @@ INSERT INTO threads (
 		{id: "thread-probe", updatedAt: 1775710300, source: "vscode", cwd: testutil.WorkspacePath("data", "dl", "_tmp-codex-appserver-hidden"), title: "APP_SERVER_LATENCY_PROBE", archived: 0, preview: "不该出现", model: "gpt-5.5", reasoning: "low"},
 		{id: "thread-mcp", updatedAt: 1775710250, source: "mcp", cwd: testutil.WorkspacePath("data", "dl", "testgame"), title: "MCP 会话", archived: 0, preview: "不该出现", model: "gpt-5.5", reasoning: "medium"},
 		{id: "thread-cron", updatedAt: 1775710500, source: "cli", cwd: testutil.WorkspacePath("tmp", "daemon-state", "cron-repos", "runs", "inst-cron-1", "worktree"), title: "Cron 会话", archived: 0, preview: "不该出现", model: "gpt-5.5", reasoning: "medium"},
+		{id: "thread-team-ws", updatedAt: 1775710600, source: "vscode", cwd: testutil.WorkspacePath("data", "dl", ".local", "state", "codex-remote", "team-workspaces", "proj_1", "role_1"), title: "# AI 团队协作唤醒简报", archived: 0, preview: "不该出现", model: "gpt-5.5", reasoning: "medium"},
+		{id: "thread-team-wt", updatedAt: 1775710650, source: "vscode", cwd: testutil.WorkspacePath("data", "dl", ".local", "state", "codex-remote", "team-worktrees", "proj_1", "role_1"), title: "# AI 团队协作唤醒简报", archived: 0, preview: "不该出现", model: "gpt-5.5", reasoning: "medium"},
 	}
 	for _, row := range rows {
 		rolloutPath := filepath.Join(row.cwd, row.id+".jsonl")

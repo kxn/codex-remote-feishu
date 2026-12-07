@@ -20,6 +20,7 @@ type CompileOptions struct {
 	DenyEscalation     bool
 	TeamMode           bool
 	AppendSystemPrompt string
+	SessionStorageRoot string
 }
 
 type LaunchMaterial struct {
@@ -259,6 +260,24 @@ func CompileLaunchMaterial(opts CompileOptions) (LaunchMaterial, error) {
 			if err := appendJSONEntry(map[string]any{
 				"id":       disabledID,
 				"disabled": true,
+			}); err != nil {
+				return LaunchMaterial{}, err
+			}
+		}
+	}
+	if storageRoot := strings.TrimSpace(opts.SessionStorageRoot); storageRoot != "" {
+		for _, entry := range []struct {
+			id  string
+			dir string
+		}{
+			{id: "session-persistence-jsonl", dir: filepath.Join(storageRoot, "sessions")},
+			{id: "storage-json", dir: filepath.Join(storageRoot, "storages")},
+		} {
+			if err := appendJSONEntry(map[string]any{
+				"id": entry.id,
+				"config": map[string]any{
+					"root": entry.dir,
+				},
 			}); err != nil {
 				return LaunchMaterial{}, err
 			}

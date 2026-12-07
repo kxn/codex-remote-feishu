@@ -14,17 +14,18 @@ import (
 )
 
 type MaterializedBackendEnv struct {
-	Backend            string                        `json:"backend"`
-	Binary             string                        `json:"binary"`
-	Args               []string                      `json:"args,omitempty"`
-	Env                []string                      `json:"env"`
-	RemoveEnv          []string                      `json:"removeEnv,omitempty"`
-	ConfigPath         string                        `json:"configPath,omitempty"`
-	CodexRealBinary    string                        `json:"codexRealBinary,omitempty"`
-	ConfigFiles        []string                      `json:"configFiles,omitempty"`
-	StandingPromptPath string                        `json:"standingPromptPath,omitempty"`
-	ACPOptions         *acpadapter.TranslatorOptions `json:"-"`
-	DeepSeekProfile    *config.DeepSeekProfileConfig `json:"-"`
+	Backend                    string                        `json:"backend"`
+	Binary                     string                        `json:"binary"`
+	Args                       []string                      `json:"args,omitempty"`
+	Env                        []string                      `json:"env"`
+	RemoveEnv                  []string                      `json:"removeEnv,omitempty"`
+	ConfigPath                 string                        `json:"configPath,omitempty"`
+	CodexRealBinary            string                        `json:"codexRealBinary,omitempty"`
+	ConfigFiles                []string                      `json:"configFiles,omitempty"`
+	StandingPromptPath         string                        `json:"standingPromptPath,omitempty"`
+	ACPOptions                 *acpadapter.TranslatorOptions `json:"-"`
+	DeepSeekProfile            *config.DeepSeekProfileConfig `json:"-"`
+	DeepSeekSessionStorageRoot string                        `json:"deepSeekSessionStorageRoot,omitempty"`
 }
 
 // MaterializeBackendConfig isolates per-role runtime configuration strictly under roleHome
@@ -117,8 +118,17 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 				mat.Args = append(mat.Args, "-c", override)
 			}
 
-		} else if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
-			mat.Args = append(mat.Args, "--profile", prof)
+		} else {
+			if prof := strings.TrimSpace(req.LocalProf); prof != "" && prof != "default" {
+				mat.Args = append(mat.Args, "--profile", prof)
+			}
+			codexHome, isolated, err := prepareIsolatedLocalCodexHome(roleHome, os.Environ())
+			if err != nil {
+				return nil, err
+			}
+			if isolated {
+				mat.Env = append(mat.Env, "CODEX_HOME="+codexHome)
+			}
 		}
 		mat.Args = append(mat.Args, "app-server")
 

@@ -138,7 +138,7 @@ func TestRemoteRoleDMBackendMatrixE2E(t *testing.T) {
 		{"r-codex", "codex", team.ModelSourceHubDispatch, "prov-hub", "CODEX_HOME="},
 		{"r-claude", "claude", team.ModelSourceHubDispatch, "prov-claude", "ANTHROPIC_AUTH_TOKEN=sk-hub-secret"},
 		{"r-ds", "deepseek", team.ModelSourceHubDispatch, "prov-chat", config.DeepSeekProfileAPIKeyEnv + "=sk-hub-secret"},
-		{"r-agy", "antigravity", team.ModelSourceNodeLocal, "", "ANTIGRAVITY_ROLE_HOME="},
+		{"r-agy", "antigravity", team.ModelSourceNodeLocal, "", "CODEX_REMOTE_ROLE_HOME="},
 	}
 
 	for _, tc := range cases {

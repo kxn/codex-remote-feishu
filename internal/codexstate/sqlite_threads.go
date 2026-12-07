@@ -22,6 +22,10 @@ const (
 	internalProbeThreadPrefix  = "_tmp-codex-thread-latency-"
 	internalProbeAppPrefix     = "_tmp-codex-appserver-"
 	cronRepoRunPathPattern     = "%/cron-repos/runs/%"
+	teamWorkspacePathPattern   = "%/team-workspaces/%"
+	teamWorktreePathPattern    = "%/team-worktrees/%"
+	teamWorkspaceWinPattern    = "%\\team-workspaces\\%"
+	teamWorktreeWinPattern     = "%\\team-worktrees\\%"
 )
 
 type SQLiteThreadCatalogOptions struct {
@@ -89,9 +93,13 @@ WHERE archived = 0
   AND cwd NOT LIKE '%/_tmp-codex-thread-latency-%'
   AND cwd NOT LIKE '%/_tmp-codex-appserver-%'
   AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
 ORDER BY updated_at DESC, id DESC
 LIMIT ?
-`, cronRepoRunPathPattern, limit)
+`, cronRepoRunPathPattern, teamWorkspacePathPattern, teamWorktreePathPattern, teamWorkspaceWinPattern, teamWorktreeWinPattern, limit)
 		if err != nil {
 			return err
 		}
@@ -136,10 +144,14 @@ WHERE archived = 0
   AND cwd NOT LIKE '%/_tmp-codex-thread-latency-%'
   AND cwd NOT LIKE '%/_tmp-codex-appserver-%'
   AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
 GROUP BY cwd
 ORDER BY updated_at DESC, cwd ASC
 LIMIT ?
-`, cronRepoRunPathPattern, limit)
+`, cronRepoRunPathPattern, teamWorkspacePathPattern, teamWorktreePathPattern, teamWorkspaceWinPattern, teamWorktreeWinPattern, limit)
 		if err != nil {
 			return err
 		}
@@ -153,7 +165,7 @@ LIMIT ?
 				return err
 			}
 			cwd = state.ResolveWorkspaceKey(cwd)
-			if cwd == "" || internalProbeWorkspace(cwd) {
+			if cwd == "" || internalProbeWorkspace(cwd) || state.IsInternalTeamWorkspacePath(cwd) {
 				continue
 			}
 			lastUsedAt := sqlitecatalog.UnixTimestamp(updatedAt)
@@ -195,8 +207,12 @@ WHERE id = ?
   AND cwd NOT LIKE '%/_tmp-codex-thread-latency-%'
   AND cwd NOT LIKE '%/_tmp-codex-appserver-%'
   AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
 LIMIT 1
-`, threadID, cronRepoRunPathPattern)
+`, threadID, cronRepoRunPathPattern, teamWorkspacePathPattern, teamWorktreePathPattern, teamWorkspaceWinPattern, teamWorktreeWinPattern)
 		record, err := scanPersistedThread(row)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -233,8 +249,12 @@ WHERE id = ?
   AND cwd NOT LIKE '%/_tmp-codex-thread-latency-%'
   AND cwd NOT LIKE '%/_tmp-codex-appserver-%'
   AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
+  AND cwd NOT LIKE ?
 LIMIT 1
-`, threadID, cronRepoRunPathPattern)
+`, threadID, cronRepoRunPathPattern, teamWorkspacePathPattern, teamWorktreePathPattern, teamWorkspaceWinPattern, teamWorktreeWinPattern)
 		var raw string
 		switch err := row.Scan(&raw); {
 		case errors.Is(err, sql.ErrNoRows):
@@ -321,7 +341,7 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 		return nil, nil
 	}
 	cwd = strings.TrimSpace(cwd)
-	if internalProbeWorkspace(cwd) {
+	if internalProbeWorkspace(cwd) || state.IsInternalTeamWorkspacePath(cwd) {
 		return nil, nil
 	}
 	preview := strings.TrimSpace(firstUserMessage.String)

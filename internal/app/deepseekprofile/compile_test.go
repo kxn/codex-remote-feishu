@@ -143,6 +143,30 @@ func TestCompileDeepSeekAuditRegressions(t *testing.T) {
 	if !strings.Contains(matTeam.PatchYAML, `"id":"tool-subagent-control"`) {
 		t.Fatalf("team mode must disable tool-subagent-control:\n%s", matTeam.PatchYAML)
 	}
+	if strings.Contains(matTeam.PatchYAML, `"session-persistence-jsonl"`) {
+		t.Fatalf("empty SessionStorageRoot must not override session-persistence-jsonl:\n%s", matTeam.PatchYAML)
+	}
+
+	storageRoot := filepath.Join(t.TempDir(), "ds-isolated")
+	matIsolated, err := CompileLaunchMaterial(CompileOptions{
+		HomeDir:            t.TempDir(),
+		Profile:            config.BuiltInDeepSeekProfile(),
+		TeamMode:           true,
+		SessionStorageRoot: storageRoot,
+	})
+	if err != nil {
+		t.Fatalf("CompileLaunchMaterial(SessionStorageRoot): %v", err)
+	}
+	for _, want := range []string{
+		`"id":"session-persistence-jsonl"`,
+		filepath.Join(storageRoot, "sessions"),
+		`"id":"storage-json"`,
+		filepath.Join(storageRoot, "storages"),
+	} {
+		if !strings.Contains(matIsolated.PatchYAML, want) {
+			t.Fatalf("expected %q in isolated storage patch:\n%s", want, matIsolated.PatchYAML)
+		}
+	}
 	if strings.Contains(matTeam.PatchYAML, config.DeepSeekProfileAPIKeyEnv) {
 		t.Fatalf("empty APIKey must omit apiKeyEnv:\n%s", matTeam.PatchYAML)
 	}

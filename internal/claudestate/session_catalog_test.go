@@ -30,3 +30,21 @@ func TestSessionMetaToThreadRecordKeepsUnmappedObservedPermissionTruth(t *testin
 		t.Fatalf("expected unmapped observed permission to avoid fake coarse projection, got %#v", thread)
 	}
 }
+
+func TestSessionMetaToThreadRecordFiltersInternalTeamWorkspaces(t *testing.T) {
+	for _, path := range []string{
+		"/data/dl/.local/state/codex-remote/team-workspaces/proj_1/role_1",
+		"/data/dl/.local/state/codex-remote/team-worktrees/proj_1/role_1",
+	} {
+		thread := sessionMetaToThreadRecord(claudesessionstore.SessionMeta{
+			ID:           "team-thread-1",
+			Title:        "AI 团队协作唤醒简报",
+			WorkspaceKey: path,
+			CWD:          path,
+			UpdatedAt:    time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC),
+		})
+		if thread != nil {
+			t.Fatalf("expected team workspace %q to be filtered out, got %#v", path, thread)
+		}
+	}
+}

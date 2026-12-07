@@ -87,7 +87,7 @@ func nodeNativeConfig(req team.RunDispatchRequest, mat *MaterializedBackendEnv) 
 			cfg.DeepSeekEffort = mat.ACPOptions.InitialEffort
 		}
 		enabled := true
-		spec := wrapper.DeepSeekLaunchSpec{Profile: mat.DeepSeekProfile, TeamMode: &enabled, DenyEscalation: true}
+		spec := wrapper.DeepSeekLaunchSpec{Profile: mat.DeepSeekProfile, TeamMode: &enabled, DenyEscalation: true, SessionStorageRoot: mat.DeepSeekSessionStorageRoot}
 		encoded, err := json.Marshal(spec)
 		if err != nil {
 			return cfg, err

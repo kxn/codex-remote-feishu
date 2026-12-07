@@ -100,7 +100,7 @@ func (a *App) claudePromptSuggestionsEligible(resume *claudeLaunchResumeTarget) 
 	if a != nil && (a.config.DisablePromptSuggestions || strings.HasPrefix(strings.TrimSpace(a.config.InstanceID), "team-")) {
 		return false
 	}
-	if resume != nil && (resume.ForkEphemeral || strings.TrimSpace(resume.ReviewerAgent) != "") {
+	if resume != nil && (resume.Ephemeral || resume.ForkEphemeral || strings.TrimSpace(resume.ReviewerAgent) != "") {
 		return false
 	}
 	return true
@@ -130,6 +130,9 @@ func (a *App) buildClaudeChildLaunch(resume *claudeLaunchResumeTarget) ([]string
 	}
 	if resume != nil && strings.TrimSpace(resume.ThreadID) != "" {
 		args = append(args, "--resume", strings.TrimSpace(resume.ThreadID))
+	}
+	if resume != nil && (resume.Ephemeral || resume.ForkEphemeral) {
+		args = append(args, "--no-session-persistence")
 	}
 	if resume != nil && resume.ForkEphemeral {
 		args = append(args, "--fork-session")

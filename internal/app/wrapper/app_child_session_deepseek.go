@@ -27,6 +27,7 @@ type DeepSeekLaunchSpec struct {
 	TeamMode           *bool                         `json:"teamMode,omitempty"`
 	AppendSystemPrompt string                        `json:"appendSystemPrompt,omitempty"`
 	MCPServers         []acpadapter.MCPServer        `json:"mcpServers,omitempty"`
+	SessionStorageRoot string                        `json:"sessionStorageRoot,omitempty"`
 }
 
 func (a *App) launchDeepSeekChildSession(ctx context.Context, rawLogger *debuglog.RawLogger, reportProblem func(agentproto.ErrorInfo), runtime *deepseekBackendRuntime) (*childSession, error) {
@@ -140,6 +141,7 @@ func (a *App) buildDeepSeekChildLaunch() ([]string, []string, string, deepseekpr
 		DenyEscalation:     spec.DenyEscalation,
 		TeamMode:           teamMode,
 		AppendSystemPrompt: appendPrompt,
+		SessionStorageRoot: spec.SessionStorageRoot,
 	})
 	if err != nil {
 		return nil, nil, "", deepseekprofile.LaunchMaterial{}, nil, agentproto.ErrorInfoFromError(err, agentproto.ErrorInfo{

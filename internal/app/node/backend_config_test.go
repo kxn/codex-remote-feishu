@@ -26,11 +26,18 @@ func TestClaudeNodeLocalProfileUsesSharedSettingsContract(t *testing.T) {
 	t.Setenv(config.UnifiedConfigEnvPath, path)
 	t.Setenv(config.ClaudeModelEnv, "ambient-model")
 	t.Setenv(config.ClaudeDefaultHaikuModelEnv, "ambient-small-model")
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := t.TempDir()
 	req := team.RunDispatchRequest{RunID: "profile-contract", Backend: "claude", RoleHome: dir, RuntimeDir: filepath.Join(dir, "run"), WorkDir: dir, ModelSource: team.ModelSourceNodeLocal, LocalProf: "Local Claude"}
 	mat, err := MaterializeRunBackendConfig(req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, ok := envutil.Lookup(mat.Env, "CLAUDE_CONFIG_DIR"); !ok || got != filepath.Join(dir, "claude-local-home") {
+		t.Fatalf("API-token node_local Claude profile should isolate CLAUDE_CONFIG_DIR, got %q (ok=%v)", got, ok)
 	}
 	if strings.Contains(strings.Join(mat.Args, " "), "--profile") {
 		t.Fatal("Claude has no --profile flag")

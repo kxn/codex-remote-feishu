@@ -209,11 +209,45 @@ func TestClaudeBackendRuntimeRestartPlanReviewForkUsesSourceThread(t *testing.T)
 	if runtime.pendingLaunchResume.ThreadID != "parent-session-1" || runtime.pendingLaunchResume.CWD != workspaceRoot {
 		t.Fatalf("pending fork launch target = %#v, want parent-session-1 in workspace", runtime.pendingLaunchResume)
 	}
-	if !runtime.pendingLaunchResume.ForkEphemeral {
-		t.Fatalf("pending fork launch target = %#v, want ForkEphemeral", runtime.pendingLaunchResume)
+	if !runtime.pendingLaunchResume.ForkEphemeral || !runtime.pendingLaunchResume.Ephemeral {
+		t.Fatalf("pending fork launch target = %#v, want ForkEphemeral and Ephemeral", runtime.pendingLaunchResume)
 	}
 	if runtime.pendingLaunchResume.ReviewerAgent != "reviewer" {
 		t.Fatalf("pending fork launch target = %#v, want reviewer intent", runtime.pendingLaunchResume)
+	}
+}
+
+func TestClaudeBackendRuntimeStartEphemeralRequestsRestartAndMarksEphemeral(t *testing.T) {
+	workspaceRoot := t.TempDir()
+	runtime := &claudeBackendRuntime{translator: claude.NewTranslator("inst-1"), workspaceRoot: workspaceRoot}
+	command := agentproto.Command{
+		CommandID: "cmd-detour-blank",
+		Kind:      agentproto.CommandPromptSend,
+		Target: agentproto.Target{
+			ExecutionMode:        agentproto.PromptExecutionModeStartEphemeral,
+			CWD:                  workspaceRoot,
+			SurfaceBindingPolicy: agentproto.SurfaceBindingPolicyKeepSurfaceSelection,
+		},
+		Prompt: agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "quick ask"}}},
+	}
+	first, err := runtime.TranslateCommand(command)
+	if err != nil || first.Restart == nil {
+		t.Fatalf("StartEphemeral must request restart: result=%#v err=%v", first, err)
+	}
+	if err := runtime.PrepareChildRestart(command.CommandID, first.Restart.DispatchPlan, nil); err != nil {
+		t.Fatalf("PrepareChildRestart: %v", err)
+	}
+	resume := runtime.consumeLaunchResumeTarget()
+	if resume == nil || !resume.Ephemeral || resume.ForkEphemeral || resume.ThreadID != "" {
+		t.Fatalf("unexpected ephemeral resume target: %#v", resume)
+	}
+	runtime.translator.PrepareForChildLaunch(resume.ThreadID)
+	if _, err := runtime.ObserveServer([]byte(`{"type":"system","subtype":"init","session_id":"ephemeral-session-1","cwd":"` + filepath.ToSlash(workspaceRoot) + `"}`)); err != nil {
+		t.Fatalf("ObserveServer init: %v", err)
+	}
+	second, err := runtime.TranslateCommand(command)
+	if err != nil || second.Restart != nil {
+		t.Fatalf("replayed StartEphemeral command must not loop restart: result=%#v err=%v", second, err)
 	}
 }
 

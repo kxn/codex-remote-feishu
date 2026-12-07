@@ -37,6 +37,15 @@ func materializeClaudeProfile(mat *MaterializedBackendEnv, loaded config.LoadedA
 	if err != nil {
 		return err
 	}
+	if team.NormalizeModelSource(req.ModelSource) != team.ModelSourceHubDispatch {
+		claudeDir, isolated, isoErr := prepareIsolatedLocalClaudeHome(req.RoleHome, env, profile)
+		if isoErr != nil {
+			return isoErr
+		}
+		if isolated {
+			env = config.UpsertEnvValue(env, "CLAUDE_CONFIG_DIR", claudeDir)
+		}
+	}
 	mat.Env, mat.RemoveEnv = nodeEnvOverrides(os.Environ(), env)
 	if instruction := strings.TrimSpace(profile.Instruction); instruction != "" {
 		var standing []byte

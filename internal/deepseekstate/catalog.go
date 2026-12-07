@@ -228,7 +228,7 @@ func (c *ThreadCatalog) readEntry(threadID, path string, info os.FileInfo) *stat
 	}
 	cwd := strings.TrimSpace(ident.CWD)
 	workspaceKey := state.ResolveWorkspaceKey(cwd)
-	if workspaceKey == "" {
+	if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalTeamWorkspacePath(cwd) {
 		return nil
 	}
 	var title, preview string

@@ -35,6 +35,7 @@ func TestBuildClaudeChildLaunchReviewForkUsesReviewerReadOnlyContract(t *testing
 	})
 
 	assertArgPair(t, args, "--resume", "parent-session-1")
+	assertContainsArg(t, args, "--no-session-persistence")
 	assertContainsArg(t, args, "--fork-session")
 	assertArgPair(t, args, "--agent", "reviewer")
 	assertArgPairContains(t, args, "--agents", `"reviewer"`)
@@ -57,6 +58,7 @@ func TestBuildClaudeChildLaunchNormalResumeDoesNotUseReviewForkFlags(t *testing.
 
 	assertArgPair(t, args, "--resume", "parent-session-1")
 	assertContainsArg(t, args, "--allow-dangerously-skip-permissions")
+	assertNotContainsArg(t, args, "--no-session-persistence")
 	assertNotContainsArg(t, args, "--fork-session")
 	assertNotContainsArg(t, args, "--agent")
 	assertNotContainsArg(t, args, "--tools")
@@ -186,6 +188,17 @@ func TestClaudePromptSuggestionsGatingForLaunchAndInitialize(t *testing.T) {
 	if normalApp.claudePromptSuggestionsEligible(&claudeLaunchResumeTarget{ForkEphemeral: true}) {
 		t.Fatal("ForkEphemeral resume must not be eligible for prompt suggestions")
 	}
+	if normalApp.claudePromptSuggestionsEligible(&claudeLaunchResumeTarget{Ephemeral: true}) {
+		t.Fatal("Ephemeral launch must not be eligible for prompt suggestions")
+	}
+	ephemeralArgs, _ := normalApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{
+		CWD:       workspaceRoot,
+		Ephemeral: true,
+	})
+	assertContainsArg(t, ephemeralArgs, "--no-session-persistence")
+	assertNotContainsArg(t, ephemeralArgs, "--resume")
+	assertNotContainsArg(t, ephemeralArgs, "--fork-session")
+	assertNotContainsArg(t, ephemeralArgs, "--prompt-suggestions")
 
 	claudeSupportsPromptSuggestionsFn = func(string) bool { return false }
 	unsupportedArgs, _ := normalApp.buildClaudeChildLaunch(&claudeLaunchResumeTarget{ThreadID: "t-1", CWD: workspaceRoot})
