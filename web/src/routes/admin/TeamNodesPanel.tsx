@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   formatError,
   requestJSON,
@@ -43,7 +43,11 @@ export function TeamNodesPanel({ onNodesChanged }: TeamNodesPanelProps) {
   const [expandedNodeID, setExpandedNodeID] = useState<string>("");
   const [debugByNode, setDebugByNode] = useState<Record<string, NodeDebugState>>({});
 
-  const loadAll = useCallback(async () => {
+  const [actionBusy, setActionBusy] = useState("");
+  const onNodesChangedRef = useRef(onNodesChanged);
+  onNodesChangedRef.current = onNodesChanged;
+
+  const loadAll = useCallback(async (notifyParent = false) => {
     setLoading(true);
     try {
       const [nodesRes, statsRes] = await Promise.all([
@@ -56,6 +60,9 @@ export function TeamNodesPanel({ onNodesChanged }: TeamNodesPanelProps) {
       if (statsRes) {
         setExchangeStats(statsRes);
       }
+      if (notifyParent) {
+        await onNodesChangedRef.current?.();
+      }
     } catch (error) {
       setNotice({ tone: "danger", message: formatError(error) });
     } finally {
@@ -64,7 +71,7 @@ export function TeamNodesPanel({ onNodesChanged }: TeamNodesPanelProps) {
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(false);
   }, [loadAll]);
 
   async function handleGeneratePairingToken() {
@@ -201,7 +208,7 @@ export function TeamNodesPanel({ onNodesChanged }: TeamNodesPanelProps) {
               className="secondary-button"
               disabled={busy !== ""}
               type="button"
-              onClick={() => void loadAll()}
+              onClick={() => void loadAll(true)}
             >
               刷新
             </button>

@@ -204,7 +204,7 @@ LIMIT ?
 				return err
 			}
 			workspaceKey := resolveAntigravityWorkspaceKey(workspaceURIs)
-			if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
+			if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalProbeWorkspacePath(workspaceKey) {
 				continue
 			}
 			lastUsedAt := parseAntigravityTimestamp(rawModified)
@@ -326,7 +326,7 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 	}
 	threadID = strings.TrimSpace(threadID)
 	workspaceKey := resolveAntigravityWorkspaceKey(workspaceURIs)
-	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
+	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalProbeWorkspacePath(workspaceKey) {
 		return nil, nil
 	}
 	title = strings.TrimSpace(title)

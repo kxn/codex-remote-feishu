@@ -828,4 +828,32 @@ describe("CodexProfileSection", () => {
     expect(await screen.findByText(/删除没有完成/)).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("merges provider extraModels into model selector options", async () => {
+    const user = userEvent.setup();
+    installMockFetch({});
+    render(
+      <CodexProfileSection
+        profiles={[makeCodexProfile()]}
+        loadError=""
+        modelProviders={[
+          makeModelProvider({
+            id: "mp_codex_extra",
+            name: "Codex Extra",
+            protocol: "openai_responses",
+            extraModels: ["codex-extra-alpha", "codex-extra-beta"],
+          }),
+        ]}
+        setProfiles={() => {}}
+        onReload={async () => {}}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_codex_extra");
+    await user.click(screen.getByRole("button", { name: "展开主模型列表" }));
+
+    expect(await screen.findByText("codex-extra-alpha")).toBeInTheDocument();
+    expect(screen.getByText("codex-extra-beta")).toBeInTheDocument();
+  });
 });

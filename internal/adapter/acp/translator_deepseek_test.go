@@ -544,10 +544,35 @@ func TestDeepSeekTranslatorAuditRegressions(t *testing.T) {
 		InitialModel: "deepseek-v4-flash",
 	})
 
-	// 1. Fresh instance /model does not return empty silent result.
+	// 1. Fresh instance /model triggers a lightweight session/new catalog probe.
 	freshModelRes, err := tr.TranslateCommand(agentproto.Command{CommandID: "cmd-fresh-model", Kind: agentproto.CommandModelList})
-	if err != nil || len(freshModelRes.Events) != 1 || freshModelRes.Events[0].ModelCatalog == nil || !freshModelRes.Events[0].ModelCatalog.Unsupported {
-		t.Fatalf("expected unsupported ModelCatalog snapshot on fresh instance, got %#v err=%v", freshModelRes, err)
+	if err != nil || len(freshModelRes.Events) != 0 || len(freshModelRes.OutboundToChild) != 1 {
+		t.Fatalf("expected fresh DeepSeek model.list to emit session/new catalog probe, got %#v err=%v", freshModelRes, err)
+	}
+	probeReq := decodeJSONFrame(t, freshModelRes.OutboundToChild[0])
+	if probeReq["method"] != "session/new" {
+		t.Fatalf("expected session/new probe, got %#v", probeReq)
+	}
+	// Concurrent model.list while probe is in-flight is deduplicated.
+	dupRes, err := tr.TranslateCommand(agentproto.Command{CommandID: "cmd-fresh-model-dup", Kind: agentproto.CommandModelList})
+	if err != nil || len(dupRes.Events) != 0 || len(dupRes.OutboundToChild) != 0 {
+		t.Fatalf("expected duplicate probe to be suppressed, got %#v err=%v", dupRes, err)
+	}
+	probeRespBytes, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      probeReq["id"],
+		"result":  deepseekRealSessionNewPayload("dsh-probe-1"),
+	})
+	probeReady, err := tr.ObserveServer(append(probeRespBytes, '\n'))
+	if err != nil {
+		t.Fatalf("ObserveServer(probe): %v", err)
+	}
+	assertEventKinds(t, probeReady.Events, agentproto.EventModelCatalogUpdated)
+	if len(probeReady.OutboundToChild) != 1 || decodeJSONFrame(t, probeReady.OutboundToChild[0])["method"] != "session/close" {
+		t.Fatalf("expected session/close after DeepSeek catalog probe, got %#v", probeReady.OutboundToChild)
+	}
+	if tr.currentSessionID != "" || len(tr.sessions) != 0 {
+		t.Fatalf("DeepSeek catalog probe must not pollute active sessions: current=%q sessions=%d", tr.currentSessionID, len(tr.sessions))
 	}
 
 	// Open session via session/new.

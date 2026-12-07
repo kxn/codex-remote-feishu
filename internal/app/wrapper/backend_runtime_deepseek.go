@@ -8,6 +8,7 @@ import (
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 )
 
@@ -18,10 +19,13 @@ type deepseekBackendRuntime struct {
 }
 
 func newDeepSeekBackendRuntime(cfg Config) *deepseekBackendRuntime {
+	probeDir := state.InternalCatalogProbeWorkspaceDir()
+	_ = os.MkdirAll(probeDir, 0o700)
 	return &deepseekBackendRuntime{
 		opencodeBackendRuntime: &opencodeBackendRuntime{
 			translator: acpadapter.NewTranslatorWithOptions(cfg.InstanceID, cfg.WorkspaceRoot, acpadapter.TranslatorOptions{
 				Dialect:       acpadapter.DialectDeepSeek,
+				ProbeCWD:      probeDir,
 				InitialModel:  strings.TrimSpace(cfg.DeepSeekModel),
 				InitialEffort: strings.TrimSpace(cfg.DeepSeekEffort),
 			}),

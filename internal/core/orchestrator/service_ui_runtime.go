@@ -150,6 +150,23 @@ type activeWorkspacePageRecord struct {
 	ExpiresAt   time.Time
 }
 
+type activeConfigPageRecord struct {
+	TrackingKey             string
+	CommandID               string
+	MessageID               string
+	FromMenu                bool
+	MenuFlowID              string
+	CatalogFamilyID         string
+	CatalogVariantID        string
+	CatalogBackend          agentproto.Backend
+	FormCursor              int
+	FormDefaultValue        string
+	AttachedInstanceID      string
+	LastRenderedFingerprint string
+	CreatedAt               time.Time
+	ExpiresAt               time.Time
+}
+
 type activePathPickerRecord struct {
 	PickerID        string
 	MessageID       string
@@ -189,6 +206,7 @@ type surfaceUIRuntimeRecord struct {
 	ActivePathPicker       *activePathPickerRecord
 	ActivePlanProposal     *activePlanProposalRecord
 	ActiveWorkspacePage    *activeWorkspacePageRecord
+	ActiveConfigPage       *activeConfigPageRecord
 }
 
 type SurfaceUIRuntimeSummary struct {
@@ -408,6 +426,30 @@ func (s *Service) clearSurfaceWorkspacePage(surface *state.SurfaceConsoleRecord)
 	if runtime.ActiveOwnerCardFlow != nil && runtime.ActiveOwnerCardFlow.Kind == ownerCardFlowKindWorkspacePage {
 		runtime.ActiveOwnerCardFlow = nil
 	}
+}
+
+func (s *Service) activeConfigPage(surface *state.SurfaceConsoleRecord) *activeConfigPageRecord {
+	runtime := s.surfaceUIRuntimeState(surface)
+	if runtime == nil {
+		return nil
+	}
+	return runtime.ActiveConfigPage
+}
+
+func (s *Service) setActiveConfigPage(surface *state.SurfaceConsoleRecord, record *activeConfigPageRecord) {
+	runtime := s.ensureSurfaceUIRuntime(surface)
+	if runtime == nil {
+		return
+	}
+	runtime.ActiveConfigPage = record
+}
+
+func (s *Service) clearSurfaceConfigPage(surface *state.SurfaceConsoleRecord) {
+	runtime := s.surfaceUIRuntimeState(surface)
+	if runtime == nil {
+		return
+	}
+	runtime.ActiveConfigPage = nil
 }
 
 func (s *Service) SurfaceUIRuntimeSummary(surfaceID string) SurfaceUIRuntimeSummary {

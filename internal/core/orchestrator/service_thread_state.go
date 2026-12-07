@@ -91,6 +91,17 @@ func (s *Service) applyThreadSettingsUpdate(instanceID string, event agentproto.
 	if inst == nil {
 		return nil
 	}
+	if event.ThreadSettings == nil &&
+		strings.TrimSpace(event.Model) == "" &&
+		strings.TrimSpace(event.ReasoningEffort) == "" &&
+		strings.TrimSpace(event.AccessMode) == "" &&
+		strings.TrimSpace(event.PlanMode) != "" {
+		if threadID := strings.TrimSpace(event.ThreadID); threadID != "" {
+			thread := s.ensureThread(inst, threadID)
+			applyObservedPlanMode(thread, event.PlanMode)
+		}
+		return nil
+	}
 	update := agentproto.NormalizeThreadSettingsUpdate(event.ThreadSettings)
 	if update == nil {
 		update = agentproto.NormalizeThreadSettingsUpdate(&agentproto.ThreadSettingsUpdate{

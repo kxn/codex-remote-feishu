@@ -100,12 +100,14 @@ export function AntigravityProfileSection(
     startCreateBlank,
   } = editor;
 
-  const loadModels = useCallback(async () => {
+  const loadModels = useCallback(async (forceRefresh = false) => {
     setModelsLoading(true);
     setModelsError("");
     try {
       const res = await requestJSON<AntigravityModelsResponse>(
-        "/api/admin/antigravity/models",
+        forceRefresh
+          ? "/api/admin/antigravity/models?refresh=1"
+          : "/api/admin/antigravity/models",
       );
       setModelsAvailable(Boolean(res.available));
       setDefaultModel(res.defaultModel?.trim() || "");
@@ -124,7 +126,7 @@ export function AntigravityProfileSection(
   }, []);
 
   useEffect(() => {
-    void loadModels();
+    void loadModels(false);
   }, [loadModels]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -272,7 +274,7 @@ export function AntigravityProfileSection(
           onCancelCreate: cancelCreate,
           onDeleteTargetChange: (id) => void handleStartDelete(id),
           onDraftChange: setDraft,
-          onReloadModels: () => void loadModels(),
+          onReloadModels: () => void loadModels(true),
           onSave: (event) => void handleSave(event),
           onStartCreate: startCreateBlank,
         })}

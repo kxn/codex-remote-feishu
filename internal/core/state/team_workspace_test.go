@@ -26,3 +26,27 @@ func TestIsInternalTeamWorkspacePath(t *testing.T) {
 		})
 	}
 }
+
+func TestIsInternalProbeWorkspacePath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "empty", path: "", want: false},
+		{name: "normal workspace", path: "/tmp/workspace/demo", want: false},
+		{name: "catalog probe dir", path: "/tmp/codex-remote-catalog-probe", want: true},
+		{name: "catalog probe subdir", path: "/tmp/codex-remote-catalog-probe/sub", want: true},
+		{name: "catalog probe windows", path: `C:\Users\alice\AppData\Local\Temp\Codex-Remote-Catalog-Probe`, want: true},
+		{name: "probe prefix", path: "/tmp/codex-remote-probe-1234", want: true},
+		{name: "unrelated substring", path: "/tmp/my-codex-remote-catalog-probe-notes", want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsInternalProbeWorkspacePath(tc.path); got != tc.want {
+				t.Fatalf("IsInternalProbeWorkspacePath(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}

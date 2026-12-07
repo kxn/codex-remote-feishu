@@ -164,7 +164,7 @@ LIMIT ?
 				return err
 			}
 			workspaceKey := resolveOpenCodeWorkspacePath(directory, worktree.String)
-			if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
+			if workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalProbeWorkspacePath(workspaceKey) {
 				continue
 			}
 			lastUsedAt := sqlitecatalog.UnixTimestamp(updatedAt)
@@ -262,7 +262,7 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 	}
 	threadID = strings.TrimSpace(threadID)
 	workspaceKey := resolveOpenCodeWorkspacePath(directory, worktree.String)
-	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) {
+	if threadID == "" || workspaceKey == "" || state.IsInternalTeamWorkspacePath(workspaceKey) || state.IsInternalProbeWorkspacePath(workspaceKey) {
 		return nil, nil
 	}
 	title = strings.TrimSpace(title)

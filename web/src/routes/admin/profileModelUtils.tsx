@@ -86,6 +86,39 @@ export function DiscoverModelsButton({
   );
 }
 
+export function mergeModelOptions(
+  discovered: ModelOption[],
+  extraModels?: string[],
+): ModelOption[] {
+  const seen = new Set<string>();
+  const out: ModelOption[] = [];
+  for (const item of discovered) {
+    const id = item.id.trim();
+    if (!id) {
+      continue;
+    }
+    const key = id.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push({ ...item, id });
+  }
+  for (const raw of extraModels ?? []) {
+    const id = raw.trim();
+    if (!id) {
+      continue;
+    }
+    const key = id.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push({ id });
+  }
+  return out;
+}
+
 export function ModelCardMatchHint({
   model,
   modelCards,

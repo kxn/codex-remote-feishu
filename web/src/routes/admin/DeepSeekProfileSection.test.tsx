@@ -375,4 +375,28 @@ describe("DeepSeekProfileSection", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("merges provider extraModels into model selector options", async () => {
+    const user = userEvent.setup();
+    installMockFetch({});
+    render(
+      <Harness
+        initialProviders={[
+          makeModelProvider({
+            id: "mp_ds_extra",
+            name: "DeepSeek Extra",
+            protocol: "openai_chat",
+            extraModels: ["ds-extra-alpha", "ds-extra-beta"],
+          }),
+        ]}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "新增 DeepSeek 配置" }));
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_ds_extra");
+    await user.click(screen.getByRole("button", { name: "展开主模型列表" }));
+
+    expect(await screen.findByText("ds-extra-alpha")).toBeInTheDocument();
+    expect(screen.getByText("ds-extra-beta")).toBeInTheDocument();
+  });
 });

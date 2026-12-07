@@ -48,6 +48,7 @@ import {
 } from "./ProfileEditorShared";
 import {
   DiscoverModelsButton,
+  mergeModelOptions,
   ModelCardMatchHint,
   useModelDiscovery,
 } from "./profileModelUtils";
@@ -555,6 +556,13 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
   }
 
   const isProviderMode = draft.sourceMode === "provider";
+  const selectedProvider = isProviderMode
+    ? modelProviders.find((item) => item.id === draft.providerId)
+    : undefined;
+  const modelOptions = mergeModelOptions(
+    discoveredOptions,
+    selectedProvider?.extraModels,
+  );
   const isNativeDerivedMode = draft.sourceMode === "native";
   const isLegacyInlineMode = draft.sourceMode === "inline";
   const providerType = normalizeProviderType(draft.providerType);
@@ -775,7 +783,7 @@ function renderDeepSeekProfileDetailCard(props: DeepSeekDetailCardProps) {
             id="deepseek-main-model"
             label="主模型"
             modelCards={modelCards}
-            options={discoveredOptions}
+            options={modelOptions}
             placeholder={
               isNativeDerivedMode
                 ? "可留空沿用 dsh 默认模型，或指定固定模型"

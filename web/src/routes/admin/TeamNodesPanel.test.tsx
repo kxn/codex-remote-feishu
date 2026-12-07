@@ -110,4 +110,33 @@ describe("TeamNodesPanel", () => {
     expect(await screen.findByText(/已清理 3 个过期文件/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === "POST" && c.path === "/api/admin/exchange/gc")).toBe(true);
   });
+
+  it("notifies parent via onNodesChanged when clicking 刷新 button", async () => {
+    const user = userEvent.setup();
+    const onNodesChanged = vi.fn(async () => {});
+    const { calls } = installMockFetch({
+      "/api/admin/nodes": {
+        body: {
+          nodeHubEnabled: true,
+          baseURL: "https://hub.example.com",
+          nodes: [],
+        },
+      },
+      "/api/admin/exchange/stats": {
+        body: {
+          blobCount: 0,
+          totalBytes: 0,
+          gcExpiredThresholdSeconds: 86400,
+        },
+      },
+    });
+
+    render(<TeamNodesPanel onNodesChanged={onNodesChanged} />);
+    await screen.findByRole("button", { name: "刷新" });
+    expect(onNodesChanged).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(onNodesChanged).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c.method === "GET" && c.path === "/api/admin/nodes")).toHaveLength(2);
+  });
 });

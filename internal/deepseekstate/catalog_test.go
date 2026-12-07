@@ -42,6 +42,9 @@ func TestThreadCatalogReadsProjCacheSessionsGracefully(t *testing.T) {
 	teamWS := filepath.Join(home, "team-workspaces", "proj_1", "role_1")
 	_ = os.MkdirAll(teamWS, 0o755)
 	writeSess("sess-team", teamWS, "AI 团队协作唤醒简报", "brief", "", 1700004000000, now)
+	probeWS := filepath.Join(home, "codex-remote-catalog-probe")
+	_ = os.MkdirAll(probeWS, 0o755)
+	writeSess("sess-probe", probeWS, "Catalog Probe", "probe", "", 1700005000000, now)
 	_ = os.WriteFile(filepath.Join(sessionsDir, "corrupt.json"), []byte("{not json"), 0o600)
 
 	cat := NewDefaultThreadCatalog("", CatalogOptions{HomeDir: home})

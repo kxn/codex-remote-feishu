@@ -550,11 +550,13 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		return s.filterEventsForSurfaceVisibility(append(preface, s.threadFocusEvents(instanceID, event.ThreadID)...))
 	case agentproto.EventConfigObserved:
 		s.observeConfig(inst, event.ThreadID, event.CWD, event.ConfigScope, event.Model, event.ReasoningEffort, event.AccessMode, event.PlanMode, event.ObservedPermission)
-		return s.filterEventsForSurfaceVisibility(preface)
+		refreshEvents := s.refreshOpenConfigPagesForInstance(inst, false)
+		return s.filterEventsForSurfaceVisibility(append(preface, refreshEvents...))
 	case agentproto.EventModelCatalogUpdated:
 		s.applyModelCatalogUpdated(inst, event)
 		driftEvents := s.reconcileSurfacesOnModelCatalogUpdated(inst)
-		return s.filterEventsForSurfaceVisibility(append(preface, driftEvents...))
+		refreshEvents := s.refreshOpenConfigPagesForInstance(inst, true)
+		return s.filterEventsForSurfaceVisibility(append(append(preface, driftEvents...), refreshEvents...))
 	case agentproto.EventThreadDiscovered:
 		s.maybePromoteWorkspaceRoot(inst, event.CWD)
 		thread := s.ensureThread(inst, event.ThreadID)
@@ -633,7 +635,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 	case agentproto.EventThreadGoalCommandResult:
 		return s.filterEventsForSurfaceVisibility(append(preface, s.applyGoalCommandResult(instanceID, event)...))
 	case agentproto.EventThreadSettingsUpdated:
-		return s.filterEventsForSurfaceVisibility(append(preface, s.applyThreadSettingsUpdate(instanceID, event)...))
+		threadEvents := s.applyThreadSettingsUpdate(instanceID, event)
+		refreshEvents := s.refreshOpenConfigPagesForInstance(inst, false)
+		return s.filterEventsForSurfaceVisibility(append(append(preface, threadEvents...), refreshEvents...))
 	case agentproto.EventCapabilityStateUpdated:
 		return s.filterEventsForSurfaceVisibility(append(preface, s.applyCapabilityStateUpdate(instanceID, event)...))
 	case agentproto.EventThreadsSnapshot:

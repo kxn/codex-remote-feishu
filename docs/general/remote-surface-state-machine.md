@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: 记录远程面状态、团队共用原生执行、目录隔离与迁移、快照引用生命周期及有界续接；保持连接、队列和源发布一致性。
+> Updated: `2026-12-08`
+> Summary: 记录远程面状态、ACP 按需探测与动态参数传播、团队共用原生执行、目录隔离与迁移、快照引用生命周期及有界续接；保持连接、队列和源发布一致性。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -13,6 +13,12 @@
 2026-08-13 #887 补充：detached review 不再把普通聊天框输入自动路由到 review thread。ready 结果卡显式提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`；只有第一个动作会开启一次性纯文字 capture，其他普通文字、图片、文件均被 Review overlay gate 拦截。
 
 ## 1. 文档定位
+
+2026-12-08 补充（全 Harness 动态参数探测与状态传播）：
+1. ACP `CommandModelList` 在无已打开 session 且无缓存目录时，对启用 `probeCWD` 的后端（Antigravity `agy` / DeepSeek `dsh`）通过临时 `session/new` 在专用隔离目录 `codex-remote-catalog-probe` 探测模型与 `configOptions` 列表后立即 `session/close` 清理临时会话，并以 `EventModelCatalogUpdated` 上报（探测报错降级为 catalog `ErrorMessage` 而不是全局 `EventSystemError`）；`codexstate`、`claudestate`、`antigravitystate`、`opencodestate`、`deepseekstate` 五套本地目录/工作区索引统一过滤该探测目录；`ResetForChildRestart()` 清空 `lastModelCatalog` 缓存。
+2. ACP 参数传播补齐：`session/set_config_option` 不再因不缓存全量 catalog 而跳过 OpenCode 的 `EventModelCatalogUpdated`/`EventThreadSettingsUpdated` 发射；`session/load` 完成与 history hydration 期间的 `config_option_update` / `current_mode_update` 会补发对应 `EventModelCatalogUpdated` 与 `EventThreadSettingsUpdated`（`thought_level` 选项清空时同步清空 `ModelSupportedEfforts`）；仅包含 `PlanMode` 变更的 `EventThreadSettingsUpdated` 保留既有 `thread.ThreadSettings`（不清空已观察的模型/推理强度）。
+3. `/reasoning` 在支持 `ModelCatalog` 的后端上同步下发 `CommandModelList`；当 `EffectiveModel == ""` 时（OpenCode 除外，仍要求观察到具体 session 模型），`modelReasoningCommandOptions` 与 `/reasoning <effort>` 校验可读取 catalog 的 `IsDefault` 模型支持的推理强度，且不把该默认值注入 `resolveFrozenPromptOverride.Model`。
+4. Web 管理端：`GET /api/admin/antigravity/models` 支持 `?refresh=1|true` 绕过 60 秒缓存，前端“刷新可用模型”按钮固定携带 `?refresh=1`；`TeamNodesPanel` 手动刷新节点后通知父组件同步远端本地配置选项；Codex/Claude/OpenCode/DeepSeek Profile 编辑器在“模型提供方”模式下将 `provider.extraModels` 并入模型选择下拉列表。
 
 2026-12-05 补充（团队执行统一与恢复审计）：Hub wrapper 与 Edge 共用 NativeSession；子进程 exit 0 和 assistant 消息完成不足以判定 turn 完成。缺失真实终态按明确协议错误保留会话/产物并对同 inbox 有界续接，不释放后重放未知工具动作。默认工作区统一串行角色与隔离任务作用域；旧远端共享目录完整复制至各项目副本、保留原目录，仅迁移一次。当前 Seed 按项目引用保活，旧 Seed 最后释放后重新起算 24 小时；历史缺包可从权威源自动重建，缓存可用时继续运行。具体合同及兼容边界见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 

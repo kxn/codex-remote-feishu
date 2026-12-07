@@ -301,34 +301,40 @@ func (t *Translator) translateThreadHistoryRead(command agentproto.Command) (Res
 func (t *Translator) translateModelList(command agentproto.Command) (Result, error) {
 	session := t.sessions[t.currentSessionID]
 	event, ok := modelCatalogEventForConfigOptions(t.dialect, session, command.CommandID)
+	if !ok || event.ModelCatalog == nil {
+		event, ok = t.anySessionWithModelCatalog(command.CommandID)
+	}
 	if ok && event.ModelCatalog != nil {
 		t.cacheModelCatalogEvent(event)
 		event.ModelCatalog.IncludeHidden = command.ModelList.IncludeHidden
 		return Result{Events: []agentproto.Event{event}}, nil
 	}
 	if t.cachesModelCatalog() {
-		if t.lastModelCatalog == nil {
-			if t.isDeepSeek() {
-				return Result{Events: []agentproto.Event{{
-					Kind:      agentproto.EventModelCatalogUpdated,
-					CommandID: command.CommandID,
-					ModelCatalog: &agentproto.ModelCatalogSnapshot{
-						IncludeHidden: command.ModelList.IncludeHidden,
-						Unsupported:   true,
-						ErrorMessage:  "DeepSeek Harness 尚未建立会话，发送首条消息或恢复会话后会自动加载模型列表。",
-						RefreshedAt:   time.Now().UTC(),
-					},
-				}}}, nil
-			}
-			return Result{}, nil
+		if t.lastModelCatalog != nil {
+			cached := agentproto.CloneModelCatalogSnapshot(t.lastModelCatalog)
+			cached.IncludeHidden = command.ModelList.IncludeHidden
+			cached.RefreshedAt = time.Now().UTC()
+			return Result{Events: []agentproto.Event{{
+				Kind:         agentproto.EventModelCatalogUpdated,
+				CommandID:    command.CommandID,
+				ModelCatalog: cached,
+			}}}, nil
 		}
-		cached := agentproto.CloneModelCatalogSnapshot(t.lastModelCatalog)
-		cached.IncludeHidden = command.ModelList.IncludeHidden
-		cached.RefreshedAt = time.Now().UTC()
+		if t.canProbeModelCatalog() {
+			if t.hasPendingCatalogProbe() {
+				return Result{}, nil
+			}
+			return t.startCatalogProbe(command)
+		}
 		return Result{Events: []agentproto.Event{{
-			Kind:         agentproto.EventModelCatalogUpdated,
-			CommandID:    command.CommandID,
-			ModelCatalog: cached,
+			Kind:      agentproto.EventModelCatalogUpdated,
+			CommandID: command.CommandID,
+			ModelCatalog: &agentproto.ModelCatalogSnapshot{
+				IncludeHidden: command.ModelList.IncludeHidden,
+				Unsupported:   true,
+				ErrorMessage:  fmt.Sprintf("%s 尚未建立会话，发送首条消息或恢复会话后会自动加载模型列表。", t.dialectLabel()),
+				RefreshedAt:   time.Now().UTC(),
+			},
 		}}}, nil
 	}
 	event = agentproto.Event{

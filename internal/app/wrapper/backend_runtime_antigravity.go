@@ -2,6 +2,7 @@ package wrapper
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
@@ -21,10 +22,13 @@ func newAntigravityBackendRuntime(cfg Config) *antigravityBackendRuntime {
 	if promptMode == config.AntigravityPromptInjectionAppend {
 		appendPrompt = strings.TrimSpace(cfg.AntigravityAppendPrompt)
 	}
+	probeDir := state.InternalCatalogProbeWorkspaceDir()
+	_ = os.MkdirAll(probeDir, 0o700)
 	return &antigravityBackendRuntime{
 		opencodeBackendRuntime: &opencodeBackendRuntime{
 			translator: acpadapter.NewTranslatorWithOptions(cfg.InstanceID, cfg.WorkspaceRoot, acpadapter.TranslatorOptions{
 				Dialect:             acpadapter.DialectAntigravity,
+				ProbeCWD:            probeDir,
 				PromptInjectionMode: promptMode,
 				AppendSystemPrompt:  appendPrompt,
 				InitialModel:        strings.TrimSpace(cfg.AntigravityModel),

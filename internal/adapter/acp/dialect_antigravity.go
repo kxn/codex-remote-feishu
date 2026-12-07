@@ -27,6 +27,7 @@ const antigravityReadOnlyReviewSystemPrompt = "STRICT READ-ONLY CODE REVIEW MODE
 // TranslatorOptions configures dialect and launch-time defaults on an ACP Translator.
 type TranslatorOptions struct {
 	Dialect             Dialect
+	ProbeCWD            string
 	PromptInjectionMode string
 	AppendSystemPrompt  string
 	InitialProvider     string
@@ -322,12 +323,16 @@ func refreshModelSupportedEfforts(dialect Dialect, session *sessionState, mergeL
 		return
 	}
 	currentModel := strings.TrimSpace(session.CurrentModel)
-	if currentModel == "" || len(session.EffortOptions) == 0 || session.ModelSupportedEfforts == nil {
+	if currentModel == "" || session.ModelSupportedEfforts == nil {
 		return
 	}
 	canonical := canonicalModelOptionValue(currentModel, session.ModelOptions)
 	if canonical == "" {
 		canonical = currentModel
+	}
+	if len(session.EffortOptions) == 0 {
+		delete(session.ModelSupportedEfforts, canonical)
+		return
 	}
 	cloned := make([]reasoningEffortOption, len(session.EffortOptions))
 	copy(cloned, session.EffortOptions)

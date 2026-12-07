@@ -579,4 +579,32 @@ describe("ClaudeProfileSection", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("merges provider extraModels into model selector options", async () => {
+    const user = userEvent.setup();
+    installMockFetch({});
+    render(
+      <ClaudeProfileSection
+        profiles={[makeClaudeProfile()]}
+        loadError=""
+        modelProviders={[
+          makeModelProvider({
+            id: "mp_claude_extra",
+            name: "Claude Extra",
+            protocol: "anthropic_messages",
+            extraModels: ["claude-extra-alpha", "claude-extra-beta"],
+          }),
+        ]}
+        setProfiles={() => {}}
+        onReload={async () => {}}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    await user.selectOptions(screen.getByLabelText("模型提供方"), "mp_claude_extra");
+    await user.click(screen.getByRole("button", { name: "展开主模型列表" }));
+
+    expect(await screen.findByText("claude-extra-alpha")).toBeInTheDocument();
+    expect(screen.getByText("claude-extra-beta")).toBeInTheDocument();
+  });
 });

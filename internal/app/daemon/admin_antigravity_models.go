@@ -60,10 +60,13 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	refreshParam := strings.TrimSpace(r.URL.Query().Get("refresh"))
+	forceRefresh := strings.EqualFold(refreshParam, "1") || strings.EqualFold(refreshParam, "true")
+
 	now := time.Now().UTC()
 	a.admin.antigravityModelsMu.Lock()
 	cached := a.admin.antigravityModelsCache
-	if cached != nil && cached.binaryPath == binaryPath && now.Sub(cached.fetchedAt) < antigravityModelsCacheTTL {
+	if !forceRefresh && cached != nil && cached.binaryPath == binaryPath && now.Sub(cached.fetchedAt) < antigravityModelsCacheTTL {
 		resp := cached.response
 		a.admin.antigravityModelsMu.Unlock()
 		writeJSON(w, http.StatusOK, resp)

@@ -169,14 +169,20 @@ func (s *Service) openConfigCommandPageForAction(surface *state.SurfaceConsoleRe
 	if view.Config == nil {
 		return nil
 	}
-	events := []eventcontract.Event{s.configPageEventFromCatalogView(surface, view)}
-	if strings.TrimSpace(view.Config.CommandID) == control.FeishuCommandModel {
+	page := s.buildConfigPageFromCatalogView(surface, view)
+	s.trackOpenConfigPage(surface, action, view, &page)
+	events := []eventcontract.Event{s.pageEvent(surface, page)}
+	switch strings.TrimSpace(view.Config.CommandID) {
+	case control.FeishuCommandModel, control.FeishuCommandReasoning:
 		events = append(events, s.modelCatalogRefreshEvents(surface)...)
 	}
 	return events
 }
 
 func (s *Service) inlineCommandCardEvents(surface *state.SurfaceConsoleRecord, action control.Action, cardState control.FeishuCatalogConfigView, extra ...eventcontract.Event) []eventcontract.Event {
+	if cardState.Sealed {
+		s.clearSurfaceConfigPage(surface)
+	}
 	view := s.buildCommandConfigViewForAction(surface, action, cardState)
 	events := []eventcontract.Event{s.configPageEventFromCatalogView(surface, view)}
 	return append(events, extra...)
@@ -797,6 +803,11 @@ func (s *Service) handleReasoningCommand(surface *state.SurfaceConsoleRecord, ac
 	reasoningWarning := ""
 	if len(parts) == 2 {
 		currentModel := s.resolveNextPromptSummary(inst, surface, "", "", state.ModelConfigRecord{}).EffectiveModel
+		if strings.TrimSpace(currentModel) == "" && agentproto.NormalizeBackend(backend) != agentproto.BackendOpenCode {
+			if entry, ok := defaultCatalogModelEntry(inst); ok {
+				currentModel = entry.Model
+			}
+		}
 		validation := s.validateReasoningEffortForPromptModel(inst, backend, currentModel, parts[1])
 		if validation.Support == modelReasoningUnsupported {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{

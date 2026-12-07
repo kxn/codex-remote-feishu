@@ -119,24 +119,34 @@ func (s *Service) modelReasoningCommandOptions(surface *state.SurfaceConsoleReco
 	}
 	model = strings.TrimSpace(model)
 	openCode := backend == agentproto.BackendOpenCode
+	var (
+		entry agentproto.ModelCatalogEntry
+		found bool
+	)
 	if model == "" {
 		if openCode {
 			return modelReasoningAutomaticOptions(), "info", "当前 OpenCode session 还没有观察到模型；暂时不能修改推理强度。"
 		}
-		return modelReasoningAutomaticOptions(), "info", "当前模型尚未明确；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
-	}
-	if modelReasoningCatalogUnavailable(inst) {
-		if openCode {
-			return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+		if fallbackEntry, ok := defaultCatalogModelEntry(inst); ok {
+			entry = fallbackEntry
+			found = true
+		} else {
+			return modelReasoningAutomaticOptions(), "info", "当前模型尚未明确；卡片只提供自动，若确定底层支持，可手动发送 /reasoning <effort>。"
 		}
-		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
-	}
-	entry, found := modelCatalogEntryForModel(inst, model)
-	if !found {
-		if openCode {
-			return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+	} else {
+		if modelReasoningCatalogUnavailable(inst) {
+			if openCode {
+				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+			}
+			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
 		}
-		return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
+		entry, found = modelCatalogEntryForModel(inst, model)
+		if !found {
+			if openCode {
+				return modelReasoningAutomaticOptions(), "info", openCodeReasoningLookupStatusText(inst, model)
+			}
+			return modelReasoningAutomaticOptions(), "info", modelReasoningLookupStatusText(inst, backend, model)
+		}
 	}
 	efforts := modelReasoningSupportedEfforts(entry)
 	if len(efforts) == 0 {
@@ -311,6 +321,22 @@ func (s *Service) checkModelReasoningSupport(inst *state.InstanceRecord, backend
 	validation.Support = modelReasoningUnsupported
 	validation.Detail = "当前模型不支持这个推理强度。"
 	return validation
+}
+
+func defaultCatalogModelEntry(inst *state.InstanceRecord) (agentproto.ModelCatalogEntry, bool) {
+	if modelReasoningCatalogUnavailable(inst) {
+		return agentproto.ModelCatalogEntry{}, false
+	}
+	for _, entry := range inst.ModelCatalog.Entries {
+		model := strings.TrimSpace(entry.Model)
+		if model == "" || entry.Hidden || !entry.IsDefault {
+			continue
+		}
+		entry.Model = model
+		entry.ID = strings.TrimSpace(entry.ID)
+		return agentproto.CloneModelCatalogEntry(entry), true
+	}
+	return agentproto.ModelCatalogEntry{}, false
 }
 
 func modelCatalogEntryForModel(inst *state.InstanceRecord, model string) (agentproto.ModelCatalogEntry, bool) {

@@ -52,7 +52,7 @@ func (t *Translator) observeConfigOptionUpdate(sessionID string, update map[stri
 			events = append(events, settingsEvent)
 		}
 	}
-	if (t.cachesModelCatalog() && len(session.ModelOptions) > 0) || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
+	if (t.cachesModelCatalog() && len(session.ModelOptions) > 0) || optionKind == "thought_level" || len(acpReasoningEffortCatalogOptions(t.dialect, session.EffortOptions)) > 0 {
 		if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, session, ""); ok {
 			t.cacheModelCatalogEvent(catalogEvent)
 			events = append(events, catalogEvent)
@@ -117,20 +117,25 @@ func feishuPlanModeForOpenCodeACPMode(value string) string {
 	}
 }
 
-func (t *Translator) observeCurrentModeUpdate(sessionID string, update map[string]any) {
+func (t *Translator) observeCurrentModeUpdate(sessionID string, update map[string]any) []agentproto.Event {
 	mode := strings.TrimSpace(xutil.FirstNonEmpty(
 		xutil.LookupStringFromAny(update["currentMode"]),
 		xutil.LookupStringFromAny(update["mode"]),
 		xutil.LookupStringFromAny(update["value"]),
 	))
+	var events []agentproto.Event
 	if mode != "" {
 		session := t.sessions[sessionID]
 		session.ID = sessionID
 		session.CWD = t.canonicalCWD(session.CWD, t.workspaceRoot)
 		session.CurrentMode = mode
 		t.sessions[sessionID] = session
+		if modeEvent, ok := threadSettingsEventForCurrentMode(sessionID, session); ok {
+			events = append(events, modeEvent)
+		}
 	}
-	t.Debugf("opencode current_mode_update session=%s payload=%s", sessionID, xutil.CompactJSON(update))
+	t.Debugf("%s current_mode_update session=%s payload=%s", t.dialectPrefix(), sessionID, xutil.CompactJSON(update))
+	return events
 }
 
 func (t *Translator) updateUsage(sessionID string, last agentproto.TokenUsageBreakdown) agentproto.Event {

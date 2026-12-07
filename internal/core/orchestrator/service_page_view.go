@@ -40,6 +40,8 @@ func (s *Service) menuPageEvent(surface *state.SurfaceConsoleRecord, raw, source
 	}
 	view := s.buildCommandMenuView(surface, raw)
 	page := control.NormalizeFeishuPageView(s.commandPageFromView(surface, view))
+	page.Patchable = true
+	s.clearSurfaceConfigPage(surface)
 	phase := commandLauncherPhaseHome
 	if strings.TrimSpace(groupID) != "" {
 		phase = commandLauncherPhaseGroup
@@ -53,7 +55,7 @@ func (s *Service) menuPageEvent(surface *state.SurfaceConsoleRecord, raw, source
 	return s.pageEvent(surface, page)
 }
 
-func (s *Service) configPageEventFromCatalogView(surface *state.SurfaceConsoleRecord, view control.FeishuCatalogView) eventcontract.Event {
+func (s *Service) buildConfigPageFromCatalogView(surface *state.SurfaceConsoleRecord, view control.FeishuCatalogView) control.FeishuPageView {
 	page := control.NormalizeFeishuPageView(s.commandPageFromView(surface, view))
 	flow := s.activeCommandLauncherFlow(surface)
 	if flow != nil && flow.Role == frontstageFlowRoleLauncher {
@@ -67,7 +69,11 @@ func (s *Service) configPageEventFromCatalogView(surface *state.SurfaceConsoleRe
 	} else {
 		page.RelatedButtons = nil
 	}
-	return s.pageEvent(surface, page)
+	return page
+}
+
+func (s *Service) configPageEventFromCatalogView(surface *state.SurfaceConsoleRecord, view control.FeishuCatalogView) eventcontract.Event {
+	return s.pageEvent(surface, s.buildConfigPageFromCatalogView(surface, view))
 }
 
 func (s *Service) helpTerminalPageEvent(surface *state.SurfaceConsoleRecord) eventcontract.Event {
@@ -157,6 +163,7 @@ func (s *Service) markCommandLauncherConfigPhase(surface *state.SurfaceConsoleRe
 }
 
 func (s *Service) markCommandLauncherTerminal(surface *state.SurfaceConsoleRecord) *activeOwnerCardFlowRecord {
+	s.clearSurfaceConfigPage(surface)
 	flow := s.activeCommandLauncherFlow(surface)
 	if flow == nil {
 		return nil
@@ -172,6 +179,7 @@ func (s *Service) markCommandLauncherTerminal(surface *state.SurfaceConsoleRecor
 }
 
 func (s *Service) markCommandLauncherEnteredBusiness(surface *state.SurfaceConsoleRecord, phase string) {
+	s.clearSurfaceConfigPage(surface)
 	flow := s.activeCommandLauncherFlow(surface)
 	if flow == nil || flow.Role != frontstageFlowRoleLauncher {
 		return

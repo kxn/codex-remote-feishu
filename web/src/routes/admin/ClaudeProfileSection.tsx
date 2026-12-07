@@ -41,6 +41,7 @@ import {
 } from "./ProfileEditorShared";
 import {
   DiscoverModelsButton,
+  mergeModelOptions,
   ModelCardMatchHint,
   useModelDiscovery,
 } from "./profileModelUtils";
@@ -373,6 +374,13 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
       : profileTitle(activeProfile);
   const isBuiltIn = editorMode === "built-in";
   const isProviderMode = draft.sourceMode === "provider";
+  const selectedProvider = isProviderMode
+    ? modelProviders.find((item) => item.id === draft.providerId)
+    : undefined;
+  const modelOptions = mergeModelOptions(
+    discoveredOptions,
+    selectedProvider?.extraModels,
+  );
   const isLegacyInlineMode = draft.sourceMode === "auth_token";
   const claudeSourceOptions = [
     {
@@ -568,7 +576,7 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
                 id="claude-main-model"
                 label="主模型"
                 modelCards={modelCards}
-                options={discoveredOptions}
+                options={modelOptions}
                 placeholder="留空时跟随 Claude 默认，或下拉选择/手填"
                 value={draft.model}
                 onChange={(nextModel) =>
@@ -602,7 +610,7 @@ function renderClaudeProfileDetailCard(props: ClaudeDetailCardProps) {
             backend="claude"
             contextMode={draft.contextMode}
             contextWindow={draft.contextWindow}
-            discoveredOptions={discoveredOptions}
+            discoveredOptions={modelOptions}
             maxOutputTokens={draft.maxOutputTokens}
             modelCards={modelCards}
             primaryModel={draft.model}

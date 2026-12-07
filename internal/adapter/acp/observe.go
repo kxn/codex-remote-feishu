@@ -57,6 +57,8 @@ func (t *Translator) observeResponseFrame(frame map[string]any, result Result) (
 		return result, nil
 	case "session/new", "session/resume", "session/fork":
 		return t.observeSessionReady(pending, payload, result)
+	case rpcKindSessionNewCatalogProbe:
+		return t.observeCatalogProbeResponse(pending, payload, result)
 	case "session/set_config_option":
 		return t.observeSetConfigOptionResponse(pending, payload, result)
 	case "session/prompt":
@@ -290,15 +292,7 @@ func (t *Translator) observeSetConfigOptionResponse(pending pendingRPC, payload 
 	if len(xutil.MapsFromAny(payload["configOptions"])) > 0 {
 		updated := t.parseSessionStateFromPayload(t.sessions[sessionID], payload)
 		t.sessions[sessionID] = updated
-		if t.cachesModelCatalog() {
-			if settingsEvent, ok := threadSettingsEventForCurrentModel(sessionID, updated); ok {
-				result.Events = append(result.Events, settingsEvent)
-			}
-			if catalogEvent, ok := modelCatalogEventForConfigOptions(t.dialect, updated, ""); ok {
-				t.cacheModelCatalogEvent(catalogEvent)
-				result.Events = append(result.Events, catalogEvent)
-			}
-		}
+		result.Events = append(result.Events, t.sessionCatalogAndSettingsEvents(sessionID, updated, "", true, false)...)
 	}
 	if pending.Cancelled {
 		result.Events = append(result.Events, agentproto.Event{
@@ -417,6 +411,7 @@ func (t *Translator) observeSessionListResponse(pending pendingRPC, payload map[
 func (t *Translator) observeSessionLoadResponse(pending pendingRPC, payload map[string]any, result Result) Result {
 	sessionID := strings.TrimSpace(pending.Command.Target.ThreadID)
 	session := t.upsertSession(sessionID, t.commandCWD(pending.Command), payload)
+	result.Events = append(result.Events, t.sessionCatalogAndSettingsEvents(sessionID, session, "", true, false)...)
 	history := t.historyHydrations[sessionID]
 	delete(t.historyHydrations, sessionID)
 	var turns []agentproto.ThreadHistoryTurnRecord
@@ -441,6 +436,14 @@ func (t *Translator) observeSessionLoadResponse(pending pendingRPC, payload map[
 }
 
 func (t *Translator) observeRPCError(pending pendingRPC, errorPayload any, result Result) Result {
+	if pending.Kind == rpcKindSessionNewCatalogProbe {
+		return t.observeCatalogProbeError(pending, errorPayload, result)
+	}
+	if pending.Kind == rpcKindSessionClose && pending.Command.Kind == agentproto.CommandModelList {
+		t.Debugf("%s catalog probe session/close failed (ignored): session=%s err=%s",
+			t.dialectPrefix(), pending.SessionID, xutil.CompactJSON(errorPayload))
+		return result
+	}
 	if pending.Kind == "session/load" {
 		delete(t.historyHydrations, strings.TrimSpace(pending.Command.Target.ThreadID))
 	}
@@ -508,6 +511,10 @@ func (t *Translator) observeSessionUpdate(params map[string]any, result Result) 
 			t.observeSessionInfoUpdate(sessionID, update)
 		case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
 			hydration.observeUpdate(update)
+		case "config_option_update":
+			result.Events = append(result.Events, t.observeConfigOptionUpdate(sessionID, update)...)
+		case "current_mode_update":
+			result.Events = append(result.Events, t.observeCurrentModeUpdate(sessionID, update)...)
 		}
 		return result, nil
 	}
@@ -527,7 +534,7 @@ func (t *Translator) observeSessionUpdate(params map[string]any, result Result) 
 	case "config_option_update":
 		result.Events = append(result.Events, t.observeConfigOptionUpdate(sessionID, update)...)
 	case "current_mode_update":
-		t.observeCurrentModeUpdate(sessionID, update)
+		result.Events = append(result.Events, t.observeCurrentModeUpdate(sessionID, update)...)
 	case "available_commands_update":
 		t.Debugf("opencode available_commands_update session=%s payload=%s", sessionID, xutil.CompactJSON(update))
 		return result, nil

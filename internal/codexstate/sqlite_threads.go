@@ -368,6 +368,9 @@ func scanPersistedThread(scanner rowScanner) (*state.ThreadRecord, error) {
 }
 
 func internalProbeWorkspace(cwd string) bool {
+	if state.IsInternalProbeWorkspacePath(cwd) {
+		return true
+	}
 	base := filepath.Base(filepath.Clean(strings.TrimSpace(cwd)))
 	switch {
 	case strings.HasPrefix(base, internalProbeThreadPrefix):

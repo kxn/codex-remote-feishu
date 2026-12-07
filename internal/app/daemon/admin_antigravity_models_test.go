@@ -228,3 +228,66 @@ func TestAdminAntigravityModelsEndpointCachesAndFallsBackGracefully(t *testing.T
 		t.Fatalf("unexpected nested efforts = %#v, want [high]", nested.Models[0].Efforts)
 	}
 }
+
+func TestAdminAntigravityModelsEndpointRefreshQueryBypassesCache(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	binaryPath := filepath.Join(home, executableName("codex-remote"))
+	writeExecutableFile(t, binaryPath, "wrapper-binary")
+	agyPath := filepath.Join(home, executableName("agy"))
+	writeExecutableFile(t, agyPath, "fake-agy")
+
+	app, _, _ := newVSCodeAdminTestApp(t, home, binaryPath, false)
+	withRuntimeRequirementsAntigravityResolver(t, func(env []string, configured string) (string, error) {
+		_, _ = env, configured
+		return agyPath, nil
+	})
+	probeCalls := 0
+	app.admin.probeAntigravityModels = func(_ context.Context, bin string) (antigravityModelsResponse, error) {
+		probeCalls++
+		if probeCalls == 1 {
+			return antigravityModelsResponse{
+				Available:    true,
+				BinaryPath:   bin,
+				DefaultModel: "gemini-4-neon",
+				Models: []antigravityModelOption{
+					{ID: "gemini-4-neon", Name: "Gemini 4 Neon"},
+				},
+			}, nil
+		}
+		return antigravityModelsResponse{
+			Available:    true,
+			BinaryPath:   bin,
+			DefaultModel: "gemini-4-ultra",
+			Models: []antigravityModelOption{
+				{ID: "gemini-4-neon", Name: "Gemini 4 Neon"},
+				{ID: "gemini-4-ultra", Name: "Gemini 4 Ultra"},
+			},
+		}, nil
+	}
+
+	first := performAdminRequest(t, app, http.MethodGet, "/api/admin/antigravity/models", "")
+	second := performAdminRequest(t, app, http.MethodGet, "/api/admin/antigravity/models", "")
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("expected 200 on initial/cached requests, got %d / %d", first.Code, second.Code)
+	}
+	if probeCalls != 1 {
+		t.Fatalf("expected second normal request to use cache (probeCalls=1), got %d", probeCalls)
+	}
+
+	refreshed := performAdminRequest(t, app, http.MethodGet, "/api/admin/antigravity/models?refresh=1", "")
+	if refreshed.Code != http.StatusOK {
+		t.Fatalf("refresh request status = %d, want 200", refreshed.Code)
+	}
+	if probeCalls != 2 {
+		t.Fatalf("expected ?refresh=1 to bypass cache and re-probe (probeCalls=2), got %d", probeCalls)
+	}
+	var payload antigravityModelsResponse
+	if err := json.NewDecoder(refreshed.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode refreshed payload: %v", err)
+	}
+	if payload.DefaultModel != "gemini-4-ultra" || len(payload.Models) != 2 {
+		t.Fatalf("expected refreshed models payload, got %#v", payload)
+	}
+}

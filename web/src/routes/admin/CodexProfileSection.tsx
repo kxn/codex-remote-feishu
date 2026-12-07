@@ -47,6 +47,7 @@ import {
 } from "./ProfileEditorShared";
 import {
   DiscoverModelsButton,
+  mergeModelOptions,
   ModelCardMatchHint,
   useModelDiscovery,
 } from "./profileModelUtils";
@@ -428,6 +429,13 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
       : profileTitle(activeProfile);
   const description = editorMode === "create" ? "选择来源方式，并设置主模型与推理参数" : "";
   const isProviderMode = draft.sourceMode === "provider";
+  const selectedProvider = isProviderMode
+    ? modelProviders.find((item) => item.id === draft.providerId)
+    : undefined;
+  const modelOptions = mergeModelOptions(
+    discoveredOptions,
+    selectedProvider?.extraModels,
+  );
   const isLegacyInlineMode = draft.sourceMode === "api";
   const isDerivedHostMode =
     draft.sourceMode === "native" || draft.sourceMode === "oauth";
@@ -604,7 +612,7 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
                 id="codex-main-model"
                 label="主模型"
                 modelCards={modelCards}
-                options={discoveredOptions}
+                options={modelOptions}
                 placeholder={
                   isDerivedHostMode
                     ? "可留空沿用登录默认模型，或指定固定模型"
@@ -644,7 +652,7 @@ function renderCodexProfileDetailCard(props: CodexDetailCardProps) {
             contextFooterNote={contextStatusDescription(draft.contextMode, activeProfile)}
             contextMode={draft.contextMode}
             contextWindow={draft.contextWindow}
-            discoveredOptions={discoveredOptions}
+            discoveredOptions={modelOptions}
             maxOutputTokens={draft.maxOutputTokens}
             modelCards={modelCards}
             primaryModel={draft.model}

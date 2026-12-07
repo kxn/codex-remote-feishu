@@ -128,4 +128,36 @@ describe("AntigravityProfileSection", () => {
     expect(await screen.findByText("Antigravity 配置已删除。")).toBeInTheDocument();
     expect(calls.some((call) => call.method === "DELETE")).toBe(true);
   });
+
+  it("bypasses backend model cache when clicking refresh button", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/antigravity/models": {
+        body: {
+          available: true,
+          models: [{ id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", efforts: ["low"] }],
+        },
+      },
+      "/api/admin/antigravity/models?refresh=1": {
+        body: {
+          available: true,
+          models: [
+            { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", efforts: ["low"] },
+            { id: "gemini-3-pro", name: "Gemini 3 Pro", efforts: ["high"] },
+          ],
+        },
+      },
+    });
+
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: /新增配置/ }));
+    expect(calls.filter((c) => c.path === "/api/admin/antigravity/models")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "↻ 刷新可用模型" }));
+    expect(
+      calls.filter((c) => c.path === "/api/admin/antigravity/models?refresh=1"),
+    ).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "展开主模型列表" }));
+    expect(await screen.findByText(/gemini-3-pro/i)).toBeInTheDocument();
+  });
 });

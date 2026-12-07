@@ -674,7 +674,7 @@ func TestAntigravityRuleFileModeNeverSendsSystemPromptMeta(t *testing.T) {
 func TestAntigravityModelListSkipsBeforeSessionAndPreservesCacheAfterClose(t *testing.T) {
 	tr := initAntigravityTranslator(t, TranslatorOptions{})
 
-	// 1. Fresh instance before any session opens: must NOT emit Unsupported: true.
+	// 1. Fresh instance before any session opens: initiates a background session/new catalog probe (and no immediate Events).
 	initialRes, err := tr.TranslateCommand(agentproto.Command{
 		CommandID: "cmd-models-initial",
 		Kind:      agentproto.CommandModelList,
@@ -682,8 +682,27 @@ func TestAntigravityModelListSkipsBeforeSessionAndPreservesCacheAfterClose(t *te
 	if err != nil {
 		t.Fatalf("initial TranslateCommand(model.list): %v", err)
 	}
-	if len(initialRes.Events) != 0 {
-		t.Fatalf("expected no events before Antigravity session opens, got %#v", initialRes.Events)
+	if len(initialRes.Events) != 0 || len(initialRes.OutboundToChild) != 1 {
+		t.Fatalf("expected catalog probe outbound frame and no immediate events, got %#v", initialRes)
+	}
+	probeReq := decodeJSONFrame(t, initialRes.OutboundToChild[0])
+	if probeReq["method"] != "session/new" {
+		t.Fatalf("expected session/new catalog probe, got %#v", probeReq)
+	}
+	probeReady, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      probeReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(catalog probe): %v", err)
+	}
+	assertEventKinds(t, probeReady.Events, agentproto.EventModelCatalogUpdated)
+	if tr.currentSessionID != "" || len(tr.sessions) != 0 {
+		t.Fatalf("catalog probe must not mutate active session state: current=%q sessions=%d", tr.currentSessionID, len(tr.sessions))
+	}
+	if len(probeReady.OutboundToChild) != 1 || decodeJSONFrame(t, probeReady.OutboundToChild[0])["method"] != "session/close" {
+		t.Fatalf("expected catalog probe to close temporary session, got %#v", probeReady.OutboundToChild)
 	}
 
 	// 2. Open session to populate cached catalog, then close session (clearing currentSessionID).

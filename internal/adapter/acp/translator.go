@@ -41,6 +41,7 @@ type Translator struct {
 	dialect             Dialect
 	instanceID          string
 	workspaceRoot       string
+	probeCWD            string
 	mcpServers          []MCPServer
 	promptInjectionMode string
 	appendSystemPrompt  string
@@ -201,6 +202,7 @@ func NewTranslatorWithOptions(instanceID, workspaceRoot string, opts TranslatorO
 		dialect:              normalizeDialect(opts.Dialect),
 		instanceID:           strings.TrimSpace(instanceID),
 		workspaceRoot:        pathcanon.Native(workspaceRoot),
+		probeCWD:             pathcanon.Native(opts.ProbeCWD),
 		promptInjectionMode:  normalizeTranslatorPromptInjectionMode(opts.PromptInjectionMode),
 		appendSystemPrompt:   strings.TrimSpace(opts.AppendSystemPrompt),
 		initialProvider:      strings.TrimSpace(opts.InitialProvider),
@@ -247,6 +249,7 @@ func (t *Translator) ResetForChildRestart() {
 		return
 	}
 	t.serverCaps = serverCapabilities{}
+	t.lastModelCatalog = nil
 	t.currentSessionID = ""
 	t.openSessions = map[string]bool{}
 	t.sessions = map[string]sessionState{}

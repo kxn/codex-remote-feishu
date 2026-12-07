@@ -27,6 +27,7 @@ func (s *Service) promptSettingRequiresAttachment(surface *state.SurfaceConsoleR
 }
 
 func (s *Service) surfaceSettingFeedbackEvents(surface *state.SurfaceConsoleRecord, action control.Action, feedback surfaceSettingFeedback) []eventcontract.Event {
+	s.clearSurfaceConfigPage(surface)
 	if commandCardOwnsInlineResult(action) {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			Sealed:     true,

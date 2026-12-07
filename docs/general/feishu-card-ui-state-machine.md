@@ -1,10 +1,12 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: 记录卡片 owner、旧卡 fencing、append/replace 及角色实际节点状态；同步团队恢复反馈与预算耗尽语义。
+> Updated: `2026-12-08`
+> Summary: 记录卡片 owner、旧卡 fencing、append/replace、config 卡原位 live refresh 及角色实际节点状态；同步团队恢复反馈与预算耗尽语义。
 
 ## 1. 文档定位
+
+2026-12-08 补充（菜单与配置卡原位实时刷新）：`/menu` 页现在统一以 `Patchable: true` 发送并记录 `TrackingKey`。通过私聊/文字或 `/menu` 打开未封口配置卡（`/model`、`/reasoning`、`/access`、`/plan`）时，orchestrator 会在 `surface` 上记录当前打开的配置页跟踪状态（绑定 `RecordPageTrackingMessage` 赋回的 `MessageID` 或 `/menu` 回调携带的 `MessageID`），并在打开 `/model` 或 `/reasoning` 时按支持能力下发后台 `CommandModelList`。当绑定的后端实例后续上报 `EventModelCatalogUpdated`、`EventThreadSettingsUpdated` 或 `EventConfigObserved` 时，orchestrator 重新渲染并对比页面指纹，仅在内容变化时发出带 `MessageID` + `Patchable: true` 的 `KindPage` 更新以调用 `OperationUpdateCard` 原位刷新（从 `/menu` 打开时继续保留 `返回菜单` 按钮；内容一致则抑制重复 patch）。一旦配置卡提交封口（`Sealed`）、退回 `/menu`、清理上下文 overlay 或超出 TTL 过期，即清除跟踪并停止后续刷新。
 
 2026-12-05 补充（团队缺终态恢复）：明确的原生终态缺失先保存文本、会话及业务文件，在同 inbox 预算内续接；恢复过程沿用既有运行/队列事实，不把失败伪造为“已完成”。预算耗尽通过既有运行失败反馈说明可恢复现场，不新增阻塞 modal，不改变 callback payload、inline replace 或旧卡 fencing。工作区迁移与 Seed 重建使用运行提示说明恢复状态，详细边界见 [团队节点运行合同](./team-node-runtime-contracts.md)。
 
