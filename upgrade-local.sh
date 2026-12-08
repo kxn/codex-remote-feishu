@@ -12,6 +12,15 @@ ALLOW_DIRTY=0
 SKIP_ADMIN_UI_BUILD=0
 BASE_DIR_SET=0
 REPO_TARGET_SCRIPT="${ROOT_DIR}/scripts/install/repo-install-target.sh"
+RESTORE_SHIM_EMBED=0
+
+restore_shim_embed() {
+  if [[ "${RESTORE_SHIM_EMBED}" == "1" ]]; then
+    git -C "${ROOT_DIR}" checkout -- internal/shim/embed/ 2>/dev/null || true
+    git -C "${ROOT_DIR}" clean -fd -- internal/shim/embed/ >/dev/null 2>&1 || true
+  fi
+}
+trap restore_shim_embed EXIT
 
 usage() {
   cat <<'EOF'
@@ -117,6 +126,10 @@ if [[ "${SKIP_ADMIN_UI_BUILD}" != "1" ]]; then
 fi
 CLOUDFLARED_EMBED_ALLOW_DOWNLOAD=0 \
   bash "${ROOT_DIR}/scripts/externalaccess/prepare-cloudflared-embed.sh"
+if git -C "${ROOT_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 && \
+   [[ -z "$(git -C "${ROOT_DIR}" status --porcelain -- internal/shim/embed/)" ]]; then
+  RESTORE_SHIM_EMBED=1
+fi
 bash "${ROOT_DIR}/scripts/shim/prepare-shim-embed.sh"
 "${GO_BIN}" build -ldflags "-X main.branch=${BUILD_BRANCH}" -o "${BUILD_OUTPUT}" "${ROOT_DIR}/cmd/codex-remote"
 
