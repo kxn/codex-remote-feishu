@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-07T12:49:50Z",
+  "updatedAt": "2026-12-08T14:00:06Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1054,8 +1054,8 @@
       "id": "deepseek-v4-1-flash-260910",
       "displayName": "DeepSeek V4.1 Flash",
       "family": "deepseek-flash",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1069,8 +1069,8 @@
       "id": "deepseek-v4-1-flash-261017",
       "displayName": "DeepSeek V4.1 Flash 1017",
       "family": "deepseek-flash",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1084,8 +1084,8 @@
       "id": "deepseek-v4-1-flash-economy-261017",
       "displayName": "DeepSeek V4.1 Flash 1017 Economy",
       "family": "deepseek-flash",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1142,7 +1142,7 @@
     },
     {
       "id": "deepseek-v4-pro",
-      "displayName": "DeepSeek V4 Pro",
+      "displayName": "vanchin/deepseek-v4-pro",
       "family": "deepseek-pro",
       "contextWindow": 1048576,
       "maxOutputTokens": 393216,
@@ -1157,10 +1157,10 @@
     },
     {
       "id": "deepseek-v4-pro-0813",
-      "displayName": "DeepSeek V4 Pro 0813",
+      "displayName": "vanchin/deepseek-v4-pro-0813",
       "family": "deepseek-pro",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
       "vision": false,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1187,10 +1187,10 @@
     },
     {
       "id": "deepseek-v4.1-flash",
-      "displayName": "DeepSeek V4.1 Flash",
+      "displayName": "vanchin/deepseek-v4.1-flash",
       "family": "deepseek-flash",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 384000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1309,8 +1309,8 @@
       "id": "doubao-seed-2-1-lite-260915",
       "displayName": "Seed 2.1 Lite",
       "family": "seed-lite",
-      "contextWindow": 1024000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1324,8 +1324,8 @@
       "id": "doubao-seed-2-1-pro-260628",
       "displayName": "Seed 2.1 Pro",
       "family": "seed-pro",
-      "contextWindow": 256000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1339,8 +1339,8 @@
       "id": "doubao-seed-2-1-pro-260915",
       "displayName": "Seed 2.1 Pro",
       "family": "seed-pro",
-      "contextWindow": 1024000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1384,8 +1384,8 @@
       "id": "doubao-seed-2.1-lite",
       "displayName": "Seed 2.1 Lite",
       "family": "seed-lite",
-      "contextWindow": 1024000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1399,8 +1399,8 @@
       "id": "doubao-seed-2.1-pro",
       "displayName": "Seed 2.1 Pro",
       "family": "seed-pro",
-      "contextWindow": 1024000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1414,8 +1414,8 @@
       "id": "doubao-seed-character-260628",
       "displayName": "Seed Character",
       "family": "seed",
-      "contextWindow": 128000,
-      "maxOutputTokens": 32000,
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -1429,8 +1429,8 @@
       "id": "doubao-seed-evolving",
       "displayName": "Seed Evolving",
       "family": "seed",
-      "contextWindow": 1024000,
-      "maxOutputTokens": 256000,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
