@@ -43,7 +43,11 @@ func StartDetachedCommand(opts DetachedCommandOptions) (int, error) {
 	cmd.Stdin = devNull
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.Env = append([]string{}, opts.Env...)
+	if len(opts.Env) > 0 {
+		cmd.Env = execlaunch.StripHeadlessProcessTreeEnv(opts.Env)
+	} else {
+		cmd.Env = []string{}
+	}
 	if opts.WorkDir != "" {
 		cmd.Dir = pathcanon.Native(opts.WorkDir)
 	}

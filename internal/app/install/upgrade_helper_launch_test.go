@@ -4,9 +4,11 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/testutil"
 )
@@ -226,4 +228,100 @@ func TestStartUpgradeHelperProcessDirectExecUsesNoSubcommandArgs(t *testing.T) {
 	if len(detached.Args) != 0 {
 		t.Fatalf("args = %#v, want empty for direct shim", detached.Args)
 	}
+}
+
+func TestBuildUpgradeHelperEnvStripsHeadlessProcessTreeMarker(t *testing.T) {
+	t.Setenv(execlaunch.HeadlessProcTreeEnvKey, "12345-999-1")
+	t.Setenv("CODEX_REMOTE_TEST_KEEP", "kept")
+
+	env := BuildUpgradeHelperEnv(InstallState{
+		InstanceID: "stable",
+		StatePath:  testutil.WorkspacePath("tmp", "install-state.json"),
+	})
+	for _, entry := range env {
+		if strings.HasPrefix(strings.ToUpper(entry), execlaunch.HeadlessProcTreeEnvKey+"=") {
+			t.Fatalf("BuildUpgradeHelperEnv leaked %q in %#v", entry, env)
+		}
+	}
+	if !slices.Contains(env, "CODEX_REMOTE_TEST_KEEP=kept") {
+		t.Fatalf("BuildUpgradeHelperEnv dropped CODEX_REMOTE_TEST_KEEP in %#v", env)
+	}
+}
+
+func TestStartUpgradeHelperProcessStripsHeadlessProcessTreeMarker(t *testing.T) {
+	t.Run("systemd_user", func(t *testing.T) {
+		originalGOOS := serviceRuntimeGOOS
+		serviceRuntimeGOOS = "linux"
+		t.Cleanup(func() { serviceRuntimeGOOS = originalGOOS })
+
+		originalDetached := upgradeHelperStartDetachedCommandFunc
+		originalSystemd := upgradeHelperStartSystemdUserTransientFunc
+		t.Cleanup(func() {
+			upgradeHelperStartDetachedCommandFunc = originalDetached
+			upgradeHelperStartSystemdUserTransientFunc = originalSystemd
+		})
+
+		var transient systemdUserTransientCommandOptions
+		upgradeHelperStartDetachedCommandFunc = func(relayruntime.DetachedCommandOptions) (int, error) {
+			t.Fatal("unexpected detached launcher")
+			return 0, nil
+		}
+		upgradeHelperStartSystemdUserTransientFunc = func(_ context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+			transient = opts
+			return "codex-remote-upgrade-helper-test.service", nil
+		}
+
+		_, err := StartUpgradeHelperProcess(context.Background(), UpgradeHelperLaunchOptions{
+			State:        InstallState{ServiceManager: ServiceManagerSystemdUser},
+			HelperBinary: testutil.WorkspacePath("tmp", "helper"),
+			StatePath:    testutil.WorkspacePath("tmp", "install-state.json"),
+			Env: []string{
+				execlaunch.HeadlessProcTreeEnvKey + "=12345-999-1",
+				"KEEP_ME=1",
+			},
+			DirectExec: true,
+		})
+		if err != nil {
+			t.Fatalf("StartUpgradeHelperProcess: %v", err)
+		}
+		if !slices.Equal(transient.Env, []string{"KEEP_ME=1"}) {
+			t.Fatalf("systemd-run env = %#v, want [KEEP_ME=1]", transient.Env)
+		}
+	})
+
+	t.Run("detached", func(t *testing.T) {
+		originalDetached := upgradeHelperStartDetachedCommandFunc
+		originalSystemd := upgradeHelperStartSystemdUserTransientFunc
+		t.Cleanup(func() {
+			upgradeHelperStartDetachedCommandFunc = originalDetached
+			upgradeHelperStartSystemdUserTransientFunc = originalSystemd
+		})
+
+		var detached relayruntime.DetachedCommandOptions
+		upgradeHelperStartDetachedCommandFunc = func(opts relayruntime.DetachedCommandOptions) (int, error) {
+			detached = opts
+			return 123, nil
+		}
+		upgradeHelperStartSystemdUserTransientFunc = func(context.Context, systemdUserTransientCommandOptions) (string, error) {
+			t.Fatal("unexpected systemd-run launcher")
+			return "", nil
+		}
+
+		_, err := StartUpgradeHelperProcess(context.Background(), UpgradeHelperLaunchOptions{
+			State:        InstallState{ServiceManager: ServiceManagerDetached},
+			HelperBinary: testutil.WorkspacePath("tmp", "helper"),
+			StatePath:    testutil.WorkspacePath("tmp", "install-state.json"),
+			Env: []string{
+				execlaunch.HeadlessProcTreeEnvKey + "=12345-999-1",
+				"KEEP_ME=2",
+			},
+			DirectExec: true,
+		})
+		if err != nil {
+			t.Fatalf("StartUpgradeHelperProcess: %v", err)
+		}
+		if !slices.Equal(detached.Env, []string{"KEEP_ME=2"}) {
+			t.Fatalf("detached env = %#v, want [KEEP_ME=2]", detached.Env)
+		}
+	})
 }

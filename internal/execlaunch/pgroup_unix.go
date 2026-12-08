@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-const headlessProcTreeEnvKey = "CODEX_REMOTE_PROC_TREE"
-
 var headlessProcTreeSeq atomic.Uint64
 
 // PrepareHeadlessProcessTree isolates cmd into its own Unix process group, stamps
@@ -31,12 +29,12 @@ func PrepareHeadlessProcessTree(cmd *exec.Cmd) func() {
 	}
 	cmd.SysProcAttr.Setpgid = true
 
-	markerEntry := fmt.Sprintf("%s=%d-%d-%d", headlessProcTreeEnvKey, os.Getpid(), time.Now().UnixNano(), headlessProcTreeSeq.Add(1))
+	markerEntry := fmt.Sprintf("%s=%d-%d-%d", HeadlessProcTreeEnvKey, os.Getpid(), time.Now().UnixNano(), headlessProcTreeSeq.Add(1))
 	baseEnv := cmd.Env
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
 	}
-	cmd.Env = replaceOrAppendEnvVar(baseEnv, headlessProcTreeEnvKey, markerEntry)
+	cmd.Env = replaceOrAppendEnvVar(baseEnv, HeadlessProcTreeEnvKey, markerEntry)
 
 	prevCancel := cmd.Cancel
 	cmd.Cancel = func() error {

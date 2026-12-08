@@ -16,6 +16,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/netutil"
+	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -319,7 +320,7 @@ func startUpgradeDaemon(ctx context.Context, cfg config.LoadedAppConfig, stateVa
 		}
 		return 0, driver.Start(ctx, *stateValue)
 	}
-	env := config.FilterEnvWithoutProxy(os.Environ())
+	env := execlaunch.StripHeadlessProcessTreeEnv(config.FilterEnvWithoutProxy(os.Environ()))
 	if cfg.Config.Feishu.UseSystemProxy {
 		env = append(env, config.CaptureProxyEnv()...)
 	}

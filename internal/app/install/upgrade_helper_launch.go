@@ -64,7 +64,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 			UnitName:   unitName,
 			BinaryPath: helperBinary,
 			Args:       args,
-			Env:        MergeEnvVars(nil, opts.Env, false),
+			Env:        sanitizeUpgradeHelperEnv(opts.Env, false),
 			WorkDir:    workDir,
 			LogPath:    logPath,
 		})
@@ -82,7 +82,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 			TaskName:   unitName,
 			BinaryPath: helperBinary,
 			Args:       args,
-			Env:        MergeEnvVars(nil, opts.Env, true),
+			Env:        sanitizeUpgradeHelperEnv(opts.Env, true),
 			WorkDir:    workDir,
 		}); err != nil {
 			return UpgradeHelperLaunchResult{}, err
@@ -93,7 +93,7 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 	_, err := upgradeHelperStartDetachedCommandFunc(relayruntime.DetachedCommandOptions{
 		BinaryPath: helperBinary,
 		Args:       args,
-		Env:        MergeEnvVars(nil, opts.Env, serviceRuntimeGOOS == "windows"),
+		Env:        sanitizeUpgradeHelperEnv(opts.Env, serviceRuntimeGOOS == "windows"),
 		WorkDir:    workDir,
 		StdoutPath: logPath,
 		StderrPath: logPath,
@@ -144,9 +144,15 @@ func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTrans
 }
 
 // BuildUpgradeHelperEnv merges the current process environment with state-derived
-// XDG runtime overrides without duplicating keys.
+// XDG runtime overrides without duplicating keys or leaking headless process
+// tree markers.
 func BuildUpgradeHelperEnv(stateValue InstallState) []string {
-	return MergeEnvVars(os.Environ(), RuntimeEnvForState(stateValue), serviceRuntimeGOOS == "windows")
+	caseInsensitive := serviceRuntimeGOOS == "windows"
+	return sanitizeUpgradeHelperEnv(MergeEnvVars(os.Environ(), RuntimeEnvForState(stateValue), caseInsensitive), caseInsensitive)
+}
+
+func sanitizeUpgradeHelperEnv(env []string, caseInsensitive bool) []string {
+	return execlaunch.StripHeadlessProcessTreeEnv(MergeEnvVars(nil, env, caseInsensitive))
 }
 
 // MergeEnvVars combines base and override KEY=VALUE slices while preserving order
