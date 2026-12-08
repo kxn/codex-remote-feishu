@@ -154,7 +154,6 @@ func TestResolveFeishuCommandDisplayProfileTracksModeSpecificFamilies(t *testing
 	}
 	if got, want := codex.VisibleFamiliesForGroup(FeishuCommandGroupCommonTools), []string{
 		FeishuCommandReview,
-		FeishuCommandAutoWhip,
 		FeishuCommandPrimary,
 		FeishuCommandCoworkers,
 		FeishuCommandHistory,
@@ -198,7 +197,7 @@ func TestGroupCatalogContextHidesBotCapabilitySettings(t *testing.T) {
 			t.Fatalf("group catalog should hide bot capability family %q", familyID)
 		}
 	}
-	for _, familyID := range []string{FeishuCommandAccess, FeishuCommandPlan, FeishuCommandAutoWhip, FeishuCommandAutoContinue, FeishuCommandVerbose} {
+	for _, familyID := range []string{FeishuCommandAccess, FeishuCommandPlan, FeishuCommandAutoContinue, FeishuCommandVerbose} {
 		if !group.IncludesFamily(familyID) {
 			t.Fatalf("group catalog should keep context family %q", familyID)
 		}
@@ -355,7 +354,6 @@ func TestResolveFeishuCommandDisplayProfileForContextUsesOpenCodeProfile(t *test
 		{familyID: FeishuCommandAccess, kind: FeishuCommandSupportNative, notePart: ""},
 		{familyID: FeishuCommandPlan, kind: FeishuCommandSupportNative, notePart: ""},
 		{familyID: FeishuCommandModel, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
-		{familyID: FeishuCommandAutoWhip, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
 		{familyID: FeishuCommandAutoContinue, kind: FeishuCommandSupportReject, notePart: "OpenCode"},
 		{familyID: FeishuCommandCodexProfile, kind: FeishuCommandSupportReject, notePart: "/mode codex"},
 		{familyID: FeishuCommandClaudeProfile, kind: FeishuCommandSupportReject, notePart: "/mode claude"},
@@ -414,7 +412,6 @@ func TestResolveFeishuCommandDisplayProfileForContextUsesAntigravityProfile(t *t
 		{familyID: FeishuCommandReasoning, kind: FeishuCommandSupportNative},
 		{familyID: FeishuCommandAccess, kind: FeishuCommandSupportNative},
 		{familyID: FeishuCommandReview, kind: FeishuCommandSupportApproximation},
-		{familyID: FeishuCommandAutoWhip, kind: FeishuCommandSupportReject},
 		{familyID: FeishuCommandAutoContinue, kind: FeishuCommandSupportReject},
 		{familyID: FeishuCommandOpenCodeProfile, kind: FeishuCommandSupportReject},
 	} {

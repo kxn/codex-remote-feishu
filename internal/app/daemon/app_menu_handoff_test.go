@@ -158,19 +158,19 @@ func TestHandleGatewayActionMenuConfigFlowKeepsReturnToGroupAfterApply(t *testin
 	}
 
 	configResult := handleGatewayActionForTest(context.Background(), app, control.Action{
-		Kind:             control.ActionAutoWhipCommand,
+		Kind:             control.ActionAutoContinueCommand,
 		GatewayID:        "app-1",
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		MessageID:        "om-menu-settings-1",
-		Text:             "/autowhip",
+		Text:             "/autocontinue",
 		Inbound: &control.ActionInboundMeta{
 			CardDaemonLifecycleID: app.daemonLifecycleID,
 		},
 	})
 	if configResult == nil || configResult.ReplaceCurrentCard == nil {
-		t.Fatalf("expected autowhip config replacement result, got %#v", configResult)
+		t.Fatalf("expected autocontinue config replacement result, got %#v", configResult)
 	}
 	if !operationHasActionValue(*configResult.ReplaceCurrentCard, "page_local_action", "action_kind", string(control.ActionShowCommandMenu)) ||
 		!operationHasActionValue(*configResult.ReplaceCurrentCard, "page_local_action", "action_arg", "send_settings") {
@@ -178,19 +178,19 @@ func TestHandleGatewayActionMenuConfigFlowKeepsReturnToGroupAfterApply(t *testin
 	}
 
 	applyResult := handleGatewayActionForTest(context.Background(), app, control.Action{
-		Kind:             control.ActionAutoWhipCommand,
+		Kind:             control.ActionAutoContinueCommand,
 		GatewayID:        "app-1",
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		MessageID:        "om-menu-settings-1",
-		Text:             "/autowhip on",
+		Text:             "/autocontinue on",
 		Inbound: &control.ActionInboundMeta{
 			CardDaemonLifecycleID: app.daemonLifecycleID,
 		},
 	})
 	if applyResult == nil || applyResult.ReplaceCurrentCard == nil {
-		t.Fatalf("expected autowhip apply replacement result, got %#v", applyResult)
+		t.Fatalf("expected autocontinue apply replacement result, got %#v", applyResult)
 	}
 	if !operationHasActionValue(*applyResult.ReplaceCurrentCard, "page_local_action", "action_kind", string(control.ActionShowCommandMenu)) ||
 		!operationHasActionValue(*applyResult.ReplaceCurrentCard, "page_local_action", "action_arg", "send_settings") {

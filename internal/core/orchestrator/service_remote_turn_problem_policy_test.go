@@ -120,11 +120,10 @@ func TestKnownCodexProblemFamiliesDispatchAutoContinueImmediately(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 4, 27, 12, 5, 0, 0, time.UTC)
 			svc := newServiceForTest(&now)
-			surface := setupAutoWhipSurface(t, svc)
-			surface.AutoWhip.Enabled = false
+			surface := setupAttachedRemoteSurface(t, svc)
 			surface.AutoContinue.Enabled = true
 
-			startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+			startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 			events := completeRemoteTurnWithFinalText(t, svc, "turn-1", "failed", tc.errorMessage, "", &agentproto.ErrorInfo{
 				Code:      tc.code,
 				Layer:     "codex",

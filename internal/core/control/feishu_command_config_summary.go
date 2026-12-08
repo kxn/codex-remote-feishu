@@ -75,12 +75,10 @@ func commandConfigBaseSummarySections(view FeishuCatalogConfigView) []FeishuCard
 			singleValueCardSection("当前 Profile", commandCatalogOptionLabel(view.FormOptions, view.CurrentValue, commandDisplayValue(view.CurrentValue, "默认"))),
 			singleValueCardSection("切换方式", "切换后会重启当前工作区，并按新的 Antigravity Profile 重新准备当前会话。"),
 		}
-	case FeishuCommandAutoWhip:
-		return []FeishuCardTextSection{singleValueCardSection("当前", autoWhipDisplayValue(view.CurrentValue))}
 	case FeishuCommandAutoContinue:
 		return []FeishuCardTextSection{
 			singleValueCardSection("当前", autoContinueDisplayValue(view.CurrentValue)),
-			singleValueCardSection("作用范围", "只处理上游可重试失败，不影响 AutoWhip"),
+			singleValueCardSection("作用范围", "只处理上游可重试失败"),
 		}
 	case FeishuCommandReasoning:
 		return promptValueCardSections(view)
@@ -207,13 +205,6 @@ func commandDisplayValue(value, fallback string) string {
 		return strings.TrimSpace(fallback)
 	}
 	return strings.TrimSpace(value)
-}
-
-func autoWhipDisplayValue(value string) string {
-	if strings.EqualFold(strings.TrimSpace(value), "on") {
-		return "开启"
-	}
-	return "关闭"
 }
 
 func autoContinueDisplayValue(value string) string {

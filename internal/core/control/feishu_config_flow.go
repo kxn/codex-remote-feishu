@@ -11,7 +11,6 @@ const (
 	FeishuConfigFlowValueSurfaceOpenCodeProfile     FeishuConfigFlowValueKey = "surface_opencode_profile"
 	FeishuConfigFlowValueSurfaceAntigravityProfile  FeishuConfigFlowValueKey = "surface_antigravity_profile"
 	FeishuConfigFlowValueSurfaceDeepSeekProfile     FeishuConfigFlowValueKey = "surface_deepseek_profile"
-	FeishuConfigFlowValueSurfaceAutoWhip            FeishuConfigFlowValueKey = "surface_auto_whip"
 	FeishuConfigFlowValueSurfaceAutoContinue        FeishuConfigFlowValueKey = "surface_auto_continue"
 	FeishuConfigFlowValueSurfacePlanMode            FeishuConfigFlowValueKey = "surface_plan_mode"
 	FeishuConfigFlowValueSurfaceVerbosity           FeishuConfigFlowValueKey = "surface_verbosity"
@@ -151,14 +150,6 @@ var feishuConfigFlowDefinitions = []FeishuConfigFlowDefinition{
 		BareCommand: "/goal",
 		IntentKind:  FeishuUIIntentShowGoalCatalog,
 		PageBuilder: goalPageViewFromCommandConfigView,
-	},
-	{
-		CommandID:       FeishuCommandAutoWhip,
-		ActionKind:      ActionAutoWhipCommand,
-		BareCommand:     "/autowhip",
-		IntentKind:      FeishuUIIntentShowAutoWhipCatalog,
-		PageBuilder:     autoWhipPageViewFromCommandConfigView,
-		CurrentValueKey: FeishuConfigFlowValueSurfaceAutoWhip,
 	},
 	{
 		CommandID:       FeishuCommandAutoContinue,

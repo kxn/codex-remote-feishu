@@ -767,8 +767,6 @@ func describeBusyReasonHuman(reason codexUpgradeBusyReason) string {
 		action = "正在进行代码审查"
 	case "auto_continue":
 		action = "自动续跑正在处理中"
-	case "auto_whip":
-		action = "AutoWhip 调度正在处理中"
 	case "prompt_suggestion":
 		action = "建议提示仍在等待执行"
 	case "goal_interlock":

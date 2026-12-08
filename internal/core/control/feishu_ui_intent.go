@@ -22,7 +22,6 @@ const (
 	FeishuUIIntentShowAntigravityProfileCatalog FeishuUIIntentKind = "show_antigravity_profile_catalog"
 	FeishuUIIntentShowDeepSeekProfileCatalog    FeishuUIIntentKind = "show_deepseek_profile_catalog"
 	FeishuUIIntentShowGoalCatalog               FeishuUIIntentKind = "show_goal_catalog"
-	FeishuUIIntentShowAutoWhipCatalog           FeishuUIIntentKind = "show_auto_whip_catalog"
 	FeishuUIIntentShowAutoContinueCatalog       FeishuUIIntentKind = "show_auto_continue_catalog"
 	FeishuUIIntentShowReasoningCatalog          FeishuUIIntentKind = "show_reasoning_catalog"
 	FeishuUIIntentShowAccessCatalog             FeishuUIIntentKind = "show_access_catalog"

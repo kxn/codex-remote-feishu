@@ -121,7 +121,6 @@ type QueueItemSourceKind string
 
 const (
 	QueueItemSourceUser         QueueItemSourceKind = "user"
-	QueueItemSourceAutoWhip     QueueItemSourceKind = "auto_whip"
 	QueueItemSourceAutoContinue QueueItemSourceKind = "auto_continue"
 )
 
@@ -141,12 +140,6 @@ const (
 	FileCancelled FileState = "cancelled"
 	FileBound     FileState = "bound"
 	FileDiscarded FileState = "discarded"
-)
-
-type AutoWhipReason string
-
-const (
-	AutoWhipReasonIncompleteStop AutoWhipReason = "incomplete_stop"
 )
 
 type AutoContinueEpisodeState string
@@ -393,7 +386,6 @@ type SurfaceConsoleRecord struct {
 	SurfaceMessages           map[string]*SurfaceMessageRecord
 	LastThreadHistory         *agentproto.ThreadHistoryRecord
 	LastSelection             *SelectionAnnouncementRecord
-	AutoWhip                  AutoWhipRuntimeRecord
 	AutoContinue              AutoContinueRuntimeRecord
 	ReviewSession             *ReviewSessionRecord
 	PendingTextInput          *PendingTextInputRecord
@@ -611,18 +603,6 @@ type DynamicToolProgressGroupRecord struct {
 	Status        string
 	ActiveItemIDs map[string]bool
 	Failed        bool
-}
-
-type AutoWhipRuntimeRecord struct {
-	Enabled                      bool
-	PendingReason                AutoWhipReason
-	PendingDueAt                 time.Time
-	ConsecutiveCount             int
-	LastTriggeredTurnID          string
-	PendingReplyToMessageID      string
-	PendingReplyToMessagePreview string
-	IncompleteStopCount          int
-	SuppressOnce                 bool
 }
 
 type AutoContinueRuntimeRecord struct {

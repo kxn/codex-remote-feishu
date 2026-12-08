@@ -454,10 +454,10 @@ func TestApplySurfaceActionVerboseCommandUpdatesSurface(t *testing.T) {
 func TestQuietVerbosityHidesPlanButKeepsFinal(t *testing.T) {
 	now := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityQuiet
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "处理一下", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "处理一下", "turn-1")
 
 	planEvents := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventTurnPlanUpdated,
@@ -492,10 +492,10 @@ func TestQuietVerbosityHidesPlanButKeepsFinal(t *testing.T) {
 func TestNormalVerbosityKeepsPlanUpdates(t *testing.T) {
 	now := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityNormal
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "处理一下", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "处理一下", "turn-1")
 
 	planEvents := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventTurnPlanUpdated,

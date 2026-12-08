@@ -77,16 +77,6 @@ func TestFeishuUIIntentFromAction(t *testing.T) {
 			want:   nil,
 		},
 		{
-			name:   "bare autowhip",
-			action: Action{Kind: ActionAutoWhipCommand, Text: "/autowhip"},
-			want:   &FeishuUIIntent{Kind: FeishuUIIntentShowAutoWhipCatalog, RawText: "/autowhip"},
-		},
-		{
-			name:   "autowhip apply stays product owned",
-			action: Action{Kind: ActionAutoWhipCommand, Text: "/autowhip on"},
-			want:   nil,
-		},
-		{
 			name:   "bare autocontinue",
 			action: Action{Kind: ActionAutoContinueCommand, Text: "/autocontinue"},
 			want:   &FeishuUIIntent{Kind: FeishuUIIntentShowAutoContinueCatalog, RawText: "/autocontinue"},

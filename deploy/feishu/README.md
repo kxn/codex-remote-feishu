@@ -53,7 +53,6 @@ WebSetup 里的推荐菜单、`app-template.json` 里的菜单清单，以及飞
 - `/sendfile`
 - `/primary`
 - `/mode`
-- `/autowhip`
 - `/model`
 - `/reasoning`
 - `/access`
@@ -68,7 +67,6 @@ alias 仍兼容，但不建议继续当成新的主展示入口：
 - `/threads`、`/sessions` -> `/use`
 - `/approval` -> `/access`
 - `/effort` -> `/reasoning`
-- `/autocontinue` -> `/autowhip`
 - `menu` -> `/menu`
 
 ## 当前实现必需能力

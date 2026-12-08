@@ -1222,12 +1222,8 @@ func TestGroupContextCommandsRemainMutable(t *testing.T) {
 	svc.MaterializeSurfaceResumeWithCodexProfile("feishu:app-1:chat:oc_room", "app-1", "oc_room", "ou_user", state.ProductModeNormal, agentproto.BackendCodex, "default", "", state.SurfaceVerbosityNormal, state.PlanModeSettingOff)
 	surface := svc.root.Surfaces["feishu:app-1:chat:oc_room"]
 
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAutoWhipCommand, SurfaceSessionID: surface.SurfaceSessionID, GatewayID: "app-1", ChatID: "oc_room", ActorUserID: "ou_user", Text: "/autowhip on"})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAutoContinueCommand, SurfaceSessionID: surface.SurfaceSessionID, GatewayID: "app-1", ChatID: "oc_room", ActorUserID: "ou_user", Text: "/autocontinue on"})
 
-	if !surface.AutoWhip.Enabled {
-		t.Fatalf("expected group autowhip to remain mutable")
-	}
 	if !surface.AutoContinue.Enabled {
 		t.Fatalf("expected group autocontinue to remain mutable")
 	}

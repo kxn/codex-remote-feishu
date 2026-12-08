@@ -15,9 +15,9 @@ import (
 func TestTypedReadProgressMergesAcrossCommandAndDynamicToolCarriers(t *testing.T) {
 	now := time.Date(2026, 8, 12, 14, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -58,9 +58,9 @@ func TestTypedReadProgressMergesAcrossCommandAndDynamicToolCarriers(t *testing.T
 func TestGenericDynamicToolProgressOnlyMergesConsecutiveCalls(t *testing.T) {
 	now := time.Date(2026, 8, 12, 14, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "调用工具", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "调用工具", "turn-1")
 
 	tool := func(kind agentproto.EventKind, itemID, target, status string) []eventcontract.Event {
 		return svc.ApplyAgentEvent("inst-1", agentproto.Event{
@@ -112,9 +112,9 @@ func TestGenericDynamicToolProgressOnlyMergesConsecutiveCalls(t *testing.T) {
 func TestGenericDynamicToolGroupStaysActiveUntilAllCallsComplete(t *testing.T) {
 	now := time.Date(2026, 8, 12, 14, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "调用工具", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "调用工具", "turn-1")
 
 	apply := func(kind agentproto.EventKind, itemID, target, status string) []eventcontract.Event {
 		return svc.ApplyAgentEvent("inst-1", agentproto.Event{
@@ -154,10 +154,10 @@ func TestGenericDynamicToolGroupStaysActiveUntilAllCallsComplete(t *testing.T) {
 func TestDynamicToolCallProgressReadWaitsForNonEmptyPath(t *testing.T) {
 	now := time.Date(2026, 8, 10, 10, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读文件", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -211,10 +211,10 @@ func TestDynamicToolCallProgressReadWaitsForNonEmptyPath(t *testing.T) {
 func TestDynamicToolCallTypedExplorationFinalEmptyFallsBackToGeneric(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -265,10 +265,10 @@ func TestDynamicToolCallTypedExplorationFinalEmptyFallsBackToGeneric(t *testing.
 func TestDynamicToolCallSemanticExplorationWithoutActionFallsBackToGeneric(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "探索代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "探索代码", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -297,10 +297,10 @@ func TestDynamicToolCallSemanticExplorationWithoutActionFallsBackToGeneric(t *te
 func TestDynamicToolCallTypedExplorationDoesNotReadRawOutput(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -358,10 +358,10 @@ func TestDynamicToolCallTypedExplorationDoesNotReadRawOutput(t *testing.T) {
 func TestDynamicToolCallTypedExplorationCompletionOnlyWithoutPriorProgress(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemCompleted,
@@ -394,10 +394,10 @@ func TestDynamicToolCallTypedExplorationCompletionOnlyWithoutPriorProgress(t *te
 func TestDynamicToolCallTypedEmptyCarrierSuppressesLegacyReadParser(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:        agentproto.EventItemStarted,
@@ -425,10 +425,10 @@ func TestDynamicToolCallTypedEmptyCarrierSuppressesLegacyReadParser(t *testing.T
 func TestDynamicToolCallValidTypedExplorationIgnoresRawOutput(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", "turn-1")
 	secret := "RAW_OUTPUT_SECRET_881"
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{

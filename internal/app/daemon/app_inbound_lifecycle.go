@@ -226,8 +226,6 @@ func rejectedInboundIntentLabel(intent control.FeishuUIIntent) (label, command s
 		return "打开命令菜单", "/menu"
 	case control.FeishuUIIntentShowModeCatalog:
 		return "查看模式设置", "/mode"
-	case control.FeishuUIIntentShowAutoWhipCatalog:
-		return "查看 AutoWhip 设置", "/autowhip"
 	case control.FeishuUIIntentShowAutoContinueCatalog:
 		return "查看自动继续设置", "/autocontinue"
 	case control.FeishuUIIntentShowReasoningCatalog:

@@ -11,13 +11,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
-func clearAutoWhipRuntime(surface *state.SurfaceConsoleRecord) {
-	if surface == nil {
-		return
-	}
-	surface.AutoWhip = state.AutoWhipRuntimeRecord{}
-}
-
 func clearAutoContinueRuntime(surface *state.SurfaceConsoleRecord) {
 	if surface == nil {
 		return
@@ -411,60 +404,6 @@ func (s *Service) handleClaudeProfileCommand(surface *state.SurfaceConsoleRecord
 			}, true
 		},
 	})
-}
-
-func (s *Service) handleAutoWhipCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
-	parts := strings.Fields(strings.TrimSpace(action.Text))
-	if len(parts) <= 1 {
-		return s.openConfigCommandPageForAction(surface, action)
-	}
-	if len(parts) != 2 {
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "用法：`/autowhip` 查看当前状态；`/autowhip on`；`/autowhip off`。",
-			FormDefaultValue: actionCommandArgumentText(action),
-		})
-	}
-
-	switch strings.ToLower(parts[1]) {
-	case "on", "enable", "enabled", "true":
-		if surface.AutoWhip.Enabled {
-			if commandCardOwnsInlineResult(action) {
-				return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-					Sealed:     true,
-					StatusKind: "info",
-					StatusText: "当前飞书会话的 autowhip 已开启。",
-				})
-			}
-			return notice(surface, "autowhip_enabled", "当前飞书会话的 AutoWhip 已开启。")
-		}
-		clearAutoWhipRuntime(surface)
-		surface.AutoWhip.Enabled = true
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "success",
-				StatusText: "已开启当前飞书会话的 AutoWhip。服务重启后不会恢复之前的 AutoWhip 状态。",
-			})
-		}
-		return notice(surface, "autowhip_enabled", "已开启当前飞书会话的 AutoWhip。服务重启后不会恢复之前的 AutoWhip 状态。")
-	case "off", "disable", "disabled", "false":
-		clearAutoWhipRuntime(surface)
-		if commandCardOwnsInlineResult(action) {
-			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-				Sealed:     true,
-				StatusKind: "success",
-				StatusText: "已关闭当前飞书会话的 autowhip。",
-			})
-		}
-		return notice(surface, "autowhip_disabled", "已关闭当前飞书会话的 AutoWhip。")
-	default:
-		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
-			StatusKind:       "error",
-			StatusText:       "用法：`/autowhip` 查看当前状态；`/autowhip on`；`/autowhip off`。",
-			FormDefaultValue: actionCommandArgumentText(action),
-		})
-	}
 }
 
 func (s *Service) handleAutoContinueCommand(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {

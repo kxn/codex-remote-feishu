@@ -57,6 +57,22 @@ func autoContinueDelayText(delay time.Duration) string {
 	return formatAutoRetryDelay(delay)
 }
 
+func formatAutoRetryDelay(value time.Duration) string {
+	if value <= 0 {
+		return "0秒"
+	}
+	totalSeconds := int(value.Round(time.Second) / time.Second)
+	if totalSeconds < 60 {
+		return fmt.Sprintf("%d秒", totalSeconds)
+	}
+	minutes := totalSeconds / 60
+	seconds := totalSeconds % 60
+	if seconds == 0 {
+		return fmt.Sprintf("%d分钟", minutes)
+	}
+	return fmt.Sprintf("%d分%d秒", minutes, seconds)
+}
+
 func autoContinueEpisodeSelectedThreadID(episode *state.PendingAutoContinueEpisodeRecord) string {
 	if episode == nil {
 		return ""

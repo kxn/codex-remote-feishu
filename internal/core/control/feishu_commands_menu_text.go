@@ -61,16 +61,6 @@ func normalizeModeMenuArgument(value string) (string, bool) {
 	}
 }
 
-func normalizeAutoWhipMenuArgument(value string) (string, bool) {
-	mode := strings.ToLower(strings.TrimSpace(value))
-	switch mode {
-	case "on", "off":
-		return mode, true
-	default:
-		return "", false
-	}
-}
-
 func normalizeAutoContinueMenuArgument(value string) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(value))
 	switch mode {

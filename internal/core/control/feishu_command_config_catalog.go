@@ -213,21 +213,6 @@ func antigravityProfilePageViewFromCommandConfigView(view FeishuCatalogConfigVie
 	}})
 }
 
-func autoWhipPageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPageView {
-	def, _ := FeishuCommandDefinitionByID(FeishuCommandAutoWhip)
-	bodySections := BuildFeishuCommandConfigBodySections(def, view)
-	noticeSections := BuildFeishuCommandConfigNoticeSections(def, view)
-	if view.Sealed {
-		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
-	}
-	return commandConfigPageView(def, view, bodySections, noticeSections, []CommandCatalogSection{{
-		Title: "立即切换",
-		Entries: []CommandCatalogEntry{{
-			Buttons: fixedChoiceButtonsFromOptions(def.Options, strings.TrimSpace(view.CurrentValue), "on"),
-		}},
-	}})
-}
-
 func autoContinuePageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPageView {
 	def, _ := FeishuCommandDefinitionByID(FeishuCommandAutoContinue)
 	bodySections := BuildFeishuCommandConfigBodySections(def, view)

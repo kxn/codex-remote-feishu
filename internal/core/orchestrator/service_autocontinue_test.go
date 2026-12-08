@@ -85,11 +85,10 @@ func TestSurfaceSnapshotIncludesAutoContinueSummary(t *testing.T) {
 func TestAutoContinueDispatchesAutoContinueEligibleFailureImmediately(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 	events := completeRemoteTurnWithFinalText(t, svc, "turn-1", "interrupted", "upstream stream closed", "", &agentproto.ErrorInfo{
 		Code:      "responseStreamDisconnected",
 		Layer:     "codex",
@@ -100,9 +99,6 @@ func TestAutoContinueDispatchesAutoContinueEligibleFailureImmediately(t *testing
 		Retryable: false,
 	})
 
-	if surface.AutoWhip.PendingReason != "" {
-		t.Fatalf("expected autocontinue-eligible failure to stay out of autowhip runtime, got %#v", surface.AutoWhip)
-	}
 	episode := surface.AutoContinue.Episode
 	if episode == nil {
 		t.Fatal("expected autocontinue episode")
@@ -142,7 +138,7 @@ func TestAutoContinueDispatchesAutoContinueEligibleFailureImmediately(t *testing
 func TestAutoContinueCarriesFrozenCodexAdmissionRef(t *testing.T) {
 	now := time.Date(2026, 8, 1, 13, 20, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Backend = agentproto.BackendCodex
 	surface.CodexProfileID = "team-proxy"
 	surface.CodexAdmissionRef = &state.CodexAdmissionRef{
@@ -156,10 +152,9 @@ func TestAutoContinueCarriesFrozenCodexAdmissionRef(t *testing.T) {
 		AutoCompactLimit:   244800,
 		PreferenceRevision: 3,
 	}
-	surface.AutoWhip.Enabled = false
 	surface.AutoContinue.Enabled = true
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 	original := surface.QueueItems[surface.ActiveQueueItemID]
 	if original == nil {
 		t.Fatal("expected original active queue item")
@@ -199,7 +194,7 @@ func TestAutoContinueCarriesFrozenCodexAdmissionRef(t *testing.T) {
 func TestAutoContinueCarriesFrozenOpenCodeAdmissionRef(t *testing.T) {
 	now := time.Date(2026, 8, 1, 13, 25, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	svc.setSurfaceDesiredContract(surface, state.HeadlessOpenCodeSurfaceBackendContract("op_team"))
 	surface.OpenCodeAdmissionRef = &state.OpenCodeAdmissionRef{
 		ProfileRef: state.OpenCodeProfileRef{ID: "op_team", Revision: 7},
@@ -208,10 +203,9 @@ func TestAutoContinueCarriesFrozenOpenCodeAdmissionRef(t *testing.T) {
 	inst.Backend = agentproto.BackendOpenCode
 	inst.OpenCodeProfileID = "op_team"
 	inst.OpenCodeAdmissionRef = state.NormalizeOpenCodeAdmissionRef(surface.OpenCodeAdmissionRef)
-	surface.AutoWhip.Enabled = false
 	surface.AutoContinue.Enabled = true
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 	original := surface.QueueItems[surface.ActiveQueueItemID]
 	if original == nil {
 		t.Fatal("expected original active queue item")
@@ -247,10 +241,9 @@ func TestAutoContinueCarriesFrozenOpenCodeAdmissionRef(t *testing.T) {
 func TestAutoContinueDoesNotScheduleAfterUserStopEvenWithAutoContinueEligibleProblem(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 15, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 
 	stopEvents := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionStop,
@@ -310,7 +303,6 @@ func TestDetachedBranchAutoContinueKeepsSurfaceSelectionButRetriesExecutionThrea
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-main"})
 	surface := svc.root.Surfaces["surface-1"]
-	surface.AutoWhip.Enabled = false
 	surface.AutoContinue.Enabled = true
 	startDetachedBranchRemoteTurnForTest(t, svc, surface, "thread-main", "thread-detour", "msg-1", "顺手问个岔题", "turn-detour")
 
@@ -371,8 +363,7 @@ func TestDetachedBranchAutoContinueKeepsSurfaceSelectionButRetriesExecutionThrea
 func TestDetachClearsPendingAutoContinueEpisode(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 18, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
 	surface.AutoContinue.Episode = &state.PendingAutoContinueEpisodeRecord{
 		EpisodeID:          "autocontinue-1",
@@ -400,8 +391,7 @@ func TestDetachClearsPendingAutoContinueEpisode(t *testing.T) {
 func TestNewThreadReadyClearsPendingAutoContinueEpisode(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 19, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
 	surface.AutoContinue.Episode = &state.PendingAutoContinueEpisodeRecord{
 		EpisodeID:          "autocontinue-1",
@@ -429,10 +419,9 @@ func TestNewThreadReadyClearsPendingAutoContinueEpisode(t *testing.T) {
 func TestAutoContinuePrioritizesQueuedUserInput(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 20, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 
 	queued := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionTextMessage,
@@ -483,10 +472,9 @@ func TestAutoContinuePrioritizesQueuedUserInput(t *testing.T) {
 func TestAutoContinueOutputResetsDryFailureBackoff(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 30, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:         agentproto.EventTurnCompleted,
@@ -555,10 +543,9 @@ func TestAutoContinueOutputResetsDryFailureBackoff(t *testing.T) {
 func TestAutoContinueStatusCardStopsPatchingAfterTailMoves(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 35, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续处理", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续处理", "turn-1")
 
 	_ = completeRemoteTurnWithFinalText(t, svc, "turn-1", "interrupted", "upstream stream closed", "", &agentproto.ErrorInfo{
 		Code:      "responseStreamDisconnected",
@@ -593,8 +580,7 @@ func TestAutoContinueStatusCardStopsPatchingAfterTailMoves(t *testing.T) {
 func TestStartupFailureDoesNotEnterAutoContinue(t *testing.T) {
 	now := time.Date(2026, 4, 9, 12, 40, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
-	surface.AutoWhip.Enabled = false
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.AutoContinue.Enabled = true
 
 	queued := svc.ApplySurfaceAction(control.Action{

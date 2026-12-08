@@ -24,10 +24,10 @@ func TestCodexReasoningCompletionFallbackReachesChattyProgressWithoutDuplicates(
 		t.Run(tt.name, func(t *testing.T) {
 			now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
 			svc := newServiceForTest(&now)
-			surface := setupAutoWhipSurface(t, svc)
+			surface := setupAttachedRemoteSurface(t, svc)
 			surface.Backend = agentproto.BackendCodex
 			surface.Verbosity = state.SurfaceVerbosityChatty
-			startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+			startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 			translator := codex.NewTranslator("inst-1")
 			if tt.observeDelta {
@@ -78,10 +78,10 @@ func TestCodexReasoningCompletionFallbackRespectsHiddenAndVerboseProjection(t *t
 		t.Run(string(tt.verbosity), func(t *testing.T) {
 			now := time.Date(2026, 8, 13, 15, 10, 0, 0, time.UTC)
 			svc := newServiceForTest(&now)
-			surface := setupAutoWhipSurface(t, svc)
+			surface := setupAttachedRemoteSurface(t, svc)
 			surface.Backend = agentproto.BackendCodex
 			surface.Verbosity = tt.verbosity
-			startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+			startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 			translator := codex.NewTranslator("inst-1")
 			completed, err := translator.ObserveServer([]byte(`{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"id":"reason-1","type":"reasoning","summary":["**Planning the fix**","**Checking regressions**"],"content":[]}}}`))

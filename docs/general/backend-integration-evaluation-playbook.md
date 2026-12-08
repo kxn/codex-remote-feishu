@@ -1,7 +1,7 @@
 # 新 Backend 接入评估 Playbook
 
 > Type: `general`
-> Updated: `2026-08-11`
+> Updated: `2026-12-08`
 > Summary: 同步 Codex Profile-only 代码载体：评估清单不再引用已移除的 Provider API/文件。
 
 ## 1. 文档定位
@@ -446,7 +446,7 @@ Feishu 输入不是简单的一条 text prompt。接入前要确认 backend 能�
 - backend 是否支持 mid-turn steer；不支持时如何排队或 reject。
 - staged images、staged files、send file 是否支持，或只支持文本。
 - local image、remote image、document/resource 的降级策略。
-- auto-continue、auto-whip 是否依赖 backend stop reason 或 runtime state。
+- auto-continue 是否依赖 backend stop reason 或 runtime state。
 - turn progress、exec progress、file change、reasoning summary 是否能投影。
 - active queue item 在 restart/failure/cancel 后是否正确收敛。
 
@@ -457,7 +457,7 @@ Feishu 输入不是简单的一条 text prompt。接入前要确认 backend 能�
 - steer all / turn steer。
 - staged image/file dispatch。
 - unsupported attachment reject。
-- auto-continue/auto-whip unsupported backend 不触发。
+- auto-continue unsupported backend 不触发。
 - cancel/restart 后 active queue item 清理。
 
 ### 4.12 Feishu command、menu 与 config flow
@@ -478,7 +478,7 @@ Feishu 输入不是简单的一条 text prompt。接入前要确认 backend 能�
 - 是否需要新增 command display profile。
 - 每个命令是 native、approximation、passthrough、reject。
 - `/model`、`/reasoning`、`/access`、`/plan` 是 launch-only 还是 runtime configurable。
-- `/review`、`/patch`、`/cron`、`/auto-continue`、`/auto-whip`、`/primary`、`/coworkers`、`/sendfile` 是否 native、best_effort、deferred 或 unsupported。
+- `/review`、`/patch`、`/cron`、`/auto-continue`、`/primary`、`/coworkers`、`/sendfile` 是否 native、best_effort、deferred 或 unsupported。
 - backend-specific reject 文案是否准确。
 - 菜单阶段是否正确，例如 normal working、VS Code working、headless detached。
 - config flow 是否能显示当前值、effective value、override value。
@@ -725,7 +725,7 @@ backend 接入容易把 secret、代理、路径、权限做错。
    - tests 是否覆盖真实 entry。
 
 9. product-specific commands
-   - review/patch/cron/auto-continue/auto-whip 是否能支持。
+   - review/patch/cron/auto-continue 是否能支持。
    - 不支持时是否必须隐藏、reject 或降级。
    - 是否依赖 backend 专属 stop reason、diff、thread history、file change event。
 
@@ -942,7 +942,6 @@ adapter golden tests 只能证明字段转换正确，还必须证明产品层�
 - `/patch` / turn patch rollback 是否支持，或明确 reject。
 - `/cron` 是否支持后台触发。
 - `/auto-continue` 是否支持自动续跑。
-- `/auto-whip` 是否支持自动催办。
 - `/primary` / `/coworkers` 是否仍是产品层命令，不被 backend 限制误伤。
 - `/sendfile` 对该 backend 的附件策略。
 

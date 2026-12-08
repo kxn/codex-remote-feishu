@@ -18,7 +18,6 @@ func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Sn
 		WorkspaceKey:     workspaceKey,
 		RoomWorkspaceKey: s.surfaceRoomWorkspaceBindingKey(surface),
 		CodexProfileID:   s.surfaceCodexProfileID(surface),
-		AutoWhip:         snapshotAutoWhipSummary(surface),
 		AutoContinue:     snapshotAutoContinueSummary(surface),
 	}
 	if snapshot.Backend == agentproto.BackendClaude && state.IsHeadlessProductMode(s.normalizeSurfaceProductMode(surface)) {
@@ -140,19 +139,6 @@ func snapshotAttachmentObjectType(mode state.ProductMode, inst *state.InstanceRe
 		return "headless_instance"
 	default:
 		return "instance"
-	}
-}
-
-func snapshotAutoWhipSummary(surface *state.SurfaceConsoleRecord) control.AutoWhipSummary {
-	if surface == nil {
-		return control.AutoWhipSummary{}
-	}
-	return control.AutoWhipSummary{
-		Enabled:             surface.AutoWhip.Enabled,
-		PendingReason:       string(surface.AutoWhip.PendingReason),
-		PendingDueAt:        surface.AutoWhip.PendingDueAt,
-		ConsecutiveCount:    surface.AutoWhip.ConsecutiveCount,
-		LastTriggeredTurnID: surface.AutoWhip.LastTriggeredTurnID,
 	}
 }
 

@@ -616,12 +616,6 @@ func TestBackendUpgradeHardeningExternalAuthBusyChecksAndContinuity(t *testing.T
 		}
 		surf.AutoContinue.Episode = nil
 
-		surf.AutoWhip.PendingReason = state.AutoWhipReasonIncompleteStop
-		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
-			t.Fatal("expected pending AutoWhip to block upgrade")
-		}
-		surf.AutoWhip.PendingReason = ""
-
 		surf.PromptSuggestion = &state.PromptSuggestionRecord{PendingCodexTurn: "turn-ps"}
 		if preflight, _ := app.preflightBackendUpgrade(context.Background(), agentproto.BackendClaude, "", true); preflight.CanUpgrade {
 			t.Fatal("expected pending PromptSuggestion to block upgrade")

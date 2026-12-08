@@ -26,7 +26,6 @@ const (
 	FeishuCommandCompact              = "compact"
 	FeishuCommandSteerAll             = "steerall"
 	FeishuCommandMode                 = "mode"
-	FeishuCommandAutoWhip             = "autowhip"
 	FeishuCommandAutoContinue         = "autocontinue"
 	FeishuCommandModel                = "model"
 	FeishuCommandReasoning            = "reasoning"
@@ -772,37 +771,6 @@ var feishuCommandSpecs = []feishuCommandSpec{
 	},
 	{
 		definition: FeishuCommandDefinition{
-			ID:               FeishuCommandAutoWhip,
-			GroupID:          FeishuCommandGroupCommonTools,
-			Title:            "AutoWhip",
-			CanonicalSlash:   "/autowhip",
-			CanonicalMenuKey: "autowhip",
-			ArgumentKind:     FeishuCommandArgumentChoice,
-			ArgumentFormHint: "on",
-			ArgumentFormNote: "输入 on 或 off。",
-			ArgumentSubmit:   "应用",
-			Description:      "查看当前 autowhip 状态；bare `/autowhip` 会返回 on / off 切换卡片。",
-			Examples:         []string{"/autowhip on", "/autowhip off"},
-			Options: []FeishuCommandOption{
-				commandOption("/autowhip", "autowhip", "on", "on", "开启当前飞书会话的 autowhip。"),
-				commandOption("/autowhip", "autowhip", "off", "off", "关闭当前飞书会话的 autowhip。"),
-			},
-			ShowInHelp: true,
-			ShowInMenu: true,
-		},
-		textPrefixes: []feishuCommandPrefixMatch{
-			{alias: "/autowhip", kind: ActionAutoWhipCommand},
-		},
-		menuExact: []feishuCommandMatch{
-			{alias: "autowhip", action: Action{Kind: ActionAutoWhipCommand, Text: "/autowhip"}},
-		},
-		menuDynamic: []feishuCommandDynamicMenuMatch{
-			{prefix: "autowhip_", kind: ActionAutoWhipCommand, parseArgument: normalizeAutoWhipMenuArgument},
-			{prefix: "autowhip-", kind: ActionAutoWhipCommand, parseArgument: normalizeAutoWhipMenuArgument},
-		},
-	},
-	{
-		definition: FeishuCommandDefinition{
 			ID:               FeishuCommandAutoContinue,
 			GroupID:          FeishuCommandGroupSendSettings,
 			Title:            "自动继续",
@@ -812,7 +780,7 @@ var feishuCommandSpecs = []feishuCommandSpec{
 			ArgumentFormHint: "on",
 			ArgumentFormNote: "输入 on 或 off。",
 			ArgumentSubmit:   "应用",
-			Description:      "查看当前自动继续状态；只处理上游可重试失败，不影响 AutoWhip。",
+			Description:      "查看当前自动继续状态；只处理上游可重试失败。",
 			Examples:         []string{"/autocontinue on", "/autocontinue off"},
 			Options: []FeishuCommandOption{
 				commandOption("/autocontinue", "autocontinue", "on", "on", "开启当前飞书会话的自动继续。"),

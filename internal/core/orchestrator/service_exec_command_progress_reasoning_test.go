@@ -15,10 +15,10 @@ import (
 func TestReasoningSummaryProgressChattyEmitsEnglishTimelineEntry(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -50,10 +50,10 @@ func TestReasoningSummaryProgressChattyEmitsEnglishTimelineEntry(t *testing.T) {
 func TestReasoningSummaryProgressChattyAccumulatesPlainTextDeltas(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -109,10 +109,10 @@ func TestReasoningSummaryProgressChattyAccumulatesPlainTextDeltas(t *testing.T) 
 func TestReasoningSummaryProgressChattyKeepsCheckingPhraseInEnglish(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -136,10 +136,10 @@ func TestReasoningSummaryProgressChattyKeepsCheckingPhraseInEnglish(t *testing.T
 func TestReasoningSummaryProgressChattyKeepsDifferentSummaryIndexesAsTimelineRows(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -192,10 +192,10 @@ func TestReasoningSummaryProgressChattyKeepsDifferentSummaryIndexesAsTimelineRow
 func TestReasoningSummaryProgressChattyDoesNotAnimateWithoutNewDelta(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 6, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -225,12 +225,12 @@ func TestReasoningSummaryProgressChattyDoesNotAnimateWithoutNewDelta(t *testing.
 func TestReasoningSummaryProgressChattyClaudeKeepsRawThinkingInsteadOfFirstBold(t *testing.T) {
 	now := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 	surface.Backend = agentproto.BackendClaude
 	svc.root.Instances["inst-1"].Backend = agentproto.BackendClaude
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -252,12 +252,12 @@ func TestReasoningSummaryProgressChattyClaudeKeepsRawThinkingInsteadOfFirstBold(
 func TestReasoningSummaryProgressChattyClaudeAccumulatesWithoutSummaryIndex(t *testing.T) {
 	now := time.Date(2026, 5, 2, 10, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 	surface.Backend = agentproto.BackendClaude
 	svc.root.Instances["inst-1"].Backend = agentproto.BackendClaude
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -304,10 +304,10 @@ func TestReasoningSummaryProgressChattyClaudeAccumulatesWithoutSummaryIndex(t *t
 func TestReasoningSummaryProgressChattyStartsNewSegmentAfterOrdinaryProgress(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -396,10 +396,10 @@ func TestReasoningSummaryProgressChattyStartsNewSegmentAfterOrdinaryProgress(t *
 func TestReasoningSummaryProgressChattyPersistsBeforeExplorationRows(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -443,10 +443,10 @@ func TestReasoningSummaryProgressChattyPersistsBeforeExplorationRows(t *testing.
 func TestReasoningSummaryProgressChattySealsAtFirstAssistantTextDelta(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 20, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -547,10 +547,10 @@ func TestReasoningSummaryProgressChattySealsAtFirstAssistantTextDelta(t *testing
 func TestReasoningSummaryProgressChattyPersistsOnTurnCompletion(t *testing.T) {
 	now := time.Date(2026, 4, 17, 10, 30, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -618,10 +618,10 @@ func TestReasoningSummaryProgressChattyPersistsOnTurnCompletion(t *testing.T) {
 func TestReasoningSummaryProgressVerboseShowsLatestRealSummary(t *testing.T) {
 	now := time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -653,10 +653,10 @@ func TestReasoningSummaryProgressVerboseShowsLatestRealSummary(t *testing.T) {
 func TestReasoningSummaryProgressVerboseDoesNotReattachAfterContentBoundary(t *testing.T) {
 	now := time.Date(2026, 5, 4, 10, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -740,10 +740,10 @@ func TestReasoningSummaryProgressVerboseDoesNotReattachAfterContentBoundary(t *t
 func TestReasoningSummaryProgressVerboseCompletionKeepsRealSummaryCompleted(t *testing.T) {
 	now := time.Date(2026, 5, 4, 10, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -784,9 +784,9 @@ func TestReasoningSummaryProgressVerboseCompletionKeepsRealSummaryCompleted(t *t
 func TestReasoningVerbositySwitchKeepsExistingChattyHistoryAndUsesVerboseTailForFuture(t *testing.T) {
 	now := time.Date(2026, 8, 12, 16, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -821,9 +821,9 @@ func TestReasoningVerbositySwitchKeepsExistingChattyHistoryAndUsesVerboseTailFor
 func TestReasoningVerbositySwitchKeepsVerboseSlotWhenFutureBecomesChatty(t *testing.T) {
 	now := time.Date(2026, 8, 12, 16, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,
@@ -860,9 +860,9 @@ func TestReasoningHiddenVerbosityDoesNotReplayEarlierContent(t *testing.T) {
 		t.Run(string(hidden), func(t *testing.T) {
 			now := time.Date(2026, 8, 12, 16, 10, 0, 0, time.UTC)
 			svc := newServiceForTest(&now)
-			surface := setupAutoWhipSurface(t, svc)
+			surface := setupAttachedRemoteSurface(t, svc)
 			surface.Verbosity = hidden
-			startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+			startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 			hiddenEvents := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 				Kind:     agentproto.EventItemDelta,
@@ -899,9 +899,9 @@ func TestReasoningHiddenVerbosityDoesNotReplayEarlierContent(t *testing.T) {
 func TestReasoningSwitchToNormalFreezesEarlierVisibleContent(t *testing.T) {
 	now := time.Date(2026, 8, 12, 16, 15, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityChatty
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "继续", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemDelta,

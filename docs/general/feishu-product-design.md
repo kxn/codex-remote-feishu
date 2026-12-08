@@ -1,7 +1,7 @@
 # Feishu 产品设计
 
 > Type: `general`
-> Updated: `2026-08-16`
+> Updated: `2026-12-08`
 > Summary: 描述当前 Go 版本的 Feishu surface 行为，并补充 queued `APPLAUSE` 到 Codex UserShell 注入的产品语义、reaction 互斥和图片引用边界。
 
 ## 1. 文档定位
@@ -75,7 +75,6 @@
 - `/steerall`
 - `/sendfile`
 - `/mode`
-- `/autowhip`
 - `/autocontinue`
 - `/model`
 - `/reasoning`
@@ -96,7 +95,7 @@ alias 仍继续兼容，但不再作为主展示入口：
 
 - `/menu` 当前会打开阶段感知的命令首页，而不是静态平铺目录
 - `/menu` 和参数卡当前采用紧凑按钮优先布局，尽量让主操作一屏可见；`/help` 保持文本帮助取向
-- bare `/reasoning`、`/access`、`/mode`、`/autowhip`、`/autocontinue` 会返回当前状态 + 快捷按钮 + 单字段表单
+- bare `/reasoning`、`/access`、`/mode`、`/autocontinue` 会返回当前状态 + 快捷按钮 + 单字段表单
 - bare `/model` 会返回当前状态 + 常见示例 + 手动输入表单
 - bare `/debug`、`/upgrade`、`/cron` 在参数不足时都会先打开统一 page 根页，而不是顺手展开独立状态卡
 - 旧 `/newinstance`、`/killinstance` 当前都已不再解析；恢复/选择统一走 `/use` / `/useall`，取消恢复统一走 `/detach`
@@ -148,7 +147,6 @@ canonical menu key 语法当前固定为：
 - `/reasoning high` <-> `reasoning_high`
 - `/access confirm` <-> `access_confirm`
 - `/mode vscode` <-> `mode_vscode`
-- `/autowhip on` <-> `autowhip_on`
 - `/autocontinue on` <-> `autocontinue_on`
 - `/model gpt-5.5` <-> `model_gpt-5.5`
 
@@ -470,12 +468,10 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
   - steering 成功后给这条 reply 自己补 `ThumbsUp`
   - steering 失败时恢复回普通语义：文本 / 图文 reply 回到 queue，独立图片 reply 回到 staged image
 
-另外，autowhip 与 autoContinue 实际补发时也复用同一条 queue，但它们和普通用户输入不是同一种来源：
+另外，autoContinue 实际补发时也复用同一条 queue，但它和普通用户输入不是同一种来源：
 
 - 普通用户输入 queue item 记录 `SourceKind=user`
-- autowhip queue item 记录 `SourceKind=auto_whip`
 - autoContinue queue item 记录 `SourceKind=auto_continue`
-- autowhip item 仍会保留“最终回复挂回哪条原用户消息”的 reply anchor
 - autoContinue item 也会保留“最终回复挂回哪条原用户消息”的 root reply anchor
 - 但不会把 queue / typing / reaction 再投影回原用户消息，避免把系统自动续推伪装成新的用户输入状态
 
@@ -514,10 +510,7 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
 
 例外：
 
-- autowhip queue item 不会给原用户消息加/减 `THINKING`
-- autowhip queue item 失败或完成时，也不会额外给原用户消息补 `ThumbsUp` / `ThumbsDown`
-- 但 autowhip 产出的最终回复卡片，仍会 reply 到最初那条用户消息下面
-- autoContinue queue item 同样不会给原用户消息加/减 `THINKING`
+- autoContinue queue item 不会给原用户消息加/减 `THINKING`
 - autoContinue queue item 失败或完成时，也不会额外给原用户消息补 `ThumbsUp` / `ThumbsDown`
 - 但 autoContinue 链路里的最终回复、request card、plan update、图片输出等 turn-owned 输出，仍会 reply 到最初那条用户消息下面
 
@@ -541,44 +534,9 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
 2. 丢弃飞书侧尚未发送的 queue item
 3. 丢弃未绑定到文本的 staged image
 4. 对被丢弃项加 `THUMBSDOWN`
-5. 若当前 surface 已开启 autowhip，且 `/stop` 命中了 live remote work，则本轮 turn 收尾时会 suppress 一次 autowhip，避免“用户刚停下，系统又自己续跑”
-6. 若当前没有 active turn，但存在等待中的 autoContinue episode，则 `/stop` 会直接取消这次等待中的自动继续
+5. 若当前没有 active turn，但存在等待中的 autoContinue episode，则 `/stop` 会直接取消这次等待中的自动继续
 
-### 5.5 `autowhip`
-
-`/autowhip` 当前是 surface 维度、daemon 内存态的开关：
-
-- `/autowhip`：查看当前状态
-- `/autowhip on`：开启
-- `/autowhip off`：关闭
-- 不持久化；daemon 重启后不会恢复之前的 autowhip 状态
-- 旧 alias 已移除；主展示与实际命令统一只保留 `/autowhip`
-
-当前固定补发文案：
-
-- `你看还有没有别的任务需要完成，有就继续做，没有就说"老板不要再打我了，真的没有事情干了"`
-
-当前收工口令：
-
-- `老板不要再打我了，真的没有事情干了`
-
-当前只有一条触发通道：
-
-1. `turn.completed` 后，当前 surface queue 已空，且 final assistant 文本**不包含**收工口令。
-
-当前 backoff：
-
-- `incomplete_stop`: `3s -> 10s -> 30s`，最多 3 次
-
-当前调度方式：
-
-- `turn.completed` 只负责在 surface 上记录 pending autowhip runtime
-- 真正 enqueue 发生在后续 `Tick()`
-- enqueue 前会再次检查 surface 是否仍可发送：attached、非 abandoning、无 request gate、`DispatchMode=normal`、无 live remote work
-- `incomplete_stop` 不会在 schedule 瞬间回显；真正开始补打时，会发一条短 `AutoWhip` 系统提示：`Codex疑似偷懒,已抽打 N次`
-- 若 final assistant 文本命中收工口令，不会继续 schedule / dispatch，而是立刻发一条短 `AutoWhip` 系统提示：`Codex 已经把活干完了，老板放过他吧`
-
-### 5.5.1 `autocontinue`
+### 5.5 `autocontinue`
 
 `/autocontinue` 当前是 surface 维度、daemon 内存态的开关：
 
@@ -611,7 +569,7 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
 
 当前调度方式：
 
-- `turn.completed` 命中 `autocontinue_eligible_failure` 时，直接由 autoContinue 接管收口，不再落回 `autowhip`
+- `turn.completed` 命中 `autocontinue_eligible_failure` 时，直接由 autoContinue 接管收口
 - autoContinue 优先级高于普通 queued 消息，但用户新消息和已排队消息仍然保留在队列里
 - autoContinue 状态卡会 reply 到原始用户消息；只要它仍是当前时间线尾卡，就继续 patch 同一张卡
 - 一旦后面出现新的消息，旧 autoContinue 状态卡就冻结；后续状态改为 append 新卡
@@ -745,7 +703,7 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
 
 - 直接发纯文本
 - 对用户在飞书发起的正常 remote turn，若某段 `agent_message` 已收到 `item.completed`，会尽早作为过程文本投影，不必强等到 `turn.completed`
-- 这条“提前投影已完成 assistant item”的策略当前不扩展到 local UI turn，也不扩展到 autowhip turn
+- 这条“提前投影已完成 assistant item”的策略当前不扩展到 local UI turn
 - 当前仍受 surface verbosity 约束：`/verbose quiet` 会抑制这类进行中过程文本；`normal`、`verbose` 与 `chatty` 都会显示它们；final reply 不受这条限制
 
 ### 7.2.1 图片与 dynamic tool 结果

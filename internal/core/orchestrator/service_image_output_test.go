@@ -839,9 +839,9 @@ func TestRemoteTurnImageGenerationProducesImmediateImageEventAndFinalText(t *tes
 func TestRemoteTurnImageGenerationCutsSharedProgressSegment(t *testing.T) {
 	now := time.Date(2026, 5, 4, 14, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "生成图片", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "生成图片", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,

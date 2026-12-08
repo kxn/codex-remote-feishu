@@ -12,10 +12,10 @@ import (
 func TestDynamicToolCallProgressSuppressFinalTextIgnoresMetadataText(t *testing.T) {
 	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "运行工具", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "运行工具", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,

@@ -171,9 +171,6 @@ func backendUpgradeSurfaceBusyReason(svc *orchestrator.Service, surface *state.S
 	if ep := surface.AutoContinue.Episode; ep != nil && (ep.State == state.AutoContinueEpisodeScheduled || ep.State == state.AutoContinueEpisodeRunning) {
 		return "auto_continue"
 	}
-	if surface.AutoWhip.PendingReason != "" || !surface.AutoWhip.PendingDueAt.IsZero() {
-		return "auto_whip"
-	}
 	if surface.PromptSuggestion != nil && strings.TrimSpace(surface.PromptSuggestion.PendingCodexTurn) != "" {
 		return "prompt_suggestion"
 	}

@@ -137,7 +137,6 @@ func (s *Service) pendingHeadlessActionBlocked(surface *state.SurfaceConsoleReco
 	}
 	switch action.Kind {
 	case control.ActionStatus,
-		control.ActionAutoWhipCommand,
 		control.ActionAutoContinueCommand,
 		control.ActionPlanCommand,
 		control.ActionModeCommand,

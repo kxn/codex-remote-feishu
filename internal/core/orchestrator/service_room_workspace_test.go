@@ -1581,55 +1581,6 @@ func TestRoomActiveLockBlocksAutoContinueDispatch(t *testing.T) {
 	}
 }
 
-func TestRoomActiveLockBlocksAutoWhipWithoutConsumingPending(t *testing.T) {
-	svc := newRoomWorkspaceTestService(t)
-	svc.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionAttachWorkspace,
-		SurfaceSessionID: "feishu:app-1:chat:oc_room",
-		GatewayID:        "app-1",
-		ChatID:           "oc_room",
-		ActorUserID:      "ou_owner",
-		WorkspaceKey:     "/data/dl/droid",
-	})
-	svc.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionAttachWorkspace,
-		SurfaceSessionID: "feishu:app-2:chat:oc_room",
-		GatewayID:        "app-2",
-		ChatID:           "oc_room",
-		ActorUserID:      "ou_member",
-		WorkspaceKey:     "/data/dl/droid",
-	})
-	running := svc.root.Surfaces["feishu:app-1:chat:oc_room"]
-	running.ActiveQueueItemID = "queue-running"
-	running.QueueItems["queue-running"] = &state.QueueItemRecord{ID: "queue-running", Status: state.QueueItemRunning}
-	second := svc.root.Surfaces["feishu:app-2:chat:oc_room"]
-	second.AutoWhip.Enabled = true
-	second.AutoWhip.PendingReason = state.AutoWhipReasonIncompleteStop
-	second.AutoWhip.PendingDueAt = svc.now()
-	second.AutoWhip.ConsecutiveCount = 1
-	second.AutoWhip.PendingReplyToMessageID = "msg-root"
-
-	events := svc.maybeDispatchPendingAutoWhip(second, svc.now())
-
-	if hasAgentCommand(events) {
-		t.Fatalf("same-room active lock should block auto-whip dispatch, got %#v", events)
-	}
-	if noticeCode(events, "room_workspace_active") == "" {
-		t.Fatalf("expected room active notice, got %#v", events)
-	}
-	if second.AutoWhip.PendingReason != state.AutoWhipReasonIncompleteStop || second.AutoWhip.PendingDueAt.IsZero() {
-		t.Fatalf("blocked auto-whip should keep pending retry, got %#v", second.AutoWhip)
-	}
-	if len(second.QueuedQueueItemIDs) != 0 {
-		t.Fatalf("blocked auto-whip should not enqueue a queue item, got %#v", second.QueuedQueueItemIDs)
-	}
-
-	repeated := svc.maybeDispatchPendingAutoWhip(second, svc.now())
-	if noticeCode(repeated, "room_workspace_active") != "" {
-		t.Fatalf("repeated blocked auto-whip tick should not resend room active notice, got %#v", repeated)
-	}
-}
-
 func TestRoomActiveLockRefreshesOnTurnStarted(t *testing.T) {
 	svc := newRoomWorkspaceTestService(t)
 	svc.ApplySurfaceAction(control.Action{

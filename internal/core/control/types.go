@@ -43,7 +43,6 @@ const (
 	ActionVerboseCommand              ActionKind = "surface.command.verbose"
 	ActionCodexProfileCommand         ActionKind = "surface.command.codex_profile"
 	ActionGoalCommand                 ActionKind = "surface.command.goal"
-	ActionAutoWhipCommand             ActionKind = "surface.command.auto_whip"
 	ActionAutoContinueCommand         ActionKind = "surface.command.auto_continue"
 	ActionModeCommand                 ActionKind = "surface.command.mode"
 	ActionClaudeProfileCommand        ActionKind = "surface.command.claude_profile"
@@ -246,7 +245,6 @@ type Snapshot struct {
 	NextPrompt        PromptRouteSummary
 	Gate              GateSummary
 	Dispatch          DispatchSummary
-	AutoWhip          AutoWhipSummary
 	AutoContinue      AutoContinueSummary
 	PermissionGaps    []PermissionGapSummary
 	Instances         []InstanceSummary
@@ -346,14 +344,6 @@ type DispatchSummary struct {
 	DispatchMode     string
 	ActiveItemStatus string
 	QueuedCount      int
-}
-
-type AutoWhipSummary struct {
-	Enabled             bool
-	PendingReason       string
-	PendingDueAt        time.Time
-	ConsecutiveCount    int
-	LastTriggeredTurnID string
 }
 
 type AutoContinueSummary struct {

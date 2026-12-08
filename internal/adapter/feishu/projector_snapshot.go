@@ -93,9 +93,6 @@ func snapshotSections(snapshot control.Snapshot, daemonBinary, currentDirectory 
 		}
 	}
 	lines = append(lines, formatSnapshotGitFieldsPlain(worktree)...)
-	if autoWhip := snapshotAutoWhipTextPlain(snapshot.AutoWhip); autoWhip != "" {
-		lines = append(lines, snapshotLine("AutoWhip", autoWhip))
-	}
 	if autoContinue := snapshotAutoContinueTextPlain(snapshot.AutoContinue); autoContinue != "" {
 		lines = append(lines, snapshotLine("自动继续", autoContinue))
 	}
@@ -376,29 +373,6 @@ func snapshotGateText(summary control.GateSummary) string {
 	default:
 		return ""
 	}
-}
-
-func snapshotAutoWhipTextPlain(summary control.AutoWhipSummary) string {
-	stateText := "关闭"
-	if summary.Enabled {
-		stateText = "开启"
-	}
-	parts := []string{stateText}
-	if summary.ConsecutiveCount > 0 {
-		parts = append(parts, fmt.Sprintf("连续 %d 次", summary.ConsecutiveCount))
-	}
-	if summary.PendingReason != "" {
-		label := summary.PendingReason
-		switch summary.PendingReason {
-		case "incomplete_stop":
-			label = "等待继续补打一轮"
-		}
-		parts = append(parts, label)
-	}
-	if !summary.PendingDueAt.IsZero() {
-		parts = append(parts, "计划于 "+summary.PendingDueAt.Format("2006-01-02 15:04:05 MST"))
-	}
-	return strings.Join(parts, "，")
 }
 
 func snapshotAutoContinueTextPlain(summary control.AutoContinueSummary) string {

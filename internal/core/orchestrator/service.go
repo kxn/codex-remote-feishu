@@ -330,8 +330,6 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		switch action.Kind {
 		case control.ActionStatus:
 			return s.filterEventsForSurfaceVisibility([]eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildSnapshot(surface)}})
-		case control.ActionAutoWhipCommand:
-			return s.filterEventsForSurfaceVisibility(s.handleAutoWhipCommand(surface, action))
 		case control.ActionAutoContinueCommand:
 			return s.filterEventsForSurfaceVisibility(s.handleAutoContinueCommand(surface, action))
 		case control.ActionDetach:
@@ -357,7 +355,6 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 	if blocked := s.unknownSlashCommandBlocked(surface, action); blocked != nil {
 		return s.filterEventsForSurfaceVisibility(blocked)
 	}
-	s.noteAutoWhipAction(surface, action)
 	switch action.Kind {
 	case control.ActionTextMessage:
 		s.recordInboundSurfaceMessage(surface, action.MessageID, state.SurfaceMessageKindText)
@@ -470,8 +467,6 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = s.handlePlanProposalDecision(surface, action)
 	case control.ActionVerboseCommand:
 		events = s.handleVerboseCommand(surface, action)
-	case control.ActionAutoWhipCommand:
-		events = s.handleAutoWhipCommand(surface, action)
 	case control.ActionAutoContinueCommand:
 		events = s.handleAutoContinueCommand(surface, action)
 	case control.ActionModeCommand:

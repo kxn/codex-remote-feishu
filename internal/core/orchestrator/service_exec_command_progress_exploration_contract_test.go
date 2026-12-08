@@ -12,10 +12,10 @@ import (
 func TestCommandExecutionTypedExplorationOverridesLegacyShellParser(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "先看看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "先看看代码", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -47,10 +47,10 @@ func TestCommandExecutionTypedExplorationOverridesLegacyShellParser(t *testing.T
 func TestCommandExecutionTypedExplorationRejectsMixedUnknownAtomically(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "执行命令", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "执行命令", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -79,10 +79,10 @@ func TestCommandExecutionTypedExplorationRejectsMixedUnknownAtomically(t *testin
 func TestCommandExecutionTypedEmptyCarrierCompletionForcesGenericFallback(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "执行命令", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "执行命令", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -122,10 +122,10 @@ func TestCommandExecutionTypedEmptyCarrierCompletionForcesGenericFallback(t *tes
 func TestCommandExecutionTypedPendingDoesNotReviveCompletedExplorationRow(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -183,10 +183,10 @@ func TestCommandExecutionTypedPendingDoesNotReviveCompletedExplorationRow(t *tes
 func TestCommandExecutionTypedExplorationCompletionOnlyAppendsAfterExistingRows(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	first := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -230,10 +230,10 @@ func TestCommandExecutionTypedExplorationCompletionOnlyAppendsAfterExistingRows(
 func TestCommandExecutionTypedExplorationCompletionOnlyWithoutPriorProgress(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemCompleted,
@@ -261,10 +261,10 @@ func TestCommandExecutionTypedExplorationCompletionOnlyWithoutPriorProgress(t *t
 func TestCommandExecutionTypedExplorationWritesMultipleActionsInOrder(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -297,10 +297,10 @@ func TestCommandExecutionTypedExplorationWritesMultipleActionsInOrder(t *testing
 func TestCommandExecutionTypedExplorationRejectsIncompleteBatchAtomically(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,
@@ -346,10 +346,10 @@ func TestCommandExecutionTypedExplorationRejectsIncompleteBatchAtomically(t *tes
 func TestCommandExecutionExplorationResolutionStaysGenericAfterStart(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "执行命令", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "执行命令", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:        agentproto.EventItemStarted,
@@ -389,10 +389,10 @@ func TestCommandExecutionExplorationResolutionStaysGenericAfterStart(t *testing.
 func TestCommandExecutionExplorationResolutionStaysStructuredWhenCompletionCarrierMissing(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "查看代码", "turn-1")
+	startRemoteTurnForTest(t, svc, "msg-1", "查看代码", "turn-1")
 
 	started := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventItemStarted,

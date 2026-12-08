@@ -16,11 +16,11 @@ import (
 func TestOpenCodeToolLifecycleReachesProgressOnlyWhenDisplayable(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
 	translator, turnID := startOpenCodeTranslatorTurn(t)
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "搜索代码", turnID)
+	startRemoteTurnForTest(t, svc, "msg-1", "搜索代码", turnID)
 
 	pending := observeOpenCodeToolUpdate(t, translator, map[string]any{
 		"sessionUpdate": "tool_call",
@@ -83,11 +83,11 @@ func TestOpenCodeToolLifecycleReachesProgressOnlyWhenDisplayable(t *testing.T) {
 func TestOpenCodeToolLifecycleDirectTerminalCreatesSafeCompletedProgress(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	surface := setupAutoWhipSurface(t, svc)
+	surface := setupAttachedRemoteSurface(t, svc)
 	surface.Verbosity = state.SurfaceVerbosityVerbose
 
 	translator, turnID := startOpenCodeTranslatorTurn(t)
-	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "读取文件", turnID)
+	startRemoteTurnForTest(t, svc, "msg-1", "读取文件", turnID)
 
 	if events := observeOpenCodeToolUpdate(t, translator, map[string]any{
 		"sessionUpdate": "tool_call",

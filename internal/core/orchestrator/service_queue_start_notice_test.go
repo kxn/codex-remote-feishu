@@ -71,7 +71,7 @@ func TestQueuedUserMessageRepliesWhenDispatchStartsAfterWaiting(t *testing.T) {
 	}
 }
 
-func TestAutoWhipQueueItemDoesNotSendQueuedStartReply(t *testing.T) {
+func TestAutoContinueQueueItemDoesNotSendQueuedStartReply(t *testing.T) {
 	now := time.Date(2026, 8, 9, 10, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	surface := setupQueuedStartNoticeSurface(t, svc)
@@ -83,28 +83,31 @@ func TestAutoWhipQueueItemDoesNotSendQueuedStartReply(t *testing.T) {
 	}
 	surface.ActiveQueueItemID = "queue-active"
 
-	events := svc.enqueueAutoWhipQueueItem(
-		surface,
-		"msg-auto-anchor",
-		"上一轮输出",
-		[]agentproto.Input{{Type: agentproto.InputText, Text: "自动追问"}},
-		"thread-1",
-		"/data/dl/droid",
-		state.RouteModePinned,
-		state.ModelConfigRecord{},
-		false,
-	)
+	dispatchPlan := agentproto.DefaultPromptDispatchPlanForExecutionThread("thread-1")
+	dispatchPlan.CWD = "/data/dl/droid"
+	dispatchPlan = agentproto.NormalizePromptDispatchPlan(dispatchPlan)
+	events := svc.enqueuePreparedQueueItem(surface, &state.QueueItemRecord{
+		SurfaceSessionID:      surface.SurfaceSessionID,
+		ActorUserID:           surface.ActorUserID,
+		SourceKind:            state.QueueItemSourceAutoContinue,
+		ReplyToMessageID:      "msg-auto-anchor",
+		ReplyToMessagePreview: "上一轮输出",
+		Inputs:                []agentproto.Input{{Type: agentproto.InputText, Text: "自动继续"}},
+		FrozenDispatchPlan:    dispatchPlan,
+		RouteModeAtEnqueue:    state.RouteModePinned,
+		Status:                state.QueueItemQueued,
+	}, false)
 	if event := findQueuedStartNotice(events); event != nil {
-		t.Fatalf("expected auto-whip enqueue not to send queued-start notice, got %#v", event)
+		t.Fatalf("expected auto-continue enqueue not to send queued-start notice, got %#v", event)
 	}
 
 	active := surface.QueueItems["queue-active"]
 	dispatched := svc.failSurfaceActiveQueueItem(surface, active, nil, true)
 	if event := findQueuedStartNotice(dispatched); event != nil {
-		t.Fatalf("expected auto-whip dispatch not to send queued-start notice, got %#v", event)
+		t.Fatalf("expected auto-continue dispatch not to send queued-start notice, got %#v", event)
 	}
 	if command := findPromptSendCommand(dispatched); command == nil {
-		t.Fatalf("expected auto-whip queue item to dispatch, got %#v", dispatched)
+		t.Fatalf("expected auto-continue queue item to dispatch, got %#v", dispatched)
 	}
 }
 

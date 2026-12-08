@@ -482,7 +482,6 @@ func TestResolveFeishuFrontstageActionContractLauncherDisposition(t *testing.T) 
 	}{
 		{name: "menu stays launcher", kind: ActionShowCommandMenu, want: FeishuFrontstageLauncherKeep},
 		{name: "mode stays launcher", kind: ActionModeCommand, want: FeishuFrontstageLauncherKeep},
-		{name: "autowhip stays launcher", kind: ActionAutoWhipCommand, want: FeishuFrontstageLauncherKeep},
 		{name: "autocontinue stays launcher", kind: ActionAutoContinueCommand, want: FeishuFrontstageLauncherKeep},
 		{name: "reasoning stays launcher", kind: ActionReasoningCommand, want: FeishuFrontstageLauncherKeep},
 		{name: "access stays launcher", kind: ActionAccessCommand, want: FeishuFrontstageLauncherKeep},

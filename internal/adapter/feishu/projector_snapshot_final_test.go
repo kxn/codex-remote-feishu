@@ -1327,32 +1327,6 @@ func TestProjectSnapshotShowsAttachedWorkspaceWithoutThread(t *testing.T) {
 	}
 }
 
-func TestProjectSnapshotDisplaysAutoWhipSummary(t *testing.T) {
-	projector := NewProjector()
-	dueAt := time.Date(2026, 4, 9, 12, 0, 30, 0, time.FixedZone("CST", 8*3600))
-	ops := projector.ProjectEvent("chat-1", eventcontract.Event{
-		Kind: eventcontract.KindSnapshot,
-		Snapshot: &control.Snapshot{
-			AutoWhip: control.AutoWhipSummary{
-				Enabled:          true,
-				PendingReason:    "incomplete_stop",
-				PendingDueAt:     dueAt,
-				ConsecutiveCount: 2,
-			},
-		},
-	})
-	if len(ops) != 1 || ops[0].Kind != OperationSendCard {
-		t.Fatalf("unexpected ops: %#v", ops)
-	}
-	rendered := renderedV2CardText(t, ops[0])
-	if !containsAll(rendered,
-		"AutoWhip：开启，连续 2 次，等待继续补打一轮",
-		"计划于 2026-04-09 12:00:30 CST",
-	) {
-		t.Fatalf("unexpected snapshot rendering: %q", rendered)
-	}
-}
-
 func TestProjectSnapshotDisplaysAutoContinueSummary(t *testing.T) {
 	projector := NewProjector()
 	dueAt := time.Date(2026, 4, 9, 12, 0, 30, 0, time.FixedZone("CST", 8*3600))

@@ -1,7 +1,7 @@
 # 新增 AI 后端集成指南
 
 > Type: `general`
-> Updated: `2026-05-06`
+> Updated: `2026-12-08`
 > Summary: 面向开发者的步骤式指南，说明如何为 codex-remote-feishu 集成一个新的本地 AI 客户端（如 droid、pi.dev、opencode 等）。覆盖全部 7 个集成步骤、I/O 管道、execlaunch 要求、Capabilities 与命令显示配置的区分、测试要求，并以 Claude 后端作为完整参考实例。
 
 ---
@@ -263,7 +263,7 @@ case args[0] == "droid-app-server":
 | `MenuStages` | 在菜单的哪些阶段出现（如正常对话、VS Code 工作阶段） |
 | `DispatchAllowed` | 是否允许通过 Feishu 发送该命令到后端 |
 
-**两者关系：** 一个后端可以能力很强但只暴露少量 Feishu 命令（如 Claude 隐藏了 auto-whip、auto-continue、cron），也可以能力有限但 Feishu 上显示完整菜单（后端在收到不支持的命令时返回错误）。
+**两者关系：** 一个后端可以能力很强但只暴露少量 Feishu 命令（如 Claude 隐藏了 auto-continue、cron），也可以能力有限但 Feishu 上显示完整菜单（后端在收到不支持的命令时返回错误）。
 
 ---
 

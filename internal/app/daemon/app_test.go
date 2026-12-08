@@ -547,12 +547,12 @@ func TestHandleGatewayActionReplacesCardOwnedParameterApply(t *testing.T) {
 	app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
 
 	result := handleGatewayActionForTest(context.Background(), app, control.Action{
-		Kind:             control.ActionAutoWhipCommand,
+		Kind:             control.ActionAutoContinueCommand,
 		GatewayID:        "app-1",
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
-		Text:             "/autowhip on",
+		Text:             "/autocontinue on",
 		Inbound: &control.ActionInboundMeta{
 			CardDaemonLifecycleID: app.daemonLifecycleID,
 		},
@@ -564,7 +564,7 @@ func TestHandleGatewayActionReplacesCardOwnedParameterApply(t *testing.T) {
 	if len(gateway.operations) != 0 {
 		t.Fatalf("expected no appended gateway operation for card-owned parameter apply, got %#v", gateway.operations)
 	}
-	if result.ReplaceCurrentCard.CardTitle != "AutoWhip" {
+	if result.ReplaceCurrentCard.CardTitle != "自动继续" {
 		t.Fatalf("unexpected replacement card: %#v", result.ReplaceCurrentCard)
 	}
 }
@@ -626,12 +626,12 @@ func TestHandleGatewayActionKeepsTypedParameterApplyAppendOnly(t *testing.T) {
 	app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
 
 	result := handleGatewayActionForTest(context.Background(), app, control.Action{
-		Kind:             control.ActionAutoWhipCommand,
+		Kind:             control.ActionAutoContinueCommand,
 		GatewayID:        "app-1",
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
-		Text:             "/autowhip on",
+		Text:             "/autocontinue on",
 	})
 
 	if result != nil {

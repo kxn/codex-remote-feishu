@@ -1,7 +1,7 @@
 # Configuration State Storage Guidelines
 
 > Type: `general`
-> Updated: `2026-08-11`
+> Updated: `2026-12-08`
 > Summary: 记录 OpenCode `/access` 的 relaunch-backed runtime desired owner，以及 OpenCode `/plan` 的 ACP session mode 动态切换 owner；profile `permissionMode` 不再是用户可见运行时权限 SSOT。
 
 ## 1. 适用范围
@@ -11,7 +11,7 @@
 典型入口包括：
 
 - 飞书命令和菜单项，例如 `/model`、`/reasoning`、`/access`、`/plan`、`/verbose`
-- 本地自动化开关，例如 AutoContinue、AutoWhip
+- 本地自动化开关，例如 AutoContinue
 - backend / mode / provider / profile 切换
 - Web admin / Web setup 中新增的默认值、profile 字段或运行时偏好
 - wrapper / relay / daemon 从 backend 观测并回传的配置状态
@@ -51,7 +51,7 @@
 
 - 已入队消息不受后续配置修改影响
 - 正在运行的 turn 不受后续配置修改影响
-- AutoContinue / AutoWhip 等自动续发逻辑应复用原 turn 的冻结参数，除非产品明确要求重新读取最新设置
+- AutoContinue 等自动续发逻辑应复用原 turn 的冻结参数，除非产品明确要求重新读取最新设置
 
 这可以避免一个 surface 上后发的配置修改意外污染已经排队的用户输入。
 
@@ -121,7 +121,6 @@ workspace/path identity 只能通过 canonical helper 得到：
 当前例子：
 
 - AutoContinue
-- AutoWhip
 
 设计要求：
 
@@ -216,7 +215,6 @@ workspace/path identity 只能通过 canonical helper 得到：
 | --- | --- | --- | --- | --- |
 | `/verbose` | Display Only | 是 | `surfaceSessionID` | 当前行为基本合理。 |
 | AutoContinue | Local Only With Side Effects | 否 | runtime memory only | 当前不持久化是合理行为。 |
-| AutoWhip | Local Only With Side Effects | 否 | runtime memory only | 当前不持久化是合理行为。 |
 | `/mode` | Local Routing / Launch Contract | 是 | `surfaceSessionID` | desired state 应由本系统持有。 |
 | `/codexprofile` | Local Routing / Launch Contract | 是 | surface: `surfaceSessionID`; config: `profileID` | Profile 定义和 surface 选择应分开；旧 `/codexprovider` 不再作为 transport alias。 |
 | `/claudeprofile` | Local Routing / Launch Contract | 是 | surface: `surfaceSessionID`; config: `profileID` | profile 定义和 surface 选择应分开。 |

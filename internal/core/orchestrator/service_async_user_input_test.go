@@ -25,7 +25,7 @@ func asyncQuestionService(t *testing.T) (*Service, *state.SurfaceConsoleRecord) 
 	surface.SelectedThreadID = "thread-1"
 	surface.RouteMode = state.RouteModePinned
 	svc.claimThread(surface, svc.root.Instances["inst-1"], "thread-1")
-	startRemoteTurnForAutoWhipTest(t, svc, "initial-message", "请继续", "turn-1")
+	startRemoteTurnForTest(t, svc, "initial-message", "请继续", "turn-1")
 	return svc, surface
 }
 

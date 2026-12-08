@@ -225,11 +225,6 @@ func (s *Service) resolveConfigFlowValue(
 			return s.surfaceDeepSeekProfileID(surface)
 		}
 		return state.DefaultDeepSeekProfileID
-	case control.FeishuConfigFlowValueSurfaceAutoWhip:
-		if surface != nil && surface.AutoWhip.Enabled {
-			return "on"
-		}
-		return "off"
 	case control.FeishuConfigFlowValueSurfaceAutoContinue:
 		if surface != nil && surface.AutoContinue.Enabled {
 			return "on"

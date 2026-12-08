@@ -153,31 +153,6 @@ func (s *Service) enqueueQueueItemWithTarget(surface *state.SurfaceConsoleRecord
 	return append(routeAdjustmentEvents, append(goalEvents, s.enqueuePreparedQueueItem(surface, item, front)...)...)
 }
 
-func (s *Service) enqueueAutoWhipQueueItem(surface *state.SurfaceConsoleRecord, replyToMessageID, replyToMessagePreview string, inputs []agentproto.Input, threadID, cwd string, routeMode state.RouteMode, overrides state.ModelConfigRecord, front bool) []eventcontract.Event {
-	inst := s.root.Instances[surface.AttachedInstanceID]
-	dispatchPlan := agentproto.DefaultPromptDispatchPlanForExecutionThread(threadID)
-	dispatchPlan.CWD = strings.TrimSpace(cwd)
-	dispatchPlan = agentproto.NormalizePromptDispatchPlan(dispatchPlan)
-	item := &state.QueueItemRecord{
-		SurfaceSessionID:        surface.SurfaceSessionID,
-		ActorUserID:             surface.ActorUserID,
-		SourceKind:              state.QueueItemSourceAutoWhip,
-		ReplyToMessageID:        strings.TrimSpace(replyToMessageID),
-		ReplyToMessagePreview:   normalizeSourceMessagePreview(replyToMessagePreview),
-		Inputs:                  inputs,
-		FrozenDispatchPlan:      dispatchPlan,
-		FrozenOverride:          s.resolveFrozenPromptOverride(inst, surface, threadID, cwd, overrides),
-		FrozenPlanMode:          s.freezePlanModeForPrompt(surface),
-		CodexAdmissionRef:       s.freezeCodexAdmissionRefForPrompt(surface),
-		CodexConnectionContract: s.freezeCodexConnectionContractForPrompt(surface),
-		CodexThreadPolicy:       s.freezeCodexThreadPolicyForPrompt(surface),
-		OpenCodeAdmissionRef:    s.freezeOpenCodeAdmissionRefForPrompt(surface),
-		RouteModeAtEnqueue:      routeMode,
-		Status:                  state.QueueItemQueued,
-	}
-	return s.enqueuePreparedQueueItem(surface, item, front)
-}
-
 func (s *Service) freezeCodexAdmissionRefForPrompt(surface *state.SurfaceConsoleRecord) *state.CodexAdmissionRef {
 	if surface == nil {
 		return nil
@@ -608,7 +583,6 @@ func (s *Service) completeRemoteTurn(outcome *remoteTurnOutcome) []eventcontract
 		s.finishAutoContinueEpisode(outcome)
 	}
 	events = append(events, s.releaseCompletedShellCommandAttachments(surface, outcome.ThreadID, outcome.TurnID)...)
-	events = append(events, s.maybeScheduleAutoWhipAfterRemoteTurn(surface, item, outcome.TurnID, outcome.Cause, outcome.FinalText, outcome.Summary)...)
 	s.clearRemoteTurn(outcome.InstanceID, outcome.TurnID)
 	return events
 }
