@@ -65,6 +65,16 @@ func TestTargetPickerListShowsBusyGitWorkspaceAsWorktreeOnlyAction(t *testing.T)
 	if view.SelectedSessionValue != wantWorktreeValue || view.ConfirmLabel != "继续创建" || !view.CanConfirm {
 		t.Fatalf("expected busy Git worktree action to be confirmable by default, got %#v", view)
 	}
+	foundBusyNotice := false
+	for _, msg := range view.Messages {
+		if msg.Level == control.FeishuTargetPickerMessageInfo && msg.Text != "" {
+			foundBusyNotice = true
+			break
+		}
+	}
+	if !foundBusyNotice {
+		t.Fatalf("expected busy Git workspace view to include info notice explaining occupation, got %#v", view.Messages)
+	}
 }
 
 func TestTargetPickerListAttachableGitWorkspaceIncludesWorktreeAction(t *testing.T) {

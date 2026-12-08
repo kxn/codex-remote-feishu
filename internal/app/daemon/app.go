@@ -371,6 +371,11 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	a.mu.Unlock()
 	a.configureModelCardStore(cfg.Paths.StateDir)
 	a.reconcileProfileCatalogMigration()
+	if tr := a.activeTeamRuntime(); tr != nil && tr.Store != nil {
+		if err := a.reconcileBoundTeamRoleGateways(context.Background(), tr.Store); err != nil {
+			log.Printf("reconcile bound team role gateways after headless runtime config failed: %v", err)
+		}
+	}
 }
 
 func (a *App) snapshotHeadlessRuntime() HeadlessRuntimeConfig {

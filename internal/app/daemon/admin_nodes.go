@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -440,14 +441,120 @@ func (a *App) inspectSingleChatGatewayState(gatewayID string) (int, []string) {
 	return len(surfaces), workspaces
 }
 
+func (a *App) reconcileBoundTeamRoleGateways(ctx context.Context, store *team.Store) error {
+	if a == nil || store == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	roles, err := store.ListRoles(ctx)
+	if err != nil {
+		return fmt.Errorf("list team roles for gateway reconciliation: %w", err)
+	}
+	seen := make(map[string]bool, len(roles))
+	gateways := make([]string, 0, len(roles))
+	for _, role := range roles {
+		gatewayID := canonicalGatewayID(role.GatewayID)
+		if gatewayID == "" || seen[gatewayID] {
+			continue
+		}
+		seen[gatewayID] = true
+		gateways = append(gateways, gatewayID)
+	}
+	sort.Strings(gateways)
+	var errs []error
+	for _, gatewayID := range gateways {
+		if err := a.resetSingleChatGatewayState(gatewayID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (a *App) collectExclusiveManagedHeadlessForGatewayLocked(gatewayID string) []managedHeadlessStopTarget {
+	if a == nil || a.service == nil || gatewayID == "" {
+		return nil
+	}
+	surfaces := a.service.Surfaces()
+	gatewaySurfaces := make([]*state.SurfaceConsoleRecord, 0)
+	otherInstances := make(map[string]bool)
+	for _, surface := range surfaces {
+		if surface == nil {
+			continue
+		}
+		if matchSurfaceGateway(surface.GatewayID, surface.SurfaceSessionID, gatewayID) {
+			gatewaySurfaces = append(gatewaySurfaces, surface)
+			continue
+		}
+		if instID := strings.TrimSpace(surface.AttachedInstanceID); instID != "" {
+			otherInstances[instID] = true
+		}
+		if surface.PendingHeadless != nil {
+			if instID := strings.TrimSpace(surface.PendingHeadless.InstanceID); instID != "" {
+				otherInstances[instID] = true
+			}
+		}
+	}
+	if len(gatewaySurfaces) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	targets := make([]managedHeadlessStopTarget, 0)
+	addCandidate := func(instID string) {
+		instID = strings.TrimSpace(instID)
+		if instID == "" || seen[instID] || otherInstances[instID] {
+			return
+		}
+		inst := a.service.Instance(instID)
+		proc := a.managedHeadlessRuntime.Processes[instID]
+		isManagedHeadless := proc != nil || (inst != nil && inst.Managed && state.IsInstanceSource(inst.Source, state.InstanceSourceHeadless))
+		if !isManagedHeadless {
+			return
+		}
+		pid := 0
+		if inst != nil && inst.PID > 0 {
+			pid = inst.PID
+		}
+		if pid <= 0 && proc != nil {
+			pid = proc.PID
+		}
+		seen[instID] = true
+		targets = append(targets, managedHeadlessStopTarget{
+			InstanceID: instID,
+			PID:        pid,
+		})
+	}
+	for _, surface := range gatewaySurfaces {
+		addCandidate(surface.AttachedInstanceID)
+		if surface.PendingHeadless != nil {
+			addCandidate(surface.PendingHeadless.InstanceID)
+		}
+	}
+	return targets
+}
+
 func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 	gatewayID = canonicalGatewayID(gatewayID)
 	if a == nil || gatewayID == "" {
 		return nil
 	}
+	stopTargets, removedCount, err := a.resetSingleChatGatewayStateLocked(gatewayID)
+	if err != nil {
+		return err
+	}
+	stopped := a.stopManagedHeadlessTargetsWithoutResumeSync(stopTargets)
+	if removedCount > 0 || stopped > 0 {
+		log.Printf("reset legacy single-chat gateway state: gateway=%s removed_surfaces=%d stopped_headless=%d", gatewayID, removedCount, stopped)
+	}
+	return nil
+}
+
+func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHeadlessStopTarget, int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	stopTargets := a.collectExclusiveManagedHeadlessForGatewayLocked(gatewayID)
 	removedSurfaceIDs := make([]string, 0)
 	if a.surfaceResumeRuntime.store != nil {
 		entries := a.surfaceResumeRuntime.store.Entries()
@@ -461,37 +568,48 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 		}
 		if changed {
 			if err := a.surfaceResumeRuntime.store.ReplaceAll(entries); err != nil {
-				return fmt.Errorf("clear surface resume state for gateway %s: %w", gatewayID, err)
+				return nil, 0, fmt.Errorf("clear surface resume state for gateway %s: %w", gatewayID, err)
 			}
 		}
 	}
 	if a.botCapabilitySettingsState.store != nil {
 		settings := a.botCapabilitySettingsState.store.Entries()
 		filtered := make([]state.BotCapabilitySettingsRecord, 0, len(settings))
+		changed := false
 		for _, rec := range settings {
 			if state.BotCapabilitySettingsKey(rec.GatewayID) != state.BotCapabilitySettingsKey(gatewayID) {
 				filtered = append(filtered, rec)
+			} else {
+				changed = true
 			}
 		}
-		if err := a.botCapabilitySettingsState.store.ReplaceAll(filtered); err != nil {
-			return fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
+		if changed {
+			if err := a.botCapabilitySettingsState.store.ReplaceAll(filtered); err != nil {
+				return nil, 0, fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
+			}
 		}
 	}
 	if a.feishuRoomState.store != nil {
 		rooms := a.feishuRoomState.store.Entries()
 		roomRecords := make([]state.FeishuRoomStateRecord, 0, len(rooms))
+		changed := false
 		for _, record := range rooms {
 			if canonicalGatewayID(record.PrimaryGatewayID) == gatewayID {
 				record.PrimaryGatewayID = ""
 				record.PrimaryUpdatedBy = ""
 				record.PrimaryUpdatedAt = time.Time{}
+				changed = true
 			}
 			if record.WorkspaceKey != "" || record.WorkspaceResetGeneration != 0 || record.PrimaryGatewayID != "" {
 				roomRecords = append(roomRecords, record)
+			} else {
+				changed = true
 			}
 		}
-		if err := a.feishuRoomState.store.ReplaceAll(roomRecords); err != nil {
-			return fmt.Errorf("clear room primary state for gateway %s: %w", gatewayID, err)
+		if changed {
+			if err := a.feishuRoomState.store.ReplaceAll(roomRecords); err != nil {
+				return nil, 0, fmt.Errorf("clear room primary state for gateway %s: %w", gatewayID, err)
+			}
 		}
 	}
 	if a.service != nil {
@@ -499,7 +617,13 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 	}
 	a.refreshFeishuPrimaryGatewaySnapshotLocked()
 	a.purgeSingleChatGatewayRuntimeStateLocked(gatewayID, removedSurfaceIDs)
-	return nil
+	uniqueRemoved := make(map[string]struct{}, len(removedSurfaceIDs))
+	for _, surfaceID := range removedSurfaceIDs {
+		if trimmed := strings.TrimSpace(surfaceID); trimmed != "" {
+			uniqueRemoved[trimmed] = struct{}{}
+		}
+	}
+	return stopTargets, len(uniqueRemoved), nil
 }
 
 func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surfaceIDs []string) {

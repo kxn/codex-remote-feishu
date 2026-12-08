@@ -600,7 +600,7 @@ MCP request 卡片当前新增的可视语义：
   - `/workspace new dir`、`/workspace new git` 与 `/workspace new worktree` 首次打开则分别直接落在 `目录` / `Git` / `Worktree` 页；bare `/workspace` 与 `/workspace new` 自身只做 page-owner 父页导航
   - editing / processing / terminal 页面当前统一先显示 step tag，再显示单一主问题；不再把旧的“当前工作区 / 当前会话 / 路径摘要”作为编辑页首屏
   - `目标` 页继续把 `工作区 + 会话 / 操作` 保留在同一页；工作区 label 足够时只显示 label，只有 basename 冲突时才额外补路径 meta 做消歧
-  - `目标` 页的会话 / 操作候选会按 source 收口：`/workspace list` 与 alias `/list` 在工作区已确定后会把 `新建会话` 置顶，并继续保留已有会话列表；Git workspace 额外追加 `worktree_create`，busy Git workspace 只显示这一项，busy 非 Git workspace 不进入下拉；`/use`、`/useall` 与锁定工作区的恢复 picker 继续在工作区已确定后追加 `新建会话` fallback，但不把 busy workspace 放宽成可接管
+  - `目标` 页的会话 / 操作候选会按 source 收口：`/workspace list` 与 alias `/list` 在工作区已确定后会把 `新建会话` 置顶，并继续保留已有会话列表；Git workspace 额外追加 `worktree_create`，busy Git workspace 只显示这一项并在卡内追加“已被其他飞书会话占用，仅支持创建 Worktree”的 info 提示，busy 非 Git workspace 不进入下拉；`/use`、`/useall` 与锁定工作区的恢复 picker 继续在工作区已确定后追加 `新建会话` fallback，但不把 busy workspace 放宽成可接管
   - `目标` 页当前不再把全部 `workspace/session` 选项直接灌进两个 `select_static`；projector 会按 Feishu transport byte budget 做动态分页，并确保底部 footer 仍可见
   - 双下拉预算目标当前固定为 `workspace 1/3 : session 2/3`，并支持空余预算回借；工作区锁定场景则只分页 session lane
   - dropdown 翻页当前统一走 `target_picker_page(picker_id + field_name + cursor)`；`cursor` 是 start-index，不是固定页码

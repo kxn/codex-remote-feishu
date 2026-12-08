@@ -150,6 +150,14 @@ func (a *App) collectManagedHeadlessForBackendLocked(backend agentproto.Backend)
 // before a backend CLI upgrade runs, removes them from runtime/orchestrator state,
 // and preserves DispatchModePausedForLocal on surfaces held paused by the transaction.
 func (a *App) stopManagedHeadlessTargets(targets []managedHeadlessStopTarget, repauseSurfaces map[string]bool) int {
+	return a.stopManagedHeadlessTargetsInternal(targets, repauseSurfaces, true)
+}
+
+func (a *App) stopManagedHeadlessTargetsWithoutResumeSync(targets []managedHeadlessStopTarget) int {
+	return a.stopManagedHeadlessTargetsInternal(targets, nil, false)
+}
+
+func (a *App) stopManagedHeadlessTargetsInternal(targets []managedHeadlessStopTarget, repauseSurfaces map[string]bool, syncResume bool) int {
 	if a == nil || len(targets) == 0 {
 		return 0
 	}
@@ -157,7 +165,9 @@ func (a *App) stopManagedHeadlessTargets(targets []managedHeadlessStopTarget, re
 	a.mu.Lock()
 	// Snapshot resume targets BEFORE marking StatusStopping or tearing down instances
 	// so attached surfaces automatically reattach/resume after the upgrade completes.
-	a.syncSurfaceResumeStateLocked(nil)
+	if syncResume {
+		a.syncSurfaceResumeStateLocked(nil)
+	}
 	grace := a.headlessRuntime.KillGrace
 	if grace <= 0 {
 		grace = 2 * time.Second

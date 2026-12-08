@@ -187,6 +187,9 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	a.teamPrimaryGatewayFn = ingress.PrimaryGatewayForChat
 	a.teamRuntimeMu.Unlock()
 	a.attachNodeHubToTeamRuntime(tr)
+	if err := a.reconcileBoundTeamRoleGateways(context.Background(), store); err != nil {
+		log.Printf("reconcile bound team role gateways failed: %v", err)
+	}
 	return tr, nil
 }
 

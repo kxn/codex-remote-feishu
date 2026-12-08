@@ -661,6 +661,12 @@ func (s *Service) buildTargetPickerView(surface *state.SurfaceConsoleRecord, rec
 			Text:  "当前工作区没有可恢复会话，可直接新建会话。",
 		})
 	}
+	if page == control.FeishuTargetPickerPageTarget && targetPickerUsesSessionSelection(record.Source) && selectedWorkspaceEntry.busy {
+		messages = append(messages, control.FeishuTargetPickerMessage{
+			Level: control.FeishuTargetPickerMessageInfo,
+			Text:  "当前工作区已被其他飞书会话占用，无法直接切换或新建会话，仅支持从该工作区创建 Worktree。",
+		})
+	}
 	confirmLabel := "确认切换"
 	confirmValidatesOnSubmit := false
 	canConfirm := false
