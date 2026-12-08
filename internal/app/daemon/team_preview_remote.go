@@ -11,60 +11,133 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/markdown"
 )
 
 const remotePreviewMaxFileBytes int64 = 10 << 20
 
 var (
-	reMarkdownLinkOrImg = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
-	reBacktickSpan      = regexp.MustCompile("`([^`\n]+)`")
 	reMarkdownImage     = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+	reTrailingLineRange = regexp.MustCompile(`:\d+(?::\d+)?$`)
 )
 
 // ExtractPreviewCandidateRefs scans Markdown/text and optional turnDiff for local file references
 // that may exist only on the Edge Node.
 func ExtractPreviewCandidateRefs(text string, turnDiff *control.TurnDiffSnapshot) []team.PreviewFetchRef {
+	refs, _ := extractPreviewCandidateRefsWithAliases(text, turnDiff)
+	return refs
+}
+
+func extractPreviewCandidateRefsWithAliases(text string, turnDiff *control.TurnDiffSnapshot) ([]team.PreviewFetchRef, map[string][]string) {
 	var refs []team.PreviewFetchRef
 	seen := map[string]bool{}
+	aliases := map[string][]string{}
+	aliasSeen := map[string]map[string]bool{}
+	addAlias := func(normPath, rawAlias string) {
+		rawAlias = strings.TrimSpace(rawAlias)
+		if rawAlias == "" || rawAlias == normPath {
+			return
+		}
+		if aliasSeen[normPath] == nil {
+			aliasSeen[normPath] = map[string]bool{}
+		}
+		if !aliasSeen[normPath][rawAlias] {
+			aliasSeen[normPath][rawAlias] = true
+			aliases[normPath] = append(aliases[normPath], rawAlias)
+		}
+	}
 	add := func(raw, kind string, delimited bool) {
 		trimmed := strings.TrimSpace(strings.Trim(raw, "<>\"'"))
-		trimmed, _ = splitPreviewRefSuffix(trimmed)
-		if !isCandidateLocalPreviewRef(trimmed, delimited) {
+		if trimmed == "" {
 			return
 		}
-		if seen[trimmed] {
+		normPath := ""
+		var candidateAliases []string
+		if filePath, frag, isFileURI := markdown.ParseLocalFileURI(trimmed); isFileURI {
+			uriNoFrag := trimmed
+			if frag != "" {
+				if idx := strings.IndexByte(uriNoFrag, '#'); idx >= 0 {
+					uriNoFrag = uriNoFrag[:idx]
+				}
+			}
+			var lineSuffix string
+			normPath, lineSuffix = splitPreviewLineSuffix(filePath)
+			candidateAliases = append(candidateAliases, uriNoFrag)
+			if lineSuffix != "" && strings.HasSuffix(uriNoFrag, lineSuffix) {
+				candidateAliases = append(candidateAliases, strings.TrimSuffix(uriNoFrag, lineSuffix))
+			}
+		} else {
+			normPath, _ = splitPreviewRefSuffix(trimmed)
+		}
+		if !isCandidateLocalPreviewRef(normPath, delimited) {
 			return
 		}
-		seen[trimmed] = true
-		refs = append(refs, team.PreviewFetchRef{Path: trimmed, Kind: kind})
+		for _, alias := range candidateAliases {
+			addAlias(normPath, alias)
+		}
+		if seen[normPath] {
+			return
+		}
+		seen[normPath] = true
+		refs = append(refs, team.PreviewFetchRef{Path: normPath, Kind: kind})
 	}
 
-	for _, m := range reMarkdownLinkOrImg.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 2 {
-			kind := "file"
-			if strings.HasPrefix(m[0], "!") {
-				kind = "inline_image"
+	for _, segment := range markdown.SplitFenceSegments(text) {
+		if segment.Fenced {
+			continue
+		}
+		seg := segment.Text
+		scanPlainGap := func(gap string) {
+			scanPlainPreviewGap(gap, add)
+		}
+		last := 0
+		for i := 0; i < len(seg); {
+			if seg[i] == '`' {
+				run := markdown.ConsecutiveByteRun(seg, i, '`')
+				if close := markdown.ClosingBacktickRun(seg, i+run, run); close >= 0 {
+					scanPlainGap(seg[last:i])
+					inner := strings.TrimSpace(seg[i+run : close])
+					if end, _, target, ok := markdown.ParseMarkdownLinkAt(inner, 0); ok && end == len(inner) {
+						add(target, "file", true)
+					} else if inner != "" {
+						add(inner, "file", true)
+					}
+					i = close + run
+					last = i
+					continue
+				}
 			}
-			add(m[1], kind, true)
+			isImg := seg[i] == '!' && i+1 < len(seg) && seg[i+1] == '['
+			if isImg || seg[i] == '[' {
+				linkStart := i
+				if isImg {
+					linkStart = i + 1
+				}
+				if end, _, target, ok := markdown.ParseMarkdownLinkAt(seg, linkStart); ok {
+					scanPlainGap(seg[last:i])
+					kind := "file"
+					if isImg {
+						kind = "inline_image"
+					}
+					add(target, kind, true)
+					i = end
+					last = i
+					continue
+				}
+			}
+			i++
 		}
-	}
-	for _, m := range reBacktickSpan.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 2 {
-			add(m[1], "file", true)
-		}
-	}
-	for _, field := range strings.Fields(text) {
-		cleaned := strings.TrimRight(strings.TrimLeft(field, "(<\"'"), ".,;!?，。；！？、)>\"'")
-		if isCandidateLocalPreviewRef(cleaned, false) {
-			add(cleaned, "file", false)
-		}
+		scanPlainGap(seg[last:])
 	}
 	if turnDiff != nil && strings.TrimSpace(turnDiff.Diff) != "" {
 		for _, line := range strings.Split(turnDiff.Diff, "\n") {
@@ -75,7 +148,47 @@ func ExtractPreviewCandidateRefs(text string, turnDiff *control.TurnDiffSnapshot
 			}
 		}
 	}
-	return refs
+	return refs, aliases
+}
+
+func scanPlainPreviewGap(gap string, add func(raw, kind string, delimited bool)) {
+	for i := 0; i < len(gap); {
+		r, size := utf8.DecodeRuneInString(gap[i:])
+		if unicode.IsSpace(r) || strings.ContainsRune("(<\"',;!?，。；！？、)>\"'》）】”’", r) {
+			i += size
+			continue
+		}
+		j := i
+		for j < len(gap) {
+			rj, sizej := utf8.DecodeRuneInString(gap[j:])
+			if unicode.IsSpace(rj) || strings.ContainsRune(",;!?，。；！？、]}'\"》）】>”’<", rj) {
+				break
+			}
+			j += sizej
+		}
+		cleaned := trimBareCandidateField(gap[i:j])
+		if cleaned != "" {
+			add(cleaned, "file", false)
+		}
+		i = j
+	}
+}
+
+func trimBareCandidateField(field string) string {
+	cleaned := strings.TrimLeft(field, "(<\"'")
+	for cleaned != "" {
+		trimmed := strings.TrimRight(cleaned, ".,;!?，。；！？、)>\"'")
+		if trimmed != cleaned {
+			// Preserve a trailing ')' when balanced with an earlier '(' inside the path.
+			if strings.HasSuffix(cleaned, ")") && strings.Count(trimmed, "(") > strings.Count(trimmed, ")") {
+				break
+			}
+			cleaned = trimmed
+			continue
+		}
+		break
+	}
+	return cleaned
 }
 
 // ExtractMarkdownRelativeImageRefs extracts relative image targets (`![alt](./img.png)`) inside a Markdown file.
@@ -174,7 +287,7 @@ func StageRemotePreview(
 	if provider == nil || strings.TrimSpace(body) == "" {
 		return "", body, cleanup, nil
 	}
-	refs := ExtractPreviewCandidateRefs(body, turnDiff)
+	refs, aliases := extractPreviewCandidateRefsWithAliases(body, turnDiff)
 	if len(refs) == 0 {
 		return "", body, cleanup, nil
 	}
@@ -205,10 +318,17 @@ func StageRemotePreview(
 	var stagedMarkdowns []stagedMD
 
 	for idx, item := range fetchRes.Items {
+		itemAliases := append([]string(nil), aliases[item.Path]...)
+		sort.Slice(itemAliases, func(i, j int) bool {
+			return len(itemAliases[i]) > len(itemAliases[j])
+		})
 		switch item.Status {
 		case "too_large":
 			if item.ExchangeID != "" {
 				notice := formatExchangeOverflowNotice(item.Path, item.SizeBytes, item.ExchangeID)
+				for _, alias := range itemAliases {
+					stagedBody = replaceTooLargeTargetOccurrences(stagedBody, alias, notice)
+				}
 				stagedBody = replaceTooLargeTargetOccurrences(stagedBody, item.Path, notice)
 			}
 		case "ok":
@@ -224,8 +344,15 @@ func StageRemotePreview(
 			if wErr := atomicfile.Write(fullDst, rawBytes, 0o644); wErr != nil {
 				continue
 			}
-			if rewrittenTarget != "" && rewrittenTarget != item.Path {
-				stagedBody = replaceRawTargetOccurrences(stagedBody, item.Path, rewrittenTarget)
+			if rewrittenTarget != "" {
+				for _, alias := range itemAliases {
+					if rewrittenTarget != alias {
+						stagedBody = replaceRawTargetOccurrences(stagedBody, alias, rewrittenTarget)
+					}
+				}
+				if rewrittenTarget != item.Path {
+					stagedBody = replaceRawTargetOccurrences(stagedBody, item.Path, rewrittenTarget)
+				}
 			}
 			lowerExt := strings.ToLower(filepath.Ext(fullDst))
 			if lowerExt == ".md" || lowerExt == ".markdown" {
@@ -439,7 +566,7 @@ func replaceTooLargeTargetOccurrences(text, rawTarget, notice string) string {
 		return text
 	}
 	q := regexp.QuoteMeta(rawTarget)
-	re := regexp.MustCompile("!?\\[([^\\]]*)\\]\\(" + q + "\\)|`" + q + "`|" + q)
+	re := regexp.MustCompile("!?\\[([^\\]]*)\\]\\(" + q + "(?:(?:#[^)\\s]+)|(?::\\d+(?::\\d+)?))?\\)|`" + q + "(?:(?:#[^`\\s]+)|(?::\\d+(?::\\d+)?))?`|" + q + "(?:(?:#[^\\s`<>()]+)|(?::\\d+(?::\\d+)?))?")
 	return re.ReplaceAllStringFunc(text, func(m string) string {
 		if strings.HasPrefix(m, "![") || strings.HasPrefix(m, "[") {
 			openIdx := strings.IndexByte(m, '[')
@@ -472,8 +599,18 @@ func formatExchangeOverflowNotice(rawPath string, sizeBytes int64, exchangeID st
 }
 
 func splitPreviewRefSuffix(target string) (string, string) {
+	suffix := ""
 	if idx := strings.LastIndexByte(target, '#'); idx > 0 {
-		return target[:idx], target[idx:]
+		suffix = target[idx:]
+		target = target[:idx]
+	}
+	base, lineSuffix := splitPreviewLineSuffix(target)
+	return base, lineSuffix + suffix
+}
+
+func splitPreviewLineSuffix(target string) (string, string) {
+	if loc := reTrailingLineRange.FindStringIndex(target); loc != nil && loc[0] > 0 {
+		return target[:loc[0]], target[loc[0]:]
 	}
 	return target, ""
 }
@@ -488,7 +625,7 @@ func hasRemoteScheme(s string) bool {
 }
 
 func isCandidateLocalPreviewRef(s string, delimited bool) bool {
-	if s == "" || strings.HasPrefix(s, "#") || hasRemoteScheme(s) {
+	if s == "" || strings.HasPrefix(s, "#") || hasRemoteScheme(s) || strings.Contains(s, "://") || strings.ContainsAny(s, "[]`") {
 		return false
 	}
 	if strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") {

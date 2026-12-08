@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/markdown"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -232,8 +233,109 @@ func limitNameBytes(value string, limit int) string {
 	return strings.TrimRight(value, "-_.")
 }
 
-var previewHashLocationSuffixPattern = regexp.MustCompile(`^#L(\d+)(?:C(\d+))?$`)
+var previewHashLocationSuffixPattern = regexp.MustCompile(`^#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$`)
 var previewLocationNumberPattern = regexp.MustCompile(`^\d+(?::\d+)?$`)
+
+func previewReferenceLocation(rawTarget string) PreviewLocation {
+	target, ok := normalizePreviewReferenceTarget(rawTarget)
+	if !ok {
+		target = rawTarget
+	}
+	_, location, _ := splitPreviewLocationSuffix(target)
+	return location
+}
+
+func normalizePreviewLinkDisplayLabel(label string) string {
+	if inner, ok := markdown.UnwrapSingleCodeSpan(label); ok && !strings.ContainsAny(inner, "[]\r\n") {
+		return inner
+	}
+	return label
+}
+
+func previewDisplayTargetFallback(rawTarget string) string {
+	cleaned := normalizeStandalonePreviewDisplay(rawTarget)
+	if filePath, frag, ok := markdown.ParseLocalFileURI(cleaned); ok {
+		return filePath + frag
+	}
+	return cleaned
+}
+
+func isInsideURLSchemeBefore(text string, start int) bool {
+	if start <= 0 || start >= len(text) || !strings.HasPrefix(text[start:], "//") {
+		return false
+	}
+	token := neutralizedLocalMarkdownLinkPrefixTailToken(text[:start])
+	return looksLikeNeutralizedURLSchemeTail(token)
+}
+
+func normalizeStandalonePreviewDisplay(text string) string {
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "<") && strings.HasSuffix(text, ">") {
+		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<"), ">"))
+	}
+	return text
+}
+
+func looksLikeStandalonePreviewTarget(text string) bool {
+	return looksLikePreviewTarget(text, false)
+}
+
+func looksLikeDelimitedPreviewTarget(text string) bool {
+	return looksLikePreviewTarget(text, true)
+}
+
+func looksLikePreviewTarget(text string, allowSpaces bool) bool {
+	target := normalizeStandalonePreviewDisplay(text)
+	if target == "" || strings.HasPrefix(target, "#") || strings.ContainsAny(target, "\t\r\n") {
+		return false
+	}
+	if !allowSpaces && strings.Contains(target, " ") {
+		return false
+	}
+	if filePath, frag, ok := markdown.ParseLocalFileURI(target); ok {
+		target = filePath + frag
+	} else if strings.Contains(target, "://") {
+		return false
+	}
+	if allowSpaces && strings.ContainsAny(target, "|<>") {
+		return false
+	}
+	if strings.ContainsAny(target, "[]`") {
+		return false
+	}
+	cleanTarget, _ := stripMarkdownLocationSuffix(target)
+	if cleanTarget == "" {
+		return false
+	}
+	if _, ok := previewLexicalAbsolutePath(cleanTarget); ok {
+		return true
+	}
+	if strings.HasPrefix(cleanTarget, "./") || strings.HasPrefix(cleanTarget, "../") {
+		return true
+	}
+	if strings.ContainsAny(cleanTarget, `/\`) {
+		return true
+	}
+	base := filepath.Base(cleanTarget)
+	if strings.HasPrefix(base, ".") {
+		return true
+	}
+	return filepath.Ext(base) != ""
+}
+
+func normalizePreviewReferenceTarget(rawTarget string) (string, bool) {
+	target := normalizeStandalonePreviewDisplay(rawTarget)
+	if target == "" || strings.HasPrefix(target, "#") || strings.ContainsAny(target, "\t\r\n") {
+		return "", false
+	}
+	if filePath, frag, ok := markdown.ParseLocalFileURI(target); ok {
+		return filePath + frag, true
+	}
+	if strings.Contains(target, "://") {
+		return "", false
+	}
+	return target, true
+}
 
 func stripMarkdownLocationSuffix(target string) (string, string) {
 	base, _, suffix := splitPreviewLocationSuffix(target)

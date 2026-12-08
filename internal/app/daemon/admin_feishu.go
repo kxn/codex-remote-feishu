@@ -57,6 +57,13 @@ type adminFeishuRuntimeApplyView struct {
 	RetryAvailable bool       `json:"retryAvailable,omitempty"`
 }
 
+type adminFeishuTeamRoleBinding struct {
+	RoleID            string `json:"roleId"`
+	RoleName          string `json:"roleName"`
+	IsLeader          bool   `json:"isLeader,omitempty"`
+	DirectChatEnabled bool   `json:"directChatEnabled"`
+}
+
 type adminFeishuAppSummary struct {
 	ID              string                       `json:"id"`
 	Name            string                       `json:"name,omitempty"`
@@ -72,6 +79,7 @@ type adminFeishuAppSummary struct {
 	ReadOnlyReason  string                       `json:"readOnlyReason,omitempty"`
 	Status          *feishu.GatewayStatus        `json:"status,omitempty"`
 	RuntimeApply    *adminFeishuRuntimeApplyView `json:"runtimeApply,omitempty"`
+	TeamRole        *adminFeishuTeamRoleBinding  `json:"teamRole,omitempty"`
 }
 
 type feishuAppConsoleLinks struct {

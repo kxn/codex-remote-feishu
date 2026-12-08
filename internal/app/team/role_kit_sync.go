@@ -327,7 +327,7 @@ func ReconcileRoleKit(home string, items []RoleKitSyncItem, partial bool, warnin
 			}
 		}
 		warnings = append(warnings, conflicts...)
-		warnings = append(warnings, "任务继续使用现有工具箱；冲突项新版本位于 "+pending+"，其余无冲突项已同步")
+		warnings = append(warnings, "任务继续使用现有技能与工具目录；冲突项新版本位于 "+pending+"，其余无冲突项已同步")
 	} else {
 		_ = os.RemoveAll(pending)
 	}

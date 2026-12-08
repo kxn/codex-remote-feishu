@@ -231,39 +231,6 @@ func writeDMSessionRecordsAtomic(path string, records map[string]roleDMSessionRe
 	return os.Rename(tmpName, path)
 }
 
-func splitRoleDMCardChunks(text string, maxRunes int) []string {
-	text = strings.TrimSpace(text)
-	if text == "" || maxRunes <= 0 {
-		return []string{text}
-	}
-	runes := []rune(text)
-	if len(runes) <= maxRunes {
-		return []string{text}
-	}
-	var chunks []string
-	for len(runes) > maxRunes {
-		cut := maxRunes
-		for i := maxRunes; i > maxRunes*3/4; i-- {
-			if runes[i-1] == '\n' {
-				cut = i
-				break
-			}
-		}
-		part := strings.TrimSpace(string(runes[:cut]))
-		if part != "" {
-			chunks = append(chunks, part)
-		}
-		runes = []rune(strings.TrimLeft(string(runes[cut:]), "\n"))
-	}
-	if tail := strings.TrimSpace(string(runes)); tail != "" {
-		chunks = append(chunks, tail)
-	}
-	if len(chunks) == 0 {
-		return []string{text}
-	}
-	return chunks
-}
-
 func sanitizeDMToken(raw, fallback string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -387,8 +354,8 @@ func (c *RoleDMController) InvalidateRoleSessions(roleID string, clearWorkDir bo
 }
 
 func (c *RoleDMController) replyDirectChatDisabledCard(ctx context.Context, role team.Role, chatID, actorOpenID string, action control.Action) {
-	msg := fmt.Sprintf("该机器人已绑定团队角色「**%s**」，当前未开启 1 对 1 私聊模式（不再回退自由单聊）。\n\n请在团队群聊中 `@` 该角色协同工作，或发送 `/admin` 进入「AI 团队」开启角色私聊开关。", role.Name)
-	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("ℹ️ %s · 角色未开启私聊", role.Name), msg, "info")
+	msg := fmt.Sprintf("该机器人已绑定团队角色「**%s**」，当前未开启「私聊固定为角色模式」（不会回退为通用编程助手）。\n\n请在团队群聊中 `@` 该角色协同工作，或发送 `/admin` 进入「AI 团队」开启角色模式以进行 1 对 1 角色养成。", role.Name)
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("ℹ️ %s · 未开启角色模式", role.Name), msg, "info")
 }
 
 func (c *RoleDMController) replyNodeOfflineCard(ctx context.Context, role team.Role, nodeID, chatID, actorOpenID string, action control.Action) {

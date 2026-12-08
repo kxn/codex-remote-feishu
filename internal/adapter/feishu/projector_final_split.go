@@ -15,10 +15,36 @@ type finalReplyChunk struct {
 	elements     []map[string]any
 }
 
+// SplitFinalCardMarkdown formats and splits raw final markdown into CardKit v2
+// rendered body chunks respecting the 5-table limit, fenced code block
+// boundaries, and the 30 KB interactive card transport budget.
+func SplitFinalCardMarkdown(rawBody, title, themeKey string) []string {
+	if strings.TrimSpace(rawBody) == "" {
+		return nil
+	}
+	if strings.TrimSpace(themeKey) == "" {
+		themeKey = cardThemeFinal
+	}
+	budgetTitle := strings.TrimSpace(title)
+	if budgetTitle != "" {
+		budgetTitle += "（99/99）"
+	}
+	chunks := splitFinalReplyBodiesWithOptions(rawBody, budgetTitle, budgetTitle, "", themeKey, nil)
+	out := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		out = append(out, chunk.renderedBody)
+	}
+	return out
+}
+
 func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primaryElements []map[string]any) []finalReplyChunk {
+	return splitFinalReplyBodiesWithOptions(rawBody, primaryTitle, "✅ 最后答复（续）", primarySubtitle, cardThemeFinal, primaryElements)
+}
+
+func splitFinalReplyBodiesWithOptions(rawBody, primaryTitle, continuationTitle, primarySubtitle, themeKey string, primaryElements []map[string]any) []finalReplyChunk {
 	rawBody = normalizeFinalCardSource(rawBody)
 	primary := newFinalReplyChunk(primaryTitle, primarySubtitle, rawBody, primaryElements)
-	if finalReplyChunkFits(primary) {
+	if finalReplyChunkFitsWithTheme(primary, themeKey) {
 		return []finalReplyChunk{primary}
 	}
 	remaining := []string{rawBody}
@@ -29,11 +55,11 @@ func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primar
 		subtitle := primarySubtitle
 		elements := primaryElements
 		if !first {
-			title = "✅ 最后答复（续）"
+			title = continuationTitle
 			subtitle = ""
 			elements = nil
 		}
-		sourceBody, rest := consumeFinalReplyChunk(remaining, title, subtitle, elements)
+		sourceBody, rest := consumeFinalReplyChunk(remaining, title, subtitle, themeKey, elements)
 		if sourceBody == "" {
 			break
 		}
@@ -57,10 +83,10 @@ func newFinalReplyChunk(title, subtitle, rawBody string, elements []map[string]a
 	}
 }
 
-func consumeFinalReplyChunk(units []string, title, subtitle string, elements []map[string]any) (string, []string) {
+func consumeFinalReplyChunk(units []string, title, subtitle, themeKey string, elements []map[string]any) (string, []string) {
 	queue := append([]string(nil), units...)
 	for len(queue) > 0 {
-		chunk, rest, ok := packFinalReplyUnits(queue, title, subtitle, elements)
+		chunk, rest, ok := packFinalReplyUnits(queue, title, subtitle, themeKey, elements)
 		if ok {
 			return chunk, rest
 		}
@@ -78,7 +104,7 @@ func consumeFinalReplyChunk(units []string, title, subtitle string, elements []m
 	return "", nil
 }
 
-func packFinalReplyUnits(units []string, title, subtitle string, elements []map[string]any) (string, []string, bool) {
+func packFinalReplyUnits(units []string, title, subtitle, themeKey string, elements []map[string]any) (string, []string, bool) {
 	if len(units) == 0 {
 		return "", nil, true
 	}
@@ -91,7 +117,7 @@ func packFinalReplyUnits(units []string, title, subtitle string, elements []map[
 	}
 	fitsCount := func(count int) (string, bool) {
 		candidate := joinPrefix(count)
-		return candidate, finalReplyChunkFits(newFinalReplyChunk(title, subtitle, candidate, elements))
+		return candidate, finalReplyChunkFitsWithTheme(newFinalReplyChunk(title, subtitle, candidate, elements), themeKey)
 	}
 	if whole, ok := fitsCount(len(units)); ok {
 		return whole, nil, true
@@ -115,18 +141,21 @@ func packFinalReplyUnits(units []string, title, subtitle string, elements []map[
 	return bestBody, append([]string(nil), units[bestCount:]...), true
 }
 
-func finalReplyChunkFits(chunk finalReplyChunk) bool {
+func finalReplyChunkFitsWithTheme(chunk finalReplyChunk, themeKey string) bool {
+	if strings.TrimSpace(themeKey) == "" {
+		themeKey = cardThemeFinal
+	}
 	op := Operation{
 		Kind:            OperationSendCard,
 		CardTitle:       chunk.title,
 		CardSubtitle:    chunk.subtitle,
 		CardSubtitleTag: cardTextTagLarkMarkdown,
 		CardBody:        chunk.renderedBody,
-		CardThemeKey:    cardThemeFinal,
+		CardThemeKey:    themeKey,
 		CardElements:    chunk.elements,
 		CardUpdateMulti: true,
 		cardEnvelope:    cardEnvelopeV2,
-		card:            finalReplyCardDocument(chunk.title, chunk.subtitle, chunk.renderedBody, cardThemeFinal, chunk.elements),
+		card:            finalReplyCardDocument(chunk.title, chunk.subtitle, chunk.renderedBody, themeKey, chunk.elements),
 	}
 	payload := renderOperationCard(op, op.effectiveCardEnvelope())
 	return feishuInteractiveMessageTransportFits(payload)
@@ -138,6 +167,17 @@ func explodeFinalReplyUnit(unit string) []string {
 	}
 	if parts := explodeFencedFinalReplyUnit(unit); len(parts) > 1 {
 		return parts
+	}
+	if segments := markdown.SplitFenceSegments(unit); len(segments) > 1 {
+		parts := make([]string, 0, len(segments))
+		for _, seg := range segments {
+			if seg.Text != "" {
+				parts = append(parts, seg.Text)
+			}
+		}
+		if len(parts) > 1 {
+			return parts
+		}
 	}
 	if parts := splitPreservingDoubleNewlines(unit); len(parts) > 1 {
 		return parts
@@ -158,6 +198,9 @@ func explodeFencedFinalReplyUnit(unit string) []string {
 		return nil
 	}
 	lines := strings.SplitAfter(unit, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
 	if len(lines) < 3 {
 		return nil
 	}

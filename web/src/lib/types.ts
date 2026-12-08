@@ -59,6 +59,13 @@ export interface RuntimeStatus {
   activeRemoteTurns: Array<Record<string, unknown>>;
 }
 
+export interface FeishuTeamRoleBinding {
+  roleId: string;
+  roleName: string;
+  isLeader?: boolean;
+  directChatEnabled: boolean;
+}
+
 export interface FeishuAppSummary {
   id: string;
   name?: string;
@@ -80,6 +87,7 @@ export interface FeishuAppSummary {
   readOnlyReason?: string;
   status?: GatewayStatus;
   runtimeApply?: FeishuRuntimeApplyState;
+  teamRole?: FeishuTeamRoleBinding;
 }
 
 export interface FeishuBotFacts {

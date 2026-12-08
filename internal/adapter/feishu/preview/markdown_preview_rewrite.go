@@ -141,6 +141,66 @@ func (p *DriveMarkdownPreviewer) rewriteMarkdownLinksInline(
 			last = i
 			continue
 		}
+		isImg := text[i] == '!' && i+1 < len(text) && text[i+1] == '['
+		if isImg || text[i] == '[' {
+			linkStart := i
+			shift := 3
+			if isImg {
+				linkStart = i + 1
+				shift = 4
+			}
+			end, label, rawTarget, ok := markdown.ParseMarkdownLinkAt(text, linkStart)
+			if ok {
+				rewritten, rewrittenChanged, rewrittenErrs := p.rewriteMarkdownLinksPlain(
+					ctx,
+					req,
+					principals,
+					runtime,
+					scopeKey,
+					rewrittenTargets,
+					text[last:i],
+					baseOffset+last,
+				)
+				builder.WriteString(rewritten)
+				if rewrittenChanged {
+					changed = true
+				}
+				if len(rewrittenErrs) > 0 {
+					errs = append(errs, rewrittenErrs...)
+				}
+				replacement, linkChanged, linkErrs := p.rewritePreviewReferenceTarget(
+					ctx,
+					req,
+					principals,
+					runtime,
+					scopeKey,
+					rewrittenTargets,
+					rawTarget,
+					baseOffset+i+len(label)+shift,
+					baseOffset+i+len(label)+shift+len(rawTarget),
+				)
+				if linkChanged {
+					display := normalizePreviewLinkDisplayLabel(label)
+					if isImg && strings.TrimSpace(display) == "" {
+						display = previewDisplayTargetFallback(rawTarget)
+					}
+					builder.WriteByte('[')
+					builder.WriteString(display)
+					builder.WriteString("](")
+					builder.WriteString(replacement)
+					builder.WriteByte(')')
+					changed = true
+				} else {
+					builder.WriteString(text[i:end])
+				}
+				if len(linkErrs) > 0 {
+					errs = append(errs, linkErrs...)
+				}
+				i = end
+				last = i
+				continue
+			}
+		}
 		if text[i] != '`' {
 			i++
 			continue
@@ -243,7 +303,7 @@ func (p *DriveMarkdownPreviewer) rewriteMarkdownLinksCodeSpan(
 		if !rewrittenChanged {
 			return rawSpan, false, rewrittenErrs
 		}
-		return "[" + label + "](" + replacement + ")", true, rewrittenErrs
+		return "[" + normalizePreviewLinkDisplayLabel(label) + "](" + replacement + ")", true, rewrittenErrs
 	}
 	rawTarget, display, ok := parseStandalonePreviewReferenceWhole(trimmed)
 	if !ok {
@@ -303,9 +363,9 @@ func (p *DriveMarkdownPreviewer) rewriteMarkdownLinksPlain(
 					rawTarget, baseOffset+i+len(label)+shift, baseOffset+i+len(label)+shift+len(rawTarget),
 				)
 				if rewrittenChanged {
-					display := label
+					display := normalizePreviewLinkDisplayLabel(label)
 					if isImg && strings.TrimSpace(display) == "" {
-						display = strings.TrimSpace(rawTarget)
+						display = previewDisplayTargetFallback(rawTarget)
 					}
 					builder.WriteByte('[')
 					builder.WriteString(display)
@@ -396,11 +456,6 @@ func (p *DriveMarkdownPreviewer) rewritePreviewReferenceTarget(
 	return replacement, replacement != rawTarget, nil
 }
 
-func previewReferenceLocation(rawTarget string) PreviewLocation {
-	_, location, _ := splitPreviewLocationSuffix(rawTarget)
-	return location
-}
-
 func trimMarkdownInlineSpaceBounds(text string) (int, int) {
 	start := 0
 	for start < len(text) {
@@ -429,7 +484,11 @@ func parseStandalonePreviewReferenceWhole(text string) (rawTarget, display strin
 	if !looksLikeDelimitedPreviewTarget(text) {
 		return "", "", false
 	}
-	return normalizeStandalonePreviewDisplay(text), normalizeStandalonePreviewDisplay(text), true
+	normalized := normalizeStandalonePreviewDisplay(text)
+	if filePath, frag, isFileURI := markdown.ParseLocalFileURI(normalized); isFileURI {
+		return normalized, filePath + frag, true
+	}
+	return normalized, normalized, true
 }
 
 func parseStandalonePreviewReferenceAt(text string, start int) (end int, rawTarget, display string, ok bool) {
@@ -450,6 +509,9 @@ func parseStandalonePreviewReferenceAt(text string, start int) (end int, rawTarg
 			return 0, "", "", false
 		}
 		display = normalizeStandalonePreviewDisplay(candidate)
+		if filePath, frag, isFileURI := markdown.ParseLocalFileURI(display); isFileURI {
+			return candidateEnd, display, filePath + frag, true
+		}
 		return candidateEnd, display, display, true
 	}
 	scanEnd := start
@@ -476,6 +538,9 @@ func parseStandalonePreviewReferenceAt(text string, start int) (end int, rawTarg
 		return 0, "", "", false
 	}
 	display = normalizeStandalonePreviewDisplay(candidate)
+	if filePath, frag, isFileURI := markdown.ParseLocalFileURI(display); isFileURI {
+		return candidateEnd, display, filePath + frag, true
+	}
 	return candidateEnd, display, display, true
 }
 
@@ -486,6 +551,9 @@ func isStandalonePreviewTerminator(r rune) bool {
 func hasStandalonePreviewBoundaryBefore(text string, start int) bool {
 	if start <= 0 {
 		return true
+	}
+	if isInsideURLSchemeBefore(text, start) {
+		return false
 	}
 	r, _ := utf8.DecodeLastRuneInString(text[:start])
 	return unicode.IsSpace(r) || strings.ContainsRune("([{\"'<,.;:!?，。；：！？、（【《“‘", r)
@@ -527,70 +595,6 @@ func trimStandalonePreviewTrailingPunctuation(text string) int {
 		}
 	}
 	return end
-}
-
-func normalizeStandalonePreviewDisplay(text string) string {
-	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "<") && strings.HasSuffix(text, ">") {
-		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<"), ">"))
-	}
-	return text
-}
-
-func looksLikeStandalonePreviewTarget(text string) bool {
-	return looksLikePreviewTarget(text, false)
-}
-
-func looksLikeDelimitedPreviewTarget(text string) bool {
-	return looksLikePreviewTarget(text, true)
-}
-
-func looksLikePreviewTarget(text string, allowSpaces bool) bool {
-	target := normalizeStandalonePreviewDisplay(text)
-	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "#") || strings.ContainsAny(target, "\t\r\n") {
-		return false
-	}
-	if !allowSpaces && strings.Contains(target, " ") {
-		return false
-	}
-	if allowSpaces && strings.ContainsAny(target, "|<>") {
-		return false
-	}
-	if strings.ContainsAny(target, "[]`") {
-		return false
-	}
-	cleanTarget, _ := stripMarkdownLocationSuffix(target)
-	if cleanTarget == "" {
-		return false
-	}
-	if _, ok := previewLexicalAbsolutePath(cleanTarget); ok {
-		return true
-	}
-	if strings.HasPrefix(cleanTarget, "./") || strings.HasPrefix(cleanTarget, "../") {
-		return true
-	}
-	if strings.ContainsAny(cleanTarget, `/\`) {
-		return true
-	}
-	base := filepath.Base(cleanTarget)
-	if strings.HasPrefix(base, ".") {
-		return true
-	}
-	return filepath.Ext(base) != ""
-}
-
-func normalizePreviewReferenceTarget(rawTarget string) (string, bool) {
-	target := strings.TrimSpace(rawTarget)
-	if target == "" {
-		return "", false
-	}
-	if strings.HasPrefix(target, "<") && strings.HasSuffix(target, ">") {
-		target = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(target, "<"), ">"))
-	}
-	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "#") || strings.ContainsAny(target, "\t\r\n") {
-		return "", false
-	}
-	return target, true
 }
 
 func (p *DriveMarkdownPreviewer) materializePreviewTarget(ctx context.Context, ref PreviewReference, req FinalBlockPreviewRequest, scopeKey string, principals []previewPrincipal, runtime *previewRewriteRuntime) (*PreviewPublishResult, bool, error) {

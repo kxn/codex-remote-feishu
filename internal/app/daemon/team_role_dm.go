@@ -23,7 +23,6 @@ import (
 const (
 	defaultRoleDMRunTimeout      = 30 * time.Minute
 	roleDMPhaseUpdateMinInterval = 1500 * time.Millisecond
-	roleDMMaxCardBodyRunes       = 16000
 	roleDMSessionsFilename       = "dm-sessions.json"
 	roleDMProgressTitlePrefix    = "思考与执行中"
 )
@@ -230,8 +229,8 @@ func (c *RoleDMController) TryHandleDirectAction(ctx context.Context, action con
 		})
 		return nil, true
 	default:
-		msg := fmt.Sprintf("当前机器人处于「%s」角色私聊工作室模式。\n若需调整该角色的后端、模型或关闭角色私聊，请发 `/admin` 进入「AI 团队」修改。\n发送 `/help` 查看角色私聊可用指令。", role.Name)
-		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("ℹ️ %s · 角色私聊", role.Name), msg, "info")
+		msg := fmt.Sprintf("当前机器人正处于「**%s**」的**角色模式**。\n\n这里专门用于 1 对 1 养成该角色（调教指令、安装专属技能与工具、沉淀角色记忆，或让它单独处理任务），不支持通用单聊的切模型/切会话指令。\n\n如需调整后端、模型或关闭角色模式，请发 `/admin` 进入「AI 团队」；发送 `/help` 查看当前可用指令。", role.Name)
+		c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("ℹ️ %s · 角色模式", role.Name), msg, "info")
 		return nil, true
 	}
 }
@@ -458,6 +457,7 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "- 角色：`%s`（%s）\n", role.Name, role.ID)
+	fmt.Fprintf(&b, "- 当前模式：**角色模式**（1 对 1 角色养成 / 专属单聊）\n")
 	fmt.Fprintf(&b, "- 运行节点：`%s`（%s）\n", nodeLabel, nodeStateText)
 	fmt.Fprintf(&b, "- 模型后端：`%s`\n", backendLabel)
 	fmt.Fprintf(&b, "- 运行状态：%s · 已累计对话 %d 轮\n", runState, rec.TurnCount)
@@ -467,14 +467,14 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	}
 	fmt.Fprintf(&b, "- 当前工作目录：`%s`\n", workDirLabel)
 	if isRemote {
-		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`\n", nodeLabel)
+		fmt.Fprintf(&b, "- 角色专属目录 (`CODEX_REMOTE_ROLE_HOME`)：位于远端节点 `%s`\n", nodeLabel)
 		if kitErr != nil {
-			fmt.Fprintf(&b, "- 专属工具箱：当前无法读取执行节点（%s）", kitErr)
+			fmt.Fprintf(&b, "- 角色技能与工具：当前无法读取执行节点（%s）", kitErr)
 		} else {
 			fmt.Fprintf(&b, "- 已安装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
 		}
 	} else {
-		fmt.Fprintf(&b, "- 专属工具箱目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
+		fmt.Fprintf(&b, "- 角色专属目录 (`CODEX_REMOTE_ROLE_HOME`)：`%s`\n", roleHome)
 		fmt.Fprintf(&b, "- 已装专属 Skill：**%d** 个 · `bin/` 工具：**%d** 个", len(kit.Skills), len(kit.Tools))
 	}
 	if len(kit.Skills) > 0 {
@@ -494,21 +494,21 @@ func (c *RoleDMController) handleStatusCommand(ctx context.Context, role team.Ro
 	if len(kit.SyncWarnings) > 0 {
 		fmt.Fprintf(&b, "\n- 工具同步反馈：%s", team.FormatRoleKitSyncWarnings(kit.RoleHomeDir, kit.SyncWarnings))
 	}
-	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📊 %s · 角色私聊状态", role.Name), b.String(), "info")
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📊 %s · 角色模式状态", role.Name), b.String(), "info")
 }
 
 func (c *RoleDMController) handleHelpCommand(ctx context.Context, role team.Role, chatID, actorOpenID string, action control.Action) {
 	body := fmt.Sprintf(
-		"当前机器人为团队角色「**%s**」的 1 对 1 私聊工作室：\n\n"+
-			"- 直接发送文字、图片或文件，即可让它安装专属工具、撰写 Skill 或单兵处理任务（均使用角色专属隔离工具箱）。\n"+
-			"- **/new**：开启新对话（保留已安装的 Skill、工具与记忆）。\n"+
-			"- **/workspace `<目录路径|reset>`**：临时切换工作目录或重置回默认工作区。\n"+
-			"- **/status**：查看当前工作目录、模型后端与已安装的专属 Skill/工具清单。\n"+
+		"当前机器人处于团队角色「**%s**」的**角色模式**，专门用于 1 对 1 养成该角色（调教习惯、安装专属技能与工具、沉淀角色记忆，也可直接让它单兵处理任务）；不作为通用多项目编程助手使用。\n\n"+
+			"- 直接发送文字、图片或文件，即可与该角色对话、让它编写 Skill 或安装专属工具（仅对该角色生效，不污染全局环境）。\n"+
+			"- **/new**：开启新对话（保留已沉淀的 Skill、工具与角色记忆）。\n"+
+			"- **/workspace `<目录路径|reset>`**：临时切换工作目录或重置回默认角色工作区。\n"+
+			"- **/status**：查看当前模式、工作目录、模型后端与已安装的专属 Skill / 工具。\n"+
 			"- **/stop**：停止当前执行中的任务。\n"+
-			"- **/admin**：打开管理后台修改模型、系统提示词或管理技能工具箱。",
+			"- **/admin**：打开管理后台修改模型、系统提示词或管理专属技能与工具。",
 		role.Name,
 	)
-	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📖 %s · 私聊使用说明", role.Name), body, "info")
+	c.replyCard(ctx, role.GatewayID, action.SurfaceSessionID, chatID, actorOpenID, action.MessageID, fmt.Sprintf("📖 %s · 角色模式说明", role.Name), body, "info")
 }
 
 func (c *RoleDMController) HasActiveRunsForBackend(backend agentproto.Backend) bool {
@@ -807,7 +807,10 @@ func (c *RoleDMController) finishTurnCard(role team.Role, item roleDMQueuedItem,
 	}
 
 	replyText = c.rewriteRoleDMFinalBody(role, item, workDir, roleHome, runID, replyText)
-	chunks := splitRoleDMCardChunks(replyText, roleDMMaxCardBodyRunes)
+	chunks := feishu.SplitFinalCardMarkdown(replyText, title, theme)
+	if len(chunks) == 0 {
+		chunks = []string{feishu.FormatFinalCardMarkdown(replyText)}
+	}
 	for i, chunk := range chunks {
 		chunkTitle := title
 		if len(chunks) > 1 {
@@ -873,7 +876,7 @@ func (c *RoleDMController) rewriteRoleDMFinalBody(role team.Role, item roleDMQue
 			}
 		}
 	}
-	return feishu.FormatFinalCardMarkdown(body)
+	return body
 }
 
 func (c *RoleDMController) buildRoleDMStartupMemoryBlock(roleID, roleHome string) string {

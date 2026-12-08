@@ -260,3 +260,79 @@ func TestParseMarkdownLinkAtNegativeStart(t *testing.T) {
 		t.Fatal("expected false for negative start")
 	}
 }
+
+func TestParseMarkdownLinkAtBacktickAndBracketInLabel(t *testing.T) {
+	// Code span inside label with nested brackets should parse as a single link.
+	text := "[`arr[0]`](https://example.com)"
+	end, label, target, ok := ParseMarkdownLinkAt(text, 0)
+	if !ok || end != len(text) || label != "`arr[0]`" || target != "https://example.com" {
+		t.Fatalf("got ok=%v end=%d label=%q target=%q", ok, end, label, target)
+	}
+
+	// Stray '[' earlier must not swallow a following code span + link.
+	stray := "[unclosed `code` [real](https://example.com)"
+	if _, _, _, ok := ParseMarkdownLinkAt(stray, 0); ok {
+		t.Fatal("expected stray opening bracket to fail")
+	}
+	start := len("[unclosed `code` ")
+	end, label, target, ok = ParseMarkdownLinkAt(stray, start)
+	if !ok || end != len(stray) || label != "real" || target != "https://example.com" {
+		t.Fatalf("following link failed: ok=%v end=%d label=%q target=%q", ok, end, label, target)
+	}
+
+	// Escaped closing bracket inside label.
+	escaped := `[a\]b](target)`
+	end, label, target, ok = ParseMarkdownLinkAt(escaped, 0)
+	if !ok || end != len(escaped) || label != `a\]b` || target != "target" {
+		t.Fatalf("escaped bracket failed: ok=%v end=%d label=%q target=%q", ok, end, label, target)
+	}
+}
+
+func TestParseLocalFileURI(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantPath string
+		wantFrag string
+		wantOK   bool
+	}{
+		{"file:///workspace/pkg/psk_utils.go", "/workspace/pkg/psk_utils.go", "", true},
+		{"FILE://localhost/workspace/My%20Doc.md#L10-L20", "/workspace/My Doc.md", "#L10-L20", true},
+		{"file:///C:/Projects/demo/main.go#L3", "C:/Projects/demo/main.go", "#L3", true},
+		{"file://fileserver/share/report.md", "//fileserver/share/report.md", "", true},
+		{"file:///workspace/100%25_raw%not_escaped.txt#L2", "/workspace/100%25_raw%not_escaped.txt", "#L2", true},
+		{"file://", "", "", false},
+		{"file:///", "/", "", true},
+		{"file://fileserver", "", "", false},
+		{"https://example.com/a.go", "", "", false},
+		{"file:///workspace/a\nb.go", "", "", false},
+	}
+	for _, tc := range cases {
+		gotPath, gotFrag, gotOK := ParseLocalFileURI(tc.raw)
+		if gotOK != tc.wantOK || gotPath != tc.wantPath || gotFrag != tc.wantFrag {
+			t.Errorf("ParseLocalFileURI(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.raw, gotPath, gotFrag, gotOK, tc.wantPath, tc.wantFrag, tc.wantOK)
+		}
+	}
+}
+
+func TestUnwrapSingleCodeSpan(t *testing.T) {
+	cases := []struct {
+		raw    string
+		want   string
+		wantOK bool
+	}{
+		{"`psk_utils.go`", "psk_utils.go", true},
+		{"`` `a` ``", "`a`", true},
+		{"  `tools/`  ", "tools/", true},
+		{"`a` and `b`", "", false},
+		{"``", "", false},
+		{"`   `", "", false},
+		{"plain", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := UnwrapSingleCodeSpan(tc.raw)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("UnwrapSingleCodeSpan(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}

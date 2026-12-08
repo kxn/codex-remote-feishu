@@ -1730,4 +1730,77 @@ describe("AdminRoute", () => {
       "unsaved-vision-model",
     );
   });
+
+  it("shows AI Team binding and Role Mode tags on bot list and detail card", async () => {
+    const user = userEvent.setup();
+    const bots = [
+      makeApp({
+        id: "bot-arch",
+        name: "架构机器人",
+        appId: "cli_arch",
+        teamRole: {
+          roleId: "role-arch",
+          roleName: "架构师",
+          isLeader: true,
+          directChatEnabled: true,
+        },
+      }),
+      makeApp({
+        id: "bot-rev",
+        name: "验收机器人",
+        appId: "cli_rev",
+        teamRole: {
+          roleId: "role-rev",
+          roleName: "验收官",
+          directChatEnabled: false,
+        },
+      }),
+      makeApp({
+        id: "bot-free",
+        name: "主力机器人",
+        appId: "cli_free",
+      }),
+    ];
+
+    installMockFetch(
+      withClaudeProfiles({
+        "/api/admin/bootstrap-state": {
+          body: makeBootstrap({
+            feishu: { appCount: 3, enabledAppCount: 3, configuredAppCount: 3 },
+          }),
+        },
+        "/api/admin/feishu/apps": { body: { apps: bots } },
+        "/api/admin/autostart/detect": {
+          body: { supported: false, enabled: false, detail: "unsupported" },
+        },
+        "/api/admin/storage/image-staging": { body: makeImageStagingStatus() },
+        "/api/admin/storage/logs": { body: makeLogsStorageStatus() },
+        "/api/admin/storage/preview-drive/bot-arch": { body: makePreviewDriveStatus() },
+        "/api/admin/storage/preview-drive/bot-rev": { body: makePreviewDriveStatus() },
+        "/api/admin/storage/preview-drive/bot-free": { body: makePreviewDriveStatus() },
+      }),
+    );
+
+    render(<AdminRoute />);
+    await openAdminArea(user, "机器人");
+
+    const listPane = document.querySelector(".list-pane") as HTMLElement;
+    const archRow = (await within(listPane).findByText("cli_arch")).closest("button")!;
+    expect(within(archRow).getByText("AI 团队 · 架构师")).toBeInTheDocument();
+    expect(within(archRow).getByText("角色模式")).toBeInTheDocument();
+
+    const revRow = within(listPane).getByText("cli_rev").closest("button")!;
+    expect(within(revRow).getByText("AI 团队 · 验收官")).toBeInTheDocument();
+    expect(within(revRow).getByText("角色模式已关")).toBeInTheDocument();
+
+    const freeRow = within(listPane).getByText("cli_free").closest("button")!;
+    expect(within(freeRow).getByText("通用单聊")).toBeInTheDocument();
+
+    // Detail pane for selected bot (bot-arch) shows both team binding and Role Mode state + jump button.
+    const detailPane = document.querySelector(".detail-pane") as HTMLElement;
+    expect(within(detailPane).getByText("使用模式")).toBeInTheDocument();
+    expect(within(detailPane).getByText("AI 团队 · 架构师")).toBeInTheDocument();
+    expect(within(detailPane).getByText("角色模式已开启")).toBeInTheDocument();
+    expect(within(detailPane).getByRole("button", { name: "前往 AI 团队" })).toBeInTheDocument();
+  });
 });

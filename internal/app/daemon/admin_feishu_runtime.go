@@ -27,6 +27,7 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 		statuses[canonicalGatewayID(status.GatewayID)] = status
 	}
 
+	teamBindings := a.feishuTeamRoleBindings()
 	summaries := make([]adminFeishuAppSummary, 0, len(loaded.Config.Feishu.Apps)+1)
 	seen := map[string]bool{}
 	for _, app := range loaded.Config.Feishu.Apps {
@@ -41,6 +42,7 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 		if pending, ok := pendingApply[gatewayID]; ok {
 			summary = applyFeishuRuntimePending(summary, pending)
 		}
+		summary.TeamRole = teamBindings[gatewayID]
 		summaries = append(summaries, summary)
 		seen[gatewayID] = true
 	}
@@ -55,6 +57,7 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 				if pending, ok := pendingApply[gatewayID]; ok {
 					summary = applyFeishuRuntimePending(summary, pending)
 				}
+				summary.TeamRole = teamBindings[gatewayID]
 				summaries = append(summaries, summary)
 				seen[gatewayID] = true
 			}
@@ -73,9 +76,36 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 			summary.Enabled = !status.Disabled
 			summary.Status = &statusCopy
 		}
-		summaries = append(summaries, applyFeishuRuntimePending(summary, pending))
+		summary = applyFeishuRuntimePending(summary, pending)
+		summary.TeamRole = teamBindings[canonicalGatewayID(gatewayID)]
+		summaries = append(summaries, summary)
 	}
 	return summaries, nil
+}
+
+func (a *App) feishuTeamRoleBindings() map[string]*adminFeishuTeamRoleBinding {
+	tr := a.activeTeamRuntime()
+	if tr == nil || tr.Store == nil {
+		return nil
+	}
+	roles, err := tr.Store.ListRoles(context.Background())
+	if err != nil || len(roles) == 0 {
+		return nil
+	}
+	bindings := make(map[string]*adminFeishuTeamRoleBinding, len(roles))
+	for _, role := range roles {
+		gw := canonicalGatewayID(role.GatewayID)
+		if gw == "" {
+			continue
+		}
+		bindings[gw] = &adminFeishuTeamRoleBinding{
+			RoleID:            role.ID,
+			RoleName:          strings.TrimSpace(role.Name),
+			IsLeader:          role.IsLeader,
+			DirectChatEnabled: role.DirectChatEnabled,
+		}
+	}
+	return bindings
 }
 
 func (a *App) adminFeishuAppSummary(loaded config.LoadedAppConfig, gatewayID string) (adminFeishuAppSummary, bool, error) {

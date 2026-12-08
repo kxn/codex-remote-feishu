@@ -369,6 +369,13 @@ export function AdminRoute() {
     setLoading(false);
   }
 
+  async function refreshAppsList() {
+    const result = await safeRequest<FeishuAppsResponse>("/api/admin/feishu/apps");
+    if (result.data) {
+      setApps(result.data.apps);
+    }
+  }
+
   async function createRobot() {
     if (!newRobotForm.appId.trim() || !newRobotForm.appSecret.trim()) {
       setDetailNotice({
@@ -976,6 +983,30 @@ export function AdminRoute() {
               <dt>最近验证</dt>
               <dd>{selectedApp.verifiedAt ? formatTimestamp(selectedApp.verifiedAt) : "暂未验证"}</dd>
             </div>
+            <div>
+              <dt>使用模式</dt>
+              <dd className="inline-status-row">
+                {selectedApp.teamRole ? (
+                  <>
+                    <span className="robot-tag team">
+                      AI 团队 · {selectedApp.teamRole.roleName || selectedApp.teamRole.roleId}
+                    </span>
+                    <span className={`robot-tag ${selectedApp.teamRole.directChatEnabled ? "good" : "warn"}`}>
+                      {selectedApp.teamRole.directChatEnabled ? "角色模式已开启" : "角色模式已关闭"}
+                    </span>
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      onClick={() => setActiveArea("team")}
+                    >
+                      前往 AI 团队
+                    </button>
+                  </>
+                ) : (
+                  <span className="robot-tag">通用单聊</span>
+                )}
+              </dd>
+            </div>
           </dl>
           {selectedApp.runtimeApply?.pending ? (
             <div className="notice-banner warn">
@@ -1256,6 +1287,7 @@ export function AdminRoute() {
             deepSeekProfiles={deepSeekProfiles}
             modelProviders={modelProviders}
             openCodeProfiles={openCodeProfiles}
+            onRolesChanged={refreshAppsList}
           />
         );
       case "backends":
@@ -1394,6 +1426,20 @@ export function AdminRoute() {
                 <span className="row-main">
                   <span className="row-title">{app.name || "未命名机器人"}</span>
                   <span className="row-sub">{app.appId || "未填写 App ID"}</span>
+                  <span className="row-tags">
+                    {app.teamRole ? (
+                      <>
+                        <span className="robot-tag team">
+                          AI 团队 · {app.teamRole.roleName || app.teamRole.roleId}
+                        </span>
+                        <span className={`robot-tag ${app.teamRole.directChatEnabled ? "good" : "warn"}`}>
+                          {app.teamRole.directChatEnabled ? "角色模式" : "角色模式已关"}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="robot-tag">通用单聊</span>
+                    )}
+                  </span>
                 </span>
               </button>
             ))}

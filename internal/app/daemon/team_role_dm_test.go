@@ -19,6 +19,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/markdown"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
@@ -146,10 +147,13 @@ func TestRoleDMRoutingAndCommands(t *testing.T) {
 	for _, op := range ops {
 		joined += "\n" + op.CardTitle + "\n" + op.CardBody
 	}
-	for _, want := range []string{"角色私聊工作室模式", "目录 `" + "/nonexistent/dir/xyz" + "` 不可访问", customDir, "apk-unpack", "jadx-re", "已切回默认工作区", "全新私聊会话"} {
+	for _, want := range []string{"角色模式", "养成该角色", "目录 `" + "/nonexistent/dir/xyz" + "` 不可访问", customDir, "apk-unpack", "jadx-re", "已切回默认工作区", "全新私聊会话"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected Role DM card outputs to contain %q, got:\n%s", want, joined)
 		}
+	}
+	if strings.Contains(joined, "工具箱") {
+		t.Fatalf("did not expect 工具箱 in Role DM card outputs, got:\n%s", joined)
 	}
 }
 
@@ -841,4 +845,63 @@ func TestRemoteRoleDMStatusMemoryAndStopCancelsRemoteRun(t *testing.T) {
 		t.Fatal("timed out waiting for remote DM run cancellation via /stop")
 	}
 	_ = app
+}
+
+func TestRoleDMFinishTurnCardSplitsLongFencedMarkdownWithoutBreakingCodeFence(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{BinaryIdentity: agentproto.BinaryIdentity{Version: "test-dm-split"}})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	var bodyBuf strings.Builder
+	bodyBuf.WriteString("目录 [`tools/`](file:///workspace/tools) 说明。\n\n```go\n")
+	for i := 0; i < 1200; i++ {
+		fmt.Fprintf(&bodyBuf, "func item%d() string {\n\treturn %q\n}\n\n", i, "val")
+	}
+	bodyBuf.WriteString("```\n\n完成。")
+
+	role := team.Role{ID: "role-split", Name: "架构师", GatewayID: "gw-split", DirectChatEnabled: true}
+	item := roleDMQueuedItem{
+		action:      control.Action{MessageID: "om_user_split"},
+		chatID:      "oc_dm_split",
+		actorOpenID: "ou_u1",
+		surfaceID:   "feishu:gw-split:user:ou_u1",
+	}
+
+	tr.RoleDM.finishTurnCard(role, item, t.TempDir(), t.TempDir(), "dmrun_split", "om_prog_split", team.RunDone, "", bodyBuf.String())
+
+	ops := gw.snapshotOps()
+	if len(ops) < 2 {
+		t.Fatalf("expected >30KB Role DM reply to split into >= 2 cards, got %d", len(ops))
+	}
+	if ops[0].Kind != feishu.OperationUpdateCard {
+		t.Fatalf("expected first chunk to patch progress card, got %+v", ops[0])
+	}
+	if !strings.Contains(ops[0].CardBody, "`tools/` (`/workspace/tools`)") {
+		t.Fatalf("expected sanitized directory link in first card, got %q", ops[0].CardBody)
+	}
+	for i, op := range ops {
+		if strings.Contains(op.CardBody, "file://") {
+			t.Fatalf("card %d leaked file:// URI: %q", i, op.CardBody)
+		}
+		for _, seg := range markdown.SplitFenceSegments(op.CardBody) {
+			if !seg.Fenced {
+				continue
+			}
+			lines := strings.Split(strings.TrimRight(seg.Text, "\n"), "\n")
+			if len(lines) < 2 {
+				t.Fatalf("card %d has malformed fenced block: %q", i, seg.Text)
+			}
+			if _, _, ok := markdown.FenceMarker(lines[len(lines)-1]); !ok {
+				t.Fatalf("card %d has unclosed code fence", i)
+			}
+		}
+	}
 }

@@ -449,11 +449,14 @@ a:hover {
 .robot-tag {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   border-radius: 999px;
   padding: 2px 8px;
   font-size: 12px;
   line-height: 1.4;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge.good,
@@ -472,6 +475,12 @@ a:hover {
 .robot-tag.danger {
   background: var(--danger-bg);
   color: var(--danger-text);
+}
+
+.robot-tag.team {
+  background: #e8eff5;
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .badge.neutral,
@@ -964,6 +973,13 @@ a:hover {
 .row-main {
   min-width: 0;
   flex: 1;
+}
+
+.row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .profile-list-head {

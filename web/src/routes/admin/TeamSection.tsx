@@ -40,6 +40,7 @@ type TeamSectionProps = {
   deepSeekProfiles?: DeepSeekProfileSummary[];
   antigravityProfiles?: AntigravityProfileSummary[];
   modelProviders?: ModelProviderSummary[];
+  onRolesChanged?: () => void | Promise<void>;
 };
 
 type TeamSubTab = "roles" | "projects" | "nodes";
@@ -227,6 +228,7 @@ export function TeamSection(props: TeamSectionProps) {
         setRoles((current) => [...current, res.role]);
         selectPersistedItem(res.role);
         setDetailNotice({ tone: "good", message: "AI 同事角色已创建。" });
+        void props.onRolesChanged?.();
         return;
       }
       if (!roleId) {
@@ -243,6 +245,7 @@ export function TeamSection(props: TeamSectionProps) {
       );
       selectPersistedItem(res.role);
       setDetailNotice({ tone: "good", message: "AI 同事角色已保存。" });
+      void props.onRolesChanged?.();
     } catch (error) {
       if (
         error instanceof APIRequestError &&
@@ -332,6 +335,7 @@ export function TeamSection(props: TeamSectionProps) {
       applyNextItems(next);
       setDeleteTargetID(null);
       setDetailNotice({ tone: "good", message: "团队角色已删除。" });
+      void props.onRolesChanged?.();
     } catch (error) {
       setDeleteTargetID(null);
       setDetailNotice({ tone: "danger", message: formatError(error) });
@@ -698,7 +702,7 @@ export function TeamSection(props: TeamSectionProps) {
                           name: current.name.trim() ? current.name : preset.defaultName,
                           isLeader: preset.defaultLeader,
                           reviewerIsolation: preset.reviewerIsolation,
-                          directChatEnabled: !preset.defaultLeader,
+                          directChatEnabled: true,
                           responsibilities: preset.responsibilities,
                         }));
                       }}
@@ -802,7 +806,7 @@ export function TeamSection(props: TeamSectionProps) {
                     <span>私聊固定为角色模式</span>
                   </label>
                   <small className="field-hint form-grid-span-2">
-                    开启后，直接私聊该机器人即与该角色 1 对 1 对话（可用于装技能、配工具或单兵干活）；兼职通用编程助手的主力机器人请保持关闭。
+                    开启后，私聊该机器人即固定进入此「角色模式」，专门用于 1 对 1 养成该角色（调教习惯、安装专属技能与工具、沉淀记忆或单兵处理任务）；默认开启，关闭后私聊该机器人将仅提示前往群聊协作。
                   </small>
 
                   <div className="advanced-disclosure form-grid-span-2">
@@ -814,8 +818,8 @@ export function TeamSection(props: TeamSectionProps) {
                     >
                       <span className="advanced-disclosure-title">
                         {advancedOpen
-                          ? "▾ 高级：系统提示词与专属技能工具箱"
-                          : "▸ 高级：系统提示词与专属技能工具箱"}
+                          ? "▾ 高级：系统提示词与专属技能/工具"
+                          : "▸ 高级：系统提示词与专属技能/工具"}
                       </span>
                       <span className="advanced-disclosure-summary">
                         {draft.systemPrompt.trim() ? "已配置提示词" : "未配置提示词"}
@@ -859,7 +863,7 @@ export function TeamSection(props: TeamSectionProps) {
             emptyLoadErrorTitle="无法读取 AI 团队配置"
             getItemSummary={(role) =>
               `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}${
-                role.directChatEnabled ? " · 角色私聊" : ""
+                role.directChatEnabled ? " · 角色模式" : ""
               }${
                 role.specialties?.trim() ? ` · ${role.specialties.trim()}` : ""
               }`

@@ -569,12 +569,12 @@ describe("TeamSection", () => {
 
     render(<TeamSection {...makeTeamTestProps()} />);
 
-    // 1. Existing role displays 角色私聊 badge and keeps kit collapsed without firing /kit request.
-    expect(await screen.findByText(/角色私聊/)).toBeInTheDocument();
+    // 1. Existing role displays 角色模式 badge and keeps kit collapsed without firing /kit request.
+    expect(await screen.findByText(/· 角色模式/)).toBeInTheDocument();
     expect(calls.some((c) => c.path.includes("/kit"))).toBe(false);
 
     // 2. Expanding advanced section lazily loads skills & tools and allows deleting them.
-    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能工具箱/ }));
+    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能\/工具/ }));
     expect(await screen.findByText("apk-unpack")).toBeInTheDocument();
     expect(screen.getByText("反编译与脱壳分析")).toBeInTheDocument();
     expect(screen.getByText("jadx-cli")).toBeInTheDocument();
@@ -586,15 +586,18 @@ describe("TeamSection", () => {
     expect(screen.queryByText("jadx-cli")).not.toBeInTheDocument();
     expect(await screen.findByText(/尚未安装专属技能或工具/)).toBeInTheDocument();
 
-    // 3. New role defaults directChatEnabled=true; switching to pa-coordinator unchecks it.
+    // 3. New role defaults directChatEnabled=true across presets; explicit uncheck/re-check toggles it.
     await user.click(screen.getByRole("button", { name: /新增 AI 同事/ }));
     expect(screen.getByLabelText("私聊固定为角色模式")).toBeChecked();
 
     await user.selectOptions(screen.getByLabelText("快捷角色模板"), "pa-coordinator");
-    expect(screen.getByLabelText("私聊固定为角色模式")).not.toBeChecked();
+    expect(screen.getByLabelText("私聊固定为角色模式")).toBeChecked();
 
     await user.click(screen.getByLabelText("私聊固定为角色模式"));
-    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能工具箱/ }));
+    expect(screen.getByLabelText("私聊固定为角色模式")).not.toBeChecked();
+    await user.click(screen.getByLabelText("私聊固定为角色模式"));
+    expect(screen.getByLabelText("私聊固定为角色模式")).toBeChecked();
+    await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能\/工具/ }));
     await user.type(screen.getByLabelText("角色系统提示词（可选）"), "只读验证优先。");
     await user.click(screen.getByRole("button", { name: "创建角色" }));
 

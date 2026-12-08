@@ -2,6 +2,8 @@ package feishu
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/markdown"
 )
@@ -183,7 +185,7 @@ func renderFinalCardMarkdownInline(text string) string {
 				case shouldNeutralizeFinalMarkdownTarget(target):
 					out.WriteString(renderNeutralizedLocalMarkdownLink(label, target))
 				default:
-					display := strings.TrimSpace(label)
+					display := strings.TrimSpace(formatFinalCardLinkLabel(label))
 					if display == "" {
 						display = strings.TrimSpace(target)
 					}
@@ -205,15 +207,85 @@ func renderFinalCardMarkdownInline(text string) string {
 				continue
 			}
 			if ok {
-				out.WriteString(text[i:end])
+				display := formatFinalCardLinkLabel(label)
+				if display != label {
+					out.WriteByte('[')
+					out.WriteString(display)
+					out.WriteString("](")
+					out.WriteString(target)
+					out.WriteByte(')')
+				} else {
+					out.WriteString(text[i:end])
+				}
 				i = end
 				continue
 			}
+		}
+		if end, rendered, ok := renderBareFileURIAt(text, i); ok {
+			out.WriteString(rendered)
+			i = end
+			continue
 		}
 		out.WriteByte(text[i])
 		i++
 	}
 	return out.String()
+}
+
+func formatFinalCardLinkLabel(label string) string {
+	if inner, ok := markdown.UnwrapSingleCodeSpan(label); ok && !strings.ContainsAny(inner, "[]\r\n") {
+		return inner
+	}
+	return label
+}
+
+func renderBareFileURIAt(text string, start int) (int, string, bool) {
+	if start < 0 || len(text)-start < len("file://") || !strings.EqualFold(text[start:start+len("file://")], "file://") {
+		return 0, "", false
+	}
+	if start > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(text[:start])
+		if !unicode.IsSpace(prev) && !strings.ContainsRune("([{\"'<,.;:!?，。；：！？、（【《“‘", prev) {
+			return 0, "", false
+		}
+	}
+	scanEnd := start
+	for scanEnd < len(text) {
+		r, size := utf8.DecodeRuneInString(text[scanEnd:])
+		if unicode.IsSpace(r) || strings.ContainsRune("`<>[]{}'\"”’》】）,;!?，。；！？、", r) {
+			break
+		}
+		scanEnd += size
+	}
+	candidateEnd := trimBareFileURITrailingPunctuation(text[start:scanEnd])
+	if candidateEnd <= len("file://") {
+		return 0, "", false
+	}
+	filePath, frag, ok := markdown.ParseLocalFileURI(text[start : start+candidateEnd])
+	if !ok {
+		return 0, "", false
+	}
+	return start + candidateEnd, markdownCodeSpan(filePath + frag), true
+}
+
+func trimBareFileURITrailingPunctuation(raw string) int {
+	end := len(raw)
+	for end > 0 {
+		r, size := utf8.DecodeLastRuneInString(raw[:end])
+		switch r {
+		case '.', ',', ';', ':', '!', '?', '，', '。', '；', '：', '！', '？', '"', '\'', '”', '’':
+			end -= size
+		case ')':
+			prefix := raw[:end-size]
+			if strings.Count(prefix, "(") > strings.Count(prefix, ")") {
+				return end
+			}
+			end -= size
+		default:
+			return end
+		}
+	}
+	return end
 }
 
 func isFeishuCardImageKey(target string) bool {
@@ -251,6 +323,12 @@ func renderNeutralizedLocalMarkdownLink(label, target string) string {
 	target = strings.TrimSpace(target)
 	if strings.HasPrefix(target, "<") && strings.HasSuffix(target, ">") {
 		target = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(target, "<"), ">"))
+	}
+	if filePath, frag, ok := markdown.ParseLocalFileURI(target); ok {
+		target = filePath + frag
+	}
+	if inner, ok := markdown.UnwrapSingleCodeSpan(label); ok && inner == target {
+		return label
 	}
 	targetLiteral := markdownCodeSpan(target)
 	switch {

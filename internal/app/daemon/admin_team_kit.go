@@ -61,7 +61,7 @@ func (a *App) handleAdminTeamRoleKitGet(w http.ResponseWriter, r *http.Request) 
 	}
 	kit, err := a.inspectTeamRoleKit(r.Context(), role, stateDir)
 	if err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "无法读取执行节点的角色工具箱。", Details: err.Error()})
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "无法读取执行节点的角色专属技能与工具。", Details: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{Kit: kit})
@@ -113,7 +113,7 @@ func (a *App) handleAdminTeamRoleKitDelete(w http.ResponseWriter, r *http.Reques
 	}
 	kit, err := a.inspectTeamRoleKit(r.Context(), role, stateDir)
 	if err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "删除后无法重新读取执行节点工具箱。", Details: err.Error()})
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "role_kit_unavailable", Message: "删除后无法重新读取执行节点的角色专属技能与工具。", Details: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, adminTeamRoleKitResponse{Kit: kit})

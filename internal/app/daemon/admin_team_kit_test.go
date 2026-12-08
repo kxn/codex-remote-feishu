@@ -134,3 +134,61 @@ func TestAdminTeamRoleSystemPromptDirectChatAndKitAPI(t *testing.T) {
 		t.Fatalf("expected empty kit after deletes, got %+v", kitResp)
 	}
 }
+
+func TestAdminFeishuAppsIncludesTeamRoleBindingStatus(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	cfg := config.DefaultAppConfig()
+	cfg.Feishu.Apps = []config.FeishuAppConfig{
+		{ID: "bot-leader", Name: "总负责人 Bot", AppID: "cli_leader"},
+		{ID: "bot-dev", Name: "开发 Bot", AppID: "cli_dev"},
+		{ID: "bot-free", Name: "通用 Bot", AppID: "cli_free"},
+	}
+	configPath := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "config.json")
+
+	app := New(":0", ":0", &teamTestGateway{}, agentproto.ServerIdentity{})
+	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
+		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
+	})
+	app.ConfigureAdmin(AdminRuntimeOptions{
+		ConfigPath: configPath,
+		LoadConfig: func() (config.LoadedAppConfig, error) {
+			return config.LoadedAppConfig{Path: configPath, Config: cfg}, nil
+		},
+	})
+	if _, err := app.EnableTeamRuntime(TeamRuntimeOptions{StateDir: stateDir}); err != nil {
+		t.Fatal(err)
+	}
+	defer app.closeTeamRuntime()
+
+	for _, body := range []string{
+		`{"name":"总负责人","isLeader":true,"directChatEnabled":true,"backend":"codex","gatewayId":"bot-leader"}`,
+		`{"name":"后端开发","isLeader":false,"directChatEnabled":false,"backend":"codex","gatewayId":"bot-dev"}`,
+	} {
+		rec := doAdminTeamRequest(app, http.MethodPost, "/api/admin/team/roles", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("create role status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := performAdminRequest(t, app, http.MethodGet, "/api/admin/feishu/apps", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/admin/feishu/apps status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp feishuAppsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]adminFeishuAppSummary{}
+	for _, item := range resp.Apps {
+		byID[item.ID] = item
+	}
+	if byID["bot-leader"].TeamRole == nil || byID["bot-leader"].TeamRole.RoleName != "总负责人" || !byID["bot-leader"].TeamRole.DirectChatEnabled || !byID["bot-leader"].TeamRole.IsLeader {
+		t.Fatalf("expected bound leader teamRole with directChatEnabled=true, got %+v", byID["bot-leader"].TeamRole)
+	}
+	if byID["bot-dev"].TeamRole == nil || byID["bot-dev"].TeamRole.RoleName != "后端开发" || byID["bot-dev"].TeamRole.DirectChatEnabled {
+		t.Fatalf("expected bound dev teamRole with directChatEnabled=false, got %+v", byID["bot-dev"].TeamRole)
+	}
+	if byID["bot-free"].TeamRole != nil {
+		t.Fatalf("expected unbound bot to omit teamRole, got %+v", byID["bot-free"].TeamRole)
+	}
+}
