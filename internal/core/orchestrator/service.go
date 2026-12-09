@@ -389,6 +389,9 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = append(events, replay...)
 		return s.filterEventsForSurfaceVisibility(events)
 	}
+	if blocked := s.checkRemoteNodeBlockedForAction(surface, action); blocked != nil {
+		return s.filterEventsForSurfaceVisibility(blocked)
+	}
 	if intent, ok := control.FeishuUIIntentFromAction(action); ok {
 		return s.filterEventsForSurfaceVisibility(s.applyFeishuUIIntent(surface, action, *intent))
 	}
@@ -397,9 +400,6 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		return s.filterEventsForSurfaceVisibility(events)
 	}
 	if blocked := s.blockFeishuRoomNoWorkspaceDataPlane(surface, action); blocked != nil {
-		return s.filterEventsForSurfaceVisibility(blocked)
-	}
-	if blocked := s.checkRemoteNodeBlockedForAction(surface, action); blocked != nil {
 		return s.filterEventsForSurfaceVisibility(blocked)
 	}
 	var events []eventcontract.Event

@@ -496,6 +496,9 @@ func (s *Service) handleNodeCommand(surface *state.SurfaceConsoleRecord, action 
 	notes := []string{fmt.Sprintf("已切换执行节点至 %s (%s)。请使用 `/list` 选择该节点上的工作区或会话。", nodeLabel, targetNodeID)}
 	if !targetNode.Online {
 		notes = append(notes, "提示：该节点当前处于离线状态，恢复在线后即可发送消息。")
+	} else if isNodeIncompatibleStatus(targetNode.CompatibilityStatus) {
+		reason := xutil.FirstNonEmpty(strings.TrimSpace(targetNode.CompatibilityReason), "协议版本不兼容")
+		notes = append(notes, fmt.Sprintf("提示：该节点当前版本与 Hub 不兼容（%s），无法读取工作区/会话或执行消息。请先在管理页「执行节点」中升级该节点，或切回其他节点。", reason))
 	}
 	if autoSwitchedNote != "" {
 		notes = append(notes, autoSwitchedNote)
@@ -680,7 +683,7 @@ func (s *Service) checkRemoteNodeAvailableForDispatch(surface *state.SurfaceCons
 		return nil
 	}
 	info, ok := s.nodeCatalog.GetNode(targetNodeID)
-	incompatible := ok && strings.TrimSpace(info.CompatibilityStatus) == "maintenance_upgrade_only"
+	incompatible := ok && isNodeIncompatibleStatus(info.CompatibilityStatus)
 	if ok && info.Online && !incompatible {
 		return nil
 	}
@@ -695,10 +698,10 @@ func (s *Service) checkRemoteNodeAvailableForDispatch(surface *state.SurfaceCons
 		code = "remote_node_incompatible"
 		title = "远端执行节点版本不兼容"
 		reason := xutil.FirstNonEmpty(strings.TrimSpace(info.CompatibilityReason), "节点版本与 Hub 不兼容，仅允许升级维护。")
-		text = fmt.Sprintf("目标执行节点 %s (%s) 当前版本不兼容：%s", nodeLabel, targetNodeID, reason)
+		text = fmt.Sprintf("目标执行节点 %s (%s) 当前版本不兼容：%s\n请先在管理页「执行节点」中升级该节点后再试。", nodeLabel, targetNodeID, reason)
 	}
 	var buttons []control.CommandCatalogButton
-	if !incompatible && s.surfaceNodeLockMode(surface) == state.BotNodeLockModeFlexible && surfaceFeishuRoomID(surface) == "" {
+	if s.surfaceNodeLockMode(surface) == state.BotNodeLockModeFlexible && surfaceFeishuRoomID(surface) == "" {
 		text += "\n你可以点击下方按钮切换回本机节点继续使用。"
 		buttons = []control.CommandCatalogButton{{
 			Label:       "切回本机节点",
@@ -796,18 +799,26 @@ func remotePathBase(p string) string {
 	return path.Base(slashed)
 }
 
-func remotePathWithinRoot(rootPath, targetPath string) bool {
-	r := strings.TrimRight(strings.ReplaceAll(remotePathNormalize(rootPath), `\`, "/"), "/")
-	t := strings.TrimRight(strings.ReplaceAll(remotePathNormalize(targetPath), `\`, "/"), "/")
-	if r == "" {
-		r = "/"
+func isNodeIncompatibleStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "incompatible", "maintenance_upgrade_only":
+		return true
+	default:
+		return false
 	}
+}
+
+func remotePathWithinRoot(rootPath, targetPath string) bool {
+	normRoot := strings.ReplaceAll(remotePathNormalize(rootPath), `\`, "/")
+	normTarget := strings.ReplaceAll(remotePathNormalize(targetPath), `\`, "/")
+	if normRoot == "" || normRoot == "/" {
+		return strings.HasPrefix(normTarget, "/") || remotePathIsWindows(normTarget)
+	}
+	r := strings.TrimRight(normRoot, "/")
+	t := strings.TrimRight(normTarget, "/")
 	if remotePathIsWindows(rootPath) {
 		r = strings.ToLower(r)
 		t = strings.ToLower(t)
-	}
-	if r == "/" {
-		return strings.HasPrefix(t, "/")
 	}
 	return t == r || strings.HasPrefix(t, r+"/")
 }
@@ -844,6 +855,8 @@ func (s *Service) checkRemoteNodeBlockedForAction(surface *state.SurfaceConsoleR
 		control.ActionImageMessage,
 		control.ActionFileMessage,
 		control.ActionSubmitPromptSuggestion,
+		control.ActionSendFile,
+		control.ActionTargetPickerOpenPathPicker,
 		control.ActionWorkspaceNewDir,
 		control.ActionWorkspaceNewGit,
 		control.ActionWorkspaceNewWorktree:

@@ -117,3 +117,18 @@ func TestProjectSnapshotShowsUnmappedObservedThreadAccessAsRawNativeMode(t *test
 		t.Fatalf("expected snapshot to show raw native permission mode, got %q", rendered)
 	}
 }
+
+func TestFormatSnapshotNodeLineShowsIncompatibleStatus(t *testing.T) {
+	for _, status := range []string{"incompatible", "maintenance_upgrade_only"} {
+		line := formatSnapshotNodeLine(control.Snapshot{
+			NodeID:            "linux-edge-1",
+			NodeDisplayName:   "Edge Linux",
+			NodeOnline:        true,
+			NodeLockMode:      "flexible",
+			NodeCompatibility: status,
+		})
+		if !strings.Contains(line, "版本不兼容") {
+			t.Fatalf("status=%q: expected 版本不兼容 in %q", status, line)
+		}
+	}
+}

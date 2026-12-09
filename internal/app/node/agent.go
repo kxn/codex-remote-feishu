@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -119,7 +120,7 @@ func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
 		agentVersion:  strings.TrimSpace(agentVersion),
 		runMgr:        runMgr,
 		sessionMgr:    sessionMgr,
-		catalogSvc:    NewCatalogService(nil),
+		catalogSvc:    NewCatalogService(log.Printf),
 		fsSvc:         NewFSService(normalized),
 		portAllowlist: NewPortAllowlist(),
 	}

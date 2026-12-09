@@ -129,6 +129,10 @@ type mockRemoteEdgePeer struct {
 }
 
 func pairTestEdgeNode(t *testing.T, nh *nodehub.Server, nodeID, displayName, workRoot string, backendsDetail []team.NodeBackendCapability) string {
+	return pairTestEdgeNodeWithProtocol(t, nh, nodeID, displayName, workRoot, nodehub.ProtocolVersion, backendsDetail)
+}
+
+func pairTestEdgeNodeWithProtocol(t *testing.T, nh *nodehub.Server, nodeID, displayName, workRoot string, protoVer int, backendsDetail []team.NodeBackendCapability) string {
 	t.Helper()
 	rec, err := nh.Pairing().Issue(10*time.Minute, nodeID, displayName)
 	if err != nil {
@@ -150,7 +154,7 @@ func pairTestEdgeNode(t *testing.T, nh *nodehub.Server, nodeID, displayName, wor
 		Hostname:             "edge-host",
 		AgentVersion:         "1.0.0",
 		BootID:               "boot-1",
-		ProtocolVersion:      nodehub.ProtocolVersion,
+		ProtocolVersion:      protoVer,
 		DefaultWorkspaceRoot: workRoot,
 		Backends:             backendNames,
 		BackendsDetail:       backendsDetail,
@@ -174,6 +178,10 @@ func pairTestEdgeNode(t *testing.T, nh *nodehub.Server, nodeID, displayName, wor
 }
 
 func (p *mockRemoteEdgePeer) connect(bootID, version string, backendsDetail []team.NodeBackendCapability) {
+	p.connectWithProtocol(bootID, version, nodehub.ProtocolVersion, backendsDetail)
+}
+
+func (p *mockRemoteEdgePeer) connectWithProtocol(bootID, version string, protoVer int, backendsDetail []team.NodeBackendCapability) {
 	wsURL := "ws" + p.baseURL[len("http"):] + nodehub.WSPath
 	headers := http.Header{}
 	headers.Set(nodehub.HeaderNodeID, p.nodeID)
@@ -195,7 +203,7 @@ func (p *mockRemoteEdgePeer) connect(bootID, version string, backendsDetail []te
 		AgentVersion:         version,
 		DisplayName:          "Windows Dev",
 		BootID:               bootID,
-		ProtocolVersion:      nodehub.ProtocolVersion,
+		ProtocolVersion:      protoVer,
 		DefaultWorkspaceRoot: p.workRoot,
 		Backends:             backendNames,
 		BackendsDetail:       backendsDetail,
@@ -1141,4 +1149,196 @@ func TestRemoteAuditGuardsPreviewUpgradeAndFirstMessageContext(t *testing.T) {
 		t.Fatal("expected backendUpgradeAffectsSurfaceLocked=true for local codex surface")
 	}
 	app.mu.Unlock()
+}
+
+func TestRemoteCatalogPathPickerProtocolV2AndIncompatibleV1(t *testing.T) {
+	app, gw, _, _, edgeWorkDir, _ := setupRemoteSingleChatIntegration(t)
+	nh := app.activeNodeHub()
+	if nh == nil {
+		t.Fatal("expected active NodeHub")
+	}
+	surfaceID := "feishu:app-1:user:ou_catalog_picker"
+
+	// 1. Protocol v2 /list shows remote catalog workspace & session immediately.
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "app-1",
+		SurfaceSessionID: surfaceID,
+		ChatID:           "ou_catalog_picker",
+		ActorUserID:      "ou_catalog_picker",
+		Text:             "/node win-01",
+	})
+	opBeforeList := len(gw.snapshotOps())
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionListInstances,
+		GatewayID:        "app-1",
+		SurfaceSessionID: surfaceID,
+		ChatID:           "ou_catalog_picker",
+		ActorUserID:      "ou_catalog_picker",
+		Text:             "/list",
+	})
+	listOps := gw.snapshotOps()[opBeforeList:]
+	var sawRemoteSession bool
+	for _, op := range listOps {
+		if remoteOpContains(op, "Remote Catalog Thread") && remoteOpContains(op, filepath.Base(edgeWorkDir)) {
+			sawRemoteSession = true
+			break
+		}
+	}
+	if !sawRemoteSession {
+		t.Fatalf("expected /list card to include remote catalog session & workspace, ops=%+v", listOps)
+	}
+
+	// 2. Protocol v2 node with empty DefaultWorkspaceRoot + non-existent WorkspaceRootDir still opens PathPicker under /workspace new dir.
+	fakeHome := filepath.Join(t.TempDir(), "edge-home")
+	if err := os.MkdirAll(filepath.Join(fakeHome, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	backendsDetail := []team.NodeBackendCapability{{Backend: "codex", Installed: true, Version: "0.99.0"}}
+	emptySecret := pairTestEdgeNodeWithProtocol(t, nh, "linux-empty", "Linux Empty", "", nodehub.ProtocolVersion, backendsDetail)
+	emptyEdgeCfg := node.NodeConfig{
+		NodeID:           "linux-empty",
+		DisplayName:      "Linux Empty",
+		HubBaseURL:       nh.BaseURL(),
+		NodeSecret:       emptySecret,
+		StateDir:         filepath.Join(t.TempDir(), "empty-state"),
+		WorkspaceRootDir: filepath.Join(t.TempDir(), "nonexistent-workspaces"),
+	}.Normalized("")
+	emptyPeer := &mockRemoteEdgePeer{
+		t:          t,
+		nodeID:     "linux-empty",
+		baseURL:    nh.BaseURL(),
+		nodeSecret: emptySecret,
+		fsSvc:      node.NewFSService(emptyEdgeCfg),
+		workRoot:   "",
+	}
+	emptyPeer.connectWithProtocol("boot-empty", "1.0.0", nodehub.ProtocolVersion, backendsDetail)
+	waitUntilRemoteTest(t, 3*time.Second, "linux-empty online", func() bool {
+		return nh.Registry().IsOnline("linux-empty")
+	})
+
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "app-1",
+		SurfaceSessionID: surfaceID,
+		ChatID:           "ou_catalog_picker",
+		ActorUserID:      "ou_catalog_picker",
+		Text:             "/node linux-empty",
+	})
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionWorkspaceNewDir,
+		GatewayID:        "app-1",
+		SurfaceSessionID: surfaceID,
+		ChatID:           "ou_catalog_picker",
+		ActorUserID:      "ou_catalog_picker",
+		Text:             "/workspace new dir",
+	})
+	app.mu.Lock()
+	tpID := app.service.SurfaceUIRuntime(surfaceID).ActiveTargetPickerID
+	app.mu.Unlock()
+	if tpID == "" {
+		t.Fatal("expected active TargetPicker after /workspace new dir on linux-empty")
+	}
+
+	opBeforePicker := len(gw.snapshotOps())
+	app.HandleAction(context.Background(), control.Action{
+		Kind:              control.ActionTargetPickerOpenPathPicker,
+		GatewayID:         "app-1",
+		SurfaceSessionID:  surfaceID,
+		ChatID:            "ou_catalog_picker",
+		ActorUserID:       "ou_catalog_picker",
+		PickerID:          tpID,
+		TargetPickerValue: control.FeishuTargetPickerPathFieldLocalDirectory,
+	})
+	app.mu.Lock()
+	ctxInfo := app.service.InspectSurfaceRemoteActionContext(surfaceID, "app-1")
+	app.mu.Unlock()
+	if ctxInfo.PathPickerCurrentPath == "" {
+		t.Fatalf("expected remote PathPicker to open cleanly without error, ctx=%+v ops=%+v", ctxInfo, gw.snapshotOps()[opBeforePicker:])
+	}
+	for _, op := range gw.snapshotOps()[opBeforePicker:] {
+		if remoteOpContains(op, "远端目录暂未加载或节点离线") {
+			t.Fatalf("unexpected opaque directory error card: %+v", op)
+		}
+	}
+
+	// 3. Protocol v1 incompatible node: prewarm records ErrNodeIncompatible -> ListRemoteDirectory surfaces version mismatch,
+	// and /node + /list + /workspace new dir warn or block clearly.
+	legacySecret := pairTestEdgeNodeWithProtocol(t, nh, "edge-v1", "Legacy Edge", "", 1, backendsDetail)
+	legacyPeer := &mockRemoteEdgePeer{
+		t:          t,
+		nodeID:     "edge-v1",
+		baseURL:    nh.BaseURL(),
+		nodeSecret: legacySecret,
+		fsSvc:      node.NewFSService(emptyEdgeCfg),
+		workRoot:   "",
+	}
+	legacyPeer.connectWithProtocol("boot-v1", "0.9.0", 1, backendsDetail)
+	waitUntilRemoteTest(t, 3*time.Second, "edge-v1 online", func() bool {
+		return nh.Registry().IsOnline("edge-v1")
+	})
+
+	app.prewarmRemoteDirectories(context.Background(), nh, "edge-v1", []string{"", "/"})
+	_, _, _, fsErr := (daemonRemoteDirectoryLister{app: app}).ListRemoteDirectory("edge-v1", "/")
+	if fsErr == nil || !bytes.Contains([]byte(fsErr.Error()), []byte("版本不兼容")) {
+		t.Fatalf("expected ListRemoteDirectory to surface version incompatibility for protocol v1, got %v", fsErr)
+	}
+
+	legacySurfaceID := "feishu:app-1:user:ou_legacy"
+	opBeforeLegacyNode := len(gw.snapshotOps())
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "app-1",
+		SurfaceSessionID: legacySurfaceID,
+		ChatID:           "ou_legacy",
+		ActorUserID:      "ou_legacy",
+		Text:             "/node edge-v1",
+	})
+	var sawNodeWarn bool
+	for _, op := range gw.snapshotOps()[opBeforeLegacyNode:] {
+		if remoteOpContains(op, "版本与 Hub 不兼容") {
+			sawNodeWarn = true
+			break
+		}
+	}
+	if !sawNodeWarn {
+		t.Fatalf("expected /node edge-v1 warning about version incompatibility, ops=%+v", gw.snapshotOps()[opBeforeLegacyNode:])
+	}
+
+	opBeforeLegacyDir := len(gw.snapshotOps())
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionWorkspaceNewDir,
+		GatewayID:        "app-1",
+		SurfaceSessionID: legacySurfaceID,
+		ChatID:           "ou_legacy",
+		ActorUserID:      "ou_legacy",
+		Text:             "/workspace new dir",
+	})
+	var sawBlocked bool
+	for _, op := range gw.snapshotOps()[opBeforeLegacyDir:] {
+		if remoteOpContains(op, "版本不兼容") {
+			sawBlocked = true
+			break
+		}
+	}
+	if !sawBlocked {
+		t.Fatalf("expected ActionWorkspaceNewDir blocked on protocol v1 node, ops=%+v", gw.snapshotOps()[opBeforeLegacyDir:])
+	}
+}
+
+func remoteOpContains(op feishu.Operation, substr string) bool {
+	if substr == "" {
+		return false
+	}
+	needle := []byte(substr)
+	if bytes.Contains([]byte(op.CardTitle+"\n"+op.CardBody+"\n"+op.Text), needle) {
+		return true
+	}
+	if len(op.CardElements) > 0 {
+		if encoded, err := json.Marshal(op.CardElements); err == nil && bytes.Contains(encoded, needle) {
+			return true
+		}
+	}
+	return false
 }

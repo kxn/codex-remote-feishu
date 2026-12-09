@@ -102,7 +102,7 @@ func DiscoverCapabilitiesWithOptions(ctx context.Context, nodeID, agentVersion s
 	if effectiveVersion == "" {
 		effectiveVersion = string(buildinfo.CurrentFlavor())
 	}
-	defaultWorkspace := resolveDefaultWorkspaceRoot(opts.DefaultWorkspaceRoot)
+	defaultWorkspace := resolveExistingDefaultWorkspaceRoot(opts.DefaultWorkspaceRoot)
 	envKey := discoveryEnvCacheKey(defaultWorkspace)
 	now := time.Now().UTC()
 
@@ -377,6 +377,29 @@ func detectNodeInstallMode() string {
 		}
 	}
 	return string(install.ServiceManagerDetached)
+}
+
+func resolveExistingDefaultWorkspaceRoot(configured string) string {
+	trimmed := strings.TrimSpace(configured)
+	if trimmed != "" {
+		clean := filepath.Clean(trimmed)
+		if info, err := os.Stat(clean); err == nil && info.IsDir() {
+			return clean
+		}
+	}
+	if home := userHome(); home != "" {
+		cleanHome := filepath.Clean(home)
+		if info, err := os.Stat(cleanHome); err == nil && info.IsDir() {
+			return cleanHome
+		}
+	}
+	if wd, err := os.Getwd(); err == nil && strings.TrimSpace(wd) != "" {
+		return filepath.Clean(wd)
+	}
+	if trimmed != "" {
+		return filepath.Clean(trimmed)
+	}
+	return filepath.Clean(DefaultNodeStateDir())
 }
 
 func resolveDefaultWorkspaceRoot(configured string) string {

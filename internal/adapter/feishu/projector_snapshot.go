@@ -331,8 +331,9 @@ func formatSnapshotNodeLine(snapshot control.Snapshot) string {
 	if state.NormalizeBotNodeLockMode(snapshot.NodeLockMode) == state.BotNodeLockModePinned {
 		parts = append(parts, "已锁定")
 	}
-	if strings.TrimSpace(snapshot.NodeCompatibility) == "maintenance_upgrade_only" {
-		parts = append(parts, "版本不兼容（仅允许升级维护）")
+	compat := strings.ToLower(strings.TrimSpace(snapshot.NodeCompatibility))
+	if compat == "incompatible" || compat == "maintenance_upgrade_only" {
+		parts = append(parts, "版本不兼容（请升级节点）")
 	}
 	return strings.Join(parts, " · ")
 }

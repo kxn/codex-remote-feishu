@@ -214,4 +214,30 @@ api_key = "sk-super-secret-must-not-leak"
 	}
 }
 
+func TestResolveExistingDefaultWorkspaceRootFallsBackWhenMissing(t *testing.T) {
+	tmp := t.TempDir()
+	homeDir := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(homeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+
+	missingConfigured := filepath.Join(tmp, "missing-workspaces")
+	if got := resolveExistingDefaultWorkspaceRoot(missingConfigured); got != filepath.Clean(homeDir) {
+		t.Fatalf("resolveExistingDefaultWorkspaceRoot(missing) = %q, want %q", got, homeDir)
+	}
+	if got := resolveDefaultWorkspaceRoot(missingConfigured); got != filepath.Clean(missingConfigured) {
+		t.Fatalf("resolveDefaultWorkspaceRoot(missing) = %q, want %q", got, missingConfigured)
+	}
+
+	existingConfigured := filepath.Join(tmp, "existing-workspaces")
+	if err := os.MkdirAll(existingConfigured, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveExistingDefaultWorkspaceRoot(existingConfigured); got != filepath.Clean(existingConfigured) {
+		t.Fatalf("resolveExistingDefaultWorkspaceRoot(existing) = %q, want %q", got, existingConfigured)
+	}
+}
+
 type teamBackendCheck struct{}

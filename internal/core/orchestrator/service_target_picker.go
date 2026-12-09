@@ -645,14 +645,23 @@ func (s *Service) buildTargetPickerView(surface *state.SurfaceConsoleRecord, rec
 	hint := ""
 	messages := append([]control.FeishuTargetPickerMessage(nil), record.Messages...)
 	sourceMessages := []control.FeishuTargetPickerMessage(nil)
+	remoteStatusMsg := s.remoteTargetPickerNodeWarning(surface)
 	if targetPickerRequiresWorkspaceSelection(record.Source) && !workspaceSelectionLocked && len(workspaceOptions) == 0 {
 		text := "当前还没有可切换的工作区，请先从目录或 GIT URL 新建。"
 		if page == control.FeishuTargetPickerPageWorktree || record.Source == control.TargetPickerRequestSourceWorktree {
 			text = "当前还没有可用的 Git 工作区，请先接入一个目录或导入一个仓库。"
 		}
+		if remoteStatusMsg != "" {
+			text = remoteStatusMsg
+		}
 		messages = append(messages, control.FeishuTargetPickerMessage{
 			Level: control.FeishuTargetPickerMessageWarning,
 			Text:  text,
+		})
+	} else if remoteStatusMsg != "" {
+		messages = append(messages, control.FeishuTargetPickerMessage{
+			Level: control.FeishuTargetPickerMessageWarning,
+			Text:  remoteStatusMsg,
 		})
 	}
 	if targetPickerUsesSessionSelection(record.Source) && workspaceSelectionLocked && targetPickerOnlyNewThreadSessionOption(sessionOptions) {

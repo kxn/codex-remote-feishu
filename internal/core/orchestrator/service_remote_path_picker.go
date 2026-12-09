@@ -10,6 +10,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/core/workspaceimport"
+	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -20,8 +21,15 @@ func isRemotePathPickerNode(nodeID string) bool {
 
 func (s *Service) remoteNodeWorkspacePickerPaths(nodeID, initialPath string) (string, string) {
 	rawInitial := strings.TrimSpace(initialPath)
-	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(rawInitial); ok {
-		rawInitial = unwrapped
+	if wkNode, unwrapped, ok := state.ParseRemoteWorkspaceKey(rawInitial); ok {
+		if state.NormalizeBotNodeID(wkNode) == state.NormalizeBotNodeID(nodeID) {
+			rawInitial = unwrapped
+		} else {
+			rawInitial = ""
+		}
+	} else {
+		// Unprefixed paths belong to another/local surface and must not seed a remote node picker.
+		rawInitial = ""
 	}
 	var info NodeOptionInfo
 	if s != nil && s.nodeCatalog != nil {
@@ -34,12 +42,32 @@ func (s *Service) remoteNodeWorkspacePickerPaths(nodeID, initialPath string) (st
 	}
 	root := "/"
 	if strings.EqualFold(strings.TrimSpace(info.OS), "windows") || remotePathIsWindows(rawInitial) {
+		root = ""
 		if vol := windowsVolumeRoot(strings.ReplaceAll(rawInitial, `\`, "/")); vol != "" {
 			root = strings.ReplaceAll(vol, "/", `\`)
 		} else if defRoot := strings.TrimSpace(info.DefaultWorkspaceRoot); remotePathIsWindows(defRoot) {
 			if vol := windowsVolumeRoot(strings.ReplaceAll(defRoot, `\`, "/")); vol != "" {
 				root = strings.ReplaceAll(vol, "/", `\`)
 			}
+		} else if s != nil && s.remoteDirectoryLister != nil {
+			if cur, _, entries, err := s.remoteDirectoryLister.ListRemoteDirectory(nodeID, ""); err == nil {
+				if vol := windowsVolumeRoot(strings.ReplaceAll(strings.TrimSpace(cur), `\`, "/")); vol != "" {
+					root = strings.ReplaceAll(vol, "/", `\`)
+				} else {
+					for _, e := range entries {
+						if !e.IsDir {
+							continue
+						}
+						if vol := windowsVolumeRoot(strings.ReplaceAll(strings.TrimSpace(e.Path), `\`, "/")); vol != "" {
+							root = strings.ReplaceAll(vol, "/", `\`)
+							break
+						}
+					}
+				}
+			}
+		}
+		if root == "" {
+			root = `C:\`
 		}
 		if rawInitial == "" {
 			rawInitial = root
@@ -95,6 +123,12 @@ func (s *Service) resolvePathPickerInitialStateForNode(nodeID, rootPath string, 
 			return resolved, resolved, nil
 		}
 		if remoteSamePath(candidate, rootPath) {
+			if resolved, found := s.fallbackRemoteBrowseDirectory(nodeID, rootPath); found {
+				if mode == pathPickerModeFile {
+					return resolved, "", nil
+				}
+				return resolved, resolved, nil
+			}
 			return "", "", err
 		}
 		parent := remotePathParent(candidate)
@@ -104,6 +138,35 @@ func (s *Service) resolvePathPickerInitialStateForNode(nodeID, rootPath string, 
 		}
 		candidate = parent
 	}
+}
+
+func (s *Service) fallbackRemoteBrowseDirectory(nodeID, rootPath string) (string, bool) {
+	if s == nil || s.remoteDirectoryLister == nil {
+		return "", false
+	}
+	cur, _, entries, err := s.remoteDirectoryLister.ListRemoteDirectory(nodeID, "")
+	if err != nil {
+		return "", false
+	}
+	if trimmedCur := remotePathNormalize(cur); trimmedCur != "" && remotePathWithinRoot(rootPath, trimmedCur) {
+		return trimmedCur, true
+	}
+	for _, entry := range entries {
+		if !entry.IsDir {
+			continue
+		}
+		entryPath := remotePathNormalize(entry.Path)
+		if entryPath == "" || !remotePathWithinRoot(rootPath, entryPath) {
+			continue
+		}
+		if listedCur, _, _, subErr := s.remoteDirectoryLister.ListRemoteDirectory(nodeID, entryPath); subErr == nil {
+			resolved := remotePathNormalize(xutil.FirstNonEmpty(strings.TrimSpace(listedCur), entryPath))
+			if resolved != "" {
+				return resolved, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (s *Service) resolvePathPickerExistingTargetForRecord(record *activePathPickerRecord, targetPath string) (resolvedPathPickerTarget, error) {
@@ -440,6 +503,10 @@ func (s *Service) mergeRemoteWorkspacesForTargetNode(
 		if _, _, ok := state.ParseRemoteWorkspaceKey(wk); !ok {
 			wk = state.FormatRemoteWorkspaceKey(targetNodeID, wk)
 		}
+		wk = normalizeWorkspaceClaimKey(wk)
+		if wk == "" {
+			continue
+		}
 		recoverableWorkspaceSeen[wk] = true
 		if visibleWorkspaces != nil {
 			visibleWorkspaces[wk] = struct{}{}
@@ -449,8 +516,8 @@ func (s *Service) mergeRemoteWorkspacesForTargetNode(
 		}
 	}
 	if cur := strings.TrimSpace(s.surfaceCurrentWorkspaceKey(surface)); cur != "" {
-		if curNode, _, ok := state.ParseRemoteWorkspaceKey(cur); ok && curNode == targetNodeID && visibleWorkspaces != nil {
-			visibleWorkspaces[cur] = struct{}{}
+		if curNode, _, ok := state.ParseRemoteWorkspaceKey(cur); ok && state.NormalizeBotNodeID(curNode) == state.NormalizeBotNodeID(targetNodeID) && visibleWorkspaces != nil {
+			visibleWorkspaces[normalizeWorkspaceClaimKey(cur)] = struct{}{}
 		}
 	}
 }
@@ -479,10 +546,14 @@ func (s *Service) mergeRemoteThreadsForTargetNode(
 			if _, _, ok := state.ParseRemoteWorkspaceKey(thread.WorkspaceKey); !ok {
 				thread.WorkspaceKey = state.FormatRemoteWorkspaceKey(targetNodeID, thread.WorkspaceKey)
 			}
+			thread.WorkspaceKey = normalizeWorkspaceClaimKey(thread.WorkspaceKey)
 		} else if strings.TrimSpace(thread.CWD) != "" {
 			if _, _, ok := state.ParseRemoteWorkspaceKey(thread.CWD); !ok {
 				thread.WorkspaceKey = state.FormatRemoteWorkspaceKey(targetNodeID, thread.CWD)
+			} else {
+				thread.WorkspaceKey = strings.TrimSpace(thread.CWD)
 			}
+			thread.WorkspaceKey = normalizeWorkspaceClaimKey(thread.WorkspaceKey)
 		}
 		if strings.TrimSpace(thread.CWD) != "" {
 			if _, _, ok := state.ParseRemoteWorkspaceKey(thread.CWD); !ok {
@@ -506,4 +577,63 @@ func (s *Service) mergeRemoteThreadsForTargetNode(
 		}
 		view.Thread = s.mergePersistedThreadMetadata(view.Thread, &thread, view.Backend)
 	}
+}
+
+// ResetGatewaySingleChatSurfacesForNodeSwitch detaches and clears stale workspace bindings on
+// single-chat surfaces when a bot's execution node is changed outside the Feishu /node flow (e.g. Admin Web).
+func (s *Service) ResetGatewaySingleChatSurfacesForNodeSwitch(gatewayID string) []string {
+	if s == nil || s.root == nil {
+		return nil
+	}
+	targetKey := state.BotCapabilitySettingsKey(gatewayID)
+	if targetKey == "" {
+		return nil
+	}
+	var cleared []string
+	for _, surface := range s.Surfaces() {
+		if surface == nil || !state.SurfaceUsesBotCapabilitySettings(surface) || surfaceFeishuRoomID(surface) != "" {
+			continue
+		}
+		gwKey := state.BotCapabilitySettingsKey(surface.GatewayID)
+		if gwKey == "" {
+			if ref, ok := feishuidentity.ParseSurfaceRef(surface.SurfaceSessionID); ok {
+				gwKey = state.BotCapabilitySettingsKey(ref.GatewayID)
+			}
+		}
+		if gwKey != targetKey {
+			continue
+		}
+		_ = s.discardDrafts(surface)
+		_ = s.finalizeDetachedSurface(surface)
+		surface.ClaimedWorkspaceKey = ""
+		surface.PreparedThreadCWD = ""
+		if surface.RouteMode != "" {
+			surface.RouteMode = state.RouteModeUnbound
+		}
+		cleared = append(cleared, surface.SurfaceSessionID)
+	}
+	return cleared
+}
+
+func (s *Service) remoteTargetPickerNodeWarning(surface *state.SurfaceConsoleRecord) string {
+	if s == nil || surface == nil || s.nodeCatalog == nil {
+		return ""
+	}
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	if !isRemotePathPickerNode(targetNodeID) {
+		return ""
+	}
+	info, ok := s.nodeCatalog.GetNode(targetNodeID)
+	if !ok {
+		return ""
+	}
+	nodeLabel := xutil.FirstNonEmpty(strings.TrimSpace(info.DisplayName), targetNodeID)
+	if isNodeIncompatibleStatus(info.CompatibilityStatus) {
+		reason := xutil.FirstNonEmpty(strings.TrimSpace(info.CompatibilityReason), "协议版本不兼容")
+		return fmt.Sprintf("远端节点 %s (%s) 版本不兼容（%s），无法读取工作区或会话列表。请先在管理页「执行节点」中升级该节点后再试。", nodeLabel, targetNodeID, reason)
+	}
+	if !info.Online {
+		return fmt.Sprintf("远端节点 %s (%s) 当前处于离线状态，暂时无法读取该节点上的工作区或会话列表。", nodeLabel, targetNodeID)
+	}
+	return ""
 }

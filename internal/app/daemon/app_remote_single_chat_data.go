@@ -2,32 +2,27 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
-	"os"
+	"log"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
-	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
-	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
-	"github.com/kxn/codex-remote-feishu/internal/core/workspaceimport"
-	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const (
-	remoteDataCacheTTL     = 15 * time.Second
-	remotePrewarmTimeout   = 5 * time.Second
-	remoteFileStageTimeout = 90 * time.Second
+	remoteDataCacheTTL      = 30 * time.Second
+	remotePrewarmTimeout    = 5 * time.Second
+	remoteFileStageTimeout  = 90 * time.Second
+	remoteCatalogFetchLimit = 200
 )
 
 type cachedFSListEntry struct {
@@ -45,18 +40,27 @@ type cachedThreadsEntry struct {
 	fetchedAt time.Time
 }
 
+type cachedRemoteError struct {
+	err        error
+	recordedAt time.Time
+}
+
 type remoteSingleChatDataCache struct {
-	mu         sync.RWMutex
-	fsLists    map[string]cachedFSListEntry
-	workspaces map[string]cachedWorkspacesEntry
-	threads    map[string]cachedThreadsEntry
+	mu            sync.RWMutex
+	fsLists       map[string]cachedFSListEntry
+	workspaces    map[string]cachedWorkspacesEntry
+	threads       map[string]cachedThreadsEntry
+	fsErrors      map[string]cachedRemoteError
+	catalogErrors map[string]cachedRemoteError
 }
 
 func newRemoteSingleChatDataCache() *remoteSingleChatDataCache {
 	return &remoteSingleChatDataCache{
-		fsLists:    map[string]cachedFSListEntry{},
-		workspaces: map[string]cachedWorkspacesEntry{},
-		threads:    map[string]cachedThreadsEntry{},
+		fsLists:       map[string]cachedFSListEntry{},
+		workspaces:    map[string]cachedWorkspacesEntry{},
+		threads:       map[string]cachedThreadsEntry{},
+		fsErrors:      map[string]cachedRemoteError{},
+		catalogErrors: map[string]cachedRemoteError{},
 	}
 }
 
@@ -148,12 +152,44 @@ func (c *remoteSingleChatDataCache) putFSList(nodeID, reqPath string, resp nodeh
 	}
 	now := time.Now().UTC()
 	entry := cachedFSListEntry{resp: resp, fetchedAt: now}
+	normNodeID := team.NormalizeNodeID(nodeID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.fsLists[remoteCacheFSKey(nodeID, reqPath)] = entry
-	if strings.TrimSpace(resp.Path) != "" {
-		c.fsLists[remoteCacheFSKey(nodeID, resp.Path)] = entry
+	if c.fsErrors != nil {
+		delete(c.fsErrors, normNodeID)
 	}
+	c.fsLists[remoteCacheFSKey(normNodeID, reqPath)] = entry
+	if strings.TrimSpace(resp.Path) != "" {
+		c.fsLists[remoteCacheFSKey(normNodeID, resp.Path)] = entry
+	}
+}
+
+func (c *remoteSingleChatDataCache) putFSError(nodeID string, err error) {
+	if c == nil || err == nil {
+		return
+	}
+	normNodeID := team.NormalizeNodeID(nodeID)
+	c.mu.Lock()
+	if c.fsErrors == nil {
+		c.fsErrors = map[string]cachedRemoteError{}
+	}
+	c.fsErrors[normNodeID] = cachedRemoteError{err: err, recordedAt: time.Now().UTC()}
+	c.mu.Unlock()
+}
+
+func (c *remoteSingleChatDataCache) lastFSError(nodeID string) error {
+	if c == nil {
+		return nil
+	}
+	normNodeID := team.NormalizeNodeID(nodeID)
+	now := time.Now().UTC()
+	c.mu.RLock()
+	entry, ok := c.fsErrors[normNodeID]
+	c.mu.RUnlock()
+	if !ok || entry.err == nil || now.Sub(entry.recordedAt) > remoteDataCacheTTL {
+		return nil
+	}
+	return entry.err
 }
 
 func (c *remoteSingleChatDataCache) getFSList(nodeID, dirPath string) (nodehub.FSListResponse, bool) {
@@ -178,8 +214,12 @@ func (c *remoteSingleChatDataCache) putWorkspaces(nodeID string, backend agentpr
 	for k, v := range items {
 		copied[k] = v
 	}
+	normNodeID := team.NormalizeNodeID(nodeID)
 	c.mu.Lock()
-	c.workspaces[remoteCacheCatalogKey(nodeID, backend)] = cachedWorkspacesEntry{workspaces: copied, fetchedAt: time.Now().UTC()}
+	if c.catalogErrors != nil {
+		delete(c.catalogErrors, normNodeID)
+	}
+	c.workspaces[remoteCacheCatalogKey(normNodeID, backend)] = cachedWorkspacesEntry{workspaces: copied, fetchedAt: time.Now().UTC()}
 	c.mu.Unlock()
 }
 
@@ -188,8 +228,25 @@ func (c *remoteSingleChatDataCache) putThreads(nodeID string, backend agentproto
 		return
 	}
 	copied := append([]nodehub.CatalogThreadEntry(nil), threads...)
+	normNodeID := team.NormalizeNodeID(nodeID)
 	c.mu.Lock()
-	c.threads[remoteCacheCatalogKey(nodeID, backend)] = cachedThreadsEntry{threads: copied, fetchedAt: time.Now().UTC()}
+	if c.catalogErrors != nil {
+		delete(c.catalogErrors, normNodeID)
+	}
+	c.threads[remoteCacheCatalogKey(normNodeID, backend)] = cachedThreadsEntry{threads: copied, fetchedAt: time.Now().UTC()}
+	c.mu.Unlock()
+}
+
+func (c *remoteSingleChatDataCache) putCatalogError(nodeID string, err error) {
+	if c == nil || err == nil {
+		return
+	}
+	normNodeID := team.NormalizeNodeID(nodeID)
+	c.mu.Lock()
+	if c.catalogErrors == nil {
+		c.catalogErrors = map[string]cachedRemoteError{}
+	}
+	c.catalogErrors[normNodeID] = cachedRemoteError{err: err, recordedAt: time.Now().UTC()}
 	c.mu.Unlock()
 }
 
@@ -212,7 +269,23 @@ func (l daemonRemoteDirectoryLister) ListRemoteDirectory(nodeID, dirPath string)
 		}
 	}
 	if !ok {
-		return "", "", nil, fmt.Errorf("远端目录暂未加载或节点离线：%s", dirPath)
+		if lastErr := l.app.remoteDataCache.lastFSError(normNodeID); lastErr != nil {
+			errText := lastErr.Error()
+			if errors.Is(lastErr, nodehub.ErrNodeIncompatible) ||
+				strings.Contains(errText, "incompatible") ||
+				strings.Contains(errText, "maintenance_upgrade_only") ||
+				strings.Contains(errText, "NOT_IMPLEMENTED") {
+				return "", "", nil, fmt.Errorf("远端节点 %s 版本不兼容，无法浏览目录（请先在管理页「执行节点」中升级该节点）", normNodeID)
+			}
+			if errors.Is(lastErr, nodehub.ErrNodeOffline) {
+				return "", "", nil, fmt.Errorf("远端节点 %s 当前离线，无法浏览目录", normNodeID)
+			}
+			return "", "", nil, fmt.Errorf("读取远端目录 %s 失败：%v", dirPath, lastErr)
+		}
+		if nh := l.app.activeNodeHub(); nh == nil || !nh.Registry().IsOnline(normNodeID) {
+			return "", "", nil, fmt.Errorf("远端节点 %s 当前离线，无法浏览目录", normNodeID)
+		}
+		return "", "", nil, fmt.Errorf("远端目录暂未加载或不可访问：%s", dirPath)
 	}
 	entries := make([]orchestrator.RemoteDirectoryEntry, 0, len(resp.Entries))
 	for _, e := range resp.Entries {
@@ -234,19 +307,32 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteWorkspaces(nodeID string
 		return nil
 	}
 	normNodeID := team.NormalizeNodeID(nodeID)
-	key := remoteCacheCatalogKey(normNodeID, backend)
 	now := time.Now().UTC()
+	merged := map[string]time.Time{}
 	p.app.remoteDataCache.mu.RLock()
-	entry, ok := p.app.remoteDataCache.workspaces[key]
-	if !ok && backend != "" {
-		entry, ok = p.app.remoteDataCache.workspaces[remoteCacheCatalogKey(normNodeID, "")]
+	if strings.TrimSpace(string(backend)) == "" {
+		prefix := normNodeID + "|"
+		for k, entry := range p.app.remoteDataCache.workspaces {
+			if !strings.HasPrefix(k, prefix) || now.Sub(entry.fetchedAt) > remoteDataCacheTTL {
+				continue
+			}
+			for rawPath, ts := range entry.workspaces {
+				if prev, exists := merged[rawPath]; !exists || ts.After(prev) {
+					merged[rawPath] = ts
+				}
+			}
+		}
+	} else if entry, ok := p.app.remoteDataCache.workspaces[remoteCacheCatalogKey(normNodeID, backend)]; ok && now.Sub(entry.fetchedAt) <= remoteDataCacheTTL {
+		for rawPath, ts := range entry.workspaces {
+			merged[rawPath] = ts
+		}
 	}
 	p.app.remoteDataCache.mu.RUnlock()
-	if !ok || now.Sub(entry.fetchedAt) > remoteDataCacheTTL {
+	if len(merged) == 0 {
 		return nil
 	}
-	out := make([]orchestrator.RemoteWorkspaceInfo, 0, len(entry.workspaces))
-	for rawPath, ts := range entry.workspaces {
+	out := make([]orchestrator.RemoteWorkspaceInfo, 0, len(merged))
+	for rawPath, ts := range merged {
 		wk := strings.TrimSpace(rawPath)
 		if wk == "" {
 			continue
@@ -269,55 +355,80 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteThreads(nodeID string, b
 		return nil
 	}
 	normNodeID := team.NormalizeNodeID(nodeID)
-	key := remoteCacheCatalogKey(normNodeID, backend)
 	now := time.Now().UTC()
+	type keyedThreads struct {
+		backend agentproto.Backend
+		threads []nodehub.CatalogThreadEntry
+	}
+	var batches []keyedThreads
 	p.app.remoteDataCache.mu.RLock()
-	entry, ok := p.app.remoteDataCache.threads[key]
-	if !ok && backend != "" {
-		entry, ok = p.app.remoteDataCache.threads[remoteCacheCatalogKey(normNodeID, "")]
+	if strings.TrimSpace(string(backend)) == "" {
+		prefix := normNodeID + "|"
+		for k, entry := range p.app.remoteDataCache.threads {
+			if !strings.HasPrefix(k, prefix) || now.Sub(entry.fetchedAt) > remoteDataCacheTTL {
+				continue
+			}
+			bName := strings.TrimPrefix(k, prefix)
+			batches = append(batches, keyedThreads{
+				backend: agentproto.NormalizeBackend(agentproto.Backend(bName)),
+				threads: entry.threads,
+			})
+		}
+	} else if entry, ok := p.app.remoteDataCache.threads[remoteCacheCatalogKey(normNodeID, backend)]; ok && now.Sub(entry.fetchedAt) <= remoteDataCacheTTL {
+		batches = append(batches, keyedThreads{
+			backend: agentproto.NormalizeBackend(backend),
+			threads: entry.threads,
+		})
 	}
 	p.app.remoteDataCache.mu.RUnlock()
-	if !ok || now.Sub(entry.fetchedAt) > remoteDataCacheTTL {
+	if len(batches) == 0 {
 		return nil
 	}
-	out := make([]orchestrator.RemoteThreadEntry, 0, len(entry.threads))
-	for _, item := range entry.threads {
-		tid := strings.TrimSpace(item.ThreadID)
-		if tid == "" {
-			continue
-		}
-		wk := strings.TrimSpace(item.WorkspaceKey)
-		if wk == "" {
-			wk = strings.TrimSpace(item.CWD)
-		}
-		if wk != "" {
-			if _, _, isRemote := state.ParseRemoteWorkspaceKey(wk); !isRemote {
-				wk = state.FormatRemoteWorkspaceKey(normNodeID, wk)
+	out := make([]orchestrator.RemoteThreadEntry, 0)
+	seen := map[string]struct{}{}
+	for _, batch := range batches {
+		for _, item := range batch.threads {
+			tid := strings.TrimSpace(item.ThreadID)
+			if tid == "" {
+				continue
 			}
-		}
-		cwd := strings.TrimSpace(item.CWD)
-		if cwd != "" {
-			if _, _, isRemote := state.ParseRemoteWorkspaceKey(cwd); !isRemote {
-				cwd = state.FormatRemoteWorkspaceKey(normNodeID, cwd)
+			if _, dup := seen[tid]; dup {
+				continue
 			}
+			seen[tid] = struct{}{}
+			wk := strings.TrimSpace(item.WorkspaceKey)
+			if wk == "" {
+				wk = strings.TrimSpace(item.CWD)
+			}
+			if wk != "" {
+				if _, _, isRemote := state.ParseRemoteWorkspaceKey(wk); !isRemote {
+					wk = state.FormatRemoteWorkspaceKey(normNodeID, wk)
+				}
+			}
+			cwd := strings.TrimSpace(item.CWD)
+			if cwd != "" {
+				if _, _, isRemote := state.ParseRemoteWorkspaceKey(cwd); !isRemote {
+					cwd = state.FormatRemoteWorkspaceKey(normNodeID, cwd)
+				}
+			}
+			out = append(out, orchestrator.RemoteThreadEntry{
+				Backend: batch.backend,
+				Thread: state.ThreadRecord{
+					ThreadID:                tid,
+					Name:                    item.Name,
+					Preview:                 item.Preview,
+					FirstUserMessage:        item.FirstUserMessage,
+					LastUserMessage:         item.LastUserMessage,
+					LastAssistantMessage:    item.LastAssistantMessage,
+					WorkspaceKey:            wk,
+					CWD:                     cwd,
+					State:                   item.State,
+					ExplicitModel:           item.ExplicitModel,
+					ExplicitReasoningEffort: item.ExplicitReasoning,
+					LastUsedAt:              item.LastUsedAt,
+				},
+			})
 		}
-		out = append(out, orchestrator.RemoteThreadEntry{
-			Backend: agentproto.NormalizeBackend(backend),
-			Thread: state.ThreadRecord{
-				ThreadID:                tid,
-				Name:                    item.Name,
-				Preview:                 item.Preview,
-				FirstUserMessage:        item.FirstUserMessage,
-				LastUserMessage:         item.LastUserMessage,
-				LastAssistantMessage:    item.LastAssistantMessage,
-				WorkspaceKey:            wk,
-				CWD:                     cwd,
-				State:                   item.State,
-				ExplicitModel:           item.ExplicitModel,
-				ExplicitReasoningEffort: item.ExplicitReasoning,
-				LastUsedAt:              item.LastUsedAt,
-			},
-		})
 	}
 	return out
 }
@@ -347,9 +458,12 @@ func (a *App) prepareRemoteSingleChatActionBeforeLock(ctx context.Context, actio
 		ctx = context.Background()
 	}
 
+	nodeInfo, _ := daemonNodeCatalogProvider{app: a}.GetNode(nodeID)
+
 	switch action.Kind {
 	case control.ActionListInstances, control.ActionUseThread, control.ActionNewThread,
-		control.ActionWorkspaceList, control.ActionWorkspaceNew,
+		control.ActionWorkspaceList, control.ActionWorkspaceRoot,
+		control.ActionTargetPickerPage, control.ActionTargetPickerBack,
 		control.ActionShowAllWorkspaces, control.ActionShowRecentWorkspaces,
 		control.ActionShowAllThreadWorkspaces, control.ActionShowRecentThreadWorkspaces,
 		control.ActionShowThreads, control.ActionShowAllThreads,
@@ -357,15 +471,16 @@ func (a *App) prepareRemoteSingleChatActionBeforeLock(ctx context.Context, actio
 		a.prewarmRemoteCatalog(ctx, nh, nodeID, ctxInfo.Backend)
 
 	case control.ActionSendFile:
-		a.prewarmRemoteDirectories(ctx, nh, nodeID, collectRemotePrewarmPaths(ctxInfo, action))
+		a.prewarmRemoteDirectories(ctx, nh, nodeID, collectRemotePrewarmPaths(ctxInfo, action, nodeID, nodeInfo.DefaultWorkspaceRoot, nodeInfo.OS))
 
-	case control.ActionPathPickerEnter, control.ActionPathPickerUp, control.ActionPathPickerSelect,
-		control.ActionPathPickerPage, control.ActionPathPickerConfirm,
+	case control.ActionWorkspaceNew,
+		control.ActionPathPickerEnter, control.ActionPathPickerUp, control.ActionPathPickerSelect,
+		control.ActionPathPickerPage, control.ActionPathPickerConfirm, control.ActionPathPickerCancel,
 		control.ActionTargetPickerOpenPathPicker, control.ActionTargetPickerSelectWorkspace,
 		control.ActionTargetPickerSelectSession, control.ActionTargetPickerConfirm,
 		control.ActionWorkspaceNewDir, control.ActionWorkspaceNewGit, control.ActionWorkspaceNewWorktree:
 		a.prewarmRemoteCatalog(ctx, nh, nodeID, ctxInfo.Backend)
-		a.prewarmRemoteDirectories(ctx, nh, nodeID, collectRemotePrewarmPaths(ctxInfo, action))
+		a.prewarmRemoteDirectories(ctx, nh, nodeID, collectRemotePrewarmPaths(ctxInfo, action, nodeID, nodeInfo.DefaultWorkspaceRoot, nodeInfo.OS))
 
 	case control.ActionFileMessage, control.ActionImageMessage, control.ActionTextMessage:
 		return a.stageInboundActionFilesToRemoteNode(ctx, nh, nodeID, action)
@@ -384,29 +499,43 @@ func (a *App) prewarmRemoteCatalog(ctx context.Context, nh *nodehub.Server, node
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if resp, err := nh.Registry().CatalogWorkspaces(rpcCtx, nodeID, nodehub.CatalogWorkspacesRequest{
+		resp, err := nh.Registry().CatalogWorkspaces(rpcCtx, nodeID, nodehub.CatalogWorkspacesRequest{
 			Backend: backendName,
-		}); err == nil {
-			a.remoteDataCache.putWorkspaces(nodeID, backend, resp.Workspaces)
+			Limit:   remoteCatalogFetchLimit,
+		})
+		if err != nil {
+			log.Printf("daemon: remote catalog workspaces failed node=%s backend=%s err=%v", nodeID, backendName, err)
+			a.remoteDataCache.putCatalogError(nodeID, err)
+			return
 		}
+		a.remoteDataCache.putWorkspaces(nodeID, backend, resp.Workspaces)
 	}()
 	go func() {
 		defer wg.Done()
-		if resp, err := nh.Registry().CatalogThreads(rpcCtx, nodeID, nodehub.CatalogThreadsRequest{
+		resp, err := nh.Registry().CatalogThreads(rpcCtx, nodeID, nodehub.CatalogThreadsRequest{
 			Backend: backendName,
-		}); err == nil {
-			a.remoteDataCache.putThreads(nodeID, backend, resp.Threads)
+			Limit:   remoteCatalogFetchLimit,
+		})
+		if err != nil {
+			log.Printf("daemon: remote catalog threads failed node=%s backend=%s err=%v", nodeID, backendName, err)
+			a.remoteDataCache.putCatalogError(nodeID, err)
+			return
 		}
+		a.remoteDataCache.putThreads(nodeID, backend, resp.Threads)
 	}()
 	wg.Wait()
 }
 
-func collectRemotePrewarmPaths(ctxInfo orchestrator.SurfaceRemoteActionContext, action control.Action) []string {
+func collectRemotePrewarmPaths(ctxInfo orchestrator.SurfaceRemoteActionContext, action control.Action, nodeID, defaultWorkspaceRoot, nodeOS string) []string {
+	normNodeID := team.NormalizeNodeID(nodeID)
 	seen := map[string]struct{}{}
 	paths := []string{""}
 	add := func(p string) {
 		trimmed := strings.TrimSpace(p)
-		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(trimmed); ok {
+		if wkNode, unwrapped, ok := state.ParseRemoteWorkspaceKey(trimmed); ok {
+			if team.NormalizeNodeID(wkNode) != normNodeID {
+				return
+			}
 			trimmed = unwrapped
 		}
 		if trimmed == "" {
@@ -420,8 +549,19 @@ func collectRemotePrewarmPaths(ctxInfo orchestrator.SurfaceRemoteActionContext, 
 		paths = append(paths, trimmed)
 	}
 
-	add(ctxInfo.WorkspaceKey)
-	add(remotePathParentSimple(ctxInfo.WorkspaceKey))
+	if wk := strings.TrimSpace(ctxInfo.WorkspaceKey); wk != "" {
+		if wkNode, unwrapped, ok := state.ParseRemoteWorkspaceKey(wk); ok && team.NormalizeNodeID(wkNode) == normNodeID {
+			add(unwrapped)
+			add(remotePathParentSimple(unwrapped))
+		}
+	}
+	if defRoot := strings.TrimSpace(defaultWorkspaceRoot); defRoot != "" {
+		add(defRoot)
+		add(remotePathParentSimple(defRoot))
+	}
+	if !strings.EqualFold(strings.TrimSpace(nodeOS), "windows") {
+		add("/")
+	}
 	add(ctxInfo.PathPickerRootPath)
 	add(ctxInfo.PathPickerCurrentPath)
 	add(remotePathParentSimple(ctxInfo.PathPickerCurrentPath))
@@ -446,6 +586,7 @@ func (a *App) prewarmRemoteDirectories(ctx context.Context, nh *nodehub.Server, 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	fetched := make([]nodehub.FSListResponse, 0, len(dirs))
+	var firstErr error
 	for _, dir := range dirs {
 		d := dir
 		wg.Add(1)
@@ -457,27 +598,49 @@ func (a *App) prewarmRemoteDirectories(ctx context.Context, nh *nodehub.Server, 
 				mu.Lock()
 				fetched = append(fetched, resp)
 				mu.Unlock()
+				return
 			}
+			log.Printf("daemon: remote fs list failed node=%s path=%q err=%v", nodeID, d, err)
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = err
+			}
+			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	if len(fetched) == 0 && firstErr != nil {
+		a.remoteDataCache.putFSError(nodeID, firstErr)
+		return
+	}
 
-	// Ensure resolved parent and home paths returned from root/empty queries are also pre-populated.
+	// Ensure resolved home, parent, and platform root paths from initial queries are also cached.
 	var extra []string
 	seen := map[string]struct{}{}
+	enqueue := func(cand string) {
+		cand = strings.TrimSpace(cand)
+		if cand == "" {
+			return
+		}
+		norm := normalizeRemoteFSCachePath(cand)
+		if _, ok := seen[norm]; ok {
+			return
+		}
+		seen[norm] = struct{}{}
+		if _, cached := a.remoteDataCache.getFSList(nodeID, cand); !cached {
+			extra = append(extra, cand)
+		}
+	}
 	for _, r := range fetched {
-		for _, cand := range []string{r.HomePath, r.ParentPath} {
-			cand = strings.TrimSpace(cand)
-			if cand == "" {
-				continue
-			}
-			norm := normalizeRemoteFSCachePath(cand)
-			if _, ok := seen[norm]; ok {
-				continue
-			}
-			seen[norm] = struct{}{}
-			if _, cached := a.remoteDataCache.getFSList(nodeID, cand); !cached {
-				extra = append(extra, cand)
+		enqueue(r.HomePath)
+		enqueue(remotePathParentSimple(r.HomePath))
+		enqueue(r.ParentPath)
+		if strings.EqualFold(strings.TrimSpace(r.OS), "windows") || len(r.Roots) > 0 {
+			for i, root := range r.Roots {
+				if i >= 4 {
+					break
+				}
+				enqueue(root.Path)
 			}
 		}
 	}
@@ -495,371 +658,4 @@ func (a *App) prewarmRemoteDirectories(ctx context.Context, nh *nodehub.Server, 
 		}
 		wgExtra.Wait()
 	}
-}
-
-func (a *App) stageLocalFileToRemoteNode(ctx context.Context, nh *nodehub.Server, nodeID, localPath, fileName string) (string, error) {
-	localPath = strings.TrimSpace(localPath)
-	if localPath == "" {
-		return "", nil
-	}
-	exch := a.ensureSingleChatExchange()
-	if exch == nil {
-		return "", fmt.Errorf("Hub Exchange 存储未就绪，无法转发文件到远端节点")
-	}
-	f, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("打开本地文件失败：%w", err)
-	}
-	defer f.Close()
-
-	baseName := strings.TrimSpace(fileName)
-	if baseName == "" {
-		baseName = filepath.Base(localPath)
-	}
-	stageCtx, cancel := context.WithTimeout(ctx, remoteFileStageTimeout)
-	defer cancel()
-
-	meta, err := exch.Put(stageCtx, exchange.PutMeta{
-		UploaderNodeID: team.LocalNodeID,
-		UploaderRoleID: "single-chat:" + team.NormalizeNodeID(nodeID),
-		Filename:       baseName,
-		Scope:          "session",
-		SourcePath:     localPath,
-	}, f)
-	if err != nil {
-		return "", fmt.Errorf("写入 Hub Exchange 失败：%w", err)
-	}
-	resp, err := nh.Registry().FileStage(stageCtx, nodeID, nodehub.FileStageRequest{
-		ExchangeID: meta.ID,
-		Filename:   baseName,
-	})
-	if err != nil {
-		return "", fmt.Errorf("远端节点 %s 下载暂存文件失败：%w", nodeID, err)
-	}
-	return resp.LocalPath, nil
-}
-
-func (a *App) stageInboundActionFilesToRemoteNode(ctx context.Context, nh *nodehub.Server, nodeID string, action control.Action) (control.Action, error) {
-	stagedCache := map[string]string{}
-	stageOnce := func(srcPath, name string) (string, error) {
-		trimmed := strings.TrimSpace(srcPath)
-		if trimmed == "" {
-			return "", nil
-		}
-		if cached, ok := stagedCache[trimmed]; ok {
-			return cached, nil
-		}
-		remotePath, err := a.stageLocalFileToRemoteNode(ctx, nh, nodeID, trimmed, name)
-		if err != nil {
-			return "", err
-		}
-		stagedCache[trimmed] = remotePath
-		_ = removeInboundWorkspaceFile(trimmed)
-		return remotePath, nil
-	}
-
-	if strings.TrimSpace(action.LocalPath) != "" {
-		remotePath, err := stageOnce(action.LocalPath, action.FileName)
-		if err != nil {
-			return action, err
-		}
-		action.LocalPath = remotePath
-	}
-	if len(action.Files) > 0 {
-		copiedFiles := append([]control.ActionFileAttachment(nil), action.Files...)
-		for i := range copiedFiles {
-			if strings.TrimSpace(copiedFiles[i].LocalPath) == "" {
-				continue
-			}
-			remotePath, err := stageOnce(copiedFiles[i].LocalPath, copiedFiles[i].FileName)
-			if err != nil {
-				return action, err
-			}
-			copiedFiles[i].LocalPath = remotePath
-		}
-		action.Files = copiedFiles
-	}
-	rewriteInputs := func(inputs []agentproto.Input) ([]agentproto.Input, error) {
-		if len(inputs) == 0 {
-			return inputs, nil
-		}
-		out := append([]agentproto.Input(nil), inputs...)
-		for i := range out {
-			if out[i].Type != agentproto.InputLocalImage || strings.TrimSpace(out[i].Path) == "" {
-				continue
-			}
-			remotePath, err := stageOnce(out[i].Path, filepath.Base(out[i].Path))
-			if err != nil {
-				return inputs, err
-			}
-			out[i].Path = remotePath
-		}
-		return out, nil
-	}
-	var err error
-	if action.Inputs, err = rewriteInputs(action.Inputs); err != nil {
-		return action, err
-	}
-	if action.SteerInputs, err = rewriteInputs(action.SteerInputs); err != nil {
-		return action, err
-	}
-	return action, nil
-}
-
-func (a *App) handleRemoteSendIMFileCommandLocked(command control.DaemonCommand, nodeID string) []eventcontract.Event {
-	remotePath := strings.TrimSpace(command.LocalPath)
-	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(remotePath); ok {
-		remotePath = unwrapped
-	}
-	if remotePath == "" {
-		return a.sendFilePreflightFailureLocked(command, "send_file_invalid", "远端文件路径无效，请重新选择后再试。")
-	}
-	resolved, toolErr := a.resolveToolSurfaceContextLocked(command.SurfaceSessionID)
-	if toolErr != nil {
-		return a.sendFilePreflightFailureLocked(command, "send_file_unavailable", sendFileToolErrorText(toolErr))
-	}
-	sender, ok := a.gateway.(feishu.IMFileSender)
-	if !ok {
-		return a.sendFilePreflightFailureLocked(command, "send_file_unavailable", "当前运行环境暂不支持发送飞书文件消息。")
-	}
-	nh := a.activeNodeHub()
-	normNodeID := team.NormalizeNodeID(nodeID)
-	if nh == nil || !nh.Registry().IsOnline(normNodeID) {
-		return a.sendFilePreflightFailureLocked(command, "remote_node_offline", fmt.Sprintf("远端节点 %s 当前离线，无法导出文件。", normNodeID))
-	}
-	exch := a.ensureSingleChatExchange()
-	if exch == nil {
-		return a.sendFilePreflightFailureLocked(command, "send_file_unavailable", "Hub Exchange 存储未就绪，无法导出远端文件。")
-	}
-
-	req := feishu.IMFileSendRequest{
-		GatewayID:        resolved.GatewayID,
-		SurfaceSessionID: resolved.SurfaceSessionID,
-		ChatID:           resolved.ChatID,
-		ActorUserID:      resolved.ActorUserID,
-	}
-	fileName := remotePathBaseSimple(remotePath)
-
-	if strings.TrimSpace(command.PickerID) != "" {
-		startEvents, started := a.service.HandleSendFileStarted(command.SurfaceSessionID, command.PickerID, remotePath, 0)
-		if !started {
-			return startEvents
-		}
-		go a.runRemoteSendIMFileAsync(command, normNodeID, nh, exch, sender, req, remotePath, fileName)
-		return startEvents
-	}
-
-	a.mu.Unlock()
-	sentName, err := a.exportAndSendRemoteIMFile(normNodeID, nh, exch, sender, req, remotePath, fileName)
-	a.mu.Lock()
-	if err != nil {
-		_ = a.observeFeishuPermissionError(req.GatewayID, err)
-		return sendFileFailureEvents(command.SurfaceSessionID, err)
-	}
-	return []eventcontract.Event{{
-		Kind:             eventcontract.KindNotice,
-		SurfaceSessionID: command.SurfaceSessionID,
-		Notice: &control.Notice{
-			Code:  "send_file_sent",
-			Title: "文件已发送",
-			Text:  fmt.Sprintf("已把 `%s` 发送到当前聊天。", xutil.FirstNonEmpty(sentName, fileName)),
-		},
-	}}
-}
-
-func (a *App) runRemoteSendIMFileAsync(
-	command control.DaemonCommand,
-	nodeID string,
-	nh *nodehub.Server,
-	exch *exchange.LocalCASStore,
-	sender feishu.IMFileSender,
-	req feishu.IMFileSendRequest,
-	remotePath string,
-	fileName string,
-) {
-	sentName, err := a.exportAndSendRemoteIMFile(nodeID, nh, exch, sender, req, remotePath, fileName)
-	if err != nil {
-		a.enqueueDaemonAsyncResult(daemonAsyncResult{
-			Apply: func(ctx context.Context, app *App) {
-				_ = app.observeFeishuPermissionError(req.GatewayID, err)
-				app.handleUIEventsLocked(ctx, sendFileFailureEvents(command.SurfaceSessionID, err))
-			},
-		})
-		return
-	}
-	a.debugf("remote send file background success: node=%s surface=%s file=%s", nodeID, command.SurfaceSessionID, sentName)
-}
-
-func (a *App) exportAndSendRemoteIMFile(
-	nodeID string,
-	nh *nodehub.Server,
-	exch *exchange.LocalCASStore,
-	sender feishu.IMFileSender,
-	req feishu.IMFileSendRequest,
-	remotePath string,
-	fileName string,
-) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), sendIMFileCommandTimeout)
-	defer cancel()
-
-	expResp, err := nh.Registry().FileExport(ctx, nodeID, nodehub.FileExportRequest{
-		Path: remotePath,
-	})
-	if err != nil {
-		return "", err
-	}
-	rc, meta, err := exch.Open(ctx, expResp.ExchangeID)
-	if err != nil {
-		return "", err
-	}
-	defer rc.Close()
-
-	baseName := xutil.FirstNonEmpty(strings.TrimSpace(expResp.Filename), meta.Filename, fileName, "file")
-	baseName = filepath.Base(strings.ReplaceAll(baseName, `\`, "/"))
-	tmpDir, err := os.MkdirTemp("", "cr-remote-sendfile-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	localTmp := filepath.Join(tmpDir, baseName)
-	outFile, err := os.Create(localTmp)
-	if err != nil {
-		return "", err
-	}
-	if _, copyErr := io.Copy(outFile, rc); copyErr != nil {
-		_ = outFile.Close()
-		return "", copyErr
-	}
-	if closeErr := outFile.Close(); closeErr != nil {
-		return "", closeErr
-	}
-
-	req.Path = localTmp
-	result, err := sender.SendIMFile(ctx, req)
-	if err != nil {
-		return "", err
-	}
-	return xutil.FirstNonEmpty(strings.TrimSpace(result.FileName), baseName), nil
-}
-
-func remotePathBaseSimple(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" {
-		return ""
-	}
-	return path.Base(strings.ReplaceAll(trimmed, `\`, "/"))
-}
-
-func (a *App) handleRemoteGitWorkspaceImportCommandLocked(command control.DaemonCommand, nodeID string) []eventcontract.Event {
-	normNodeID := team.NormalizeNodeID(nodeID)
-	repoURL := strings.TrimSpace(command.RepoURL)
-	parentDir := strings.TrimSpace(command.LocalPath)
-	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(parentDir); ok {
-		parentDir = unwrapped
-	}
-	if repoURL == "" {
-		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
-			Code:    workspaceimport.ImportErrorInvalidURL,
-			Message: "Git 仓库地址无效，请重新开始导入流程。",
-			RepoURL: repoURL,
-		}, "git_import_invalid_url", "Git 仓库地址无效，请重新开始导入流程。")
-	}
-	if parentDir == "" {
-		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
-			Code:      workspaceimport.ImportErrorCloneFailed,
-			Message:   "目标父目录无效，请重新选择远端落地位置。",
-			RepoURL:   repoURL,
-			ParentDir: parentDir,
-		}, "git_import_clone_failed", "目标父目录无效，请重新选择远端落地位置。")
-	}
-	dirName := strings.TrimSpace(command.DirectoryName)
-	if dirName == "" {
-		dirName = strings.TrimSuffix(remotePathBaseSimple(strings.TrimRight(repoURL, "/")), ".git")
-		if dirName == "" || dirName == "." || dirName == "/" {
-			dirName = "repo"
-		}
-	}
-	targetDir := remotePathJoinSimple(parentDir, dirName)
-
-	nh := a.activeNodeHub()
-	if nh == nil || !nh.Registry().IsOnline(normNodeID) {
-		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
-			Code:      workspaceimport.ImportErrorCloneFailed,
-			Message:   fmt.Sprintf("远端节点 %s 当前离线，无法导入 Git 仓库。", normNodeID),
-			RepoURL:   repoURL,
-			ParentDir: parentDir,
-		}, "remote_node_offline", fmt.Sprintf("远端节点 %s 当前离线，无法导入 Git 仓库。", normNodeID))
-	}
-
-	importCtx, cancel := context.WithTimeout(context.Background(), gitWorkspaceImportCommandTimeout)
-	runtimeKey := a.beginGitWorkspaceImportRuntimeLocked(command.SurfaceSessionID, command.PickerID, cancel)
-	defer cancel()
-
-	a.mu.Unlock()
-	resp, err := nh.Registry().GitImport(importCtx, normNodeID, nodehub.GitImportRequest{
-		RepoURL:   repoURL,
-		TargetDir: targetDir,
-	})
-	a.mu.Lock()
-	if a.finishGitWorkspaceImportRuntimeLocked(runtimeKey) {
-		return nil
-	}
-	if err != nil {
-		return a.failGitWorkspaceImportCommandLocked(command, &workspaceimport.ImportError{
-			Code:            workspaceimport.ImportErrorCloneFailed,
-			Message:         fmt.Sprintf("远端节点 %s 导入仓库失败：%v", normNodeID, err),
-			RepoURL:         repoURL,
-			ParentDir:       parentDir,
-			DestinationPath: targetDir,
-			Err:             err,
-		}, "git_import_clone_failed", fmt.Sprintf("远端节点 %s 导入仓库失败：%v", normNodeID, err))
-	}
-
-	remoteKey := state.FormatRemoteWorkspaceKey(normNodeID, resp.WorkspacePath)
-	events := a.service.CompleteTargetPickerGitImport(command.SurfaceSessionID, command.PickerID, remoteKey)
-	if len(events) != 0 {
-		return events
-	}
-	return gitWorkspaceImportNotice(command.SurfaceSessionID, "git_import_completed", fmt.Sprintf("仓库已拉取到远端节点 `%s`。", remoteKey))
-}
-
-func (a *App) handleRemoteGitWorkspaceWorktreeCreateCommandLocked(command control.DaemonCommand, nodeID string) []eventcontract.Event {
-	normNodeID := team.NormalizeNodeID(nodeID)
-	repoDir := strings.TrimSpace(command.WorkspaceKey)
-	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(repoDir); ok {
-		repoDir = unwrapped
-	}
-	branch := strings.TrimSpace(command.BranchName)
-	dirName := strings.TrimSpace(command.DirectoryName)
-
-	nh := a.activeNodeHub()
-	if nh == nil || !nh.Registry().IsOnline(normNodeID) {
-		return a.failGitWorkspaceWorktreeCreateCommandLocked(command, nil, "remote_node_offline", fmt.Sprintf("远端节点 %s 当前离线，无法创建 worktree。", normNodeID))
-	}
-
-	createCtx, cancel := context.WithTimeout(context.Background(), gitWorkspaceWorktreeCommandTimeout)
-	runtimeKey := a.beginGitWorkspaceWorktreeRuntimeLocked(command.SurfaceSessionID, command.PickerID, cancel)
-	defer cancel()
-
-	a.mu.Unlock()
-	resp, err := nh.Registry().GitWorktreeCreate(createCtx, normNodeID, nodehub.GitWorktreeCreateRequest{
-		RepoDir:     repoDir,
-		WorktreeDir: dirName,
-		Branch:      branch,
-	})
-	a.mu.Lock()
-	if a.finishGitWorkspaceWorktreeRuntimeLocked(runtimeKey) {
-		return nil
-	}
-	if err != nil {
-		return a.failGitWorkspaceWorktreeCreateCommandLocked(command, nil, "worktree_create_failed", fmt.Sprintf("远端节点 %s 创建 worktree 失败：%v", normNodeID, err))
-	}
-
-	remoteKey := state.FormatRemoteWorkspaceKey(normNodeID, resp.WorktreePath)
-	events := a.service.CompleteTargetPickerWorktreeCreate(command.SurfaceSessionID, command.PickerID, remoteKey)
-	if len(events) != 0 {
-		return events
-	}
-	return gitWorkspaceWorktreeNotice(command.SurfaceSessionID, "worktree_created", fmt.Sprintf("已创建并切换到 worktree `%s`。", remoteKey))
 }

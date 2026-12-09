@@ -730,3 +730,59 @@ func TestSurfaceResumeEntryNodeIDRoundTrip(t *testing.T) {
 		t.Fatalf("e2.NodeID = %q (ok=%v), want mac-studio", e2.NodeID, ok)
 	}
 }
+
+func TestAdminSingleChatConfigPutNodeSwitchClearsStaleLocalSurfaceWorkspace(t *testing.T) {
+	cfg := config.DefaultAppConfig()
+	enabled := true
+	cfg.Feishu.Apps = []config.FeishuAppConfig{{
+		ID:      "bot-clear",
+		Name:    "Bot Clear",
+		Enabled: &enabled,
+	}}
+	app, stateDir, _, mux := setupSingleChatSettingsApp(t, cfg)
+
+	store, err := team.OpenStore(filepath.Join(stateDir, "team.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	backendsDetail, _ := json.Marshal([]team.NodeBackendCapability{{Backend: "codex", Installed: true}})
+	if _, err := store.UpsertNode(context.Background(), team.NodeRecord{
+		ID:                 "edge-clear",
+		DisplayName:        "Edge Clear",
+		BackendsJSON:       `["codex"]`,
+		BackendsDetailJSON: string(backendsDetail),
+		Status:             team.NodeOnline,
+	}); err != nil {
+		_ = store.Close()
+		t.Fatalf("UpsertNode: %v", err)
+	}
+	_ = store.Close()
+
+	// Seed an idle single-chat surface with a Hub-local workspace binding.
+	app.mu.Lock()
+	surfaceID := "feishu:bot-clear:user:ou_clear"
+	app.service.MaterializeSurfaceResumeContract(surfaceID, "bot-clear", "ou_clear", "ou_clear", state.SurfaceBackendContract{
+		ProductMode: state.ProductModeNormal,
+		Backend:     agentproto.BackendCodex,
+	}, state.SurfaceVerbosityNormal, state.PlanModeSettingOff)
+	surf := app.service.Surface(surfaceID)
+	surf.ClaimedWorkspaceKey = "/home/demo/hub-local-repo"
+	surf.PreparedThreadCWD = "/home/demo/hub-local-repo"
+	surf.RouteMode = state.RouteModeNewThreadReady
+	app.mu.Unlock()
+
+	rec := doSingleChatSettingsMuxRequest(t, mux, http.MethodPut, "/api/admin/feishu/apps/bot-clear/single-chat-config", `{
+		"nodeId": "edge-clear",
+		"backend": "codex"
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	app.mu.Lock()
+	after := app.service.Surface(surfaceID)
+	app.mu.Unlock()
+	if after == nil || after.ClaimedWorkspaceKey != "" || after.PreparedThreadCWD != "" || after.RouteMode != state.RouteModeUnbound {
+		t.Fatalf("expected stale local surface workspace cleared after Web node switch, got %+v", after)
+	}
+}

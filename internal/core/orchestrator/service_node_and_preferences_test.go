@@ -413,3 +413,239 @@ func TestRemoteWindowsPathPickerSendFileAndCatalogIsolation(t *testing.T) {
 		t.Fatalf("unexpected Snapshot node metadata: %+v", snap)
 	}
 }
+
+func TestIncompatibleNodeWarningsBlocksAndEmptyPickerMessages(t *testing.T) {
+	now := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.SetNodeCatalogProvider(&stubNodeCatalogProvider{
+		nodes: []NodeOptionInfo{
+			{ID: "node:local", DisplayName: "本机", OS: "linux", Online: true, Backends: []string{"codex"}},
+			{
+				ID:                  "edge-v1",
+				DisplayName:         "Legacy Edge",
+				OS:                  "linux",
+				Online:              true,
+				Backends:            []string{"codex"},
+				CompatibilityStatus: "incompatible",
+				CompatibilityReason: "node protocol v1 < min supported v2",
+			},
+		},
+	})
+	svc.MaterializeSurfaceResumeContract("feishu:gw-compat:user:ou_1", "gw-compat", "ou_1", "ou_1", state.SurfaceBackendContract{
+		ProductMode: state.ProductModeNormal,
+		Backend:     agentproto.BackendCodex,
+	}, state.SurfaceVerbosityNormal, state.PlanModeSettingOff)
+	surface := svc.root.Surfaces["feishu:gw-compat:user:ou_1"]
+
+	// 1. /node edge-v1 warns clearly that version is incompatible.
+	nodeEvents := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "gw-compat",
+		SurfaceSessionID: surface.SurfaceSessionID,
+		ChatID:           "ou_1",
+		ActorUserID:      "ou_1",
+		Text:             "/node edge-v1",
+	})
+	if len(nodeEvents) == 0 || nodeEvents[0].Notice == nil || !strings.Contains(nodeEvents[0].Notice.Text, "版本与 Hub 不兼容") {
+		t.Fatalf("expected version incompatibility notice on /node, got %+v", nodeEvents)
+	}
+
+	// 2. Dispatch, sendfile (when workspace claimed), open_path_picker, and workspace_new_dir all block with remote_node_incompatible and /node local button.
+	surface.ClaimedWorkspaceKey = state.FormatRemoteWorkspaceKey("edge-v1", "/home/demo/repo")
+	for _, kind := range []control.ActionKind{
+		control.ActionTextMessage,
+		control.ActionSendFile,
+		control.ActionTargetPickerOpenPathPicker,
+		control.ActionWorkspaceNewDir,
+	} {
+		evs := svc.ApplySurfaceAction(control.Action{
+			Kind:             kind,
+			GatewayID:        "gw-compat",
+			SurfaceSessionID: surface.SurfaceSessionID,
+			ChatID:           "ou_1",
+			ActorUserID:      "ou_1",
+			Text:             "hello",
+		})
+		if len(evs) != 1 || evs[0].Notice == nil || evs[0].Notice.Code != "remote_node_incompatible" {
+			t.Fatalf("action %s: expected remote_node_incompatible notice, got %+v", kind, evs)
+		}
+		if len(evs[0].Notice.ActionButtons) != 1 || evs[0].Notice.ActionButtons[0].CommandText != "/node local" {
+			t.Fatalf("action %s: expected /node local quick button for flexible bot, got %+v", kind, evs[0].Notice.ActionButtons)
+		}
+	}
+
+	// Pinned bot omits quick switch button.
+	rec := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("gw-compat")]
+	rec.NodeLockMode = state.BotNodeLockModePinned
+	svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("gw-compat")] = rec
+	pinned := svc.checkRemoteNodeAvailableForDispatch(surface)
+	if len(pinned) != 1 || pinned[0].Notice == nil || len(pinned[0].Notice.ActionButtons) != 0 {
+		t.Fatalf("expected pinned bot to omit /node local button, got %+v", pinned)
+	}
+
+	// 3. /list on incompatible node explains incompatibility both when workspace list is non-empty and when empty.
+	extractPickerMsgs := func(evs []eventcontract.Event) string {
+		if len(evs) == 0 || evs[0].TargetPickerView == nil {
+			t.Fatalf("expected TargetPickerView on /list, got %+v", evs)
+		}
+		var b strings.Builder
+		for _, msg := range evs[0].TargetPickerView.Messages {
+			b.WriteString(msg.Text)
+		}
+		return b.String()
+	}
+	nonEmptyMsgs := extractPickerMsgs(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionListInstances,
+		GatewayID:        "gw-compat",
+		SurfaceSessionID: surface.SurfaceSessionID,
+		ChatID:           "ou_1",
+		ActorUserID:      "ou_1",
+		Text:             "/list",
+	}))
+	if !strings.Contains(nonEmptyMsgs, "版本不兼容") {
+		t.Fatalf("expected TargetPicker warning when workspace present to mention version incompatibility, got %q", nonEmptyMsgs)
+	}
+
+	surface.ClaimedWorkspaceKey = ""
+	svc.clearSurfaceTargetPicker(surface)
+	emptyMsgs := extractPickerMsgs(svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionListInstances,
+		GatewayID:        "gw-compat",
+		SurfaceSessionID: surface.SurfaceSessionID,
+		ChatID:           "ou_1",
+		ActorUserID:      "ou_1",
+		Text:             "/list",
+	}))
+	if !strings.Contains(emptyMsgs, "版本不兼容") {
+		t.Fatalf("expected TargetPicker empty warning to mention version incompatibility, got %q", emptyMsgs)
+	}
+}
+
+func TestRemotePathPickerFallbackAndWindowsNormalization(t *testing.T) {
+	now := time.Date(2026, 12, 9, 13, 15, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.SetNodeCatalogProvider(&stubNodeCatalogProvider{
+		nodes: []NodeOptionInfo{
+			{ID: "node:local", DisplayName: "本机", OS: "linux", Online: true, Backends: []string{"codex"}},
+			{ID: "linux-remote", DisplayName: "Remote Linux", OS: "linux", Online: true, DefaultWorkspaceRoot: "", Backends: []string{"codex"}},
+			{ID: "win-01", DisplayName: "Remote Win", OS: "windows", Online: true, DefaultWorkspaceRoot: "", Backends: []string{"codex"}},
+		},
+	})
+	lister := &stubRemoteDirectoryLister{
+		dirs: map[string][]RemoteDirectoryEntry{
+			"linux-remote|": {
+				{Name: "projects", Path: "/home/demo/projects", IsDir: true},
+			},
+			"linux-remote|/home/demo": {
+				{Name: "projects", Path: "/home/demo/projects", IsDir: true},
+			},
+			"win-01|": {
+				{Name: `C:\`, Path: `C:\`, IsDir: true},
+			},
+			`win-01|C:\`: {
+				{Name: "work", Path: `C:\work`, IsDir: true},
+			},
+		},
+	}
+	svc.SetRemoteDirectoryLister(lister)
+	svc.SetRemoteWorkspaceCatalogProvider(&stubRemoteWorkspaceCatalog{
+		workspaces: map[string][]RemoteWorkspaceInfo{
+			"win-01": {{WorkspaceKey: `C:\work\app`, LastUsedAt: now}},
+		},
+		threads: map[string][]RemoteThreadEntry{
+			"win-01": {{
+				Backend: agentproto.BackendCodex,
+				Thread: state.ThreadRecord{
+					ThreadID:     "thr-win-1",
+					Name:         "Win Session",
+					WorkspaceKey: `C:\work\app`,
+					CWD:          `C:\work\app`,
+					LastUsedAt:   now,
+				},
+			}},
+		},
+	})
+
+	// 1. Linux remote with empty DefaultWorkspaceRoot and stale Hub-local workspace claim falls back cleanly via "" ("/home/demo")
+	// and never exposes "/tmp/hub-local" in remote /list.
+	svc.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID: "gw-linux",
+		Backend:   agentproto.BackendCodex,
+		NodeID:    "linux-remote",
+	}})
+	svc.MaterializeSurfaceResumeContract("feishu:gw-linux:user:ou_l", "gw-linux", "ou_l", "ou_l", state.SurfaceBackendContract{
+		ProductMode: state.ProductModeNormal,
+		Backend:     agentproto.BackendCodex,
+	}, state.SurfaceVerbosityNormal, state.PlanModeSettingOff)
+	linuxSurf := svc.root.Surfaces["feishu:gw-linux:user:ou_l"]
+	linuxSurf.ClaimedWorkspaceKey = "/tmp/hub-local"
+
+	if entries := svc.targetPickerWorkspaceEntriesForMode(linuxSurf, targetPickerWorkspaceEntryModeList); len(entries) != 0 {
+		t.Fatalf("expected stale hub-local ClaimedWorkspaceKey excluded on remote node, got %+v", entries)
+	}
+	rootPath, initPath := svc.remoteNodeWorkspacePickerPaths("linux-remote", "/tmp/hub-local")
+	if rootPath != "/" || initPath != "/" {
+		t.Fatalf("expected stale hub-local initialPath ignored, got root=%q init=%q", rootPath, initPath)
+	}
+	svc.SetRemoteDirectoryLister(&customCurRemoteDirLister{
+		inner: lister,
+		curOverride: map[string]string{
+			"linux-remote|": "/home/demo",
+		},
+	})
+	cur, sel, err := svc.resolvePathPickerInitialStateForNode("linux-remote", rootPath, pathPickerModeDirectory, initPath)
+	if err != nil || cur != "/home/demo" || sel != "/home/demo" {
+		t.Fatalf("expected fallback to /home/demo, got cur=%q sel=%q err=%v", cur, sel, err)
+	}
+
+	// 2. Windows remote with empty DefaultWorkspaceRoot derives C:\ root, and normalizes backslash workspace keys.
+	svc.SetRemoteDirectoryLister(lister)
+	winRoot, winInit := svc.remoteNodeWorkspacePickerPaths("win-01", "")
+	if winRoot != `C:\` || winInit != `C:\` {
+		t.Fatalf("expected Windows root/init = C:\\, got root=%q init=%q", winRoot, winInit)
+	}
+	winCur, _, err := svc.resolvePathPickerInitialStateForNode("win-01", winRoot, pathPickerModeDirectory, winInit)
+	if err != nil || winCur != `C:\` {
+		t.Fatalf("expected Windows picker initial C:\\, got cur=%q err=%v", winCur, err)
+	}
+
+	svc.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID: "gw-win2",
+		Backend:   agentproto.BackendCodex,
+		NodeID:    "win-01",
+	}})
+	svc.MaterializeSurfaceResumeContract("feishu:gw-win2:user:ou_w2", "gw-win2", "ou_w2", "ou_w2", state.SurfaceBackendContract{
+		ProductMode: state.ProductModeNormal,
+		Backend:     agentproto.BackendCodex,
+	}, state.SurfaceVerbosityNormal, state.PlanModeSettingOff)
+	winSurf := svc.root.Surfaces["feishu:gw-win2:user:ou_w2"]
+	winEntries := svc.targetPickerWorkspaceEntriesForMode(winSurf, targetPickerWorkspaceEntryModeList)
+	if len(winEntries) != 1 || winEntries[0].workspaceKey != "node:win-01|C:/work/app" || !winEntries[0].recoverableOnly || !winEntries[0].worktreeBase {
+		t.Fatalf("expected normalized recoverable Windows remote workspace, got %+v", winEntries)
+	}
+	sessOpts := svc.targetPickerSessionOptions(winSurf, winEntries[0], control.TargetPickerRequestSourceList, true)
+	var foundThread bool
+	for _, opt := range sessOpts {
+		if strings.Contains(opt.Label, "Win Session") {
+			foundThread = true
+		}
+	}
+	if !foundThread {
+		t.Fatalf("expected remote Windows thread in normalized workspace, got %+v", sessOpts)
+	}
+}
+
+type customCurRemoteDirLister struct {
+	inner       RemoteDirectoryLister
+	curOverride map[string]string
+}
+
+func (c *customCurRemoteDirLister) ListRemoteDirectory(nodeID, dirPath string) (string, string, []RemoteDirectoryEntry, error) {
+	cur, parent, entries, err := c.inner.ListRemoteDirectory(nodeID, dirPath)
+	if err == nil {
+		if override, ok := c.curOverride[nodeID+"|"+dirPath]; ok {
+			cur = override
+		}
+	}
+	return cur, parent, entries, err
+}

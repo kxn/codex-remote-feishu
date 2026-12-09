@@ -334,6 +334,7 @@ func (a *App) handleAdminFeishuAppSingleChatConfigPut(w http.ResponseWriter, r *
 		return
 	}
 	rec := a.lookupBotCapabilitySettingsLocked(gatewayID)
+	prevNodeID := state.EffectiveBotNodeID(rec)
 	rec = applyBotSingleChatMutationTarget(rec, gatewayID, target, req, time.Now().UTC())
 	normalized, ok := state.NormalizeBotCapabilitySettingsRecord(rec)
 	if !ok {
@@ -352,6 +353,14 @@ func (a *App) handleAdminFeishuAppSingleChatConfigPut(w http.ResponseWriter, r *
 			Details: err.Error(),
 		})
 		return
+	}
+	if a.service != nil && state.EffectiveBotNodeID(normalized) != prevNodeID {
+		cleared := a.service.ResetGatewaySingleChatSurfacesForNodeSwitch(gatewayID)
+		clearTargets := make(map[string]bool, len(cleared))
+		for _, sid := range cleared {
+			clearTargets[sid] = true
+		}
+		a.syncSurfaceResumeStateLocked(clearTargets)
 	}
 	a.mu.Unlock()
 

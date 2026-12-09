@@ -147,7 +147,15 @@ func (s *Service) normalModeListWorkspaceSetWithViews(surface *state.SurfaceCons
 	}
 	if surface != nil {
 		if currentWorkspace := s.surfaceCurrentWorkspaceKey(surface); currentWorkspace != "" {
-			workspaces[currentWorkspace] = struct{}{}
+			targetNodeID := s.surfaceTargetNodeID(surface)
+			wkNode, _, isRemoteKey := state.ParseRemoteWorkspaceKey(currentWorkspace)
+			if isRemotePathPickerNode(targetNodeID) {
+				if isRemoteKey && state.NormalizeBotNodeID(wkNode) == targetNodeID {
+					workspaces[currentWorkspace] = struct{}{}
+				}
+			} else if !isRemoteKey || state.NormalizeBotNodeID(wkNode) == "node:local" {
+				workspaces[currentWorkspace] = struct{}{}
+			}
 		}
 	}
 	for _, view := range views {
