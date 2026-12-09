@@ -380,3 +380,36 @@ func TestSystemdUserServicePATHMergesShellAndProcessPATHAndIncludesServiceUnitRo
 		t.Fatalf("liveConfigPaths() = %#v, want config + service unit", paths)
 	}
 }
+
+func TestRenderSystemdUserUnitPreservesCodexHome(t *testing.T) {
+	baseDir := t.TempDir()
+	stubServiceUserHome(t, baseDir)
+	t.Setenv("PATH", "/usr/bin")
+
+	state := InstallState{
+		InstanceID:        "stable",
+		BaseDir:           baseDir,
+		ConfigPath:        filepath.Join(baseDir, "config.json"),
+		ServiceUnitPath:   filepath.Join(baseDir, "codex-remote.service"),
+		CurrentBinaryPath: filepath.Join(baseDir, "codex-remote"),
+	}
+
+	t.Setenv("CODEX_HOME", filepath.Join(baseDir, "custom codex"))
+	withCodexHome, err := renderSystemdUserUnit(state)
+	if err != nil {
+		t.Fatalf("renderSystemdUserUnit with CODEX_HOME: %v", err)
+	}
+	wantEnv := "Environment=CODEX_HOME=" + systemdEscapeValue(filepath.Join(baseDir, "custom codex"))
+	if !strings.Contains(withCodexHome, wantEnv) {
+		t.Fatalf("expected %q in systemd unit:\n%s", wantEnv, withCodexHome)
+	}
+
+	t.Setenv("CODEX_HOME", "")
+	withoutCodexHome, err := renderSystemdUserUnit(state)
+	if err != nil {
+		t.Fatalf("renderSystemdUserUnit without CODEX_HOME: %v", err)
+	}
+	if strings.Contains(withoutCodexHome, "Environment=CODEX_HOME=") {
+		t.Fatalf("did not expect Environment=CODEX_HOME when unset:\n%s", withoutCodexHome)
+	}
+}

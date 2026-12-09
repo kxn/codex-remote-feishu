@@ -130,6 +130,12 @@ func renderLaunchdUserPlist(state InstallState) (string, error) {
 			`        <string>`+xmlEscape(zdotdir)+`</string>`,
 		)
 	}
+	if codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); codexHome != "" {
+		envVars = append(envVars,
+			`        <key>CODEX_HOME</key>`,
+			`        <string>`+xmlEscape(codexHome)+`</string>`,
+		)
+	}
 
 	lines := []string{
 		`<?xml version="1.0" encoding="UTF-8"?>`,

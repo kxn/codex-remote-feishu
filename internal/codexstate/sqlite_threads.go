@@ -55,12 +55,28 @@ func NewDefaultSQLiteThreadCatalog(opts SQLiteThreadCatalogOptions) (*SQLiteThre
 	}
 }
 
-func DefaultSQLiteStatePath() (string, error) {
+// DefaultCodexHomeDir resolves the Codex state root directory, honoring
+// CODEX_HOME when set and otherwise falling back to $HOME/.codex.
+func DefaultCodexHomeDir() (string, error) {
+	if codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); codexHome != "" {
+		if info, err := os.Stat(codexHome); err == nil && !info.IsDir() {
+			return "", fmt.Errorf("CODEX_HOME %q is not a directory", codexHome)
+		}
+		return filepath.Clean(codexHome), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, defaultCodexStateDir, defaultCodexSQLiteFilename), nil
+	return filepath.Join(home, defaultCodexStateDir), nil
+}
+
+func DefaultSQLiteStatePath() (string, error) {
+	codexHome, err := DefaultCodexHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(codexHome, defaultCodexSQLiteFilename), nil
 }
 
 func NewSQLiteThreadCatalog(path string, opts SQLiteThreadCatalogOptions) *SQLiteThreadCatalog {

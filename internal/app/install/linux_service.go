@@ -141,6 +141,9 @@ func renderSystemdUserUnit(state InstallState) (string, error) {
 	if zdotdir := strings.TrimSpace(os.Getenv("ZDOTDIR")); zdotdir != "" {
 		lines = append(lines, "Environment=ZDOTDIR="+systemdEscapeValue(zdotdir))
 	}
+	if codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); codexHome != "" {
+		lines = append(lines, "Environment=CODEX_HOME="+systemdEscapeValue(codexHome))
+	}
 	lines = append(lines,
 		"Restart=on-failure",
 		"RestartSec=2s",

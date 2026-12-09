@@ -3,7 +3,9 @@ package codexstate
 import (
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,6 +165,7 @@ func TestNewDefaultSQLiteThreadCatalogReturnsNilWhenStateFileMissing(t *testing.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // Windows: os.UserHomeDir() reads USERPROFILE
+	t.Setenv("CODEX_HOME", "")
 
 	catalog, err := NewDefaultSQLiteThreadCatalog(SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}})
 	if err != nil {
@@ -170,6 +173,120 @@ func TestNewDefaultSQLiteThreadCatalogReturnsNilWhenStateFileMissing(t *testing.
 	}
 	if catalog != nil {
 		t.Fatalf("expected nil catalog when state file is missing, got %#v", catalog)
+	}
+}
+
+func TestDefaultSQLiteThreadCatalogHonorsCodexHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	homeCodexDir := filepath.Join(home, defaultCodexStateDir)
+	if err := os.MkdirAll(homeCodexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	homeDB := filepath.Join(homeCodexDir, defaultCodexSQLiteFilename)
+	seedSingleThreadCatalogDB(t, homeDB, "thread-from-home", testutil.WorkspacePath("data", "dl", "home-proj"))
+
+	customCodexDir := filepath.Join(t.TempDir(), "custom-codex")
+	if err := os.MkdirAll(customCodexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom CODEX_HOME without state_5.sqlite must not fall back to $HOME/.codex.
+	t.Setenv("CODEX_HOME", customCodexDir)
+	missingCatalog, err := NewDefaultSQLiteThreadCatalog(SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}})
+	if err != nil {
+		t.Fatalf("new default catalog without sqlite in CODEX_HOME: %v", err)
+	}
+	if missingCatalog != nil {
+		t.Fatalf("expected nil catalog when CODEX_HOME has no sqlite file, got %#v", missingCatalog)
+	}
+
+	// Populated custom CODEX_HOME reads its own state_5.sqlite instead of $HOME/.codex.
+	customDB := filepath.Join(customCodexDir, defaultCodexSQLiteFilename)
+	seedSingleThreadCatalogDB(t, customDB, "thread-from-custom", testutil.WorkspacePath("data", "dl", "custom-proj"))
+	customCatalog, err := NewDefaultSQLiteThreadCatalog(SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}})
+	if err != nil || customCatalog == nil {
+		t.Fatalf("expected custom catalog, got catalog=%v err=%v", customCatalog, err)
+	}
+	threads, err := customCatalog.RecentThreads(10)
+	if err != nil {
+		t.Fatalf("custom recent threads: %v", err)
+	}
+	if len(threads) != 1 || threads[0].ThreadID != "thread-from-custom" {
+		t.Fatalf("expected thread from CODEX_HOME, got %#v", threads)
+	}
+
+	// Unset CODEX_HOME falls back to $HOME/.codex/state_5.sqlite.
+	t.Setenv("CODEX_HOME", "")
+	fallbackCatalog, err := NewDefaultSQLiteThreadCatalog(SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}})
+	if err != nil || fallbackCatalog == nil {
+		t.Fatalf("expected fallback catalog, got catalog=%v err=%v", fallbackCatalog, err)
+	}
+	fallbackThreads, err := fallbackCatalog.RecentThreads(10)
+	if err != nil {
+		t.Fatalf("fallback recent threads: %v", err)
+	}
+	if len(fallbackThreads) != 1 || fallbackThreads[0].ThreadID != "thread-from-home" {
+		t.Fatalf("expected thread from $HOME/.codex, got %#v", fallbackThreads)
+	}
+
+	// Non-directory CODEX_HOME must fail explicitly.
+	nonDirFile := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(nonDirFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", nonDirFile)
+	if _, err := NewDefaultSQLiteThreadCatalog(SQLiteThreadCatalogOptions{Logf: func(string, ...any) {}}); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("expected not-a-directory error for file CODEX_HOME, got %v", err)
+	}
+}
+
+func seedSingleThreadCatalogDB(t *testing.T, dbPath, threadID, cwd string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite %s: %v", dbPath, err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+CREATE TABLE threads (
+	id TEXT PRIMARY KEY,
+	rollout_path TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	source TEXT NOT NULL,
+	model_provider TEXT NOT NULL,
+	cwd TEXT NOT NULL,
+	title TEXT NOT NULL,
+	sandbox_policy TEXT NOT NULL,
+	approval_mode TEXT NOT NULL,
+	tokens_used INTEGER NOT NULL DEFAULT 0,
+	has_user_event INTEGER NOT NULL DEFAULT 0,
+	archived INTEGER NOT NULL DEFAULT 0,
+	archived_at INTEGER,
+	git_sha TEXT,
+	git_branch TEXT,
+	git_origin_url TEXT,
+	cli_version TEXT NOT NULL DEFAULT '',
+	first_user_message TEXT NOT NULL DEFAULT '',
+	agent_nickname TEXT,
+	agent_role TEXT,
+	memory_mode TEXT NOT NULL DEFAULT 'enabled',
+	model TEXT,
+	reasoning_effort TEXT,
+	agent_path TEXT
+)`); err != nil {
+		t.Fatalf("create threads table: %v", err)
+	}
+	if _, err := db.Exec(`
+INSERT INTO threads (
+	id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode,
+	tokens_used, has_user_event, archived, cli_version, first_user_message, memory_mode, model, reasoning_effort, agent_role
+) VALUES (?, ?, 0, 1775710100, 'cli', 'openai', ?, 'Title', 'workspace-write', 'never', 0, 0, 0, '', 'hello', 'enabled', 'gpt-5.5', 'medium', '')
+`, threadID, filepath.Join(cwd, threadID+".jsonl"), cwd); err != nil {
+		t.Fatalf("insert thread %s: %v", threadID, err)
 	}
 }
 

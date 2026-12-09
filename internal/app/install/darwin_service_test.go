@@ -196,6 +196,44 @@ func TestRenderLaunchdUserPlistEscapesXMLSpecialChars(t *testing.T) {
 	}
 }
 
+func TestRenderLaunchdUserPlistPreservesCodexHome(t *testing.T) {
+	defer withDarwinGOOS(t)()
+	baseDir := t.TempDir()
+	stubServiceUserHome(t, baseDir)
+	t.Setenv("PATH", "/usr/bin")
+
+	state := InstallState{
+		InstanceID:        "stable",
+		BaseDir:           baseDir,
+		StatePath:         defaultInstallStatePathForInstance(baseDir, defaultInstanceID),
+		CurrentBinaryPath: filepath.Join(baseDir, "codex-remote"),
+	}
+	ApplyStateMetadata(&state, StateMetadataOptions{
+		InstanceID:     state.InstanceID,
+		StatePath:      state.StatePath,
+		BaseDir:        state.BaseDir,
+		ServiceManager: ServiceManagerLaunchdUser,
+	})
+
+	t.Setenv("CODEX_HOME", filepath.Join(baseDir, "codex & <home>"))
+	withCodexHome, err := renderLaunchdUserPlist(state)
+	if err != nil {
+		t.Fatalf("renderLaunchdUserPlist with CODEX_HOME: %v", err)
+	}
+	if !strings.Contains(withCodexHome, "<key>CODEX_HOME</key>") || !strings.Contains(withCodexHome, "codex &amp; &lt;home&gt;") {
+		t.Fatalf("expected escaped CODEX_HOME in plist:\n%s", withCodexHome)
+	}
+
+	t.Setenv("CODEX_HOME", "")
+	withoutCodexHome, err := renderLaunchdUserPlist(state)
+	if err != nil {
+		t.Fatalf("renderLaunchdUserPlist without CODEX_HOME: %v", err)
+	}
+	if strings.Contains(withoutCodexHome, "<key>CODEX_HOME</key>") {
+		t.Fatalf("did not expect CODEX_HOME in plist when unset:\n%s", withoutCodexHome)
+	}
+}
+
 func TestRenderLaunchdUserPlistRejectsMissingBinary(t *testing.T) {
 	defer withDarwinGOOS(t)()
 	state := InstallState{

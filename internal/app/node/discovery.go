@@ -73,13 +73,18 @@ func userHome() string {
 	return home
 }
 
-// discoverCodexProfileNamesOnly extracts ONLY profile names from ~/.codex/config.toml (never secret values).
+// discoverCodexProfileNamesOnly extracts ONLY profile names from $CODEX_HOME/config.toml
+// (falling back to ~/.codex/config.toml), never secret values.
 func discoverCodexProfileNamesOnly() []string {
-	home := userHome()
-	if home == "" {
-		return nil
+	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	if codexHome == "" {
+		home := userHome()
+		if home == "" {
+			return nil
+		}
+		codexHome = filepath.Join(home, ".codex")
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	raw, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
 	if err != nil {
 		return nil
 	}
