@@ -527,6 +527,16 @@ func TestGoalCommandCardFlowPatchesLoadingAndResultOnSameMessage(t *testing.T) {
 			CardDaemonLifecycleID: "lifecycle-1",
 		},
 	})
+	pauseIdx := -1
+	loadingIdx := -1
+	for i, event := range events {
+		if event.Command != nil && event.Command.Kind == agentproto.CommandThreadGoalSet && pauseIdx < 0 {
+			pauseIdx = i
+		}
+		if event.PageView != nil && loadingIdx < 0 {
+			loadingIdx = i
+		}
+	}
 	pause := findAgentCommand(events, agentproto.CommandThreadGoalSet)
 	if pause == nil {
 		t.Fatalf("expected pause command, got %#v", events)
@@ -534,6 +544,9 @@ func TestGoalCommandCardFlowPatchesLoadingAndResultOnSameMessage(t *testing.T) {
 	loading := findPageEvent(events)
 	if loading == nil || loading.MessageID != "om-goal-card-1" || !loading.Patchable {
 		t.Fatalf("expected patchable loading card on source message, got %#v", loading)
+	}
+	if loadingIdx < 0 || pauseIdx < 0 || loadingIdx >= pauseIdx {
+		t.Fatalf("expected loading card event before agent command dispatch, got loadingIdx=%d pauseIdx=%d", loadingIdx, pauseIdx)
 	}
 	result := svc.ApplyAgentEvent(instanceID, agentproto.Event{
 		Kind:      agentproto.EventThreadGoalCommandResult,

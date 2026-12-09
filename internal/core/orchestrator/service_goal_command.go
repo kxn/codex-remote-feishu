@@ -220,18 +220,21 @@ func (s *Service) issueGoalCommand(surface *state.SurfaceConsoleRecord, threadID
 		Action:     actionName,
 		MessageID:  sourceMessageID,
 	}
-	events := []eventcontract.Event{{
-		Kind:             eventcontract.KindAgentCommand,
-		SurfaceSessionID: surface.SurfaceSessionID,
-		Command:          command,
-	}}
+	// Emit the patchable loading card before dispatching the command: sending
+	// unlocks App.mu, so a fast reply can patch the original card before the
+	// rest of this batch runs and would otherwise be overwritten by loading.
+	var events []eventcontract.Event
 	if actionName != "get" && sourceMessageID != "" {
 		loading := goalLoadingPage(surface)
 		loading.MessageID = sourceMessageID
 		loading.Patchable = true
 		events = append(events, s.pageEvent(surface, loading))
 	}
-	return events
+	return append(events, eventcontract.Event{
+		Kind:             eventcontract.KindAgentCommand,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		Command:          command,
+	})
 }
 
 func (s *Service) failGoalUserCommand(surfaceID, commandID string, err error) []eventcontract.Event {
