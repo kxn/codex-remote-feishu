@@ -46,8 +46,8 @@ func TestVSCodeConfigViewCarriesSharedAuthorityProjectionState(t *testing.T) {
 	if view.Config == nil {
 		t.Fatal("expected config view")
 	}
-	if !view.Config.UsesLocalRequestedOverrides {
-		t.Fatalf("expected vscode config view to carry shared-authority flag, got %#v", view.Config)
+	if view.Config.UsesLocalRequestedOverrides {
+		t.Fatalf("expected headless config view not to set local-requested overrides flag, got %#v", view.Config)
 	}
 	if view.Config.PlanModeOverrideSet {
 		t.Fatalf("expected /plan clear to report no explicit plan override, got %#v", view.Config)

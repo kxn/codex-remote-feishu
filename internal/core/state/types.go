@@ -29,18 +29,14 @@ type ProductMode string
 
 const (
 	// ProductModeNormal is the persisted token for the headless runtime shape.
-	// User-visible mode names should usually be projected as codex / claude / opencode / vscode.
+	// User-visible mode names should usually be projected as codex / claude / opencode / antigravity / deepseek.
 	ProductModeNormal ProductMode = "normal"
 	ProductModeVSCode ProductMode = "vscode"
 )
 
 func NormalizeProductMode(mode ProductMode) ProductMode {
-	switch mode {
-	case ProductModeVSCode:
-		return ProductModeVSCode
-	default:
-		return ProductModeNormal
-	}
+	_ = mode
+	return ProductModeNormal
 }
 
 func IsHeadlessProductMode(mode ProductMode) bool {
@@ -48,7 +44,7 @@ func IsHeadlessProductMode(mode ProductMode) bool {
 }
 
 func IsVSCodeProductMode(mode ProductMode) bool {
-	return NormalizeProductMode(mode) == ProductModeVSCode
+	return false
 }
 
 // IsVSCodeProductModeToken 报告 mode 字符串是否代表 VS Code 模式，
@@ -220,6 +216,14 @@ type BotCapabilitySettingsRecord struct {
 	OpenCodeAdmissionRef      *OpenCodeAdmissionRef
 	AntigravityProfileID      string
 	DeepSeekProfileID         string
+	NodeID                    string `json:",omitempty"`
+	NodeLockMode              string `json:",omitempty"`
+	RemoteModelSource         string `json:",omitempty"`
+	RemoteLocalProfileName    string `json:",omitempty"`
+	RemoteHubProviderID       string `json:",omitempty"`
+	RemoteHubModel            string `json:",omitempty"`
+	DesiredAccessMode         string `json:",omitempty"`
+	DesiredReasoningEffort    string `json:",omitempty"`
 	PromptOverride            ModelConfigRecord
 	CodexPromptOverride       ModelConfigRecord
 	ClaudePromptOverride      ModelConfigRecord
@@ -242,6 +246,9 @@ type SurfaceCapabilitySettings struct {
 
 type InstanceRecord struct {
 	InstanceID                   string
+	NodeID                       string
+	NodeDisplayName              string
+	NodeOS                       string
 	DisplayName                  string
 	WorkspaceRoot                string
 	WorkspaceKey                 string

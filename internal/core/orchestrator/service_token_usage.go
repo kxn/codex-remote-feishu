@@ -54,7 +54,7 @@ func (r *serviceProgressRuntime) captureRemoteTurnStartTotalUsage(instanceID str
 	binding.HasStartTotalUsage = true
 }
 
-func finalTurnSummaryForBinding(now time.Time, binding *remoteTurnBinding, thread *state.ThreadRecord) *control.FinalTurnSummary {
+func finalTurnSummaryForBinding(now time.Time, binding *remoteTurnBinding, inst *state.InstanceRecord, thread *state.ThreadRecord) *control.FinalTurnSummary {
 	if binding == nil || binding.StartedAt.IsZero() {
 		return nil
 	}
@@ -65,9 +65,20 @@ func finalTurnSummaryForBinding(now time.Time, binding *remoteTurnBinding, threa
 	if elapsed <= 0 {
 		return nil
 	}
+	threadCWD := strings.TrimSpace(bindingThreadCWD(binding))
+	nodeID := state.InstanceNodeID(inst)
+	isRemote := state.InstanceIsRemote(inst)
+	if !isRemote {
+		if parsedNodeID, _, ok := state.ParseRemoteWorkspaceKey(threadCWD); ok && parsedNodeID != "node:local" {
+			nodeID = parsedNodeID
+			isRemote = true
+		}
+	}
 	summary := &control.FinalTurnSummary{
 		Elapsed:   elapsed,
-		ThreadCWD: strings.TrimSpace(bindingThreadCWD(binding)),
+		ThreadCWD: threadCWD,
+		NodeID:    nodeID,
+		IsRemote:  isRemote,
 	}
 	if thread != nil && thread.TokenUsage != nil {
 		summary.ThreadUsage = finalTurnUsageFromBreakdown(thread.TokenUsage.Total)

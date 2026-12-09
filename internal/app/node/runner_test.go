@@ -42,6 +42,33 @@ func TestPrepareRunContextIsolationSessionResetAndOAuthGuard(t *testing.T) {
 	}); !errors.Is(err, ErrOAuthDispatchForbidden) {
 		t.Fatalf("expected ErrOAuthDispatchForbidden for empty api key, got %v", err)
 	}
+	if _, err := PrepareRunContext(context.Background(), cfg, team.PrepareRunRequest{
+		ProjectID:   "proj-1",
+		RoleID:      "role-oauth",
+		Backend:     "codex",
+		ModelSource: team.ModelSourceHubDispatch,
+		HubProvider: &team.DispatchedModel{ProviderID: "p1", Protocol: "oauth_bearer", APIKey: "tok"},
+	}); !errors.Is(err, ErrOAuthDispatchForbidden) {
+		t.Fatalf("expected ErrOAuthDispatchForbidden for oauth protocol, got %v", err)
+	}
+	if _, err := PrepareRunContext(context.Background(), cfg, team.PrepareRunRequest{
+		ProjectID:   "proj-1",
+		RoleID:      "role-missing-proto",
+		Backend:     "codex",
+		ModelSource: team.ModelSourceHubDispatch,
+		HubProvider: &team.DispatchedModel{ProviderID: "p1", APIKey: "sk-x"},
+	}); err == nil || !strings.Contains(err.Error(), "provider_protocol_missing") {
+		t.Fatalf("expected provider_protocol_missing error for empty protocol, got %v", err)
+	}
+	if _, err := PrepareRunContext(context.Background(), cfg, team.PrepareRunRequest{
+		ProjectID:   "proj-1",
+		RoleID:      "role-bad-proto",
+		Backend:     "codex",
+		ModelSource: team.ModelSourceHubDispatch,
+		HubProvider: &team.DispatchedModel{ProviderID: "p1", Protocol: config.ModelProviderProtocolAnthropicMessages, APIKey: "sk-x"},
+	}); err == nil || !strings.Contains(err.Error(), "provider_protocol_incompatible") {
+		t.Fatalf("expected provider_protocol_incompatible error, got %v", err)
+	}
 
 	// 2. Valid PrepareRunContext creates roleHome, token file 0600, teamctl shim, and clears cross-node session.
 	res, err := PrepareRunContext(context.Background(), cfg, team.PrepareRunRequest{
@@ -50,7 +77,7 @@ func TestPrepareRunContextIsolationSessionResetAndOAuthGuard(t *testing.T) {
 		RoleID:              "role-dev",
 		Backend:             "codex",
 		ModelSource:         team.ModelSourceHubDispatch,
-		HubProvider:         &team.DispatchedModel{ProviderID: "prov-1", BaseURL: "https://api.example.com/v1", APIKey: "sk-valid", Model: "gpt-5"},
+		HubProvider:         &team.DispatchedModel{ProviderID: "prov-1", Protocol: config.ModelProviderProtocolOpenAIResponses, BaseURL: "https://api.example.com/v1", APIKey: "sk-valid", Model: "gpt-5"},
 		StandingPrompt:      "Follow team rules",
 		TaskToken:           "tok-abc",
 		HubTeamAPIURL:       "http://127.0.0.1:9580",
@@ -90,25 +117,25 @@ func TestMaterializeAllFiveBackendsIsolated(t *testing.T) {
 		{
 			backend:     "codex",
 			modelSource: team.ModelSourceHubDispatch,
-			provider:    &team.DispatchedModel{ProviderID: "p1", BaseURL: "https://ex/v1", APIKey: "sk-1", Model: "gpt-5"},
+			provider:    &team.DispatchedModel{ProviderID: "p1", Protocol: config.ModelProviderProtocolOpenAIResponses, BaseURL: "https://ex/v1", APIKey: "sk-1", Model: "gpt-5"},
 			wantEnvKey:  "CODEX_HOME=",
 		},
 		{
 			backend:     "claude",
 			modelSource: team.ModelSourceHubDispatch,
-			provider:    &team.DispatchedModel{ProviderID: "p2", BaseURL: "https://anth/v1", APIKey: "sk-2", Model: "claude-4"},
+			provider:    &team.DispatchedModel{ProviderID: "p2", Protocol: config.ModelProviderProtocolAnthropicMessages, BaseURL: "https://anth/v1", APIKey: "sk-2", Model: "claude-4"},
 			wantEnvKey:  "ANTHROPIC_AUTH_TOKEN=sk-2",
 		},
 		{
 			backend:     "opencode",
 			modelSource: team.ModelSourceHubDispatch,
-			provider:    &team.DispatchedModel{ProviderID: "p3", BaseURL: "https://oc/v1", APIKey: "sk-3", Model: "kimi"},
+			provider:    &team.DispatchedModel{ProviderID: "p3", Protocol: config.ModelProviderProtocolOpenAIChat, BaseURL: "https://oc/v1", APIKey: "sk-3", Model: "kimi"},
 			wantEnvKey:  "OPENCODE_AUTH_CONTENT=",
 		},
 		{
 			backend:     "deepseek",
 			modelSource: team.ModelSourceHubDispatch,
-			provider:    &team.DispatchedModel{ProviderID: "p4", BaseURL: "https://ds/v1", APIKey: "sk-4", Model: "deepseek-chat"},
+			provider:    &team.DispatchedModel{ProviderID: "p4", Protocol: config.ModelProviderProtocolOpenAIChat, BaseURL: "https://ds/v1", APIKey: "sk-4", Model: "deepseek-chat"},
 			wantEnvKey:  "CODEX_REMOTE_DSH_PROFILE_API_KEY=sk-4",
 		},
 		{

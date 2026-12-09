@@ -7,14 +7,8 @@ import (
 )
 
 func normalizeFeishuCommandProductMode(productMode string) string {
-	switch strings.ToLower(strings.TrimSpace(productMode)) {
-	case "claude":
-		return string(state.ProductModeNormal)
-	case "vscode":
-		return string(state.ProductModeVSCode)
-	default:
-		return string(state.ProductModeNormal)
-	}
+	_ = productMode
+	return string(state.ProductModeNormal)
 }
 
 func FeishuCommandDefinitionForDisplayContext(def FeishuCommandDefinition, interactive bool, ctx CatalogContext) (FeishuCommandDefinition, bool) {

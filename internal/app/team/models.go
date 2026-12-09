@@ -346,20 +346,28 @@ type AgentRun struct {
 }
 
 type NodeRecord struct {
-	ID                string     `json:"id"`
-	DisplayName       string     `json:"displayName,omitempty"`
-	IsLocal           bool       `json:"isLocal"`
-	OS                string     `json:"os,omitempty"`
-	Arch              string     `json:"arch,omitempty"`
-	Hostname          string     `json:"hostname,omitempty"`
-	AgentVersion      string     `json:"agentVersion,omitempty"`
-	SecretHash        string     `json:"-"`
-	BackendsJSON      string     `json:"backendsJson,omitempty"`
-	LocalProfilesJSON string     `json:"localProfilesJson,omitempty"`
-	Status            NodeStatus `json:"status"`
-	LastHeartbeatAt   time.Time  `json:"lastHeartbeatAt,omitempty"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	ID                      string     `json:"id"`
+	DisplayName             string     `json:"displayName,omitempty"`
+	IsLocal                 bool       `json:"isLocal"`
+	OS                      string     `json:"os,omitempty"`
+	Arch                    string     `json:"arch,omitempty"`
+	Hostname                string     `json:"hostname,omitempty"`
+	AgentVersion            string     `json:"agentVersion,omitempty"`
+	BootID                  string     `json:"bootId,omitempty"`
+	BuildFingerprint        string     `json:"buildFingerprint,omitempty"`
+	ProtocolVersion         int        `json:"protocolVersion,omitempty"`
+	DefaultWorkspaceRoot    string     `json:"defaultWorkspaceRoot,omitempty"`
+	InstallMode             string     `json:"installMode,omitempty"`
+	ExecutablePath          string     `json:"executablePath,omitempty"`
+	SecretHash              string     `json:"-"`
+	BackendsJSON            string     `json:"backendsJson,omitempty"`
+	LocalProfilesJSON       string     `json:"localProfilesJson,omitempty"`
+	BackendsDetailJSON      string     `json:"backendsDetailJson,omitempty"`
+	LocalProfilesDetailJSON string     `json:"localProfilesDetailJson,omitempty"`
+	Status                  NodeStatus `json:"status"`
+	LastHeartbeatAt         time.Time  `json:"lastHeartbeatAt,omitempty"`
+	CreatedAt               time.Time  `json:"createdAt"`
+	UpdatedAt               time.Time  `json:"updatedAt"`
 }
 
 type ProjectNodeWorkspace struct {

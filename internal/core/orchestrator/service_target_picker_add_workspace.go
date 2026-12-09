@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -137,7 +138,13 @@ func (s *Service) openTargetPickerAddWorkspacePathPicker(surface *state.SurfaceC
 	if surface == nil || record == nil {
 		return nil
 	}
-	rootPath, initialPath := workspacePickerPaths(s.surfaceCurrentWorkspaceKey(surface))
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	var rootPath, initialPath string
+	if isRemotePathPickerNode(targetNodeID) {
+		rootPath, initialPath = s.remoteNodeWorkspacePickerPaths(targetNodeID, s.surfaceCurrentWorkspaceKey(surface))
+	} else {
+		rootPath, initialPath = workspacePickerPaths(s.surfaceCurrentWorkspaceKey(surface))
+	}
 	title := "选择工作区与会话"
 	stageLabel := ""
 	question := ""
@@ -188,6 +195,25 @@ func (targetPickerAddWorkspacePathPickerConsumer) PathPickerConfirmed(s *Service
 	record, ok := s.targetPickerRecordForPathReturn(surface, result.ConsumerMeta)
 	if !ok {
 		return notice(surface, "target_picker_expired", "原始添加工作区卡片已失效，请重新发送 /list。")
+	}
+	if targetNodeID := s.surfaceTargetNodeID(surface); isRemotePathPickerNode(targetNodeID) {
+		selectedRaw := strings.TrimSpace(result.SelectedPath)
+		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(selectedRaw); ok {
+			selectedRaw = unwrapped
+		}
+		if norm := remotePathNormalize(selectedRaw); norm != "" {
+			switch strings.TrimSpace(result.ConsumerMeta[targetPickerAddWorkspaceMetaFieldKind]) {
+			case control.FeishuTargetPickerPathFieldLocalDirectory:
+				record.LocalDirectoryPath = state.FormatRemoteWorkspaceKey(targetNodeID, norm)
+				clearTargetPickerLocalDirectoryValidation(record)
+			case control.FeishuTargetPickerPathFieldGitParentDir:
+				record.GitParentDir = state.FormatRemoteWorkspaceKey(targetNodeID, norm)
+			default:
+				return s.restoreTargetPickerAfterPathReturn(surface, record, "target_picker_selection_missing", "当前要回填的目录字段无效，请重新打开卡片。")
+			}
+			return s.restoreTargetPickerAfterPathReturn(surface, record, "", "")
+		}
+		return s.restoreTargetPickerAfterPathReturn(surface, record, "path_picker_invalid", "远端目录路径无效。")
 	}
 	selectedPath, err := state.ResolveWorkspaceRootOnHost(result.SelectedPath)
 	if err != nil {
@@ -262,6 +288,9 @@ func (s *Service) buildTargetPickerLocalDirectoryState(surface *state.SurfaceCon
 	localState := targetPickerLocalDirectoryState{}
 	if record == nil {
 		return localState
+	}
+	if targetNodeID := s.surfaceTargetNodeID(surface); isRemotePathPickerNode(targetNodeID) {
+		return s.buildRemoteTargetPickerLocalDirectoryState(surface, record, targetNodeID)
 	}
 	selectedPath := strings.TrimSpace(record.LocalDirectoryPath)
 	if selectedPath == "" {
@@ -398,6 +427,24 @@ func (s *Service) targetPickerDirectoryIsKnownWorkspace(surface *state.SurfaceCo
 			return true
 		}
 	}
+	if targetNodeID := s.surfaceTargetNodeID(surface); isRemotePathPickerNode(targetNodeID) {
+		if s.remoteWorkspaceCatalog != nil {
+			backendFilter := agentproto.Backend("")
+			if backend, filterByBackend := s.normalModeThreadBackend(surface); filterByBackend {
+				backendFilter = backend
+			}
+			for _, ws := range s.remoteWorkspaceCatalog.ListRemoteWorkspaces(targetNodeID, backendFilter) {
+				wk := ws.WorkspaceKey
+				if _, _, ok := state.ParseRemoteWorkspaceKey(wk); !ok {
+					wk = state.FormatRemoteWorkspaceKey(targetNodeID, wk)
+				}
+				if normalizeWorkspaceClaimKey(wk) == workspaceKey {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	workspaces := s.catalog.recentPersistedWorkspaces(persistedRecentWorkspaceLimit)
 	if backend, filterByBackend := s.normalModeThreadBackend(surface); filterByBackend {
 		workspaces = s.catalog.recentPersistedWorkspacesForBackend(backend, persistedRecentWorkspaceLimit)
@@ -406,10 +453,13 @@ func (s *Service) targetPickerDirectoryIsKnownWorkspace(surface *state.SurfaceCo
 	return ok
 }
 
-func (s *Service) buildTargetPickerGitImportState(record *activeTargetPickerRecord) targetPickerGitImportState {
+func (s *Service) buildTargetPickerGitImportState(surface *state.SurfaceConsoleRecord, record *activeTargetPickerRecord) targetPickerGitImportState {
 	gitState := targetPickerGitImportState{}
 	if record == nil {
 		return gitState
+	}
+	if targetNodeID := s.surfaceTargetNodeID(surface); isRemotePathPickerNode(targetNodeID) {
+		return s.buildRemoteTargetPickerGitImportState(record, targetNodeID)
 	}
 	parentDir := strings.TrimSpace(record.GitParentDir)
 	repoURL := strings.TrimSpace(record.GitRepoURL)
@@ -542,7 +592,7 @@ func (s *Service) confirmTargetPickerLocalDirectory(surface *state.SurfaceConsol
 		return []eventcontract.Event{s.targetPickerViewEvent(surface, updatedView, false)}
 	}
 	finalPath := strings.TrimSpace(localState.FinalPath)
-	if strings.TrimSpace(record.LocalDirectoryName) != "" {
+	if strings.TrimSpace(record.LocalDirectoryName) != "" && !isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) {
 		if err := os.MkdirAll(finalPath, 0o755); err != nil {
 			setTargetPickerMessages(record, control.FeishuTargetPickerMessage{
 				Level: control.FeishuTargetPickerMessageDanger,
@@ -585,7 +635,7 @@ func (s *Service) confirmTargetPickerGitImport(surface *state.SurfaceConsoleReco
 	if surface == nil || record == nil {
 		return nil
 	}
-	gitState := s.buildTargetPickerGitImportState(record)
+	gitState := s.buildTargetPickerGitImportState(surface, record)
 	if !gitState.CanConfirm || strings.TrimSpace(gitState.ParentDir) == "" {
 		if message := targetPickerGitImportValidationMessage(record, gitState.Messages); message != "" &&
 			!targetPickerHasBlockingMessage(view.SourceMessages, message) {
@@ -611,6 +661,13 @@ func (s *Service) confirmTargetPickerGitImport(surface *state.SurfaceConsoleReco
 		status.Sections,
 		status.Footer,
 	)
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	parentLocalPath := strings.TrimSpace(gitState.ParentDir)
+	if isRemotePathPickerNode(targetNodeID) {
+		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(parentLocalPath); ok {
+			parentLocalPath = unwrapped
+		}
+	}
 	return append(processing,
 		eventcontract.Event{
 			Kind:             eventcontract.KindDaemonCommand,
@@ -619,7 +676,8 @@ func (s *Service) confirmTargetPickerGitImport(surface *state.SurfaceConsoleReco
 				Kind:             control.DaemonCommandGitWorkspaceImport,
 				SurfaceSessionID: surface.SurfaceSessionID,
 				PickerID:         strings.TrimSpace(record.PickerID),
-				LocalPath:        strings.TrimSpace(gitState.ParentDir),
+				NodeID:           targetNodeID,
+				LocalPath:        parentLocalPath,
 				RepoURL:          strings.TrimSpace(record.GitRepoURL),
 				DirectoryName:    strings.TrimSpace(record.GitDirectoryName),
 			},

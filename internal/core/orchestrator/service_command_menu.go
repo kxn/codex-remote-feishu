@@ -12,7 +12,6 @@ type commandMenuStage string
 const (
 	commandMenuStageDetached      commandMenuStage = commandMenuStage(control.FeishuCommandMenuStageDetached)
 	commandMenuStageNormalWorking commandMenuStage = commandMenuStage(control.FeishuCommandMenuStageNormalWorking)
-	commandMenuStageVSCodeWorking commandMenuStage = commandMenuStage(control.FeishuCommandMenuStageVSCodeWorking)
 )
 
 func parseCommandMenuView(raw string) string {
@@ -26,9 +25,6 @@ func parseCommandMenuView(raw string) string {
 func (s *Service) commandMenuStage(surface *state.SurfaceConsoleRecord) commandMenuStage {
 	if surface == nil || strings.TrimSpace(surface.AttachedInstanceID) == "" {
 		return commandMenuStageDetached
-	}
-	if s.surfaceIsVSCode(surface) {
-		return commandMenuStageVSCodeWorking
 	}
 	return commandMenuStageNormalWorking
 }

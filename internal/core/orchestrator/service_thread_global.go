@@ -47,9 +47,14 @@ type resolvedThreadTarget struct {
 func (s *Service) mergedThreadViews(surface *state.SurfaceConsoleRecord) []*mergedThreadView {
 	viewsByID := map[string]*mergedThreadView{}
 	instances := s.Instances()
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	isRemoteNode := isRemotePathPickerNode(targetNodeID)
 	targetBackend, filterByBackend := s.normalModeThreadBackend(surface)
 	for _, inst := range instances {
 		if inst == nil {
+			continue
+		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
 			continue
 		}
 		if filterByBackend && state.EffectiveInstanceBackend(inst) != targetBackend {
@@ -77,7 +82,11 @@ func (s *Service) mergedThreadViews(surface *state.SurfaceConsoleRecord) []*merg
 			}
 		}
 	}
-	s.mergePersistedRecentThreadsForBackend(viewsByID, targetBackend, filterByBackend)
+	if isRemoteNode {
+		s.mergeRemoteThreadsForTargetNode(viewsByID, targetNodeID, targetBackend, filterByBackend)
+	} else {
+		s.mergePersistedRecentThreadsForBackend(viewsByID, targetBackend, filterByBackend)
+	}
 
 	views := make([]*mergedThreadView, 0, len(viewsByID))
 	for _, view := range viewsByID {
@@ -121,6 +130,9 @@ func (s *Service) normalModeListWorkspaceSetWithViews(surface *state.SurfaceCons
 	targetBackend, filterByBackend := s.normalModeThreadBackend(surface)
 	for _, inst := range s.root.Instances {
 		if inst == nil || !inst.Online {
+			continue
+		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
 			continue
 		}
 		if filterByBackend && state.EffectiveInstanceBackend(inst) != targetBackend {
@@ -175,6 +187,9 @@ func (s *Service) mergedThreadViewForBackend(surface *state.SurfaceConsoleRecord
 		if inst == nil || state.EffectiveInstanceBackend(inst) != backend {
 			continue
 		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
+			continue
+		}
 		thread := inst.Threads[threadID]
 		if !ordinaryThreadVisible(thread) || !threadBelongsToInstanceWorkspaceForTarget(inst, thread) {
 			continue
@@ -186,7 +201,8 @@ func (s *Service) mergedThreadViewForBackend(surface *state.SurfaceConsoleRecord
 			view.Backend = state.EffectiveInstanceBackend(inst)
 		}
 	}
-	if includePersisted && s.catalog.hasPersistedThreads() {
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	if includePersisted && !isRemotePathPickerNode(targetNodeID) && s.catalog.hasPersistedThreads() {
 		thread, err := s.catalog.persistedThreadByIDForBackend(backend, threadID)
 		if err == nil && ordinaryThreadVisible(thread) {
 			found = true
@@ -194,6 +210,17 @@ func (s *Service) mergedThreadViewForBackend(surface *state.SurfaceConsoleRecord
 			if view.Inst == nil {
 				view.Inst = syntheticPersistedThreadInstance(view.Thread, backend)
 				view.Backend = backend
+			}
+		}
+	} else if includePersisted && isRemotePathPickerNode(targetNodeID) && s.remoteWorkspaceCatalog != nil {
+		viewsByID := map[string]*mergedThreadView{}
+		s.mergeRemoteThreadsForTargetNode(viewsByID, targetNodeID, backend, true)
+		if remoteView := viewsByID[threadID]; remoteView != nil && remoteView.Thread != nil {
+			found = true
+			view.Thread = s.mergePersistedThreadMetadata(view.Thread, remoteView.Thread, backend)
+			if view.Inst == nil {
+				view.Inst = remoteView.Inst
+				view.Backend = remoteView.Backend
 			}
 		}
 	}

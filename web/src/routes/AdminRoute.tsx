@@ -4,6 +4,7 @@ import {
   type APIErrorShape,
   type AuthExpiredEvent,
   formatError,
+  getSingleChatDefaults,
   isAuthExpiredError,
   requestJSON,
   requestJSONAllowHTTPError,
@@ -12,6 +13,7 @@ import {
   userFacingError,
 } from "../lib/api";
 import type {
+  AdminNodesListResponse,
   AntigravityProfilesResponse,
   AntigravityProfileSummary,
   AntigravityPromptInjectionMode,
@@ -25,6 +27,8 @@ import type {
   DeepSeekProfilesResponse,
   DeepSeekProfileSummary,
   DeepSeekSettingsResponse,
+  ExchangeGCResponse,
+  ExchangeStatsResponse,
   FeishuAppAutoConfigPlan,
   FeishuAppAutoConfigPlanResponse,
   FeishuAppAutoConfigPlanView,
@@ -45,6 +49,8 @@ import type {
   OpenCodeProfileSummary,
   PreviewDriveCleanupResponse,
   PreviewDriveStatusResponse,
+  SingleChatDefaultsSettings,
+  TeamNodeSummary,
   VisionAssistResponse,
 } from "../lib/types";
 import { defaultFallbackModelCards } from "../lib/modelCards";
@@ -73,16 +79,20 @@ import { AutoConfigRequirementList } from "./shared/AutoConfigRequirementList";
 import { runAdminStorageCleanup } from "./shared/adminStorage";
 import { AntigravityProfileSection } from "./admin/AntigravityProfileSection";
 import { AntigravitySettingsSection } from "./admin/AntigravitySettingsSection";
+import { BotSingleChatSettingsCard } from "./admin/BotSingleChatSettingsCard";
 import { ClaudeProfileSection } from "./admin/ClaudeProfileSection";
 import { CodexProfileSection } from "./admin/CodexProfileSection";
 import { DeepSeekProfileSection } from "./admin/DeepSeekProfileSection";
 import { ModelProvidersSection } from "./admin/ModelProvidersSection";
+import { nodeDisplayTitle } from "./admin/NodeExecutionShared";
+import { NodesSection } from "./admin/NodesSection";
 import { OpenCodeProfileSection } from "./admin/OpenCodeProfileSection";
 import {
   filterCompatibleModelProviders,
   modelProviderProtocolLabel,
 } from "./admin/ProfileEditorShared";
 import { RuntimeBackendsSection } from "./admin/RuntimeBackendsSection";
+import { SingleChatDefaultsSection } from "./admin/SingleChatDefaultsSection";
 import { TeamSection } from "./admin/TeamSection";
 import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
 
@@ -104,7 +114,7 @@ type NewRobotForm = {
   appSecret: string;
 };
 
-type AdminAreaID = "overview" | "bots" | "team" | "backends" | "system";
+type AdminAreaID = "overview" | "bots" | "team" | "nodes" | "backends" | "system";
 type BackendTabID =
   | "providers"
   | "claude"
@@ -127,6 +137,7 @@ const adminAreas: Array<{ id: AdminAreaID; name: string }> = [
   { id: "overview", name: "总览" },
   { id: "bots", name: "机器人" },
   { id: "team", name: "AI 团队" },
+  { id: "nodes", name: "执行节点" },
   { id: "backends", name: "对话后端" },
   { id: "system", name: "系统" },
 ];
@@ -199,6 +210,11 @@ export function AdminRoute() {
     Record<string, PreviewDriveStatusResponse>
   >({});
   const [previewError, setPreviewError] = useState("");
+  const [nodes, setNodes] = useState<TeamNodeSummary[]>([]);
+  const [exchangeStats, setExchangeStats] = useState<ExchangeStatsResponse | null>(null);
+  const [exchangeError, setExchangeError] = useState("");
+  const [singleChatDefaults, setSingleChatDefaults] =
+    useState<SingleChatDefaultsSettings | null>(null);
   const [actionBusy, setActionBusy] = useState("");
   const [deleteTargetID, setDeleteTargetID] = useState<string | null>(null);
 
@@ -304,6 +320,9 @@ export function AdminRoute() {
       autostartState,
       imageResult,
       logsResult,
+      nodesResult,
+      exchangeResult,
+      singleChatDefaultsResult,
     ] = await Promise.all([
       requestJSON<BootstrapState>("/api/admin/bootstrap-state"),
       requestJSON<FeishuAppsResponse>("/api/admin/feishu/apps"),
@@ -316,6 +335,9 @@ export function AdminRoute() {
       loadAutostartState("/api/admin/autostart/detect"),
       safeRequest<ImageStagingStatusResponse>("/api/admin/storage/image-staging"),
       safeRequest<LogsStorageStatusResponse>("/api/admin/storage/logs"),
+      safeRequest<AdminNodesListResponse>("/api/admin/nodes"),
+      safeRequest<ExchangeStatsResponse>("/api/admin/exchange/stats"),
+      getSingleChatDefaults().catch(() => null),
     ]);
 
     const previewResults = await Promise.allSettled(
@@ -366,6 +388,12 @@ export function AdminRoute() {
     setLogsStorageError(logsResult.error);
     setPreviewMap(previews);
     setPreviewError(previewFailed ? "部分机器人预览文件状态暂时无法读取，请稍后重试。" : "");
+    setNodes(nodesResult.data?.nodes || []);
+    setExchangeStats(exchangeResult.data);
+    setExchangeError("");
+    if (singleChatDefaultsResult) {
+      setSingleChatDefaults(singleChatDefaultsResult);
+    }
     setLoading(false);
   }
 
@@ -373,6 +401,19 @@ export function AdminRoute() {
     const result = await safeRequest<FeishuAppsResponse>("/api/admin/feishu/apps");
     if (result.data) {
       setApps(result.data.apps);
+    }
+  }
+
+  async function refreshNodesState() {
+    const [nodesResult, appsResult] = await Promise.all([
+      safeRequest<AdminNodesListResponse>("/api/admin/nodes"),
+      safeRequest<FeishuAppsResponse>("/api/admin/feishu/apps"),
+    ]);
+    if (nodesResult.data) {
+      setNodes(nodesResult.data.nodes || []);
+    }
+    if (appsResult.data) {
+      setApps(appsResult.data.apps);
     }
   }
 
@@ -747,6 +788,39 @@ export function AdminRoute() {
     });
   }
 
+  async function cleanupExchangeStorage() {
+    await runAdminStorageCleanup({
+      busyKey: "cleanup-exchange",
+      setActionBusy,
+      request: async () => {
+        const gcResult = await sendJSON<ExchangeGCResponse>(
+          "/api/admin/exchange/gc",
+          "POST",
+          {},
+        );
+        const latestStats = await safeRequest<ExchangeStatsResponse>(
+          "/api/admin/exchange/stats",
+        );
+        return { gcResult, latestStats: latestStats.data };
+      },
+      onSuccess: ({ gcResult, latestStats }) => {
+        if (latestStats) {
+          setExchangeStats(latestStats);
+        }
+        setExchangeError("");
+        setDetailNotice({
+          tone: "good",
+          message: `已清理 ${gcResult.deletedObjects} 个过期交换文件（释放 ${formatBytes(gcResult.freedBytes)}）。`,
+        });
+      },
+      onError: (error) => {
+        setExchangeError(
+          userFacingError(error, "跨机文件交换区清理没有完成，请稍后重试。"),
+        );
+      },
+    });
+  }
+
   async function copyMissingScopesImportJSON(
     plan: FeishuAppAutoConfigPlan | undefined | null,
   ) {
@@ -994,6 +1068,23 @@ export function AdminRoute() {
                     <span className={`robot-tag ${selectedApp.teamRole.directChatEnabled ? "good" : "warn"}`}>
                       {selectedApp.teamRole.directChatEnabled ? "角色模式已开启" : "角色模式已关闭"}
                     </span>
+                    {selectedApp.teamRole.nodeId ||
+                    selectedApp.teamRole.nodeDisplayName ||
+                    selectedApp.teamRole.nodeOnline !== undefined ? (
+                      <>
+                        <span className="robot-tag">
+                          节点：
+                          {selectedApp.teamRole.nodeDisplayName?.trim() ||
+                            selectedApp.teamRole.nodeId ||
+                            "本机节点"}
+                        </span>
+                        <span
+                          className={`badge ${selectedApp.teamRole.nodeOnline === false ? "warn" : "good"}`}
+                        >
+                          {selectedApp.teamRole.nodeOnline === false ? "节点离线" : "节点在线"}
+                        </span>
+                      </>
+                    ) : null}
                     <button
                       className="ghost-button"
                       type="button"
@@ -1014,6 +1105,28 @@ export function AdminRoute() {
             </div>
           ) : null}
         </section>
+        {!selectedApp.teamRole ? (
+          <BotSingleChatSettingsCard
+            antigravityProfiles={antigravityProfiles}
+            app={selectedApp}
+            claudeProfiles={claudeProfiles}
+            codexProfiles={codexProfiles}
+            deepSeekProfiles={deepSeekProfiles}
+            globalDefaults={singleChatDefaults}
+            modelCards={modelCards}
+            modelProviders={modelProviders}
+            nodes={nodes}
+            openCodeProfiles={openCodeProfiles}
+            onConfigSaved={(appId, savedCfg) =>
+              setApps((current) =>
+                current.map((item) =>
+                  item.id === appId ? { ...item, singleChatConfig: savedCfg } : item,
+                ),
+              )
+            }
+            onNavigateToGlobalDefaults={() => setActiveArea("system")}
+          />
+        ) : null}
         {renderPermissionCheckCard()}
         <section className="card">
           <h3>连接信息</h3>
@@ -1285,11 +1398,14 @@ export function AdminRoute() {
             claudeProfiles={claudeProfiles}
             codexProfiles={codexProfiles}
             deepSeekProfiles={deepSeekProfiles}
+            modelCards={modelCards}
             modelProviders={modelProviders}
             openCodeProfiles={openCodeProfiles}
             onRolesChanged={refreshAppsList}
           />
         );
+      case "nodes":
+        return <NodesSection onNodesChanged={refreshNodesState} />;
       case "backends":
         return renderBackendsArea();
       case "system":
@@ -1301,6 +1417,12 @@ export function AdminRoute() {
 
   function renderOverviewArea() {
     const connectedCount = apps.filter((app) => describeConnectionState(app) === "连接正常").length;
+    const onlineNodeCount = nodes.filter((node) => node.online).length;
+    const hasIncompatibleNode = nodes.some((node) => node.compatibility === "incompatible");
+    const hasWarnNode = nodes.some(
+      (node) =>
+        node.compatibility === "update_recommended" || (!node.isLocal && !node.online),
+    );
     const totalBytes =
       previewSummary.bytes +
       (imageStaging?.totalBytes || 0) +
@@ -1321,6 +1443,28 @@ export function AdminRoute() {
             <span>
               <span className={`dot ${apps.length === 0 ? "idle" : connectedCount === apps.length ? "good" : "warn"}`} />
               {connectedCount} 个连接正常
+            </span>
+          </article>
+          <article className="stat-card">
+            <p>执行节点</p>
+            <strong>{nodes.length}</strong>
+            <span>
+              <span
+                className={`dot ${
+                  nodes.length === 0
+                    ? "idle"
+                    : hasIncompatibleNode
+                      ? "danger"
+                      : hasWarnNode
+                        ? "warn"
+                        : "good"
+                }`}
+              />
+              {nodes.length === 0
+                ? "仅本机默认"
+                : hasIncompatibleNode
+                  ? `${onlineNodeCount} 个在线 · 存在不兼容节点`
+                  : `${onlineNodeCount} 个在线`}
             </span>
           </article>
           <article className="stat-card">
@@ -1371,6 +1515,32 @@ export function AdminRoute() {
 
   function buildOverviewTodoItems(): OverviewTodoItem[] {
     const items: OverviewTodoItem[] = [];
+    for (const node of nodes) {
+      const nodeLabel = nodeDisplayTitle(node);
+      if (node.compatibility === "incompatible") {
+        items.push({
+          id: `node-incompat:${node.id}`,
+          text: `节点「${nodeLabel}」版本不兼容，请执行 OTA 升级`,
+          tone: "danger",
+          area: "nodes",
+        });
+      } else if (node.compatibility === "update_recommended") {
+        items.push({
+          id: `node-update:${node.id}`,
+          text: `节点「${nodeLabel}」建议升级版本`,
+          tone: "warn",
+          area: "nodes",
+        });
+      }
+      if (!node.isLocal && !node.online) {
+        items.push({
+          id: `node-offline:${node.id}`,
+          text: `远端节点「${nodeLabel}」当前离线`,
+          tone: "warn",
+          area: "nodes",
+        });
+      }
+    }
     for (const app of apps) {
       if (app.runtimeApply?.pending) {
         items.push({
@@ -1435,9 +1605,32 @@ export function AdminRoute() {
                         <span className={`robot-tag ${app.teamRole.directChatEnabled ? "good" : "warn"}`}>
                           {app.teamRole.directChatEnabled ? "角色模式" : "角色模式已关"}
                         </span>
+                        {app.teamRole.nodeId ||
+                        app.teamRole.nodeDisplayName ||
+                        app.teamRole.nodeOnline !== undefined ? (
+                          <span
+                            className={`badge ${app.teamRole.nodeOnline === false ? "warn" : "good"}`}
+                          >
+                            {app.teamRole.nodeDisplayName?.trim() ||
+                              app.teamRole.nodeId ||
+                              "本机节点"}
+                            {app.teamRole.nodeOnline === false ? " · 离线" : " · 在线"}
+                          </span>
+                        ) : null}
                       </>
                     ) : (
-                      <span className="robot-tag">通用单聊</span>
+                      <>
+                        <span className="robot-tag">通用单聊</span>
+                        {app.singleChatConfig?.nodeId &&
+                        app.singleChatConfig.nodeId !== "node:local" ? (
+                          <span className="robot-tag">
+                            {nodeDisplayTitle(
+                              nodes.find((n) => n.id === app.singleChatConfig?.nodeId),
+                              app.singleChatConfig.nodeId,
+                            )}
+                          </span>
+                        ) : null}
+                      </>
                     )}
                   </span>
                 </span>
@@ -2051,6 +2244,10 @@ export function AdminRoute() {
             }
           }}
         />
+        <SingleChatDefaultsSection
+          initialDefaults={singleChatDefaults}
+          onUpdated={setSingleChatDefaults}
+        />
         <section className="card">
           <h3>自动运行</h3>
           <div className="status-line">
@@ -2101,6 +2298,9 @@ export function AdminRoute() {
           {logsStorageError ? (
             <div className="notice-banner warn">{logsStorageError}</div>
           ) : null}
+          {exchangeError ? (
+            <div className="notice-banner warn">{exchangeError}</div>
+          ) : null}
           <div className="req-group">
             <StorageCleanupRow
               title="预览文件"
@@ -2122,6 +2322,21 @@ export function AdminRoute() {
               buttonLabel="清理一天前日志"
               disabled={actionBusy === "cleanup-logs"}
               onClick={() => void cleanupLogsStorage()}
+            />
+            <StorageCleanupRow
+              title="跨机文件交换区"
+              summary={
+                exchangeStats
+                  ? `已用 ${formatBytes(exchangeStats.used_bytes)} / ${formatBytes(exchangeStats.quota_bytes)}（共 ${exchangeStats.object_count} 个文件${
+                      exchangeStats.warning
+                        ? ` · 容量已达 ${exchangeStats.percent_used.toFixed(0)}%`
+                        : ""
+                    }）`
+                  : "暂未启用或无数据"
+              }
+              buttonLabel="清理过期对象"
+              disabled={actionBusy === "cleanup-exchange" || !exchangeStats}
+              onClick={() => void cleanupExchangeStorage()}
             />
           </div>
         </section>

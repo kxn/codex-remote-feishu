@@ -121,6 +121,24 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
+	nodeMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "boot_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "build_fingerprint", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "protocol_version", def: "INTEGER NOT NULL DEFAULT 1"},
+		{col: "default_workspace_root", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "backends_detail_json", def: "TEXT NOT NULL DEFAULT '[]'"},
+		{col: "local_profiles_detail_json", def: "TEXT NOT NULL DEFAULT '{}'"},
+		{col: "install_mode", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "executable_path", def: "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range nodeMigrations {
+		if err := ensureColumnTx(ctx, tx, "nodes", m.col, m.def); err != nil {
+			return err
+		}
+	}
 	if err := ensureLocalNodeRowTx(ctx, tx, formatTime(s.nowUTC())); err != nil {
 		return err
 	}

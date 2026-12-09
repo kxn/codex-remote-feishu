@@ -26,10 +26,20 @@ type RunManager struct {
 	cfg      NodeConfig
 	executor RunExecutor
 
-	mu        sync.Mutex
-	runs      map[string]*managedRunEntry
-	upgrading map[string]bool
-	wg        sync.WaitGroup
+	mu                 sync.Mutex
+	runs               map[string]*managedRunEntry
+	upgrading          map[string]bool
+	activeSessionCheck func(backend string) bool
+	wg                 sync.WaitGroup
+}
+
+func (m *RunManager) SetActiveSessionCheck(fn func(backend string) bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.activeSessionCheck = fn
+	m.mu.Unlock()
 }
 
 func (m *RunManager) WaitAll() {

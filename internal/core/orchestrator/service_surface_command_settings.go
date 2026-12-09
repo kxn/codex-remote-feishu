@@ -52,12 +52,6 @@ func parseSurfaceModeSelection(value string) (surfaceModeSelection, bool) {
 			Backend:     agentproto.BackendDeepSeek,
 		}, true
 	default:
-		if state.IsVSCodeProductModeToken(value) {
-			return surfaceModeSelection{
-				ProductMode: state.ProductModeVSCode,
-				Backend:     agentproto.BackendCodex,
-			}, true
-		}
 		return surfaceModeSelection{}, false
 	}
 }
@@ -193,17 +187,38 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek|vscode（`agy`/`dsh`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek（`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
+	}
+	if state.IsVSCodeProductModeToken(parts[1]) {
+		const retiredText = "VS Code 接管模式已下线。请使用 /mode 选择托管 Agent（codex / claude / opencode / antigravity / deepseek）。"
+		if commandCardOwnsInlineResult(action) {
+			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+				StatusKind:       "error",
+				StatusText:       retiredText,
+				FormDefaultValue: actionCommandArgumentText(action),
+			})
+		}
+		return notice(surface, "mode_vscode_retired", retiredText)
 	}
 	target, ok := parseSurfaceModeSelection(parts[1])
 	if !ok {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek|vscode（`agy`/`dsh`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek（`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
+	}
+	if reason, supported := s.validateBackendForTargetNode(surface, target.Backend); !supported {
+		if commandCardOwnsInlineResult(action) {
+			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
+				StatusKind:       "error",
+				StatusText:       reason,
+				FormDefaultValue: actionCommandArgumentText(action),
+			})
+		}
+		return notice(surface, "mode_backend_not_installed", reason)
 	}
 	targetAlias := state.SurfaceModeAlias(target.ProductMode, target.Backend)
 	if target.ProductMode == currentMode && target.Backend == currentBackend {
@@ -246,13 +261,6 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		})
 	}
 	switch {
-	case state.IsVSCodeProductMode(target.ProductMode):
-		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
-			record.ProductMode = state.ProductModeVSCode
-			record.Backend = agentproto.BackendCodex
-		}, func(local *state.SurfaceConsoleRecord) {
-			s.setSurfaceDesiredContract(local, state.VSCodeSurfaceBackendContract())
-		})
 	case target.Backend == agentproto.BackendClaude:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal
@@ -301,6 +309,8 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if currentWorkspaceKey != "" && state.IsHeadlessProductMode(target.ProductMode) {
 		s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{WorkspaceKey: currentWorkspaceKey})
 	}
+	accessNote, reasoningNote := s.applyResolvedPreferencesToSurface(surface, target.Backend, true, true)
+	prefNotes := appendPreferenceNotes("", accessNote, reasoningNote)
 	if state.IsHeadlessProductMode(target.ProductMode) {
 		if issue, valid := s.validateSurfaceProfileForBackend(surface, target.Backend); !valid {
 			repairEvents := s.profileRepairEvents(
@@ -308,13 +318,13 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 				issue,
 				fmt.Sprintf("已切换到 %s 模式，但", targetAlias),
 				"surface_mode_switched",
-				fmt.Sprintf("已切换到 %s 模式", targetAlias),
+				fmt.Sprintf("已切换到 %s 模式%s", targetAlias, prefNotes),
 			)
 			if commandCardOwnsInlineResult(action) {
 				return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 					Sealed:     true,
 					StatusKind: "warning",
-					StatusText: fmt.Sprintf("已切换到 %s 模式，但当前配置不可用，请按下方卡片或提示完成调整后再启动工作区。", targetAlias),
+					StatusText: fmt.Sprintf("已切换到 %s 模式，但当前配置不可用，请按下方卡片或提示完成调整后再启动工作区。%s", targetAlias, prefNotes),
 				}, append(events, repairEvents...)...)
 			}
 			return append(events, repairEvents...)
@@ -322,7 +332,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	}
 	if shouldContinueWorkspaceAfterNormalBackendSwitch(currentMode, currentBackend, target, currentWorkspaceKey) {
 		resumeEvents := s.continueWorkspaceAfterNormalBackendSwitch(surface, currentWorkspaceKey)
-		statusText := fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。", targetAlias)
+		statusText := fmt.Sprintf("已切换到 %s 模式。正在按当前工作区准备新会话待命。%s", targetAlias, prefNotes)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				Sealed:     true,
@@ -333,7 +343,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		events = append(events, notice(surface, "surface_mode_switched", statusText)...)
 		return append(events, resumeEvents...)
 	}
-	statusText := fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。", targetAlias)
+	statusText := fmt.Sprintf("已切换到 %s 模式。当前没有接管中的目标。%s", targetAlias, prefNotes)
 	if commandCardOwnsInlineResult(action) {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			Sealed:     true,
@@ -697,13 +707,17 @@ func (s *Service) handleReasoningCommand(surface *state.SurfaceConsoleRecord, ac
 		return blocked
 	}
 	if len(parts) == 2 && isClearCommand(parts[1]) {
+		empty := ""
+		s.updateDesiredPreferencesForSurface(surface, nil, &empty)
 		return s.applyPromptOverrideChange(surface, action, inst, func(override *state.ModelConfigRecord) {
 			override.ReasoningEffort = ""
 		}, func(control.PromptRouteSummary) surfaceSettingFeedback {
+			_, reasoningNote := s.applyResolvedPreferencesToSurface(surface, s.surfaceBackend(surface), false, true)
+			msg := appendPreferenceNotes("已清除飞书临时推理强度覆盖。", reasoningNote)
 			return surfaceSettingFeedback{
 				NoticeCode:     "surface_override_reasoning_cleared",
-				NoticeText:     "已清除飞书临时推理强度覆盖。",
-				CardStatusText: "已清除飞书临时推理强度覆盖。",
+				NoticeText:     msg,
+				CardStatusText: msg,
 			}
 		})
 	}
@@ -769,6 +783,7 @@ func (s *Service) handleReasoningCommand(surface *state.SurfaceConsoleRecord, ac
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
+	s.updateDesiredPreferencesForSurface(surface, nil, &effort)
 	return s.applyPromptOverrideChange(surface, action, inst, func(override *state.ModelConfigRecord) {
 		override.ReasoningEffort = effort
 	}, func(summary control.PromptRouteSummary) surfaceSettingFeedback {
@@ -825,14 +840,18 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 		})
 	}
 	if isClearCommand(parts[1]) {
+		empty := ""
+		s.updateDesiredPreferencesForSurface(surface, &empty, nil)
 		s.applySurfaceAccessModeChange(surface, func(override *state.ModelConfigRecord) {
 			override.AccessMode = ""
 		})
+		accessNote, _ := s.applyResolvedPreferencesToSurface(surface, s.surfaceBackend(surface), true, false)
 		s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
+		msg := appendPreferenceNotes("已恢复当前会话的默认执行权限。", accessNote)
 		return s.surfaceSettingFeedbackEvents(surface, action, surfaceSettingFeedback{
 			NoticeCode:     "surface_access_reset",
-			NoticeText:     "已恢复当前会话的默认执行权限。",
-			CardStatusText: "已恢复当前会话的默认执行权限。",
+			NoticeText:     msg,
+			CardStatusText: msg,
 		})
 	}
 	mode := agentproto.NormalizeAccessMode(parts[1])
@@ -843,6 +862,7 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
+	s.updateDesiredPreferencesForSurface(surface, &mode, nil)
 	s.applySurfaceAccessModeChange(surface, func(override *state.ModelConfigRecord) {
 		override.AccessMode = mode
 	})

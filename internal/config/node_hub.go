@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 )
 
@@ -28,13 +29,14 @@ var defaultNodeHubAllowedCIDRs = []string{
 
 // NodeHubSettings configures the dedicated LAN/Tailscale listener for remote Edge Nodes.
 type NodeHubSettings struct {
-	Enabled      bool                    `json:"enabled,omitempty"`
-	BindHost     string                  `json:"bindHost,omitempty"`
-	Port         int                     `json:"port,omitempty"`
-	TLS          NodeHubTLSSettings      `json:"tls,omitempty"`
-	AllowedCIDRs []string                `json:"allowedCIDRs,omitempty"`
-	Exchange     NodeHubExchangeSettings `json:"exchange,omitempty"`
-	GitRelay     NodeHubGitRelaySettings `json:"gitRelay,omitempty"`
+	Enabled       bool                    `json:"enabled,omitempty"`
+	BindHost      string                  `json:"bindHost,omitempty"`
+	Port          int                     `json:"port,omitempty"`
+	PublicBaseURL string                  `json:"publicBaseURL,omitempty"`
+	TLS           NodeHubTLSSettings      `json:"tls,omitempty"`
+	AllowedCIDRs  []string                `json:"allowedCIDRs,omitempty"`
+	Exchange      NodeHubExchangeSettings `json:"exchange,omitempty"`
+	GitRelay      NodeHubGitRelaySettings `json:"gitRelay,omitempty"`
 }
 
 // NodeHubTLSSettings configures optional TLS termination on nodeListener.
@@ -97,6 +99,7 @@ func (s NodeHubSettings) normalized() NodeHubSettings {
 	if s.Port <= 0 {
 		s.Port = defaults.Port
 	}
+	s.PublicBaseURL = strings.TrimRight(strings.TrimSpace(s.PublicBaseURL), "/")
 
 	s.TLS.CertFile = strings.TrimSpace(s.TLS.CertFile)
 	s.TLS.KeyFile = strings.TrimSpace(s.TLS.KeyFile)
@@ -149,6 +152,12 @@ func (s NodeHubSettings) normalized() NodeHubSettings {
 func ValidateNodeHubSettings(s NodeHubSettings) error {
 	if s.Port < 0 || s.Port > 65535 {
 		return fmt.Errorf("invalid nodeHub.port %d: must be in 1..65535", s.Port)
+	}
+	if rawURL := strings.TrimSpace(s.PublicBaseURL); rawURL != "" {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return fmt.Errorf("invalid nodeHub.publicBaseURL %q: must be an http:// or https:// URL", s.PublicBaseURL)
+		}
 	}
 	if s.TLS.Enabled {
 		if strings.TrimSpace(s.TLS.CertFile) == "" || strings.TrimSpace(s.TLS.KeyFile) == "" {

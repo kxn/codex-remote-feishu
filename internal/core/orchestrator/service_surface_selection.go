@@ -206,7 +206,7 @@ func (s *Service) buildWorkspaceSelectionModel(surface *state.SurfaceConsoleReco
 	views := s.mergedThreadViews(surface)
 	visibleWorkspaces := s.normalModeListWorkspaceSetWithViews(surface, views)
 	if len(visibleWorkspaces) == 0 {
-		return nil, notice(surface, "no_available_workspaces", "当前没有可接管的工作区。请先连接一个 VS Code 会话，或等待可恢复工作区出现。")
+		return nil, notice(surface, "no_available_workspaces", "当前没有可接管的工作区。请先通过 /workspace 新建工作区，或等待可恢复工作区出现。")
 	}
 	recoverableWorkspaces := map[string]time.Time{}
 	recoverableWorkspaceSeen := map[string]bool{}
@@ -539,6 +539,9 @@ func (s *Service) workspaceHasVSCodeActivity(instances []*state.InstanceRecord) 
 }
 
 func workspaceSelectionLabel(workspaceKey string) string {
+	if label := strings.TrimSpace(state.WorkspaceShortName(workspaceKey)); label != "" && label != "." {
+		return label
+	}
 	if label := strings.TrimSpace(filepath.Base(workspaceKey)); label != "" && label != "." && label != string(filepath.Separator) {
 		return label
 	}
@@ -552,6 +555,9 @@ func (s *Service) mergeWorkspaceSelectionRecencyFromOnlineThreads(surface *state
 	targetBackend, filterByBackend := s.normalModeThreadBackend(surface)
 	for _, inst := range s.root.Instances {
 		if inst == nil || !inst.Online {
+			continue
+		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
 			continue
 		}
 		if filterByBackend && state.EffectiveInstanceBackend(inst) != targetBackend {

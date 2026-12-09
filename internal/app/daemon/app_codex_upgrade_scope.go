@@ -8,7 +8,7 @@ import (
 )
 
 func backendUpgradeAffectsInstance(backend agentproto.Backend, inst *state.InstanceRecord) bool {
-	if inst == nil {
+	if inst == nil || state.InstanceIsRemote(inst) {
 		return false
 	}
 	target := normalizeDaemonBackend(backend)
@@ -33,14 +33,14 @@ func (a *App) backendUpgradeAffectsSurfaceLocked(backend agentproto.Backend, sur
 	if surface == nil {
 		return false
 	}
+	if a.isRemoteNodeIDValue(a.surfaceTargetNodeIDLocked(surface)) {
+		return false
+	}
 	target := normalizeDaemonBackend(backend)
 	if instanceID := strings.TrimSpace(surface.AttachedInstanceID); instanceID != "" {
 		if inst := a.service.Instance(instanceID); inst != nil {
 			return backendUpgradeAffectsInstance(target, inst)
 		}
-	}
-	if state.NormalizeProductMode(surface.ProductMode) == state.ProductModeVSCode {
-		return false
 	}
 	return normalizeDaemonBackend(surface.Backend) == target
 }

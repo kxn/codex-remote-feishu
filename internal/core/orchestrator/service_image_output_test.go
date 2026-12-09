@@ -342,15 +342,15 @@ func TestTryAutoResumeHeadlessSurfaceManagedHeadlessTargetSkipsVSCodeSurface(t *
 		ResumeHeadless: true,
 	}, true)
 
-	if result.Status != SurfaceResumeStatusSkipped {
-		t.Fatalf("expected vscode surface to skip managed headless resume, got %#v", result)
+	if result.Status != SurfaceResumeStatusThreadAttached {
+		t.Fatalf("expected normalized surface to resume visible thread via headless flow, got %#v", result)
 	}
 	snapshot := svc.SurfaceSnapshot("surface-1")
-	if snapshot == nil || snapshot.ProductMode != "vscode" || snapshot.Attachment.InstanceID != "" || snapshot.PendingHeadless.InstanceID != "" {
-		t.Fatalf("expected vscode surface to remain detached after skipped restore, got %#v", snapshot)
+	if snapshot == nil || snapshot.ProductMode != "normal" || snapshot.Attachment.InstanceID != "inst-vscode-1" || snapshot.Attachment.SelectedThreadID != "thread-1" {
+		t.Fatalf("expected normalized surface to attach thread-1, got %#v", snapshot)
 	}
-	if len(events) != 0 {
-		t.Fatalf("expected no events when vscode surface rejects headless auto-restore, got %#v", events)
+	if len(events) == 0 {
+		t.Fatalf("expected attach events when normalized surface resumes, got %#v", events)
 	}
 }
 

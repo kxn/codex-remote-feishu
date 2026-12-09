@@ -398,7 +398,7 @@ func (s *Service) handleTargetPickerConfirm(surface *state.SurfaceConsoleRecord,
 				message = "请先选择一个可接入的本地目录。"
 			}
 		case control.FeishuTargetPickerPageGit:
-			gitState := s.buildTargetPickerGitImportState(record)
+			gitState := s.buildTargetPickerGitImportState(surface, record)
 			message = targetPickerGitImportValidationMessage(record, gitState.Messages)
 		case control.FeishuTargetPickerPageWorktree:
 			worktreeState := s.buildTargetPickerWorktreeState(record)
@@ -713,7 +713,7 @@ func (s *Service) buildTargetPickerView(surface *state.SurfaceConsoleRecord, rec
 			confirmLabel = "检查目标目录"
 		}
 	case control.FeishuTargetPickerPageGit:
-		gitState := s.buildTargetPickerGitImportState(record)
+		gitState := s.buildTargetPickerGitImportState(surface, record)
 		if strings.TrimSpace(gitState.ParentDir) != "" {
 			gitParentDir = strings.TrimSpace(gitState.ParentDir)
 		}

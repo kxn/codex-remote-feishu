@@ -37,6 +37,15 @@ func (a *App) syncWorkspaceSurfaceContextFilesLocked() {
 		if inst == nil {
 			continue
 		}
+		if a.isRemoteSession(inst.InstanceID) || a.isRemoteNodeIDValue(inst.NodeID) {
+			continue
+		}
+		if _, _, isRemote := state.ParseRemoteWorkspaceKey(inst.WorkspaceKey); isRemote {
+			continue
+		}
+		if _, _, isRemote := state.ParseRemoteWorkspaceKey(inst.WorkspaceRoot); isRemote {
+			continue
+		}
 		workspaceRoot := state.NormalizeWorkspaceKey(inst.WorkspaceRoot)
 		if workspaceRoot == "" {
 			continue
@@ -109,6 +118,9 @@ func writeWorkspaceSurfaceContext(workspaceRoot string, payload workspaceSurface
 }
 
 func removeWorkspaceSurfaceContext(workspaceRoot string) error {
+	if _, _, isRemote := state.ParseRemoteWorkspaceKey(workspaceRoot); isRemote {
+		return nil
+	}
 	path := workspaceSurfaceContextPath(workspaceRoot)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
@@ -117,6 +129,9 @@ func removeWorkspaceSurfaceContext(workspaceRoot string) error {
 }
 
 func ensureWorkspaceContextGitExclude(workspaceRoot string) error {
+	if _, _, isRemote := state.ParseRemoteWorkspaceKey(workspaceRoot); isRemote {
+		return nil
+	}
 	info, err := gitmeta.LocateWorkspace(workspaceRoot)
 	if err != nil || !info.InRepo() {
 		return err

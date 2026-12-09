@@ -25,9 +25,7 @@ func isTerminalSurfaceResumeFailure(code string) bool {
 }
 
 func shouldEmitSurfaceResumeFailureNotice(recovery *surfaceResumeRecoveryState, code string) bool {
-	if recovery != nil && strings.EqualFold(strings.TrimSpace(recovery.Entry.ProductMode), "vscode") {
-		return true
-	}
+	_ = recovery
 	return isTerminalSurfaceResumeFailure(code)
 }
 

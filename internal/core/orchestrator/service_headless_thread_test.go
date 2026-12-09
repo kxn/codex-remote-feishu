@@ -622,17 +622,17 @@ func TestNewThreadRejectedInVSCodeMode(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "new_thread_disabled_vscode" {
-		t.Fatalf("expected vscode /new to reject, got %#v", events)
+	if len(events) == 0 || events[len(events)-1].Notice == nil || events[len(events)-1].Notice.Code != "new_thread_ready" {
+		t.Fatalf("expected headless /new to enter new_thread_ready, got %#v", events)
 	}
-	if surface.RouteMode != state.RouteModeFollowLocal || surface.SelectedThreadID != "thread-1" {
-		t.Fatalf("expected vscode /new to preserve current follow state, got %#v", surface)
+	if surface.RouteMode != state.RouteModeNewThreadReady || surface.SelectedThreadID != "" {
+		t.Fatalf("expected headless /new to prepare new_thread_ready, got %#v", surface)
 	}
-	if surface.PreparedThreadCWD != "" || surface.PreparedFromThreadID != "" {
-		t.Fatalf("expected vscode /new not to prepare new-thread state, got %#v", surface)
+	if surface.PreparedThreadCWD != "/data/dl/droid" || surface.PreparedFromThreadID != "thread-1" {
+		t.Fatalf("expected headless /new to record prepared cwd/from thread, got %#v", surface)
 	}
-	if len(surface.StagedImages) != 1 {
-		t.Fatalf("expected vscode /new reject not to discard staged images, got %#v", surface.StagedImages)
+	if len(surface.StagedImages) != 0 {
+		t.Fatalf("expected headless /new to discard staged images on route change, got %#v", surface.StagedImages)
 	}
 }
 
@@ -1213,29 +1213,20 @@ func TestShowThreadsAttachedVSCodeFiltersToCurrentInstance(t *testing.T) {
 	})
 
 	if len(events) != 1 {
-		t.Fatalf("expected vscode prompt scoped to current instance, got %#v", events)
+		t.Fatalf("expected headless /use target picker, got %#v", events)
 	}
-	view := selectionViewFromEvent(t, events[0])
-	ctx := selectionContextFromEvent(t, events[0])
-	if view.Thread == nil || ctx.Layout != "vscode_instance_threads" || ctx.ContextTitle != "当前实例" || !strings.Contains(ctx.ContextText, "droid · 当前跟随中") {
-		t.Fatalf("expected vscode /use prompt to expose current instance summary, got view=%#v ctx=%#v", view, ctx)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceUse || view.SelectedWorkspaceKey != "/data/dl/droid" {
+		t.Fatalf("expected headless /use picker scoped to current workspace, got %#v", view)
 	}
-	if view.Thread.CurrentInstance == nil || view.Thread.CurrentInstance.Label != "droid" || view.Thread.CurrentInstance.Status != "当前跟随中" {
-		t.Fatalf("expected current instance summary in structured view, got %#v", view.Thread.CurrentInstance)
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-1")); !ok {
+		t.Fatalf("expected current workspace thread-1 in session options, got %#v", view.SessionOptions)
 	}
-	if len(view.Thread.Entries) != 2 {
-		t.Fatalf("expected only current instance threads, got %#v", view.Thread.Entries)
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-2")); !ok {
+		t.Fatalf("expected current workspace thread-2 in session options, got %#v", view.SessionOptions)
 	}
-	for _, entry := range view.Thread.Entries {
-		if entry.ThreadID == "thread-3" {
-			t.Fatalf("expected other instance thread to be filtered out, got %#v", view.Thread.Entries)
-		}
-	}
-	if view.Thread.Entries[0].ThreadID != "thread-2" || view.Thread.Entries[0].Summary != "droid · 当前实例旧会话" || !view.Thread.Entries[0].VSCodeFocused || view.Thread.Entries[0].AgeText != "2分前" {
-		t.Fatalf("expected non-current focus thread first with focus hint, got %#v", view.Thread.Entries[0])
-	}
-	if view.Thread.Entries[1].ThreadID != "thread-1" || view.Thread.Entries[1].Summary != "droid · 当前实例会话" || !view.Thread.Entries[1].Current || view.Thread.Entries[1].AgeText != "3分前" {
-		t.Fatalf("expected current vscode thread to keep instance-scoped summary/meta, got %#v", view.Thread.Entries[1])
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-3")); ok {
+		t.Fatalf("expected other workspace thread-3 to be filtered out, got %#v", view.SessionOptions)
 	}
 }
 
@@ -1282,35 +1273,20 @@ func TestShowAllThreadsAttachedVSCodeShowsCurrentInstanceAllSessions(t *testing.
 	})
 
 	if len(events) != 1 {
-		t.Fatalf("expected selection prompt, got %#v", events)
+		t.Fatalf("expected target picker, got %#v", events)
 	}
-	view := selectionViewFromEvent(t, events[0])
-	ctx := selectionContextFromEvent(t, events[0])
-	if view.Thread == nil || view.Thread.Mode != control.FeishuThreadSelectionVSCodeAll || ctx.Title != "当前实例全部会话" || ctx.Layout != "vscode_instance_threads" {
-		t.Fatalf("expected instance-scoped vscode /useall selection view, got view=%#v ctx=%#v", view, ctx)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceUseAll || view.SelectedWorkspaceKey != "/data/dl/droid" {
+		t.Fatalf("expected headless /useall target picker on current workspace, got %#v", view)
 	}
-	if ctx.ContextTitle != "当前实例" || ctx.ContextText != "droid · 当前跟随中" {
-		t.Fatalf("expected current instance summary, got ctx=%#v", ctx)
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-2")); !ok {
+		t.Fatalf("expected thread-2 in session options, got %#v", view.SessionOptions)
 	}
-	if view.Thread.CurrentInstance == nil || view.Thread.CurrentInstance.Label != "droid" || view.Thread.CurrentInstance.Status != "当前跟随中" {
-		t.Fatalf("expected current instance summary in structured view, got %#v", view.Thread.CurrentInstance)
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-1")); !ok {
+		t.Fatalf("expected thread-1 in session options, got %#v", view.SessionOptions)
 	}
-	if len(view.Thread.Entries) != 2 || view.Thread.Entries[0].ThreadID != "thread-2" || view.Thread.Entries[1].ThreadID != "thread-1" {
-		t.Fatalf("expected only current instance sessions in recency order, got %#v", view.Thread.Entries)
-	}
-	for _, entry := range view.Thread.Entries {
-		if entry.ThreadID == "thread-review" {
-			t.Fatalf("expected review thread to stay out of normal vscode /useall, got %#v", view.Thread.Entries)
-		}
-	}
-	if view.Thread.Entries[0].Summary != "droid · 整理日志" || !view.Thread.Entries[0].VSCodeFocused || view.Thread.Entries[0].AgeText != "1分前" {
-		t.Fatalf("expected focused non-current thread metadata, got %#v", view.Thread.Entries[0])
-	}
-	if view.Thread.Entries[1].Summary != "droid · 当前实例会话" || !view.Thread.Entries[1].Current || view.Thread.Entries[1].AgeText != "3分前" {
-		t.Fatalf("expected current thread metadata, got %#v", view.Thread.Entries[1])
-	}
-	if view.Thread.Page != 1 || view.Thread.TotalPages != 1 {
-		t.Fatalf("expected paged vscode all-thread metadata, got %#v", view.Thread)
+	if _, ok := targetPickerSessionOption(view, targetPickerThreadValue("thread-review")); ok {
+		t.Fatalf("expected review thread to stay out of normal /useall picker, got %#v", view.SessionOptions)
 	}
 }
 
@@ -1326,8 +1302,12 @@ func TestShowThreadsDetachedVSCodeRequiresAttach(t *testing.T) {
 		ActorUserID:      "user-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "not_attached_vscode" {
-		t.Fatalf("expected detached vscode /use to require /list first, got %#v", events)
+	if len(events) != 1 {
+		t.Fatalf("expected detached normalized /use to open target picker, got %#v", events)
+	}
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceUse {
+		t.Fatalf("expected /use target picker source, got %#v", view)
 	}
 }
 
@@ -1620,8 +1600,12 @@ func TestUseThreadDetachedRejectsInVSCodeMode(t *testing.T) {
 		ThreadID:         "thread-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "not_attached_vscode" {
-		t.Fatalf("expected detached vscode /use to reject until /list attach, got %#v", events)
+	surface := svc.root.Surfaces["surface-1"]
+	if surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected detached normalized /use to attach inst-1 and pin thread-1, got %#v", surface)
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected attach/selection events, got %#v", events)
 	}
 }
 
@@ -1663,17 +1647,17 @@ func TestUseThreadAttachedVSCodeRejectsCrossInstanceSelection(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_outside_instance" {
-		t.Fatalf("expected attached vscode /use to reject cross-instance thread, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_outside_workspace" {
+		t.Fatalf("expected attached /use to reject cross-workspace thread, got %#v", events)
 	}
-	if surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected attached vscode surface to stay on current instance, got %#v", surface)
+	if surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected attached surface to stay on current instance, got %#v", surface)
 	}
 	if surface.PromptOverride != (state.ModelConfigRecord{Model: "gpt-5.5"}) {
-		t.Fatalf("expected invalid cross-instance /use not to clear prompt override, got %#v", surface.PromptOverride)
+		t.Fatalf("expected invalid cross-workspace /use not to clear prompt override, got %#v", surface.PromptOverride)
 	}
 	if len(surface.StagedImages) != 1 {
-		t.Fatalf("expected invalid cross-instance /use not to discard staged images, got %#v", surface.StagedImages)
+		t.Fatalf("expected invalid cross-workspace /use not to discard staged images, got %#v", surface.StagedImages)
 	}
 	if svc.instanceClaimSurface("inst-1") == nil || svc.instanceClaimSurface("inst-2") != nil {
 		t.Fatalf("expected instance claim to remain on current instance")
@@ -1716,10 +1700,10 @@ func TestUseThreadCrossInstanceBlockedByPendingRequestInVSCodeMode(t *testing.T)
 		ThreadID:         "thread-2",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_outside_instance" {
-		t.Fatalf("expected vscode cross-instance /use to reject before retargeting, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_outside_workspace" {
+		t.Fatalf("expected cross-workspace /use to reject before retargeting, got %#v", events)
 	}
-	if surface := svc.root.Surfaces["surface-1"]; surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModeFollowLocal {
+	if surface := svc.root.Surfaces["surface-1"]; surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModePinned {
 		t.Fatalf("expected surface to remain on original attachment, got %#v", surface)
 	}
 }
@@ -1751,17 +1735,17 @@ func TestUseThreadAttachedVSCodeKeepsFollowLocalUntilObservedFocusChanges(t *tes
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected vscode force-pick to keep follow-local route, got %#v", surface)
+	if surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected /use pick to use pinned route, got %#v", surface)
 	}
-	var sawFollowLocalSelection bool
+	var sawPinnedSelection bool
 	for _, event := range events {
-		if event.ThreadSelection != nil && event.ThreadSelection.ThreadID == "thread-2" && event.ThreadSelection.RouteMode == string(state.RouteModeFollowLocal) {
-			sawFollowLocalSelection = true
+		if event.ThreadSelection != nil && event.ThreadSelection.ThreadID == "thread-2" && event.ThreadSelection.RouteMode == string(state.RouteModePinned) {
+			sawPinnedSelection = true
 		}
 	}
-	if !sawFollowLocalSelection {
-		t.Fatalf("expected vscode force-pick to announce follow-local selection, got %#v", events)
+	if !sawPinnedSelection {
+		t.Fatalf("expected /use pick to announce pinned selection, got %#v", events)
 	}
 
 	events = svc.ApplyAgentEvent("inst-1", agentproto.Event{
@@ -1771,17 +1755,17 @@ func TestUseThreadAttachedVSCodeKeepsFollowLocalUntilObservedFocusChanges(t *tes
 		Action:   "turn_start",
 	})
 
-	if surface.SelectedThreadID != "thread-3" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected later observed focus to override one-shot pick, got %#v", surface)
+	if surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected observed focus not to override pinned selection, got %#v", surface)
 	}
 	var sawRetarget bool
 	for _, event := range events {
-		if event.ThreadSelection != nil && event.ThreadSelection.ThreadID == "thread-3" && event.ThreadSelection.RouteMode == string(state.RouteModeFollowLocal) {
+		if event.ThreadSelection != nil && event.ThreadSelection.ThreadID == "thread-3" {
 			sawRetarget = true
 		}
 	}
-	if !sawRetarget {
-		t.Fatalf("expected follow-local retarget after later observed focus, got %#v", events)
+	if sawRetarget {
+		t.Fatalf("expected observed focus not to emit retarget selection, got %#v", events)
 	}
 }
 

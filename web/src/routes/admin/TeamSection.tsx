@@ -12,6 +12,7 @@ import type {
   CodexProfileSummary,
   DeepSeekProfileSummary,
   FeishuAppSummary,
+  ModelCard,
   ModelProviderSummary,
   OpenCodeProfileSummary,
   TeamArchetypePreset,
@@ -22,6 +23,7 @@ import type {
   TeamRoleResponse,
   TeamRoleSummary,
 } from "../../lib/types";
+import { defaultFallbackModelCards } from "../../lib/modelCards";
 import {
   ConfigDeleteConfirmModal,
   ConfigFormDetailCard,
@@ -29,7 +31,16 @@ import {
   type DetailNotice,
   useConfigEditorSection,
 } from "./ConfigEditorShared";
-import { TeamNodesPanel } from "./TeamNodesPanel";
+import {
+  backendDisplayLabel,
+  formatNodeWorkspaceSpec,
+  getNodeBackendCapability,
+  LOCAL_NODE_ID,
+  nodeDisplayTitle,
+  parseNodeWorkspaceSpec,
+  withFallbackLocalNode,
+} from "./NodeExecutionShared";
+import { TeamRoleExecutionFields } from "./TeamRoleExecutionFields";
 import { TeamRoleKitPanel } from "./TeamRoleKitPanel";
 
 type TeamSectionProps = {
@@ -40,10 +51,16 @@ type TeamSectionProps = {
   deepSeekProfiles?: DeepSeekProfileSummary[];
   antigravityProfiles?: AntigravityProfileSummary[];
   modelProviders?: ModelProviderSummary[];
+  modelCards?: ModelCard[];
   onRolesChanged?: () => void | Promise<void>;
 };
 
-type TeamSubTab = "roles" | "projects" | "nodes";
+type TeamSubTab = "roles" | "projects";
+
+type WorkspaceDraft = {
+  nodeId: string;
+  path: string;
+};
 
 type RoleDraft = {
   name: string;
@@ -73,14 +90,6 @@ type CutoverConfirmState = {
 
 const newRoleItemID = "new-team-role";
 
-const backendOptions = [
-  { value: "codex", label: "Codex" },
-  { value: "claude", label: "Claude Code" },
-  { value: "opencode", label: "OpenCode" },
-  { value: "antigravity", label: "Antigravity (agy)" },
-  { value: "deepseek", label: "DeepSeek Harness" },
-] as const;
-
 export function TeamSection(props: TeamSectionProps) {
   const {
     apps,
@@ -90,6 +99,7 @@ export function TeamSection(props: TeamSectionProps) {
     deepSeekProfiles = [],
     antigravityProfiles = [],
     modelProviders = [],
+    modelCards = defaultFallbackModelCards,
   } = props;
   const [subTab, setSubTab] = useState<TeamSubTab>("roles");
   const [roles, setRoles] = useState<TeamRoleSummary[]>([]);
@@ -97,7 +107,7 @@ export function TeamSection(props: TeamSectionProps) {
   const [nodes, setNodes] = useState<TeamNodeSummary[]>([]);
   const [archetypes, setArchetypes] = useState<TeamArchetypePreset[]>([]);
   const [cutoverConfirm, setCutoverConfirm] = useState<CutoverConfirmState | null>(null);
-  const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, string>>({});
+  const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, WorkspaceDraft>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [projectNotice, setProjectNotice] = useState<DetailNotice | null>(null);
@@ -183,9 +193,9 @@ export function TeamSection(props: TeamSectionProps) {
         setArchetypes(data.archetypes);
       }
       setWorkspaceDrafts((prev) => {
-        const next: Record<string, string> = { ...prev };
+        const next: Record<string, WorkspaceDraft> = { ...prev };
         for (const p of nextProjects) {
-          next[p.id] = p.workspaceRoot ?? "";
+          next[p.id] = workspaceDraftFromProject(p);
         }
         return next;
       });
@@ -275,11 +285,33 @@ export function TeamSection(props: TeamSectionProps) {
       return;
     }
 
-    const normalizedNodeID = draft.nodeId.trim() || "node:local";
+    const normalizedNodeID = draft.nodeId.trim() || LOCAL_NODE_ID;
+    const targetNode =
+      withFallbackLocalNode(nodes).find((item) => item.id === normalizedNodeID) ?? null;
+    const backendCap = getNodeBackendCapability(targetNode, draft.backend);
+    if (backendCap.known && !backendCap.installed) {
+      setDetailNotice({
+        tone: "warn",
+        message: `运行节点「${nodeDisplayTitle(targetNode, normalizedNodeID)}」未安装「${backendDisplayLabel(draft.backend)}」，请先切换为已安装的对话后端。`,
+      });
+      return;
+    }
+
     const effectiveModelSource =
-      normalizedNodeID === "node:local" || draft.backend === "antigravity"
+      normalizedNodeID === LOCAL_NODE_ID || draft.backend === "antigravity"
         ? "node_local"
         : draft.modelSource;
+    if (
+      normalizedNodeID !== LOCAL_NODE_ID &&
+      effectiveModelSource === "hub_dispatch" &&
+      !draft.hubProviderId.trim()
+    ) {
+      setDetailNotice({
+        tone: "warn",
+        message: "请选择已配置 API Key 的中心模型提供方。",
+      });
+      return;
+    }
     const payload: Record<string, unknown> = {
       name: draft.name.trim(),
       archetype: draft.archetype.trim(),
@@ -370,18 +402,33 @@ export function TeamSection(props: TeamSectionProps) {
   async function handleSaveProjectWorkspace(project: TeamProjectSummary) {
     setProjectBusy(`workspace:${project.id}`);
     setProjectNotice(null);
+    const currentDraft = workspaceDrafts[project.id] ?? {
+      nodeId: LOCAL_NODE_ID,
+      path: "",
+    };
+    const trimmedPath = currentDraft.path.trim();
+    const targetNodeID = currentDraft.nodeId.trim() || LOCAL_NODE_ID;
+    const payload =
+      trimmedPath === ""
+        ? { workspaceRoot: "" }
+        : targetNodeID === LOCAL_NODE_ID
+          ? { workspaceRoot: trimmedPath }
+          : {
+              workspaceRoot: formatNodeWorkspaceSpec(targetNodeID, trimmedPath),
+              primaryWorkspaceNodeId: targetNodeID,
+            };
     try {
       const res = await sendJSON<TeamProjectResponse>(
         `/api/admin/team/projects/${encodeURIComponent(project.id)}/workspace`,
         "PUT",
-        { workspaceRoot: (workspaceDrafts[project.id] ?? "").trim() },
+        payload,
       );
       setProjects((current) =>
         current.map((item) => (item.id === res.project.id ? res.project : item)),
       );
       setWorkspaceDrafts((prev) => ({
         ...prev,
-        [project.id]: res.project.workspaceRoot ?? "",
+        [project.id]: workspaceDraftFromProject(res.project),
       }));
       setProjectNotice({ tone: "good", message: "项目工作目录已更新。" });
     } catch (error) {
@@ -407,30 +454,6 @@ export function TeamSection(props: TeamSectionProps) {
     return role?.name || "负责人";
   }
 
-  const availableModelProfiles = profilesForBackend(
-    draft.backend,
-    codexProfiles,
-    claudeProfiles,
-    openCodeProfiles,
-    deepSeekProfiles,
-    antigravityProfiles,
-    draft.modelProfile,
-  );
-  const isLegacyAntigravityRawModel =
-    draft.backend === "antigravity" &&
-    Boolean(draft.modelProfile.trim()) &&
-    draft.modelProfile.trim() !== "default" &&
-    !draft.modelProfile.trim().startsWith("agp_") &&
-    !antigravityProfiles.some((item) => item.id === draft.modelProfile.trim());
-
-  const selectedNode =
-    nodes.find((item) => item.id === (draft.nodeId.trim() || "node:local")) ?? null;
-  const isRemoteNode = (draft.nodeId.trim() || "node:local") !== "node:local";
-  const remoteLocalProfileOptions = selectedNode?.localProfiles?.[draft.backend] ?? [];
-  const hubAPIKeyProviders = modelProviders.filter((p) => p.hasAPIKey);
-  const effectiveRemoteModelSource =
-    draft.backend === "antigravity" ? "node_local" : draft.modelSource;
-
   const detailTitle =
     editorMode === "create"
       ? draft.name.trim()
@@ -455,13 +478,6 @@ export function TeamSection(props: TeamSectionProps) {
           onClick={() => setSubTab("projects")}
         >
           群协作项目 ({projects.length})
-        </button>
-        <button
-          className={subTab === "nodes" ? "on" : ""}
-          type="button"
-          onClick={() => setSubTab("nodes")}
-        >
-          执行节点与交换区 ({nodes.length})
         </button>
       </div>
 
@@ -538,152 +554,28 @@ export function TeamSection(props: TeamSectionProps) {
                     </select>
                   </label>
 
-                  <label className="field">
-                    <span>运行节点</span>
-                    <select
-                      value={draft.nodeId}
-                      onChange={(event) => {
-                        const nextNode = event.target.value;
-                        setDraft((current) => ({
-                          ...current,
-                          nodeId: nextNode,
-                          modelSource: nextNode === "node:local" ? "node_local" : current.modelSource,
-                        }));
-                      }}
-                    >
-                      {(nodes.length > 0
-                        ? nodes
-                        : [{ id: "node:local", displayName: "本机节点 (Hub)", isLocal: true, status: "online", online: true }]
-                      ).map((node) => (
-                        <option key={node.id} value={node.id}>
-                          {(node.displayName?.trim() || node.id) + (node.online ? "（在线）" : "（离线）")}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="field">
-                    <span>对话后端</span>
-                    <select
-                      value={draft.backend}
-                      onChange={(event) => {
-                        const nextBackend = event.target.value;
-                        setDraft((current) => ({
-                          ...current,
-                          backend: nextBackend,
-                          modelProfile: "",
-                          localProfileName: "",
-                          modelSource:
-                            nextBackend === "antigravity" ? "node_local" : current.modelSource,
-                        }));
-                      }}
-                    >
-                      {backendOptions.map((item) => (
-                        <option key={item.value} value={item.value}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {isRemoteNode ? (
-                    <>
-                      <label className="field">
-                        <span>模型来源</span>
-                        <select
-                          disabled={draft.backend === "antigravity"}
-                          value={effectiveRemoteModelSource}
-                          onChange={(event) =>
-                            setDraft((current) => ({
-                              ...current,
-                              modelSource:
-                                event.target.value === "hub_dispatch"
-                                  ? "hub_dispatch"
-                                  : "node_local",
-                            }))
-                          }
-                        >
-                          <option value="node_local">使用远端节点本机配置</option>
-                          {draft.backend !== "antigravity" ? (
-                            <option value="hub_dispatch">由中心节点下发 API Key 模型</option>
-                          ) : null}
-                        </select>
-                        {draft.backend === "antigravity" ? (
-                          <small className="field-hint">
-                            Antigravity 仅支持节点本机登录，不可跨节点下发凭据。
-                          </small>
-                        ) : null}
-                      </label>
-
-                      {effectiveRemoteModelSource === "node_local" ? (
-                        <label className="field">
-                          <span>远端节点配置名</span>
-                          <select
-                            value={draft.localProfileName}
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                localProfileName: event.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">使用节点默认配置</option>
-                            {remoteLocalProfileOptions.map((profName) => (
-                              <option key={profName} value={profName}>
-                                {profName}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : (
-                        <label className="field">
-                          <span>中心 API 模型源</span>
-                          <select
-                            value={draft.hubProviderId}
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                hubProviderId: event.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">请选择已配置 API Key 的模型源</option>
-                            {hubAPIKeyProviders.map((prov) => (
-                              <option key={prov.id} value={prov.id}>
-                                {prov.name} ({prov.protocol})
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                    </>
-                  ) : (
-                    <label className="field">
-                      <span>模型配置</span>
-                      <select
-                        value={draft.modelProfile}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, modelProfile: event.target.value }))
-                        }
-                      >
-                        <option value="">
-                          {draft.backend === "antigravity"
-                            ? "默认配置（宿主机 agy 登录账号）"
-                            : "默认配置"}
-                        </option>
-                        {availableModelProfiles.map((profile) => (
-                          <option key={profile.id} value={profile.id}>
-                            {profile.name}
-                          </option>
-                        ))}
-                      </select>
-                      {isLegacyAntigravityRawModel ? (
-                        <small className="field-hint">
-                          当前使用历史模型 ID 兼容配置，推荐在「对话后端 → Antigravity」新建具名配置后切换。
-                        </small>
-                      ) : null}
-                    </label>
-                  )}
+                  <TeamRoleExecutionFields
+                    antigravityProfiles={antigravityProfiles}
+                    claudeProfiles={claudeProfiles}
+                    codexProfiles={codexProfiles}
+                    deepSeekProfiles={deepSeekProfiles}
+                    disabled={actionBusy === "save-team-role"}
+                    draft={{
+                      nodeId: draft.nodeId,
+                      backend: draft.backend,
+                      modelProfile: draft.modelProfile,
+                      modelSource: draft.modelSource,
+                      localProfileName: draft.localProfileName,
+                      hubProviderId: draft.hubProviderId,
+                    }}
+                    modelCards={modelCards}
+                    modelProviders={modelProviders}
+                    nodes={nodes}
+                    openCodeProfiles={openCodeProfiles}
+                    onPatchDraft={(patch) =>
+                      setDraft((current) => ({ ...current, ...patch }))
+                    }
+                  />
 
                   <label className="field form-grid-span-2">
                     <span>快捷角色模板</span>
@@ -862,7 +754,7 @@ export function TeamSection(props: TeamSectionProps) {
             }
             emptyLoadErrorTitle="无法读取 AI 团队配置"
             getItemSummary={(role) =>
-              `${findBotDisplayName(role.gatewayId)} · ${backendLabel(role.backend)}${
+              `${findBotDisplayName(role.gatewayId)} · ${backendDisplayLabel(role.backend)}${
                 role.directChatEnabled ? " · 角色模式" : ""
               }${
                 role.specialties?.trim() ? ` · ${role.specialties.trim()}` : ""
@@ -874,6 +766,21 @@ export function TeamSection(props: TeamSectionProps) {
               }`
             }
             getItemTitle={(role) => role.name}
+            renderItemBadges={(role) => {
+              const targetID = role.nodeId?.trim() || LOCAL_NODE_ID;
+              const matchedNode =
+                withFallbackLocalNode(nodes).find((item) => item.id === targetID) ?? null;
+              const label = nodeDisplayTitle(matchedNode, targetID);
+              const online = matchedNode ? matchedNode.online : false;
+              return (
+                <>
+                  <span className="robot-tag">{label}</span>
+                  <span className={`badge ${online ? "good" : "warn"}`}>
+                    {online ? "在线" : "离线"}
+                  </span>
+                </>
+              );
+            }}
             items={roles}
             loadError={loadError}
             newItemID={newRoleItemID}
@@ -927,8 +834,6 @@ export function TeamSection(props: TeamSectionProps) {
             </div>
           ) : null}
         </>
-      ) : subTab === "nodes" ? (
-        <TeamNodesPanel onNodesChanged={loadOverview} />
       ) : (
         <section className="card" aria-label="群协作项目">
           <div className="card-head">
@@ -987,21 +892,46 @@ export function TeamSection(props: TeamSectionProps) {
                     </div>
 
                     <div className="form-grid stack-top">
-                      <label className="field form-grid-span-2">
-                        <span>
-                          工作目录
-                          {project.primaryWorkspaceNodeId && project.primaryWorkspaceNodeId !== "node:local"
-                            ? `（权威源：${project.primaryWorkspaceNodeId}）`
-                            : ""}
-                        </span>
+                      <label className="field">
+                        <span>工作目录所在节点</span>
+                        <select
+                          aria-label="工作目录所在节点"
+                          disabled={projectBusy !== ""}
+                          value={workspaceDrafts[project.id]?.nodeId ?? LOCAL_NODE_ID}
+                          onChange={(event) => {
+                            const nextNodeID = event.target.value;
+                            setWorkspaceDrafts((prev) => ({
+                              ...prev,
+                              [project.id]: {
+                                nodeId: nextNodeID,
+                                path: prev[project.id]?.path ?? "",
+                              },
+                            }));
+                          }}
+                        >
+                          {withFallbackLocalNode(nodes).map((node) => (
+                            <option key={node.id} value={node.id}>
+                              {nodeDisplayTitle(node)}
+                              {node.online ? "（在线）" : "（离线）"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="field">
+                        <span>工作目录</span>
                         <div className="inline-status-row">
                           <input
-                            placeholder="本机路径或 <node_id>:<绝对路径>，留空则使用默认团队隔离目录"
-                            value={workspaceDrafts[project.id] ?? ""}
+                            aria-label="工作目录"
+                            placeholder="例如：/var/workspaces/app 或 D:\repos\app（留空使用团队默认隔离目录）"
+                            value={workspaceDrafts[project.id]?.path ?? ""}
                             onChange={(event) =>
                               setWorkspaceDrafts((prev) => ({
                                 ...prev,
-                                [project.id]: event.target.value,
+                                [project.id]: {
+                                  nodeId: prev[project.id]?.nodeId ?? LOCAL_NODE_ID,
+                                  path: event.target.value,
+                                },
                               }))
                             }
                           />
@@ -1027,96 +957,19 @@ export function TeamSection(props: TeamSectionProps) {
   );
 }
 
-function profilesForBackend(
-  backend: string,
-  codexProfiles: CodexProfileSummary[],
-  claudeProfiles: ClaudeProfileSummary[],
-  openCodeProfiles: OpenCodeProfileSummary[],
-  deepSeekProfiles: DeepSeekProfileSummary[],
-  antigravityProfiles: AntigravityProfileSummary[],
-  currentModelProfile: string,
-): Array<{ id: string; name: string }> {
-  const withMissingFallback = (
-    items: Array<{ id: string; name: string }>,
-    builtInIDs: string[],
-  ) => {
-    const trimmed = currentModelProfile.trim();
-    if (
-      trimmed &&
-      !builtInIDs.includes(trimmed) &&
-      !items.some((item) => item.id === trimmed)
-    ) {
-      return [{ id: trimmed, name: `已删除的配置（${trimmed}）` }, ...items];
-    }
-    return items;
+function workspaceDraftFromProject(project: TeamProjectSummary): WorkspaceDraft {
+  const rawRoot = project.workspaceRoot ?? "";
+  const parsed = parseNodeWorkspaceSpec(rawRoot);
+  const hasExplicitPrefix =
+    parsed.nodeId !== LOCAL_NODE_ID ||
+    rawRoot.trim().startsWith(`${LOCAL_NODE_ID}:`);
+  if (hasExplicitPrefix) {
+    return parsed;
+  }
+  return {
+    nodeId: project.primaryWorkspaceNodeId?.trim() || LOCAL_NODE_ID,
+    path: rawRoot,
   };
-  switch (backend) {
-    case "claude":
-      return withMissingFallback(
-        claudeProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
-        ["default"],
-      );
-    case "opencode":
-      return withMissingFallback(
-        openCodeProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
-        ["default", "op_default"],
-      );
-    case "deepseek":
-      return withMissingFallback(
-        deepSeekProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
-        ["default"],
-      );
-    case "antigravity": {
-      const items = antigravityProfiles
-        .filter((item) => !item.builtIn && item.id !== "default")
-        .map((item) => ({
-          id: item.id,
-          name: item.model?.trim()
-            ? `${item.name || item.id}（${item.model.trim()}）`
-            : item.name || item.id,
-        }));
-      const trimmed = currentModelProfile.trim();
-      if (trimmed && !items.some((item) => item.id === trimmed)) {
-        if (trimmed === "default") {
-          items.unshift({
-            id: trimmed,
-            name: "本机默认",
-          });
-        } else if (trimmed.startsWith("agp_")) {
-          items.unshift({
-            id: trimmed,
-            name: `已删除的 Antigravity 配置（${trimmed}）`,
-          });
-        } else {
-          items.unshift({
-            id: trimmed,
-            name: `历史模型 ID：${trimmed}（兼容保留）`,
-          });
-        }
-      }
-      return items;
-    }
-    default:
-      return withMissingFallback(
-        codexProfiles.map((item) => ({ id: item.id, name: item.name || item.id })),
-        ["default", "native", "cp_native", "cp_oauth", "oauth"],
-      );
-  }
-}
-
-function backendLabel(backend: string): string {
-  switch (backend) {
-    case "claude":
-      return "Claude Code";
-    case "opencode":
-      return "OpenCode";
-    case "antigravity":
-      return "Antigravity (agy)";
-    case "deepseek":
-      return "DeepSeek Harness";
-    default:
-      return "Codex";
-  }
 }
 
 function projectStatusLabel(status: string): string {

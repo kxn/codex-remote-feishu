@@ -27,6 +27,9 @@ func (s *Service) buildTargetPickerWorktreeState(record *activeTargetPickerRecor
 	if baseWorkspaceKey == "" {
 		return worktreeState
 	}
+	if wkNode, rawBase, ok := state.ParseRemoteWorkspaceKey(baseWorkspaceKey); ok && wkNode != "node:local" {
+		return buildRemoteTargetPickerWorktreeState(record, wkNode, rawBase)
+	}
 	preview, err := gitmeta.PreviewWorktree(gitmeta.WorktreeCreateRequest{
 		BaseWorkspacePath: baseWorkspaceKey,
 		BranchName:        strings.TrimSpace(record.WorktreeBranchName),
@@ -100,6 +103,11 @@ func (s *Service) confirmTargetPickerWorktree(surface *state.SurfaceConsoleRecor
 		status.Sections,
 		status.Footer,
 	)
+	baseKey := normalizeTargetPickerWorkspaceSelection(record.SelectedWorkspaceKey)
+	worktreeNodeID := s.surfaceTargetNodeID(surface)
+	if wkNode, _, ok := state.ParseRemoteWorkspaceKey(baseKey); ok && isRemotePathPickerNode(wkNode) {
+		worktreeNodeID = wkNode
+	}
 	return append(processing,
 		eventcontract.Event{
 			Kind:             eventcontract.KindDaemonCommand,
@@ -108,7 +116,8 @@ func (s *Service) confirmTargetPickerWorktree(surface *state.SurfaceConsoleRecor
 				Kind:             control.DaemonCommandGitWorkspaceWorktreeCreate,
 				SurfaceSessionID: surface.SurfaceSessionID,
 				PickerID:         strings.TrimSpace(record.PickerID),
-				WorkspaceKey:     normalizeTargetPickerWorkspaceSelection(record.SelectedWorkspaceKey),
+				NodeID:           worktreeNodeID,
+				WorkspaceKey:     baseKey,
 				BranchName:       strings.TrimSpace(record.WorktreeBranchName),
 				DirectoryName:    strings.TrimSpace(record.WorktreeDirectoryName),
 			},

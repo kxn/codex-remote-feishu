@@ -171,6 +171,12 @@ func (s *NativeSession) ForwardInput(ctx context.Context, stdin io.Reader) {
 }
 func (s *NativeSession) Done() <-chan struct{} { return s.done }
 func (s *NativeSession) Err() error            { <-s.done; return s.exitErr }
+func (s *NativeSession) Hello() agentproto.Hello {
+	if s == nil || s.app == nil {
+		return agentproto.Hello{}
+	}
+	return s.app.relayHello()
+}
 func (s *NativeSession) exitError() error {
 	if s.exitErr != nil {
 		return s.exitErr

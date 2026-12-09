@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-09`
-> Summary: 记录卡片 owner、旧卡 fencing、append/replace、config 卡原位 live refresh、`/status` 官方套餐余量可选投影及角色实际节点状态；同步团队恢复反馈、预算耗尽与 Goal loading 派发顺序语义。
+> Summary: 同步执行节点一等化后的 `/node` 选节点卡、按节点过滤 `/mode` 卡、`/status` `执行节点`行、VS Code/`/follow` 下线与菜单分组收敛。
 
 ## 1. 文档定位
 
@@ -55,6 +55,8 @@ Goal 当前的回显约束：
 菜单卡的工程使用规约另见：
 
 - [feishu-menu-card-usage-guidelines.md](./feishu-menu-card-usage-guidelines.md)
+
+2026-12-09 补充（执行节点卡片、按节点过滤 `/mode` 与下线 VS Code / `/follow`）：新增 `FeishuCommandNode`（`/node`）配置页（`FeishuUIIntentShowNodeCatalog`）与 `/status` 快照 `执行节点` 状态行；`/mode` 目录按目标节点已安装后端动态过滤并保留切换前后 Desired `access` / `reasoning`；`VS Code` 与 `/follow` 已从命令菜单目录与卡片选项移除（手工输入 `/mode vscode` / `/follow` 仅返回 fail-closed 提示）。
 
 ## 2. 双 Guardrail 规则
 

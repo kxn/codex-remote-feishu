@@ -21,29 +21,44 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 type adminNodeSummary struct {
-	ID              string              `json:"id"`
-	DisplayName     string              `json:"displayName,omitempty"`
-	IsLocal         bool                `json:"isLocal"`
-	OS              string              `json:"os,omitempty"`
-	Arch            string              `json:"arch,omitempty"`
-	Hostname        string              `json:"hostname,omitempty"`
-	AgentVersion    string              `json:"agentVersion,omitempty"`
-	Backends        []string            `json:"backends,omitempty"`
-	LocalProfiles   map[string][]string `json:"localProfiles,omitempty"`
-	Status          team.NodeStatus     `json:"status"`
-	Online          bool                `json:"online"`
-	LastHeartbeatAt *time.Time          `json:"lastHeartbeatAt,omitempty"`
-	UpdatedAt       time.Time           `json:"updatedAt"`
+	ID                   string                                    `json:"id"`
+	DisplayName          string                                    `json:"displayName,omitempty"`
+	IsLocal              bool                                      `json:"isLocal"`
+	OS                   string                                    `json:"os,omitempty"`
+	Arch                 string                                    `json:"arch,omitempty"`
+	Hostname             string                                    `json:"hostname,omitempty"`
+	AgentVersion         string                                    `json:"agentVersion,omitempty"`
+	BootID               string                                    `json:"bootId,omitempty"`
+	BuildFingerprint     string                                    `json:"buildFingerprint,omitempty"`
+	ProtocolVersion      int                                       `json:"protocolVersion,omitempty"`
+	DefaultWorkspaceRoot string                                    `json:"defaultWorkspaceRoot,omitempty"`
+	InstallMode          string                                    `json:"installMode,omitempty"`
+	ExecutablePath       string                                    `json:"executablePath,omitempty"`
+	Compatibility        team.NodeCompatibilityStatus              `json:"compatibility,omitempty"`
+	CompatibilityReason  string                                    `json:"compatibilityReason,omitempty"`
+	Backends             []string                                  `json:"backends,omitempty"`
+	LocalProfiles        map[string][]string                       `json:"localProfiles,omitempty"`
+	BackendsDetail       []team.NodeBackendCapability              `json:"backendsDetail,omitempty"`
+	LocalProfilesDetail  map[string][]team.NodeLocalProfileSummary `json:"localProfilesDetail,omitempty"`
+	Usage                *nodeUsageSummary                         `json:"usage,omitempty"`
+	Status               team.NodeStatus                           `json:"status"`
+	Online               bool                                      `json:"online"`
+	LastHeartbeatAt      *time.Time                                `json:"lastHeartbeatAt,omitempty"`
+	UpdatedAt            time.Time                                 `json:"updatedAt"`
 }
 
 type adminNodesListResponse struct {
-	NodeHubEnabled bool               `json:"nodeHubEnabled"`
-	ListenAddr     string             `json:"listenAddr,omitempty"`
-	BaseURL        string             `json:"baseURL,omitempty"`
-	Nodes          []adminNodeSummary `json:"nodes"`
+	NodeHubEnabled      bool               `json:"nodeHubEnabled"`
+	HubVersion          string             `json:"hubVersion,omitempty"`
+	HubBuildFingerprint string             `json:"hubBuildFingerprint,omitempty"`
+	HubProtocolVersion  int                `json:"hubProtocolVersion,omitempty"`
+	ListenAddr          string             `json:"listenAddr,omitempty"`
+	BaseURL             string             `json:"baseURL,omitempty"`
+	Nodes               []adminNodeSummary `json:"nodes"`
 }
 
 type adminNodesPairingTokenRequest struct {
@@ -57,6 +72,44 @@ type adminNodesPairingTokenResponse struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 	HubBaseURL string    `json:"hubBaseURL"`
 	Command    string    `json:"command"`
+}
+
+func (a *App) openNodesStoreForAdmin() (*team.Store, error) {
+	if a == nil {
+		return nil, fmt.Errorf("app is nil")
+	}
+	if tr := a.activeTeamRuntime(); tr != nil && tr.Store != nil {
+		return tr.Store, nil
+	}
+	a.nodeStoreMu.Lock()
+	defer a.nodeStoreMu.Unlock()
+	if a.nodeStore != nil {
+		return a.nodeStore, nil
+	}
+	stateDir := strings.TrimSpace(a.snapshotHeadlessRuntime().Paths.StateDir)
+	if stateDir == "" {
+		return nil, fmt.Errorf("state dir unavailable for node store")
+	}
+	store, err := team.OpenStore(filepath.Join(stateDir, "team.db"))
+	if err != nil {
+		return nil, err
+	}
+	a.nodeStore = store
+	return store, nil
+}
+
+func (a *App) closeNodeStore() {
+	if a == nil {
+		return
+	}
+	a.clearSingleChatExchange()
+	a.nodeStoreMu.Lock()
+	store := a.nodeStore
+	a.nodeStore = nil
+	a.nodeStoreMu.Unlock()
+	if store != nil {
+		_ = store.Close()
+	}
 }
 
 func (a *App) ConfigureNodeHub(cfg config.NodeHubSettings) error {
@@ -80,22 +133,63 @@ func (a *App) ConfigureNodeHub(cfg config.NodeHubSettings) error {
 	tr := a.activeTeamRuntime()
 	if tr != nil {
 		store = tr.Store
+	} else {
+		store, _ = a.openNodesStoreForAdmin()
 	}
+	// Construct new server before shutting down previous one so invalid configs never take down the active Hub.
 	srv, err := nodehub.NewServer(cfg, store, http.HandlerFunc(a.serveTeamToolHTTP))
 	if err != nil {
 		return err
 	}
+
 	a.nodeHubMu.Lock()
 	prev := a.nodeHub
-	a.nodeHub = srv
+	serveCtx := a.nodeHubServeCtx
 	a.nodeHubMu.Unlock()
-	if tr != nil {
-		a.attachNodeHubToTeamRuntime(tr)
-	}
 	if prev != nil {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = prev.Shutdown(shutCtx)
 		cancel()
+	}
+
+	a.nodeHubMu.Lock()
+	a.nodeHub = srv
+	a.nodeHubMu.Unlock()
+	srv.Registry().SetHubIdentity(strings.TrimSpace(a.serverIdentity.Version), a.localNodeBuildFingerprint())
+	a.ensureNodeHubDistribution(srv)
+	srv.Registry().SetRestartHandler(func(ev nodehub.NodeRestartEvent) {
+		prevFP, newFP := "", ""
+		if ev.VersionChanged {
+			prevFP, newFP = "prev", "curr"
+		}
+		go a.handleNodeRestartNotice(ev.NodeID, ev.DisplayName, ev.CurrentBootID, ev.PreviousVersion, ev.CurrentVersion, prevFP, newFP)
+	})
+	a.ensureNodeHubExchange(srv)
+	a.attachNodeHubRemoteSingleChat(srv)
+	if tr != nil {
+		a.attachNodeHubToTeamRuntime(tr)
+	} else {
+		srv.Registry().SetNodeLifecycleHooks(
+			func(nodeID string) {
+				srv.Onboarding().MarkOnlineReady(nodeID)
+			},
+			nil,
+		)
+	}
+	if serveCtx != nil && serveCtx.Err() == nil {
+		if bindErr := srv.Bind(); bindErr != nil {
+			a.nodeHubMu.Lock()
+			if a.nodeHub == srv {
+				a.nodeHub = nil
+			}
+			a.nodeHubMu.Unlock()
+			return bindErr
+		}
+		go func() {
+			if serveErr := srv.Serve(serveCtx); serveErr != nil && serveErr != http.ErrServerClosed {
+				log.Printf("nodeHub serve stopped: %v", serveErr)
+			}
+		}()
 	}
 	return nil
 }
@@ -126,6 +220,7 @@ func (a *App) attachNodeHubToTeamRuntime(tr *TeamRuntime) {
 	}
 	nh.Registry().SetNodeLifecycleHooks(
 		func(nodeID string) {
+			nh.Onboarding().MarkOnlineReady(nodeID)
 			if tr.Coordinator != nil {
 				tr.Coordinator.WakeWaitingNode(context.Background(), nodeID)
 			}
@@ -158,24 +253,106 @@ func (a *App) activeNodeHub() *nodehub.Server {
 
 func (a *App) buildAdminNodeSummaries(ctx context.Context, store *team.Store) ([]adminNodeSummary, error) {
 	if store == nil {
-		return []adminNodeSummary{}, nil
+		var err error
+		store, err = a.openNodesStoreForAdmin()
+		if err != nil {
+			localCap := a.probeLocalNodeCapabilities(ctx)
+			usage := a.collectNodeUsageSummaries(ctx, nil)
+			var uPtr *nodeUsageSummary
+			if u, ok := usage[team.LocalNodeID]; ok {
+				copyU := u
+				uPtr = &copyU
+			}
+			hb := localCap.LastHeartbeat
+			return []adminNodeSummary{{
+				ID:                   team.LocalNodeID,
+				DisplayName:          "本机节点",
+				IsLocal:              true,
+				OS:                   localCap.OS,
+				Arch:                 localCap.Arch,
+				Hostname:             localCap.Hostname,
+				AgentVersion:         localCap.AgentVersion,
+				BuildFingerprint:     localCap.BuildFingerprint,
+				ProtocolVersion:      localCap.ProtocolVersion,
+				DefaultWorkspaceRoot: localCap.DefaultWorkspaceRoot,
+				InstallMode:          localCap.InstallMode,
+				ExecutablePath:       localCap.ExecutablePath,
+				Compatibility:        team.NodeCompatibilityCompatible,
+				Backends:             localCap.Backends,
+				LocalProfiles:        localCap.LocalProfiles,
+				BackendsDetail:       localCap.BackendsDetail,
+				LocalProfilesDetail:  localCap.LocalProfilesDetail,
+				Usage:                uPtr,
+				Status:               team.NodeOnline,
+				Online:               true,
+				LastHeartbeatAt:      &hb,
+				UpdatedAt:            hb,
+			}}, nil
+		}
 	}
 	records, err := store.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	nh := a.activeNodeHub()
+	localCap := a.probeLocalNodeCapabilities(ctx)
+	hubVersion := localCap.AgentVersion
+	hubFingerprint := localCap.BuildFingerprint
+	hubProtocol := nodehub.ProtocolVersion
+	usageByNode := a.collectNodeUsageSummaries(ctx, store)
+
 	out := make([]adminNodeSummary, 0, len(records))
 	for _, n := range records {
+		isLocal := n.IsLocal || n.ID == team.LocalNodeID
+		if isLocal {
+			var uPtr *nodeUsageSummary
+			if u, ok := usageByNode[team.LocalNodeID]; ok {
+				copyU := u
+				uPtr = &copyU
+			}
+			hb := localCap.LastHeartbeat
+			updatedAt := n.UpdatedAt
+			if updatedAt.IsZero() {
+				updatedAt = hb
+			}
+			displayName := xutil.FirstNonEmpty(strings.TrimSpace(n.DisplayName), "本机节点")
+			out = append(out, adminNodeSummary{
+				ID:                   team.LocalNodeID,
+				DisplayName:          displayName,
+				IsLocal:              true,
+				OS:                   localCap.OS,
+				Arch:                 localCap.Arch,
+				Hostname:             localCap.Hostname,
+				AgentVersion:         localCap.AgentVersion,
+				BootID:               n.BootID,
+				BuildFingerprint:     localCap.BuildFingerprint,
+				ProtocolVersion:      localCap.ProtocolVersion,
+				DefaultWorkspaceRoot: localCap.DefaultWorkspaceRoot,
+				InstallMode:          xutil.FirstNonEmpty(n.InstallMode, localCap.InstallMode),
+				ExecutablePath:       localCap.ExecutablePath,
+				Compatibility:        team.NodeCompatibilityCompatible,
+				Backends:             localCap.Backends,
+				LocalProfiles:        localCap.LocalProfiles,
+				BackendsDetail:       localCap.BackendsDetail,
+				LocalProfilesDetail:  localCap.LocalProfilesDetail,
+				Usage:                uPtr,
+				Status:               team.NodeOnline,
+				Online:               true,
+				LastHeartbeatAt:      &hb,
+				UpdatedAt:            updatedAt,
+			})
+			continue
+		}
+
 		var backends []string
 		_ = json.Unmarshal([]byte(n.BackendsJSON), &backends)
-		var localProfiles map[string][]string
-		_ = json.Unmarshal([]byte(n.LocalProfilesJSON), &localProfiles)
+		backendsDetail := decodeNodeBackendsDetail(n)
+		localProfiles, localProfilesDetail := decodeNodeLocalProfilesDetail(n)
 
-		online := n.IsLocal || n.ID == team.LocalNodeID
-		if !online && nh != nil {
+		online := false
+		if nh != nil {
 			online = nh.Registry().IsOnline(n.ID)
-		} else if !online && n.Status == team.NodeOnline {
+		} else if n.Status == team.NodeOnline {
 			online = true
 		}
 		status := n.Status
@@ -189,31 +366,49 @@ func (a *App) buildAdminNodeSummaries(ctx context.Context, store *team.Store) ([
 			t := n.LastHeartbeatAt
 			hbPtr = &t
 		}
+		compat, compatReason := computeNodeCompatibility(n, hubVersion, hubFingerprint, hubProtocol)
+		var uPtr *nodeUsageSummary
+		if u, ok := usageByNode[n.ID]; ok {
+			copyU := u
+			uPtr = &copyU
+		}
 		out = append(out, adminNodeSummary{
-			ID:              n.ID,
-			DisplayName:     n.DisplayName,
-			IsLocal:         n.IsLocal || n.ID == team.LocalNodeID,
-			OS:              n.OS,
-			Arch:            n.Arch,
-			Hostname:        n.Hostname,
-			AgentVersion:    n.AgentVersion,
-			Backends:        backends,
-			LocalProfiles:   localProfiles,
-			Status:          status,
-			Online:          online,
-			LastHeartbeatAt: hbPtr,
-			UpdatedAt:       n.UpdatedAt,
+			ID:                   n.ID,
+			DisplayName:          n.DisplayName,
+			IsLocal:              false,
+			OS:                   n.OS,
+			Arch:                 n.Arch,
+			Hostname:             n.Hostname,
+			AgentVersion:         n.AgentVersion,
+			BootID:               n.BootID,
+			BuildFingerprint:     n.BuildFingerprint,
+			ProtocolVersion:      n.ProtocolVersion,
+			DefaultWorkspaceRoot: n.DefaultWorkspaceRoot,
+			InstallMode:          n.InstallMode,
+			ExecutablePath:       n.ExecutablePath,
+			Compatibility:        compat,
+			CompatibilityReason:  compatReason,
+			Backends:             backends,
+			LocalProfiles:        localProfiles,
+			BackendsDetail:       backendsDetail,
+			LocalProfilesDetail:  localProfilesDetail,
+			Usage:                uPtr,
+			Status:               status,
+			Online:               online,
+			LastHeartbeatAt:      hbPtr,
+			UpdatedAt:            n.UpdatedAt,
 		})
 	}
 	return out, nil
 }
 
 func (a *App) handleAdminNodesList(w http.ResponseWriter, r *http.Request) {
-	tr, ok := a.requireTeamRuntime(w)
-	if !ok {
-		return
+	store, err := a.openNodesStoreForAdmin()
+	if err != nil {
+		// Fall back cleanly to live local probe if team.db cannot be opened yet.
+		store = nil
 	}
-	nodes, err := a.buildAdminNodeSummaries(r.Context(), tr.Store)
+	nodes, err := a.buildAdminNodeSummaries(r.Context(), store)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
 			Code:    "nodes_query_failed",
@@ -223,13 +418,19 @@ func (a *App) handleAdminNodesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nh := a.activeNodeHub()
+	loaded := a.loadAdminConfigOrDefault()
 	resp := adminNodesListResponse{
-		NodeHubEnabled: nh != nil,
-		Nodes:          nodes,
+		NodeHubEnabled:      nh != nil,
+		HubVersion:          strings.TrimSpace(a.serverIdentity.Version),
+		HubBuildFingerprint: a.localNodeBuildFingerprint(),
+		HubProtocolVersion:  nodehub.ProtocolVersion,
+		Nodes:               nodes,
 	}
 	if nh != nil {
 		resp.ListenAddr = nh.Addr()
-		resp.BaseURL = nh.BaseURL()
+		resp.BaseURL = resolvePairingHubBaseURL(xutil.FirstNonEmpty(strings.TrimSpace(loaded.Config.NodeHub.PublicBaseURL), nh.BaseURL()), r.Host)
+	} else if pub := strings.TrimSpace(loaded.Config.NodeHub.PublicBaseURL); pub != "" {
+		resp.BaseURL = strings.TrimRight(pub, "/")
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -267,7 +468,8 @@ func (a *App) handleAdminNodesPairingToken(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	baseURL := resolvePairingHubBaseURL(nh.BaseURL(), r.Host)
+	loaded := a.loadAdminConfigOrDefault()
+	baseURL := resolvePairingHubBaseURL(xutil.FirstNonEmpty(strings.TrimSpace(loaded.Config.NodeHub.PublicBaseURL), nh.BaseURL()), r.Host)
 	cmd := fmt.Sprintf("codex-remote node pair --hub %s --token %s", baseURL, rec.Token)
 	if rec.HintNodeID != "" {
 		cmd += fmt.Sprintf(" --node-id %s", rec.HintNodeID)
@@ -308,8 +510,13 @@ func resolvePairingHubBaseURL(rawBaseURL, reqHost string) string {
 }
 
 func (a *App) handleAdminNodeDelete(w http.ResponseWriter, r *http.Request) {
-	tr, ok := a.requireTeamRuntime(w)
-	if !ok {
+	store, storeErr := a.openNodesStoreForAdmin()
+	if storeErr != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{
+			Code:    "nodes_store_unavailable",
+			Message: "节点存储不可用。",
+			Details: storeErr.Error(),
+		})
 		return
 	}
 	nodeID := strings.TrimSpace(r.PathValue("id"))
@@ -321,7 +528,7 @@ func (a *App) handleAdminNodeDelete(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, apiError{Code: "cannot_delete_local_node", Message: "内置本机节点 node:local 不可删除。"})
 		return
 	}
-	err := tr.Store.DeleteNode(r.Context(), nodeID)
+	err := store.DeleteNode(r.Context(), nodeID)
 	switch {
 	case errors.Is(err, team.ErrConflict):
 		writeAPIError(w, http.StatusConflict, apiError{
@@ -507,6 +714,9 @@ func (a *App) collectExclusiveManagedHeadlessForGatewayLocked(gatewayID string) 
 			return
 		}
 		inst := a.service.Instance(instID)
+		if a.isRemoteSession(instID) || (inst != nil && a.isRemoteNodeIDValue(inst.NodeID)) {
+			return
+		}
 		proc := a.managedHeadlessRuntime.Processes[instID]
 		isManagedHeadless := proc != nil || (inst != nil && inst.Managed && state.IsInstanceSource(inst.Source, state.InstanceSourceHeadless))
 		if !isManagedHeadless {
@@ -539,22 +749,27 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 	if a == nil || gatewayID == "" {
 		return nil
 	}
-	stopTargets, removedCount, err := a.resetSingleChatGatewayStateLocked(gatewayID)
+	stopTargets, remoteIDs, removedCount, err := a.resetSingleChatGatewayStateLocked(gatewayID)
 	if err != nil {
 		return err
 	}
 	stopped := a.stopManagedHeadlessTargetsWithoutResumeSync(stopTargets)
+	for _, remoteID := range remoteIDs {
+		a.killRemoteSingleChatSession(remoteID, "gateway_reset")
+		stopped++
+	}
 	if removedCount > 0 || stopped > 0 {
 		log.Printf("reset legacy single-chat gateway state: gateway=%s removed_surfaces=%d stopped_headless=%d", gatewayID, removedCount, stopped)
 	}
 	return nil
 }
 
-func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHeadlessStopTarget, int, error) {
+func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHeadlessStopTarget, []string, int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	stopTargets := a.collectExclusiveManagedHeadlessForGatewayLocked(gatewayID)
+	remoteIDs := a.collectExclusiveRemoteSingleChatForGatewayLocked(gatewayID)
 	removedSurfaceIDs := make([]string, 0)
 	if a.surfaceResumeRuntime.store != nil {
 		entries := a.surfaceResumeRuntime.store.Entries()
@@ -568,7 +783,7 @@ func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHead
 		}
 		if changed {
 			if err := a.surfaceResumeRuntime.store.ReplaceAll(entries); err != nil {
-				return nil, 0, fmt.Errorf("clear surface resume state for gateway %s: %w", gatewayID, err)
+				return nil, nil, 0, fmt.Errorf("clear surface resume state for gateway %s: %w", gatewayID, err)
 			}
 		}
 	}
@@ -585,7 +800,7 @@ func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHead
 		}
 		if changed {
 			if err := a.botCapabilitySettingsState.store.ReplaceAll(filtered); err != nil {
-				return nil, 0, fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
+				return nil, nil, 0, fmt.Errorf("clear bot capability settings for gateway %s: %w", gatewayID, err)
 			}
 		}
 	}
@@ -608,7 +823,7 @@ func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHead
 		}
 		if changed {
 			if err := a.feishuRoomState.store.ReplaceAll(roomRecords); err != nil {
-				return nil, 0, fmt.Errorf("clear room primary state for gateway %s: %w", gatewayID, err)
+				return nil, nil, 0, fmt.Errorf("clear room primary state for gateway %s: %w", gatewayID, err)
 			}
 		}
 	}
@@ -623,7 +838,7 @@ func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHead
 			uniqueRemoved[trimmed] = struct{}{}
 		}
 	}
-	return stopTargets, len(uniqueRemoved), nil
+	return stopTargets, remoteIDs, len(uniqueRemoved), nil
 }
 
 func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surfaceIDs []string) {
@@ -641,9 +856,6 @@ func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surface
 		addSurface(surfaceID)
 	}
 	for surfaceID := range a.surfaceResumeRuntime.recovery {
-		addSurface(surfaceID)
-	}
-	for surfaceID := range a.surfaceResumeRuntime.vscodeResumeNotices {
 		addSurface(surfaceID)
 	}
 	for surfaceID := range a.pendingGlobalRuntimeNotices {
@@ -679,7 +891,6 @@ func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surface
 	}
 	for surfaceID := range surfaceSet {
 		delete(a.surfaceResumeRuntime.recovery, surfaceID)
-		delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
 		a.purgeGlobalRuntimeNoticesLocked(surfaceID)
 	}
 	for key, pending := range a.pendingThreadHistoryReads {

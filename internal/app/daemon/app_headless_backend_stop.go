@@ -66,7 +66,7 @@ func (a *App) allManagedDaemonPIDs() []int {
 		}
 	}
 	for _, inst := range a.service.Instances() {
-		if inst != nil && inst.Managed {
+		if inst != nil && inst.Managed && !a.isRemoteSession(inst.InstanceID) && !a.isRemoteNodeIDValue(inst.NodeID) {
 			addPID(inst.PID)
 		}
 	}
@@ -90,6 +90,9 @@ func (a *App) collectManagedHeadlessForBackendLocked(backend agentproto.Backend)
 
 	for _, inst := range a.service.Instances() {
 		if inst == nil || strings.TrimSpace(inst.InstanceID) == "" {
+			continue
+		}
+		if a.isRemoteSession(inst.InstanceID) || a.isRemoteNodeIDValue(inst.NodeID) {
 			continue
 		}
 		managedProc := a.managedHeadlessRuntime.Processes[inst.InstanceID]
@@ -124,7 +127,7 @@ func (a *App) collectManagedHeadlessForBackendLocked(backend agentproto.Backend)
 	}
 
 	for instanceID, proc := range a.managedHeadlessRuntime.Processes {
-		if proc == nil || seen[instanceID] || proc.PID <= 0 {
+		if proc == nil || seen[instanceID] || proc.PID <= 0 || a.isRemoteSession(instanceID) {
 			continue
 		}
 		procBackend := agentproto.BackendCodex

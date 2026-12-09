@@ -169,6 +169,7 @@ type activeConfigPageRecord struct {
 
 type activePathPickerRecord struct {
 	PickerID        string
+	NodeID          string
 	MessageID       string
 	OwnerUserID     string
 	OwnerFlowID     string

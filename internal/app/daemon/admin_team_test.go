@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,31 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
+
+func installStubBackendsForTeamTest(t *testing.T, app *App, names ...string) {
+	t.Helper()
+	if len(names) == 0 {
+		names = []string{"codex", "claude", "opencode", "agy", "dsh", "node"}
+	}
+	binDir := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	homeDir := evalSymlinkForTest(t, t.TempDir())
+	for _, name := range names {
+		script := "#!/bin/sh\necho \"" + name + " 1.0.0\"\n"
+		if name == "node" {
+			script = "#!/bin/sh\necho \"v22.0.0\"\n"
+		}
+		path := filepath.Join(binDir, name)
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.mu.Lock()
+	app.headlessRuntime.BaseEnv = []string{"HOME=" + homeDir, "PATH=" + binDir}
+	app.mu.Unlock()
+}
 
 func doAdminTeamRequest(app *App, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -50,6 +76,7 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
 	})
+	installStubBackendsForTeamTest(t, app)
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath: configPath,
 		LoadConfig: func() (config.LoadedAppConfig, error) {
@@ -207,6 +234,7 @@ func TestAdminTeamRoleSaveNormalizesAntigravityAlias(t *testing.T) {
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
 	})
+	installStubBackendsForTeamTest(t, app)
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath: configPath,
 		LoadConfig: func() (config.LoadedAppConfig, error) {

@@ -341,25 +341,18 @@ func TestHandleGatewayActionReplacesMenuCardForListHandoffInVSCodeMode(t *testin
 	if len(gateway.operations) != 0 {
 		t.Fatalf("expected no appended gateway operations, got %#v", gateway.operations)
 	}
-	if result.ReplaceCurrentCard.CardTitle != "在线 VS Code 实例" {
+	if result.ReplaceCurrentCard.CardTitle != "切换工作区与会话" {
 		t.Fatalf("unexpected replacement card title: %#v", result.ReplaceCurrentCard)
 	}
 }
 
-func TestHandleGatewayActionReplacesMenuCardForVSCodeListEmptyState(t *testing.T) {
+func TestHandleGatewayActionReplacesMenuCardForListEmptyState(t *testing.T) {
 	gateway := &recordingGateway{}
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{
 		PID:       42,
 		StartedAt: time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC),
 	})
 	app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
-	app.service.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionModeCommand,
-		SurfaceSessionID: "surface-1",
-		ChatID:           "chat-1",
-		ActorUserID:      "user-1",
-		Text:             "/mode vscode",
-	})
 
 	result := handleGatewayActionForTest(context.Background(), app, control.Action{
 		Kind:             control.ActionListInstances,
@@ -376,15 +369,15 @@ func TestHandleGatewayActionReplacesMenuCardForVSCodeListEmptyState(t *testing.T
 	if result == nil || result.ReplaceCurrentCard == nil {
 		t.Fatalf("expected list empty-state to replace current card, got %#v", result)
 	}
-	if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "当前没有在线 VS Code 实例") {
-		t.Fatalf("expected empty-state text in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
+	if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "工作区") {
+		t.Fatalf("expected workspace empty-state text in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
 	}
 	if len(gateway.operations) != 0 {
 		t.Fatalf("expected no appended gateway operations, got %#v", gateway.operations)
 	}
 }
 
-func TestHandleGatewayActionReplacesMenuCardForVSCodeDetachedThreadCommands(t *testing.T) {
+func TestHandleGatewayActionReplacesMenuCardForDetachedThreadCommands(t *testing.T) {
 	tests := []struct {
 		name  string
 		kind  control.ActionKind
@@ -403,13 +396,6 @@ func TestHandleGatewayActionReplacesMenuCardForVSCodeDetachedThreadCommands(t *t
 				StartedAt: time.Date(2026, 4, 19, 10, 1, 0, 0, time.UTC),
 			})
 			app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
-			app.service.ApplySurfaceAction(control.Action{
-				Kind:             control.ActionModeCommand,
-				SurfaceSessionID: "surface-1",
-				ChatID:           "chat-1",
-				ActorUserID:      "user-1",
-				Text:             "/mode vscode",
-			})
 
 			result := handleGatewayActionForTest(context.Background(), app, control.Action{
 				Kind:             tt.kind,
@@ -430,7 +416,7 @@ func TestHandleGatewayActionReplacesMenuCardForVSCodeDetachedThreadCommands(t *t
 			if result.ReplaceCurrentCard.CardTitle == "命令已提交" {
 				t.Fatalf("did not expect %s detached state to fall back to submission anchor, got %#v", tt.text, result.ReplaceCurrentCard)
 			}
-			if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "请先 /list 选择一个 VS Code 实例") {
+			if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "当前还没有可切换的工作区") {
 				t.Fatalf("expected detached %s guidance in replacement card, got %#v", tt.text, result.ReplaceCurrentCard.CardElements)
 			}
 			if len(gateway.operations) != 0 {
@@ -440,20 +426,13 @@ func TestHandleGatewayActionReplacesMenuCardForVSCodeDetachedThreadCommands(t *t
 	}
 }
 
-func TestHandleGatewayActionReplacesVSCodeInstanceSelectionCardForAttachResult(t *testing.T) {
+func TestHandleGatewayActionRejectsLegacyAttachInstanceCardInNormalMode(t *testing.T) {
 	gateway := &recordingGateway{}
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{
 		PID:       42,
 		StartedAt: time.Date(2026, 4, 19, 10, 2, 0, 0, time.UTC),
 	})
 	app.service.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
-	app.service.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionModeCommand,
-		SurfaceSessionID: "surface-1",
-		ChatID:           "chat-1",
-		ActorUserID:      "user-1",
-		Text:             "/mode vscode",
-	})
 	app.service.UpsertInstance(&state.InstanceRecord{
 		InstanceID:    "inst-vscode-1",
 		DisplayName:   "droid",
@@ -473,6 +452,7 @@ func TestHandleGatewayActionReplacesVSCodeInstanceSelectionCardForAttachResult(t
 		MessageID:        "om-vscode-list-1",
 		InstanceID:       "inst-vscode-1",
 		Inbound: &control.ActionInboundMeta{
+			CardCallback:          true,
 			CardDaemonLifecycleID: app.daemonLifecycleID,
 		},
 	})
@@ -480,8 +460,8 @@ func TestHandleGatewayActionReplacesVSCodeInstanceSelectionCardForAttachResult(t
 	if result == nil || result.ReplaceCurrentCard == nil {
 		t.Fatalf("expected attach result to replace current selection card, got %#v", result)
 	}
-	if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "已接管 droid") {
-		t.Fatalf("expected attach success text in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
+	if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "已下线") {
+		t.Fatalf("expected retired attach card text in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
 	}
 	if len(gateway.operations) != 0 {
 		t.Fatalf("expected no appended gateway operations, got %#v", gateway.operations)
@@ -862,7 +842,7 @@ func TestHandleGatewayActionSealsMenuCardForFollowHandoff(t *testing.T) {
 	})
 
 	if result == nil || result.ReplaceCurrentCard == nil {
-		t.Fatalf("expected follow handoff to seal current card, got %#v", result)
+		t.Fatalf("expected follow handoff to return retired inline card, got %#v", result)
 	}
 	if result.ReplaceCurrentCard.CardTitle == "命令已提交" {
 		t.Fatalf("did not expect follow handoff to fall back to submitted-anchor card, got %#v", result.ReplaceCurrentCard)
@@ -870,9 +850,12 @@ func TestHandleGatewayActionSealsMenuCardForFollowHandoff(t *testing.T) {
 	if len(gateway.operations) != 0 {
 		t.Fatalf("expected no appended gateway operations, got %#v", gateway.operations)
 	}
+	if !strings.Contains(operationCardText(*result.ReplaceCurrentCard), "已下线") {
+		t.Fatalf("expected follow retired message in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
+	}
 	snapshot := app.service.SurfaceSnapshot("surface-1")
-	if snapshot == nil || snapshot.Attachment.RouteMode != string(state.RouteModeFollowLocal) || snapshot.Attachment.SelectedThreadID != "thread-1" {
-		t.Fatalf("expected surface to enter follow-local route, got %#v", snapshot)
+	if snapshot == nil || snapshot.Attachment.RouteMode == string(state.RouteModeFollowLocal) {
+		t.Fatalf("expected surface not to enter follow-local route after retirement, got %#v", snapshot)
 	}
 }
 

@@ -80,11 +80,12 @@ func (s *Service) newPathPickerRecord(surface *state.SurfaceConsoleRecord, owner
 	if !ok {
 		return nil, fmt.Errorf("路径选择器模式无效。")
 	}
-	rootPath, err := resolvePathPickerRoot(req.RootPath)
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	rootPath, err := s.resolvePathPickerRootForNode(targetNodeID, req.RootPath)
 	if err != nil {
 		return nil, fmt.Errorf("路径选择器根目录无效：%v", err)
 	}
-	currentPath, selectedPath, err := resolvePathPickerInitialState(rootPath, mode, req.InitialPath)
+	currentPath, selectedPath, err := s.resolvePathPickerInitialStateForNode(targetNodeID, rootPath, mode, req.InitialPath)
 	if err != nil {
 		return nil, fmt.Errorf("路径选择器初始路径无效：%v", err)
 	}
@@ -94,6 +95,7 @@ func (s *Service) newPathPickerRecord(surface *state.SurfaceConsoleRecord, owner
 	}
 	return &activePathPickerRecord{
 		PickerID:        s.pickers.nextPathPickerToken(),
+		NodeID:          targetNodeID,
 		MessageID:       strings.TrimSpace(req.SourceMessageID),
 		OwnerUserID:     strings.TrimSpace(xutil.FirstNonEmpty(ownerUserID, surface.ActorUserID)),
 		OwnerFlowID:     strings.TrimSpace(req.OwnerFlowID),
@@ -131,7 +133,7 @@ func (s *Service) handlePathPickerEnter(surface *state.SurfaceConsoleRecord, pic
 	if blocked != nil {
 		return blocked
 	}
-	resolved, err := resolvePathPickerEntry(record.RootPath, record.CurrentPath, entryName)
+	resolved, err := s.resolvePathPickerEntryForRecord(record, entryName)
 	if err != nil {
 		return s.pathPickerInlineNotice(surface, record, "path_picker_invalid_entry", "目标条目无效", fmt.Sprintf("目标条目无效：%v", err))
 	}
@@ -142,7 +144,7 @@ func (s *Service) handlePathPickerEnter(surface *state.SurfaceConsoleRecord, pic
 	if resolved.kind != pathPickerModeDirectory {
 		return s.pathPickerInlineNotice(surface, record, "path_picker_not_directory", "只能进入目录", "只能进入目录。")
 	}
-	if samePath(record.CurrentPath, resolved.path) {
+	if pathPickerSameForRecord(record, record.CurrentPath, resolved.path) {
 		return mutatePickerAndRebuild(
 			func() {
 				record.DirectoryCursor = -1
@@ -179,7 +181,7 @@ func (s *Service) handlePathPickerUp(surface *state.SurfaceConsoleRecord, picker
 	if blocked != nil {
 		return blocked
 	}
-	if samePath(record.CurrentPath, record.RootPath) {
+	if pathPickerSameForRecord(record, record.CurrentPath, record.RootPath) {
 		return mutatePickerAndRebuild(
 			func() {
 				clearPathPickerStatus(record)
@@ -192,8 +194,11 @@ func (s *Service) handlePathPickerUp(surface *state.SurfaceConsoleRecord, picker
 			},
 		)
 	}
-	parent := filepath.Dir(record.CurrentPath)
-	resolved, err := resolvePathPickerExistingTarget(record.RootPath, parent)
+	parent := pathPickerParentForRecord(record)
+	if parent == "" {
+		parent = filepath.Dir(record.CurrentPath)
+	}
+	resolved, err := s.resolvePathPickerExistingTargetForRecord(record, parent)
 	if err != nil {
 		return s.pathPickerInlineNotice(surface, record, "path_picker_invalid_entry", "无法返回上一级", fmt.Sprintf("无法返回上一级：%v", err))
 	}
@@ -222,7 +227,7 @@ func (s *Service) handlePathPickerSelect(surface *state.SurfaceConsoleRecord, pi
 	if blocked != nil {
 		return blocked
 	}
-	resolved, err := resolvePathPickerEntry(record.RootPath, record.CurrentPath, entryName)
+	resolved, err := s.resolvePathPickerEntryForRecord(record, entryName)
 	if err != nil {
 		return s.pathPickerInlineNotice(surface, record, "path_picker_invalid_entry", "目标条目无效", fmt.Sprintf("目标条目无效：%v", err))
 	}
@@ -293,15 +298,19 @@ func (s *Service) handlePathPickerConfirm(surface *state.SurfaceConsoleRecord, p
 	if blocked != nil {
 		return blocked
 	}
-	selectedPath, err := confirmedPathPickerSelection(record)
+	selectedPath, err := s.confirmedPathPickerSelectionForRecord(record)
 	if err != nil {
 		return s.pathPickerNotice(surface, record, "path_picker_selection_missing", "当前还不能确认", err.Error(), false)
 	}
-	resolved, err := resolvePathPickerExistingTarget(record.RootPath, selectedPath)
+	resolved, err := s.resolvePathPickerExistingTargetForRecord(record, selectedPath)
 	if err != nil {
 		return s.pathPickerNotice(surface, record, "path_picker_invalid_entry", "目标条目无效", fmt.Sprintf("目标条目无效：%v", err), false)
 	}
-	item, allowed := s.filterPathPickerResolvedEntry(surface, record, pathPickerEntryFilterItem(pathPickerEntryNameForPath(selectedPath), resolved), resolved.path)
+	entryLabel := pathPickerEntryNameForPath(selectedPath)
+	if isRemotePathPickerNode(record.NodeID) {
+		entryLabel = xutil.FirstNonEmpty(remotePathBase(selectedPath), entryLabel)
+	}
+	item, allowed := s.filterPathPickerResolvedEntry(surface, record, pathPickerEntryFilterItem(entryLabel, resolved), resolved.path)
 	if !allowed || item.Disabled {
 		return s.pathPickerNotice(surface, record, "path_picker_invalid_entry", "这个条目当前不可用", pathPickerEntryUnavailableText(item), false)
 	}
@@ -345,7 +354,7 @@ func (s *Service) buildPathPickerView(surface *state.SurfaceConsoleRecord, recor
 	if record == nil {
 		return control.FeishuPathPickerView{}, fmt.Errorf("路径选择器不存在")
 	}
-	current, err := resolvePathPickerExistingTarget(record.RootPath, record.CurrentPath)
+	current, err := s.resolvePathPickerExistingTargetForRecord(record, record.CurrentPath)
 	if err != nil {
 		return control.FeishuPathPickerView{}, err
 	}
@@ -365,8 +374,8 @@ func (s *Service) buildPathPickerView(surface *state.SurfaceConsoleRecord, recor
 		NoticeSections: pathPickerStatusNoticeSections(record.StatusTitle, record.StatusText, record.StatusSections, record.StatusFooter),
 		ConfirmLabel:   strings.TrimSpace(xutil.FirstNonEmpty(record.ConfirmLabel, "确认")),
 		CancelLabel:    strings.TrimSpace(xutil.FirstNonEmpty(record.CancelLabel, "取消")),
-		CanGoUp:        !samePath(current.path, record.RootPath),
-		CanConfirm:     canConfirmPathPicker(record),
+		CanGoUp:        !pathPickerSameForRecord(record, current.path, record.RootPath),
+		CanConfirm:     s.canConfirmPathPickerForRecord(record),
 	}
 	entries, err := s.buildPathPickerEntries(surface, record)
 	if err != nil {
@@ -404,6 +413,9 @@ func (s *Service) buildPathPickerView(surface *state.SurfaceConsoleRecord, recor
 }
 
 func (s *Service) buildPathPickerEntries(surface *state.SurfaceConsoleRecord, record *activePathPickerRecord) ([]control.FeishuPathPickerEntry, error) {
+	if record != nil && isRemotePathPickerNode(record.NodeID) {
+		return s.buildRemotePathPickerEntries(surface, record)
+	}
 	dirEntries, err := os.ReadDir(record.CurrentPath)
 	if err != nil {
 		return nil, err
@@ -454,11 +466,11 @@ func pathPickerEntryViewItem(record *activePathPickerRecord, name string, resolv
 	switch resolved.kind {
 	case pathPickerModeDirectory:
 		item.ActionKind = control.PathPickerEntryActionEnter
-		item.Selected = samePath(currentSelectedPath(record), resolved.path)
+		item.Selected = pathPickerSameForRecord(record, currentSelectedPath(record), resolved.path)
 	case pathPickerModeFile:
 		if record != nil && record.Mode == pathPickerModeFile {
 			item.ActionKind = control.PathPickerEntryActionSelect
-			item.Selected = samePath(strings.TrimSpace(record.SelectedPath), resolved.path)
+			item.Selected = pathPickerSameForRecord(record, strings.TrimSpace(record.SelectedPath), resolved.path)
 		} else {
 			item.Disabled = true
 			item.DisabledReason = "当前只可选择目录"
@@ -526,7 +538,7 @@ func (s *Service) pruneExpiredPathPicker(surface *state.SurfaceConsoleRecord) {
 	s.clearSurfacePathPicker(surface)
 }
 
-func confirmedPathPickerSelection(record *activePathPickerRecord) (string, error) {
+func (s *Service) confirmedPathPickerSelectionForRecord(record *activePathPickerRecord) (string, error) {
 	selectedPath := currentSelectedPath(record)
 	if strings.TrimSpace(selectedPath) == "" {
 		switch record.Mode {
@@ -536,7 +548,7 @@ func confirmedPathPickerSelection(record *activePathPickerRecord) (string, error
 			return "", fmt.Errorf("请先选择一个文件。")
 		}
 	}
-	resolved, err := resolvePathPickerExistingTarget(record.RootPath, selectedPath)
+	resolved, err := s.resolvePathPickerExistingTargetForRecord(record, selectedPath)
 	if err != nil {
 		return "", fmt.Errorf("选中的路径已失效：%v", err)
 	}
@@ -551,6 +563,10 @@ func confirmedPathPickerSelection(record *activePathPickerRecord) (string, error
 		}
 	}
 	return resolved.path, nil
+}
+
+func confirmedPathPickerSelection(record *activePathPickerRecord) (string, error) {
+	return (&Service{}).confirmedPathPickerSelectionForRecord(record)
 }
 
 func currentSelectedPath(record *activePathPickerRecord) string {
@@ -645,6 +661,11 @@ func (s *Service) RecordPathPickerMessage(surfaceID, pickerID, messageID string)
 		return
 	}
 	record.MessageID = strings.TrimSpace(messageID)
+}
+
+func (s *Service) canConfirmPathPickerForRecord(record *activePathPickerRecord) bool {
+	_, err := s.confirmedPathPickerSelectionForRecord(record)
+	return err == nil
 }
 
 func canConfirmPathPicker(record *activePathPickerRecord) bool {

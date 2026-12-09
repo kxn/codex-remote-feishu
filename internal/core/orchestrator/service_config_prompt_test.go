@@ -50,14 +50,14 @@ func TestObserveConfigVSCodeDoesNotPersistWorkspaceDefaults(t *testing.T) {
 	if snapshot == nil {
 		t.Fatal("expected surface snapshot")
 	}
-	if snapshot.NextPrompt.BaseModel != "gpt-5.3-codex" || snapshot.NextPrompt.BaseModelSource != "cwd_default" {
-		t.Fatalf("expected vscode snapshot to resolve model from instance cwd defaults, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.BaseModel != "" || snapshot.NextPrompt.BaseModelSource != "unknown" {
+		t.Fatalf("expected headless snapshot not to resolve model from instance cwd defaults, got %#v", snapshot.NextPrompt)
 	}
-	if snapshot.NextPrompt.BaseReasoningEffort != "medium" || snapshot.NextPrompt.BaseReasoningEffortSource != "cwd_default" {
-		t.Fatalf("expected vscode snapshot to resolve effort from instance cwd defaults, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.BaseReasoningEffort != "" || snapshot.NextPrompt.BaseReasoningEffortSource != "unknown" {
+		t.Fatalf("expected headless snapshot not to resolve effort from instance cwd defaults, got %#v", snapshot.NextPrompt)
 	}
-	if snapshot.NextPrompt.EffectiveAccessMode != agentproto.AccessModeConfirm || snapshot.NextPrompt.EffectiveAccessModeSource != "cwd_default" {
-		t.Fatalf("expected vscode snapshot to resolve access from instance cwd defaults, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.EffectiveAccessMode != agentproto.AccessModeFullAccess || snapshot.NextPrompt.EffectiveAccessModeSource != "surface_default" {
+		t.Fatalf("expected headless snapshot to resolve default access mode, got %#v", snapshot.NextPrompt)
 	}
 }
 
@@ -96,8 +96,8 @@ func TestSurfaceSnapshotExposesAttachmentObjectTypeByMode(t *testing.T) {
 	}
 
 	vscodeSnapshot := svc.SurfaceSnapshot("surface-vscode")
-	if vscodeSnapshot == nil || vscodeSnapshot.Attachment.ObjectType != "vscode_instance" {
-		t.Fatalf("expected vscode snapshot attachment type vscode_instance, got %#v", vscodeSnapshot)
+	if vscodeSnapshot == nil || vscodeSnapshot.ProductMode != "normal" || vscodeSnapshot.Attachment.ObjectType != "workspace" {
+		t.Fatalf("expected normalized surface snapshot attachment type workspace, got %#v", vscodeSnapshot)
 	}
 }
 
@@ -1277,23 +1277,14 @@ func TestFollowLocalDiscardsStagedImagesOnRouteModeChange(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.RouteMode != state.RouteModeFollowLocal || surface.SelectedThreadID != "thread-1" {
-		t.Fatalf("expected follow_local to keep thread and switch mode, got selected=%q route=%q", surface.SelectedThreadID, surface.RouteMode)
+	if surface.RouteMode != state.RouteModePinned || surface.SelectedThreadID != "thread-1" {
+		t.Fatalf("expected retired /follow not to mutate route or thread, got selected=%q route=%q", surface.SelectedThreadID, surface.RouteMode)
 	}
-	if _, ok := surface.StagedImages["img-1"]; ok {
-		t.Fatalf("expected staged image to be dropped on /follow route change")
+	if _, ok := surface.StagedImages["img-1"]; !ok {
+		t.Fatalf("expected staged image to remain intact on retired /follow")
 	}
-	var sawDiscard, sawNotice bool
-	for _, event := range events {
-		if event.PendingInput != nil && event.PendingInput.Status == string(state.ImageDiscarded) && event.PendingInput.QueueOff && event.PendingInput.ThumbsDown {
-			sawDiscard = true
-		}
-		if event.Notice != nil && event.Notice.Code == "staged_inputs_discarded_on_route_change" {
-			sawNotice = true
-		}
-	}
-	if !sawDiscard || !sawNotice {
-		t.Fatalf("expected discard notice while switching into follow_local, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected follow_retired notice, got %#v", events)
 	}
 }
 
@@ -1326,11 +1317,11 @@ func TestFollowLocalBlockedByPendingRequest(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "request_pending" {
-		t.Fatalf("expected request gate to block /follow, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected retired /follow notice, got %#v", events)
 	}
 	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModePinned || surface.SelectedThreadID != "thread-1" {
-		t.Fatalf("expected /follow block to keep prior route, got %#v", surface)
+		t.Fatalf("expected retired /follow to keep prior route, got %#v", surface)
 	}
 }
 
@@ -1363,11 +1354,11 @@ func TestFollowLocalBlockedByRequestCapture(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "request_capture_waiting_text" {
-		t.Fatalf("expected capture gate to block /follow, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected retired /follow notice, got %#v", events)
 	}
 	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModePinned || surface.SelectedThreadID != "thread-1" {
-		t.Fatalf("expected /follow block to keep prior route, got %#v", surface)
+		t.Fatalf("expected retired /follow to keep prior route, got %#v", surface)
 	}
 }
 
@@ -1397,11 +1388,11 @@ func TestFollowLocalManualPickBlockedByPendingRequest(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "request_pending" {
-		t.Fatalf("expected pending request gate to freeze manual follow-local rebind, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected retired /follow notice, got %#v", events)
 	}
-	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModeFollowLocal || surface.SelectedThreadID != "thread-2" {
-		t.Fatalf("expected follow-local manual pick to stay put while request gate is active, got %#v", surface)
+	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModePinned || surface.SelectedThreadID != "thread-2" {
+		t.Fatalf("expected retired /follow to keep pinned selection, got %#v", surface)
 	}
 }
 
@@ -1431,11 +1422,11 @@ func TestFollowLocalManualPickBlockedByRequestCapture(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "request_capture_waiting_text" {
-		t.Fatalf("expected request capture gate to freeze manual follow-local rebind, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected retired /follow notice, got %#v", events)
 	}
-	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModeFollowLocal || surface.SelectedThreadID != "thread-2" {
-		t.Fatalf("expected follow-local manual pick to stay put while capture gate is active, got %#v", surface)
+	if surface := svc.root.Surfaces["surface-1"]; surface.RouteMode != state.RouteModePinned || surface.SelectedThreadID != "thread-2" {
+		t.Fatalf("expected retired /follow to keep pinned selection, got %#v", surface)
 	}
 }
 
@@ -1460,8 +1451,8 @@ func TestFollowLocalNormalModeShowsMigrationNotice(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_deprecated_normal" || !strings.Contains(events[0].Notice.Text, "/mode vscode") {
-		t.Fatalf("expected normal-mode /follow migration notice, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_retired" || !strings.Contains(events[0].Notice.Text, "/follow 已下线") {
+		t.Fatalf("expected /follow retired notice, got %#v", events)
 	}
 	surface := svc.root.Surfaces["surface-1"]
 	if surface.RouteMode != state.RouteModeUnbound || surface.SelectedThreadID != "" {

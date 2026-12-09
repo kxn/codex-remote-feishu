@@ -45,6 +45,7 @@ const (
 	ActionGoalCommand                 ActionKind = "surface.command.goal"
 	ActionAutoContinueCommand         ActionKind = "surface.command.auto_continue"
 	ActionModeCommand                 ActionKind = "surface.command.mode"
+	ActionNodeCommand                 ActionKind = "surface.command.node"
 	ActionClaudeProfileCommand        ActionKind = "surface.command.claude_profile"
 	ActionOpenCodeProfileCommand      ActionKind = "surface.command.opencode_profile"
 	ActionAntigravityProfileCommand   ActionKind = "surface.command.antigravity_profile"
@@ -235,6 +236,11 @@ type Snapshot struct {
 	ActorUserID       string
 	ProductMode       string
 	Backend           agentproto.Backend
+	NodeID            string
+	NodeDisplayName   string
+	NodeOnline        bool
+	NodeLockMode      string
+	NodeCompatibility string
 	WorkspaceKey      string
 	RoomWorkspaceKey  string
 	CodexProfileID    string
@@ -592,6 +598,8 @@ type FinalTurnUsage struct {
 type FinalTurnSummary struct {
 	Elapsed              time.Duration
 	ThreadCWD            string
+	NodeID               string
+	IsRemote             bool
 	Usage                *FinalTurnUsage
 	ThreadUsage          *FinalTurnUsage
 	TotalTokensInContext int
@@ -717,4 +725,14 @@ type DaemonCommand struct {
 	RefName                      string
 	BranchName                   string
 	DirectoryName                string
+	NodeID                       string
+	RemoteModelSource            string
+	RemoteLocalProfileName       string
+	RemoteHubProviderID          string
+	RemoteHubModel               string
+	DesiredAccessMode            string
+	DesiredReasoningEffort       string
+	EffectiveAccessMode          string
+	EffectivePlanMode            bool
+	EffectiveReasoningEffort     string
 }

@@ -22,7 +22,9 @@ import (
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
+	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -114,8 +116,22 @@ type App struct {
 	teamRuntime          *TeamRuntime
 	teamPrimaryGatewayFn func(string) string
 
-	nodeHubMu sync.RWMutex
-	nodeHub   *nodehub.Server
+	nodeHubMu            sync.RWMutex
+	nodeHub              *nodehub.Server
+	nodeHubServeCtx      context.Context
+	nodeStoreMu          sync.Mutex
+	nodeStore            *team.Store
+	localFingerprintOnce sync.Once
+	localFingerprint     string
+	remoteSessionsMu     sync.RWMutex
+	remoteSessions       map[string]*remoteSingleChatSession
+	remoteIngress        *remoteSessionIngress
+	singleChatExchangeMu sync.Mutex
+	singleChatExchange   *exchange.LocalCASStore
+	localCapCacheMu      sync.RWMutex
+	localCapCache        *team.NodeCapabilitySummary
+	localCapCachedAt     time.Time
+	remoteDataCache      *remoteSingleChatDataCache
 
 	relayServer *http.Server
 	apiServer   *http.Server
@@ -267,6 +283,8 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		stopProcess:                 relayruntime.TerminateProcess,
 		ingress:                     newIngressPump(),
 		relayConnections:            map[string]*relayConnectionState{},
+		remoteSessions:              map[string]*remoteSingleChatSession{},
+		remoteDataCache:             newRemoteSingleChatDataCache(),
 		adminAuth:                   authManager,
 		webPreviewGrants:            map[string]*previewGrantRecord{},
 		shutdownGracePeriod:         5 * time.Second,
@@ -280,6 +298,9 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		commandAnchorRecallDelay:    8 * time.Second,
 	}
 	app.service.SetPrimaryBotPermissionChecker(app)
+	app.service.SetNodeCatalogProvider(daemonNodeCatalogProvider{app: app})
+	app.service.SetRemoteDirectoryLister(daemonRemoteDirectoryLister{app: app})
+	app.service.SetRemoteWorkspaceCatalogProvider(daemonRemoteWorkspaceCatalogProvider{app: app})
 	app.projector.SetSnapshotBinary(formatStatusSnapshotBinary(serverIdentity))
 	app.projector.SetMenuHomeVersion(serverIdentity.Version)
 	app.upgradeRuntime.Lookup = app.defaultReleaseLookup
@@ -291,7 +312,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		OnCommandAck: app.enqueueCommandAck,
 		OnDisconnect: app.enqueueDisconnect,
 	})
-	app.sendAgentCommand = app.relay.SendCommand
+	app.sendAgentCommand = app.dispatchAgentCommand
 	app.relay.SetServerIdentity(serverIdentity)
 
 	relayMux := http.NewServeMux()
@@ -375,6 +396,7 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	a.syncSurfaceResumeStateLocked(nil)
 	a.mu.Unlock()
 	a.configureModelCardStore(cfg.Paths.StateDir)
+	a.syncSingleChatDefaultsFromConfig()
 	a.reconcileProfileCatalogMigration()
 	if tr := a.activeTeamRuntime(); tr != nil && tr.Store != nil {
 		if err := a.reconcileBoundTeamRoleGateways(context.Background(), tr.Store); err != nil {
@@ -539,6 +561,14 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}()
 	}
+	a.nodeHubMu.Lock()
+	a.nodeHubServeCtx = ctx
+	a.nodeHubMu.Unlock()
+	defer func() {
+		a.nodeHubMu.Lock()
+		a.nodeHubServeCtx = nil
+		a.nodeHubMu.Unlock()
+	}()
 	if nh := a.activeNodeHub(); nh != nil {
 		go func() {
 			if err := nh.Serve(ctx); err != nil && err != http.ErrServerClosed {

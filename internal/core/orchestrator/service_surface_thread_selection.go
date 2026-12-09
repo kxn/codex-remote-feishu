@@ -103,91 +103,52 @@ func (s *Service) buildThreadSelectionModel(surface *state.SurfaceConsoleRecord,
 }
 
 func (s *Service) buildThreadSelectionModelAtCursor(surface *state.SurfaceConsoleRecord, mode threadSelectionDisplayMode, page, cursor int) (*control.FeishuThreadSelectionView, []eventcontract.Event) {
-	if s.surfaceIsVSCode(surface) && strings.TrimSpace(surface.AttachedInstanceID) == "" {
-		return nil, notice(surface, "not_attached_vscode", "vscode 模式下请先 /list 选择一个 VS Code 实例，再使用 /use 或 /useall。")
-	}
+	_ = cursor
 	model := &control.FeishuThreadSelectionView{}
-	if s.surfaceIsVSCode(surface) {
-		views := s.scopedMergedThreadViews(surface)
+	attached := surface != nil && strings.TrimSpace(surface.AttachedInstanceID) != ""
+	if !attached || mode == threadSelectionDisplayAll || mode == threadSelectionDisplayAllExpanded {
+		if workspaceKey := s.surfaceCurrentWorkspaceKey(surface); workspaceKey != "" {
+			model.CurrentWorkspace = &control.FeishuThreadSelectionWorkspaceContext{
+				WorkspaceKey:   workspaceKey,
+				WorkspaceLabel: workspaceSelectionLabel(workspaceKey),
+				AgeText:        humanizeRelativeTime(s.now(), threadViewsLatestUsedAt(s.scopedMergedThreadViews(surface))),
+			}
+		}
+		views := s.threadViewsVisibleInNormalList(surface, s.mergedThreadViews(surface))
+		if mode == threadSelectionDisplayAllExpanded {
+			model.Mode = control.FeishuThreadSelectionNormalGlobalAll
+		} else {
+			model.Mode = control.FeishuThreadSelectionNormalGlobalRecent
+		}
+		currentWorkspaceKey := ""
+		currentThreadID := ""
+		if model.CurrentWorkspace != nil {
+			currentWorkspaceKey = strings.TrimSpace(model.CurrentWorkspace.WorkspaceKey)
+		}
 		if surface != nil {
-			if inst := s.root.Instances[strings.TrimSpace(surface.AttachedInstanceID)]; inst != nil {
-				model.CurrentInstance = &control.FeishuThreadSelectionInstanceContext{
-					Label:  instanceSelectionLabel(inst),
-					Status: s.vscodeInstanceSurfaceStatus(surface, inst),
-				}
-			}
+			currentThreadID = strings.TrimSpace(surface.SelectedThreadID)
 		}
-		switch mode {
-		case threadSelectionDisplayScopedAll:
-			model.Mode = control.FeishuThreadSelectionVSCodeScopedAll
-		case threadSelectionDisplayAll, threadSelectionDisplayAllExpanded:
-			model.Mode = control.FeishuThreadSelectionVSCodeAll
-		default:
-			model.Mode = control.FeishuThreadSelectionVSCodeRecent
-		}
-		selectedViews := views
-		model.Page = 1
-		model.TotalPages = 1
-		switch model.Mode {
-		case control.FeishuThreadSelectionVSCodeRecent:
-			model.RecentLimit = vscodeRecentThreadSelectionLimit
-			if len(selectedViews) > vscodeRecentThreadSelectionLimit {
-				selectedViews = selectedViews[:vscodeRecentThreadSelectionLimit]
-			}
-		default:
-			model.RecentLimit = vscodeRecentThreadSelectionLimit
-		}
-		model.Cursor = xutil.MaxInt(cursor, 0)
-		model.PageSize = len(selectedViews)
-		for _, view := range selectedViews {
-			model.Entries = append(model.Entries, s.threadSelectionViewEntry(surface, view, false))
+		model.PageSize = threadWorkspaceGroupPageSize
+		groupedViews := paginateThreadSelectionWorkspaceGroups(views, currentWorkspaceKey, currentThreadID, page, threadWorkspaceGroupPageSize, threadWorkspaceGroupPreviewSize)
+		model.Page = groupedViews.Page
+		model.TotalPages = groupedViews.TotalPages
+		for _, view := range groupedViews.Entries {
+			model.Entries = append(model.Entries, s.threadSelectionViewEntry(surface, view, true))
 		}
 	} else {
-		attached := surface != nil && strings.TrimSpace(surface.AttachedInstanceID) != ""
-		if !attached || mode == threadSelectionDisplayAll || mode == threadSelectionDisplayAllExpanded {
-			if workspaceKey := s.surfaceCurrentWorkspaceKey(surface); workspaceKey != "" {
-				model.CurrentWorkspace = &control.FeishuThreadSelectionWorkspaceContext{
-					WorkspaceKey:   workspaceKey,
-					WorkspaceLabel: workspaceSelectionLabel(workspaceKey),
-					AgeText:        humanizeRelativeTime(s.now(), threadViewsLatestUsedAt(s.scopedMergedThreadViews(surface))),
-				}
-			}
-			views := s.threadViewsVisibleInNormalList(surface, s.mergedThreadViews(surface))
-			if mode == threadSelectionDisplayAllExpanded {
-				model.Mode = control.FeishuThreadSelectionNormalGlobalAll
-			} else {
-				model.Mode = control.FeishuThreadSelectionNormalGlobalRecent
-			}
-			currentWorkspaceKey := ""
-			currentThreadID := ""
-			if model.CurrentWorkspace != nil {
-				currentWorkspaceKey = strings.TrimSpace(model.CurrentWorkspace.WorkspaceKey)
-			}
-			if surface != nil {
-				currentThreadID = strings.TrimSpace(surface.SelectedThreadID)
-			}
-			model.PageSize = threadWorkspaceGroupPageSize
-			groupedViews := paginateThreadSelectionWorkspaceGroups(views, currentWorkspaceKey, currentThreadID, page, threadWorkspaceGroupPageSize, threadWorkspaceGroupPreviewSize)
-			model.Page = groupedViews.Page
-			model.TotalPages = groupedViews.TotalPages
-			for _, view := range groupedViews.Entries {
-				model.Entries = append(model.Entries, s.threadSelectionViewEntry(surface, view, true))
-			}
+		views := s.scopedMergedThreadViews(surface)
+		if mode == threadSelectionDisplayScopedAll {
+			model.Mode = control.FeishuThreadSelectionNormalScopedAll
 		} else {
-			views := s.scopedMergedThreadViews(surface)
-			if mode == threadSelectionDisplayScopedAll {
-				model.Mode = control.FeishuThreadSelectionNormalScopedAll
-			} else {
-				model.Mode = control.FeishuThreadSelectionNormalScopedRecent
-			}
-			page, totalPages := paginatePage(page, len(views), threadSelectionPageSize)
-			start, end := pageBounds(page, threadSelectionPageSize, len(views))
-			model.Page = page
-			model.PageSize = threadSelectionPageSize
-			model.TotalPages = totalPages
-			for _, view := range views[start:end] {
-				model.Entries = append(model.Entries, s.threadSelectionViewEntry(surface, view, false))
-			}
+			model.Mode = control.FeishuThreadSelectionNormalScopedRecent
+		}
+		page, totalPages := paginatePage(page, len(views), threadSelectionPageSize)
+		start, end := pageBounds(page, threadSelectionPageSize, len(views))
+		model.Page = page
+		model.PageSize = threadSelectionPageSize
+		model.TotalPages = totalPages
+		for _, view := range views[start:end] {
+			model.Entries = append(model.Entries, s.threadSelectionViewEntry(surface, view, false))
 		}
 	}
 	if len(model.Entries) == 0 {
@@ -195,9 +156,6 @@ func (s *Service) buildThreadSelectionModelAtCursor(surface *state.SurfaceConsol
 			if model.CurrentWorkspace != nil {
 				return model, nil
 			}
-		}
-		if s.surfaceIsVSCode(surface) && strings.TrimSpace(surface.AttachedInstanceID) != "" {
-			return nil, notice(surface, "no_visible_threads", "当前接管的 VS Code 实例还没有已知会话。请先在 VS Code 里实际操作一次会话，再重试。")
 		}
 		if workspaceKey := s.threadSelectionWorkspaceScope(surface); workspaceKey != "" {
 			return nil, notice(surface, "no_visible_threads", fmt.Sprintf("当前工作区 %s 还没有可恢复会话。你可以直接发送文本开启新会话（或 /new 先进入待命），发送 /useall 查看其他 workspace 的会话，或先 /list 切换工作区。", workspaceKey))
@@ -336,17 +294,8 @@ func (s *Service) threadSelectionViewEntry(surface *state.SurfaceConsoleRecord, 
 }
 
 func (s *Service) threadSelectionSummary(surface *state.SurfaceConsoleRecord, view *mergedThreadView) string {
-	if s.surfaceIsVSCode(surface) && strings.TrimSpace(surface.AttachedInstanceID) != "" {
-		return vscodeThreadSelectionDropdownLabel(view)
-	}
+	_ = surface
 	return threadSelectionButtonLabel(view.Thread)
-}
-
-func vscodeThreadSelectionDropdownLabel(view *mergedThreadView) string {
-	if view == nil {
-		return ""
-	}
-	return displayThreadTitle(view.Inst, view.Thread)
 }
 
 func (s *Service) vscodeInstanceSurfaceStatus(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) string {
@@ -537,32 +486,6 @@ func (s *Service) tryAutoResumeManagedHeadlessTarget(surface *state.SurfaceConso
 	}
 }
 
-func (s *Service) TryAutoResumeVSCodeSurface(surfaceID, instanceID string) ([]eventcontract.Event, SurfaceResumeResult) {
-	surface := s.root.Surfaces[strings.TrimSpace(surfaceID)]
-	if surface == nil {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusSkipped}
-	}
-	if !s.surfaceIsVSCode(surface) {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusSkipped}
-	}
-	if surface.Abandoning || strings.TrimSpace(surface.AttachedInstanceID) != "" || surface.PendingHeadless != nil {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusSkipped}
-	}
-
-	instanceID = strings.TrimSpace(instanceID)
-	if instanceID == "" {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusSkipped}
-	}
-	inst := s.root.Instances[instanceID]
-	if inst == nil || !inst.Online || !isVSCodeInstance(inst) || state.EffectiveInstanceBackend(inst) != agentproto.BackendCodex {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusWaiting}
-	}
-	if owner := s.instanceClaimSurface(instanceID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
-		return nil, SurfaceResumeResult{Status: SurfaceResumeStatusFailed, FailureCode: "instance_busy"}
-	}
-	return s.attachInstanceWithMode(surface, instanceID, attachInstanceModeSurfaceResume), SurfaceResumeResult{Status: SurfaceResumeStatusInstanceAttached}
-}
-
 func (s *Service) headlessRestoreView(surface *state.SurfaceConsoleRecord, attempt SurfaceResumeAttempt) *mergedThreadView {
 	threadID := strings.TrimSpace(attempt.ThreadID)
 	if threadID == "" {
@@ -649,28 +572,4 @@ func genericHeadlessRestoreFailureNotice(code string) *control.Notice {
 
 func NoticeForSurfaceResumeFailure(code string) *control.Notice {
 	return surfaceResumeFailureNotice(code)
-}
-
-func vscodeSurfaceResumeFailureNotice(code string) *control.Notice {
-	switch strings.TrimSpace(code) {
-	case "instance_busy":
-		notice := globalRuntimeNotice(control.NoticeDeliveryFamilyVSCodeResume, "surface_resume_instance_busy", "恢复失败", "之前的 VS Code 实例当前已被其他飞书会话接管，暂时无法恢复。请稍后重试，或发送 /list 重新选择实例。")
-		return &notice
-	default:
-		notice := globalRuntimeNotice(control.NoticeDeliveryFamilyVSCodeResume, "surface_resume_instance_not_found", "恢复失败", "暂时无法恢复到之前的 VS Code 实例。请稍后重试，或发送 /list 重新选择实例。")
-		return &notice
-	}
-}
-
-func NoticeForVSCodeSurfaceResumeFailure(code string) *control.Notice {
-	return vscodeSurfaceResumeFailureNotice(code)
-}
-
-func NoticeForVSCodeOpenPrompt(hadPreviousInstance bool) *control.Notice {
-	if hadPreviousInstance {
-		notice := globalRuntimeNotice(control.NoticeDeliveryFamilyVSCodeOpenPrompt, "surface_resume_open_vscode", "请先打开 VS Code", "还没有找到之前的 VS Code 实例。请先打开 VS Code 中的 Codex，然后再回来使用。")
-		return &notice
-	}
-	notice := globalRuntimeNotice(control.NoticeDeliveryFamilyVSCodeOpenPrompt, "vscode_open_required", "请先打开 VS Code", "当前还没有可用的 VS Code 实例。请先打开 VS Code 中的 Codex，然后再回来使用。")
-	return &notice
 }

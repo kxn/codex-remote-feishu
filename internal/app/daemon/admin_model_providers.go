@@ -775,6 +775,9 @@ func (a *App) collectIdleProviderTargetsLocked(affected map[agentproto.Backend]m
 		if inst == nil || strings.TrimSpace(inst.InstanceID) == "" {
 			continue
 		}
+		if a.isRemoteSession(inst.InstanceID) || a.isRemoteNodeIDValue(inst.NodeID) {
+			continue
+		}
 		managedProc := a.managedHeadlessRuntime.Processes[inst.InstanceID]
 		if !inst.Managed && managedProc == nil {
 			continue

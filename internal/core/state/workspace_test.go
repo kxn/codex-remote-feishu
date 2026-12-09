@@ -126,3 +126,64 @@ func TestShouldResolveWorkspacePathOnHostWindowsRecognizesExtendedPrefixes(t *te
 		}
 	}
 }
+
+func TestRemoteWorkspaceKeyPreservesCrossOSPathsAndSkipsHostResolution(t *testing.T) {
+	if nodeID, rp, ok := ParseRemoteWorkspaceKey(`node:win-01|D:\repos\my-app\`); !ok || nodeID != "win-01" || rp != `D:\repos\my-app\` {
+		t.Fatalf("unexpected ParseRemoteWorkspaceKey result: node=%q path=%q ok=%v", nodeID, rp, ok)
+	}
+	if _, _, ok := ParseRemoteWorkspaceKey("node:local|/tmp/local"); ok {
+		t.Fatal("expected node:local prefix not to parse as remote")
+	}
+
+	winKey := NormalizeWorkspaceKey(`node:win-01|D:\repos\my-app\`)
+	if winKey != "node:win-01|D:/repos/my-app" {
+		t.Fatalf("NormalizeWorkspaceKey remote windows = %q, want node:win-01|D:/repos/my-app", winKey)
+	}
+	if got := ResolveWorkspaceClaimKey(`node:win-01|D:\repos\my-app\`); got != "node:win-01|D:/repos/my-app" {
+		t.Fatalf("ResolveWorkspaceClaimKey remote windows = %q, want node:win-01|D:/repos/my-app", got)
+	}
+	if ShouldResolveWorkspacePathOnHost("linux", winKey) || ShouldResolveWorkspacePathOnHost("windows", winKey) {
+		t.Fatal("remote workspace key must never resolve on host filesystem")
+	}
+	resolved, err := ResolveWorkspaceRootOnHost(`node:mac-01|/Users/demo/project/../app/`)
+	if err != nil || resolved != "node:mac-01|/Users/demo/app" {
+		t.Fatalf("ResolveWorkspaceRootOnHost remote = (%q, %v), want node:mac-01|/Users/demo/app", resolved, err)
+	}
+	if short := WorkspaceShortName(winKey); short != "my-app" {
+		t.Fatalf("WorkspaceShortName(remote) = %q, want my-app", short)
+	}
+}
+
+func TestInstanceNodeIDAndIsRemote(t *testing.T) {
+	if got := InstanceNodeID(nil); got != teamLocalNodeID {
+		t.Fatalf("InstanceNodeID(nil) = %q, want %q", got, teamLocalNodeID)
+	}
+	if InstanceIsRemote(nil) {
+		t.Fatal("InstanceIsRemote(nil) = true, want false")
+	}
+
+	localInst := &InstanceRecord{InstanceID: "loc-1", WorkspaceKey: "/tmp/ws", WorkspaceRoot: "/tmp/ws"}
+	if got := InstanceNodeID(localInst); got != teamLocalNodeID || InstanceIsRemote(localInst) {
+		t.Fatalf("local inst = (%q, remote=%v), want (%q, false)", got, InstanceIsRemote(localInst), teamLocalNodeID)
+	}
+
+	localNodeField := &InstanceRecord{InstanceID: "loc-2", NodeID: "local"}
+	if got := InstanceNodeID(localNodeField); got != teamLocalNodeID || InstanceIsRemote(localNodeField) {
+		t.Fatalf("local node field inst = (%q, remote=%v), want (%q, false)", got, InstanceIsRemote(localNodeField), teamLocalNodeID)
+	}
+
+	byNodeID := &InstanceRecord{InstanceID: "rem-1", NodeID: "mac-01", WorkspaceRoot: "/Users/demo/app"}
+	if got := InstanceNodeID(byNodeID); got != "mac-01" || !InstanceIsRemote(byNodeID) {
+		t.Fatalf("byNodeID = (%q, remote=%v), want (mac-01, true)", got, InstanceIsRemote(byNodeID))
+	}
+
+	byKey := &InstanceRecord{InstanceID: "rem-2", WorkspaceKey: "node:win-02|C:/work/repo", WorkspaceRoot: `C:\work\repo`}
+	if got := InstanceNodeID(byKey); got != "win-02" || !InstanceIsRemote(byKey) {
+		t.Fatalf("byKey = (%q, remote=%v), want (win-02, true)", got, InstanceIsRemote(byKey))
+	}
+
+	byRoot := &InstanceRecord{InstanceID: "rem-3", WorkspaceRoot: "node:edge-3|/srv/app"}
+	if got := InstanceNodeID(byRoot); got != "edge-3" || !InstanceIsRemote(byRoot) {
+		t.Fatalf("byRoot = (%q, remote=%v), want (edge-3, true)", got, InstanceIsRemote(byRoot))
+	}
+}

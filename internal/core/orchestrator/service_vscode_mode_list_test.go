@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -74,13 +73,16 @@ func TestVSCodeModeListFiltersOutHeadlessInstances(t *testing.T) {
 		Managed:       true,
 		Online:        true,
 	})
-	svc.ApplySurfaceAction(control.Action{
+	modeEvents := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		Text:             "/mode vscode",
 	})
+	if len(modeEvents) != 1 || modeEvents[0].Notice == nil || modeEvents[0].Notice.Code != "mode_vscode_retired" {
+		t.Fatalf("expected /mode vscode to fail closed as retired, got %#v", modeEvents)
+	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionListInstances,
@@ -90,18 +92,17 @@ func TestVSCodeModeListFiltersOutHeadlessInstances(t *testing.T) {
 	})
 
 	if len(events) != 1 {
-		t.Fatalf("expected one selection prompt, got %#v", events)
+		t.Fatalf("expected one target picker event, got %#v", events)
 	}
-	view := selectionViewFromEvent(t, events[0])
-	ctx := selectionContextFromEvent(t, events[0])
-	if view.Instance == nil || ctx.Title != "在线 VS Code 实例" || ctx.Layout != "vscode_instance_list" {
-		t.Fatalf("expected vscode attach selection view metadata, got view=%#v ctx=%#v", view, ctx)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceList {
+		t.Fatalf("expected /list picker source, got %#v", view)
 	}
-	if len(view.Instance.Entries) != 1 || view.Instance.Entries[0].InstanceID != "inst-vscode-1" {
-		t.Fatalf("expected only vscode instance in list view, got %#v", view.Instance.Entries)
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/droid"); !ok {
+		t.Fatalf("expected /data/dl/droid workspace option, got %#v", view.WorkspaceOptions)
 	}
-	if view.Instance.Entries[0].MetaText != "等待 VS Code 焦点" {
-		t.Fatalf("expected vscode instance view to show compact waiting meta, got %#v", view.Instance.Entries[0])
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/runtime/headless"); !ok {
+		t.Fatalf("expected headless workspace option, got %#v", view.WorkspaceOptions)
 	}
 }
 
@@ -172,30 +173,23 @@ func TestVSCodeModeListShowsCurrentInstanceSummaryAndFocusSortedCandidates(t *te
 	})
 
 	if len(events) != 1 {
-		t.Fatalf("expected one selection prompt, got %#v", events)
+		t.Fatalf("expected one target picker event, got %#v", events)
 	}
-	view := selectionViewFromEvent(t, events[0])
-	ctx := selectionContextFromEvent(t, events[0])
-	if view.Instance == nil || ctx.Layout != "vscode_instance_list" || ctx.ContextTitle != "当前实例" {
-		t.Fatalf("unexpected vscode instance view metadata: view=%#v ctx=%#v", view, ctx)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceList || view.SelectedWorkspaceKey != "/data/dl/droid" {
+		t.Fatalf("expected headless /list picker rooted at current workspace, got %#v", view)
 	}
-	if !strings.Contains(ctx.ContextText, "droid · 当前跟随中") || !strings.Contains(ctx.ContextText, "换实例才用 /list") {
-		t.Fatalf("expected current instance summary, got %#v", ctx.ContextText)
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/droid"); !ok {
+		t.Fatalf("expected current workspace option in picker, got %#v", view.WorkspaceOptions)
 	}
-	if view.Instance.Current == nil || !strings.Contains(view.Instance.Current.ContextText, "droid · 当前跟随中") {
-		t.Fatalf("expected current instance summary in structured view, got %#v", view.Instance.Current)
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/web"); !ok {
+		t.Fatalf("expected web workspace option in picker, got %#v", view.WorkspaceOptions)
 	}
-	if len(view.Instance.Entries) != 3 {
-		t.Fatalf("expected current instance to be summarized instead of listed, got %#v", view.Instance.Entries)
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/admin"); !ok {
+		t.Fatalf("expected admin workspace option in picker, got %#v", view.WorkspaceOptions)
 	}
-	if view.Instance.Entries[0].InstanceID != "inst-focus" || view.Instance.Entries[0].ButtonLabel != "切换" || view.Instance.Entries[0].MetaText != "2分前 · 当前焦点可跟随" {
-		t.Fatalf("expected focused candidate first, got %#v", view.Instance.Entries[0])
-	}
-	if view.Instance.Entries[1].InstanceID != "inst-wait" || view.Instance.Entries[1].MetaText != "1小时前 · 等待 VS Code 焦点" {
-		t.Fatalf("expected waiting candidate after focused one, got %#v", view.Instance.Entries[1])
-	}
-	if view.Instance.Entries[2].InstanceID != "inst-busy" || !view.Instance.Entries[2].Disabled || view.Instance.Entries[2].MetaText != "30分前 · 当前被其他飞书会话接管" {
-		t.Fatalf("expected busy instance in unavailable section, got %#v", view.Instance.Entries[2])
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/ops"); ok {
+		t.Fatalf("expected busy workspace option to be filtered out, got %#v", view.WorkspaceOptions)
 	}
 }
 
@@ -239,16 +233,13 @@ func TestVSCodeModeListBuildsStructuredInstanceSelectionView(t *testing.T) {
 	})
 
 	if len(events) != 1 {
-		t.Fatalf("expected one selection view, got %#v", events)
+		t.Fatalf("expected one target picker event, got %#v", events)
 	}
-	view := selectionViewFromEvent(t, events[0])
-	if view.Instance == nil {
-		t.Fatalf("expected structured instance selection view, got %#v", view)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceList || view.SelectedWorkspaceKey != "/data/dl/droid" {
+		t.Fatalf("expected headless /list target picker view, got %#v", view)
 	}
-	if view.Instance.Current == nil || !strings.Contains(view.Instance.Current.ContextText, "droid · 当前跟随中") {
-		t.Fatalf("expected current instance summary in structured view, got %#v", view.Instance.Current)
-	}
-	if len(view.Instance.Entries) != 1 || view.Instance.Entries[0].InstanceID != "inst-focus" {
-		t.Fatalf("expected only non-current candidates in structured view, got %#v", view.Instance.Entries)
+	if len(view.WorkspaceOptions) != 2 {
+		t.Fatalf("expected 2 workspace options in target picker, got %#v", view.WorkspaceOptions)
 	}
 }

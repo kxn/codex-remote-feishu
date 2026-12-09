@@ -63,6 +63,25 @@ func (s *Service) buildConfigCommandViewState(
 	view.Config.PlanModeOverrideSet = summary.PlanModeOverrideSet
 	view.Config.PlanModeUsesLocalRequested = summary.PlanModeUsesLocalRequested
 	switch flow.CommandID {
+	case control.FeishuCommandMode:
+		options, filtered, nodeSummary, emptyWarn := s.modeCommandOptionsForSurface(surface)
+		if filtered {
+			view.Config.FormOptions = options
+			view.Config.OverrideValue = "node_backends_filtered"
+		}
+		view.Config.OverrideExtraValue = nodeSummary
+		if emptyWarn != "" && strings.TrimSpace(view.Config.StatusText) == "" {
+			view.Config.StatusKind = "warning"
+			view.Config.StatusText = emptyWarn
+		}
+	case control.FeishuCommandNode:
+		view.Config.FormOptions = s.nodeCommandOptions()
+		lockLabel, backendsLabel := s.nodeLockModeSummary(surface)
+		view.Config.OverrideValue = lockLabel
+		view.Config.OverrideExtraValue = backendsLabel
+		if strings.TrimSpace(view.Config.FormDefaultValue) == "" {
+			view.Config.FormDefaultValue = s.surfaceTargetNodeID(surface)
+		}
 	case control.FeishuCommandCodexProfile:
 		view.Config.FormOptions = s.codexProfileCommandOptions(true)
 		view.Config.FormPagination = true
@@ -200,6 +219,8 @@ func (s *Service) resolveConfigFlowValue(
 	case control.FeishuConfigFlowValueSurfaceProductMode:
 		normalized := control.NormalizeCatalogContext(ctx)
 		return state.SurfaceModeAlias(state.ProductMode(normalized.ProductMode), normalized.Backend)
+	case control.FeishuConfigFlowValueSurfaceNodeID:
+		return s.surfaceTargetNodeID(surface)
 	case control.FeishuConfigFlowValueSurfaceCodexProfile:
 		if surface != nil {
 			return s.surfaceCodexProfileID(surface)

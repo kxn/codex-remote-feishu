@@ -33,14 +33,14 @@ func TestResolveFeishuCommandDisplayGroupDefaultsToCodexNormalHelpProjection(t *
 	}
 }
 
-func TestResolveFeishuCommandDisplayGroupSupportsVSCodeHelpProjection(t *testing.T) {
+func TestResolveFeishuCommandDisplayGroupNormalizesLegacyVSCodeToNormalHelpProjection(t *testing.T) {
 	resolved := ResolveFeishuCommandDisplayGroup(FeishuCommandGroupSwitchTarget, false, CatalogContext{
 		ProductMode: "vscode",
 	})
 	got := resolvedDisplayCommands(resolved)
-	want := []string{"/list", "/use", "/useall", "/detach", "/follow"}
+	want := []string{"/workspace", "/workspace list", "/workspace new", "/workspace new dir", "/workspace new git", "/workspace new worktree", "/workspace detach"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode help switch_target commands = %#v, want %#v", got, want)
+		t.Fatalf("normalized switch_target commands = %#v, want %#v", got, want)
 	}
 }
 
@@ -53,12 +53,12 @@ func TestResolveFeishuCommandDisplayGroupSupportsMenuStageProjection(t *testing.
 		t.Fatalf("normal working menu commands = %#v, want %#v", got, want)
 	}
 
-	vscodeWorking := ResolveFeishuCommandDisplayGroup(FeishuCommandGroupCurrentWork, true, CatalogContext{
+	legacyVSCode := ResolveFeishuCommandDisplayGroup(FeishuCommandGroupCurrentWork, true, CatalogContext{
 		ProductMode: "vscode",
-		MenuStage:   string(FeishuCommandMenuStageVSCodeWorking),
+		MenuStage:   string(FeishuCommandMenuStageNormalWorking),
 	})
-	if got, want := resolvedDisplayCommands(vscodeWorking), []string{"/stop", "/compact", "/steerall", "/status"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode working menu commands = %#v, want %#v", got, want)
+	if got, want := resolvedDisplayCommands(legacyVSCode), []string{"/stop", "/compact", "/steerall", "/new", "/status"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("legacy vscode menu commands = %#v, want %#v", got, want)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestResolveFeishuCommandDisplayGroupAppliesClaudeSupportProfile(t *testing.
 		Backend:     agentproto.BackendClaude,
 		ProductMode: "normal",
 	})
-	if got, want := resolvedDisplayCommands(sendSettings), []string{"/mode", "/reasoning", "/access", "/plan", "/verbose", "/claudeprofile"}; !reflect.DeepEqual(got, want) {
+	if got, want := resolvedDisplayCommands(sendSettings), []string{"/mode", "/node", "/reasoning", "/access", "/plan", "/verbose", "/claudeprofile"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("claude send_settings help commands = %#v, want %#v", got, want)
 	}
 
@@ -115,10 +115,9 @@ func TestResolveFeishuCommandDisplayFamilySupportsMenuStageProjection(t *testing
 	}{
 		{name: "follow hidden when detached", familyID: FeishuCommandFollow, productMode: "vscode", menuStage: string(FeishuCommandMenuStageDetached), wantVisible: false},
 		{name: "follow hidden in normal mode", familyID: FeishuCommandFollow, productMode: "normal", menuStage: string(FeishuCommandMenuStageNormalWorking), wantVisible: false},
-		{name: "follow visible in vscode working", familyID: FeishuCommandFollow, productMode: "vscode", menuStage: string(FeishuCommandMenuStageVSCodeWorking), wantVisible: true},
+		{name: "follow stays hidden in legacy vscode", familyID: FeishuCommandFollow, productMode: "vscode", menuStage: string(FeishuCommandMenuStageNormalWorking), wantVisible: false},
 		{name: "new hidden when detached", familyID: FeishuCommandNew, productMode: "normal", menuStage: string(FeishuCommandMenuStageDetached), wantVisible: false},
 		{name: "new visible in normal working", familyID: FeishuCommandNew, productMode: "normal", menuStage: string(FeishuCommandMenuStageNormalWorking), wantVisible: true},
-		{name: "new hidden in vscode working", familyID: FeishuCommandNew, productMode: "vscode", menuStage: string(FeishuCommandMenuStageVSCodeWorking), wantVisible: false},
 		{name: "status stays visible for unknown stage", familyID: FeishuCommandStatus, productMode: "normal", menuStage: "unknown-stage", wantVisible: true},
 		{name: "follow stays hidden for unknown stage", familyID: FeishuCommandFollow, productMode: "vscode", menuStage: "unknown-stage", wantVisible: false},
 	}
@@ -162,21 +161,23 @@ func TestResolveFeishuCommandDisplayProfileTracksModeSpecificFamilies(t *testing
 		t.Fatalf("codex visible common_tools families = %#v, want %#v", got, want)
 	}
 
-	vscode := ResolveFeishuCommandDisplayProfileForContext(CatalogContext{ProductMode: "vscode"})
-	if got, want := vscode.VisibleFamiliesForGroup(FeishuCommandGroupSwitchTarget), []string{
-		FeishuCommandList,
-		FeishuCommandUse,
-		FeishuCommandUseAll,
-		FeishuCommandDetach,
-		FeishuCommandFollow,
+	legacyVSCode := ResolveFeishuCommandDisplayProfileForContext(CatalogContext{ProductMode: "vscode"})
+	if got, want := legacyVSCode.VisibleFamiliesForGroup(FeishuCommandGroupSwitchTarget), []string{
+		FeishuCommandWorkspace,
+		FeishuCommandWorkspaceList,
+		FeishuCommandWorkspaceNew,
+		FeishuCommandWorkspaceNewDir,
+		FeishuCommandWorkspaceNewGit,
+		FeishuCommandWorkspaceNewWorktree,
+		FeishuCommandWorkspaceDetach,
 	}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode visible switch_target families = %#v, want %#v", got, want)
+		t.Fatalf("legacy vscode visible switch_target families = %#v, want %#v", got, want)
 	}
 	if !codex.IncludesFamily(FeishuCommandCodexProfile) {
 		t.Fatal("expected codex profile to include codex profile")
 	}
-	if vscode.IncludesFamily(FeishuCommandCodexProfile) {
-		t.Fatal("expected vscode profile to hide codex profile")
+	if !legacyVSCode.IncludesFamily(FeishuCommandCodexProfile) {
+		t.Fatal("expected normalized legacy vscode profile to project codex profile")
 	}
 }
 
@@ -434,9 +435,9 @@ func TestBuildFeishuCommandMenuHomePageUsesProfileAwareRootEntry(t *testing.T) {
 		t.Fatalf("normal maintenance home command = %q, want /admin", got)
 	}
 
-	vscode := BuildFeishuCommandMenuHomePageViewForContext(CatalogContext{ProductMode: "vscode"})
-	if got := commandTextForMenuHomeEntry(vscode, "工作区与会话"); got != "/menu switch_target" {
-		t.Fatalf("vscode switch_target home command = %q, want /menu switch_target", got)
+	legacyVSCode := BuildFeishuCommandMenuHomePageViewForContext(CatalogContext{ProductMode: "vscode"})
+	if got := commandTextForMenuHomeEntry(legacyVSCode, "工作区与会话"); got != "/workspace" {
+		t.Fatalf("normalized legacy vscode switch_target home command = %q, want /workspace", got)
 	}
 
 	claude := BuildFeishuCommandMenuHomePageViewForContext(CatalogContext{Backend: agentproto.BackendClaude, ProductMode: "normal"})

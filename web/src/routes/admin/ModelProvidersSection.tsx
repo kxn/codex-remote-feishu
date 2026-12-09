@@ -328,6 +328,13 @@ export function ModelProvidersSection(props: ModelProvidersSectionProps) {
         getItemTitle={providerTitle}
         getItemSummary={providerCardSummary}
         getItemTag={providerTag}
+        renderItemBadges={(provider) =>
+          provider.hasAPIKey ? (
+            <span className="badge good">支持跨机下发</span>
+          ) : (
+            <span className="badge neutral">仅本机可用</span>
+          )
+        }
         newItemTitle="新增提供方"
         newItemSummary="添加可复用的外部模型端点与凭据"
         detailCard={renderModelProviderDetailCard({
@@ -490,6 +497,24 @@ function renderModelProviderDetailCard(props: ModelProviderDetailCardProps) {
           该提供方当前使用历史兼容协议（DeepSeek Official）。建议按需改选为「OpenAI Chat」或「Anthropic Messages」等开放协议；不可新建此协议类型。
         </div>
       ) : null}
+
+      <div className="inline-status-row stack-top">
+        {activeProvider?.hasAPIKey && !draft.clearAPIKey ? (
+          <>
+            <span className="badge good">支持跨机下发</span>
+            <span className="card-sub">
+              已配置 API Key，可用于远端节点「Hub API-Key 跨机下发」模式（OAuth 登录账号仅本机可用，不可跨机下发）。
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="badge neutral">仅本机可用</span>
+            <span className="card-sub">
+              未配置 API Key 的端点及各后端 OAuth 登录凭据均仅限本机可用，不可用于远端节点跨机下发。
+            </span>
+          </>
+        )}
+      </div>
 
       <div className="form-grid stack-top">
         <label className="field">

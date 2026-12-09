@@ -16,6 +16,7 @@ func TestFeishuConfigFlowRegistryRoundTrip(t *testing.T) {
 		intentKind  FeishuUIIntentKind
 	}{
 		{commandID: FeishuCommandMode, actionKind: ActionModeCommand, bareCommand: "/mode", intentKind: FeishuUIIntentShowModeCatalog},
+		{commandID: FeishuCommandNode, actionKind: ActionNodeCommand, bareCommand: "/node", intentKind: FeishuUIIntentShowNodeCatalog},
 		{commandID: FeishuCommandCodexProfile, actionKind: ActionCodexProfileCommand, bareCommand: "/codexprofile", intentKind: FeishuUIIntentShowCodexProfileCatalog},
 		{commandID: FeishuCommandClaudeProfile, actionKind: ActionClaudeProfileCommand, bareCommand: "/claudeprofile", intentKind: FeishuUIIntentShowClaudeProfileCatalog},
 		{commandID: FeishuCommandOpenCodeProfile, actionKind: ActionOpenCodeProfileCommand, bareCommand: "/opencodeprofile", intentKind: FeishuUIIntentShowOpenCodeProfileCatalog},
@@ -121,7 +122,7 @@ func TestBuildFeishuCommandConfigPageViewResolvesFromCatalogFamily(t *testing.T)
 func TestBuildFeishuModeConfigPageIncludesOpenCodeAndAntigravityOptions(t *testing.T) {
 	page := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{CommandID: FeishuCommandMode})
 	got := commandTextsForFirstButtonRow(page)
-	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek", "/mode vscode"}
+	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("mode options = %#v, want %#v", got, want)
 	}

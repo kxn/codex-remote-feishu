@@ -35,6 +35,9 @@ func (s *Service) openReviewCommitPicker(surface *state.SurfaceConsoleRecord, ac
 	if !entry.Ready {
 		return notice(surface, entry.FailureCode, entry.FailureText)
 	}
+	if entry.IsRemote {
+		return notice(surface, "review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持通过本机 Git 索引读取提交列表；请直接向 Agent 发送审阅指令。")
+	}
 	commits, code, text := s.listRecentReviewCommits(entry.ThreadCWD)
 	if code != "" {
 		return notice(surface, code, text)
@@ -119,6 +122,12 @@ func (s *Service) resolveCommitReviewStartFromEntry(entry reviewEntryContext, co
 	if !entry.Ready {
 		return failedReviewStart(entry.FailureCode, entry.FailureText)
 	}
+	if entry.IsRemote {
+		return failedReviewStart("review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持通过本机 Git 索引按提交记录发起审阅；请直接向 Agent 发送审阅指令。")
+	}
+	if nodeID, _, isRemote := state.ParseRemoteWorkspaceKey(entry.ThreadCWD); isRemote && nodeID != "node:local" {
+		return failedReviewStart("review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持通过本机 Git 索引按提交记录发起审阅；请直接向 Agent 发送审阅指令。")
+	}
 	info, err := gitmeta.InspectWorkspace(entry.ThreadCWD, gitmeta.InspectOptions{})
 	if err != nil {
 		return failedReviewStart("review_git_state_unavailable", "当前无法检查工作区的 Git 状态，请稍后重试。")
@@ -148,6 +157,9 @@ func (s *Service) resolveCommitReviewStartFromEntry(entry reviewEntryContext, co
 }
 
 func (s *Service) listRecentReviewCommits(cwd string) ([]gitmeta.CommitSummary, string, string) {
+	if nodeID, _, isRemote := state.ParseRemoteWorkspaceKey(cwd); isRemote && nodeID != "node:local" {
+		return nil, "review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持通过本机 Git 索引读取提交列表；请直接向 Agent 发送审阅指令。"
+	}
 	info, err := gitmeta.InspectWorkspace(cwd, gitmeta.InspectOptions{})
 	if err != nil {
 		return nil, "review_git_state_unavailable", "当前无法检查工作区的 Git 状态，请稍后重试。"

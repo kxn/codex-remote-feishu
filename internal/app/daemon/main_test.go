@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 	// Explicit config/home overrides take precedence over the isolated TestMain dirs.
 	setenvOrExit(config.UnifiedConfigEnvPath, "")
 	setenvOrExit("CODEX_HOME", "")
+	setenvOrExit(config.AntigravityPromptInjectionModeEnv, "")
 	setenvOrExit("CODEX_REMOTE_REPO_ROOT", repoRoot)
 
 	// Mirror the main-process registration in launcher.Main.

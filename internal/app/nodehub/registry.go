@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 const (
@@ -27,17 +28,18 @@ var (
 )
 
 type nodeConn struct {
-	id              uint64
-	nodeID          string
-	conn            *websocket.Conn
-	writeMu         sync.Mutex
-	connectedAt     time.Time
-	lastSeen        time.Time
-	dispatchedRuns  map[string]struct{}
-	offlineNotified bool
-	closed          bool
-	closeOnce       sync.Once
-	disconnected    chan struct{}
+	id               uint64
+	nodeID           string
+	conn             *websocket.Conn
+	writeMu          sync.Mutex
+	connectedAt      time.Time
+	lastSeen         time.Time
+	dispatchedRuns   map[string]struct{}
+	offlineNotified  bool
+	closed           bool
+	closeOnce        sync.Once
+	sessionWatchOnce sync.Once
+	disconnected     chan struct{}
 }
 
 func (c *nodeConn) writeJSON(v any) error {
@@ -54,18 +56,59 @@ func (c *nodeConn) closeConn() {
 	})
 }
 
+// NodeRestartEvent captures an Edge Node process restart (and optional binary
+// upgrade) detected across registrations for the same node ID.
+type NodeRestartEvent struct {
+	NodeID          string    `json:"node_id"`
+	DisplayName     string    `json:"display_name,omitempty"`
+	PreviousVersion string    `json:"previous_version,omitempty"`
+	CurrentVersion  string    `json:"current_version,omitempty"`
+	VersionChanged  bool      `json:"version_changed"`
+	PreviousBootID  string    `json:"previous_boot_id,omitempty"`
+	CurrentBootID   string    `json:"current_boot_id,omitempty"`
+	OccurredAt      time.Time `json:"occurred_at"`
+}
+
+type nodeIdentityMeta struct {
+	displayName      string
+	agentVersion     string
+	bootID           string
+	buildFingerprint string
+	protocolVersion  int
+}
+
+type connRegistrationState struct {
+	done       chan struct{}
+	registered bool
+}
+
+type sessionBinding struct {
+	nodeID string
+	connID uint64
+}
+
 type Registry struct {
-	store            *team.Store
-	heartbeatTimeout time.Duration
-	now              func() time.Time
-	onRunStream      func(nodeID string, ev team.RunStreamEvent)
-	onNodeOnline     func(nodeID string)
-	onNodeOffline    func(nodeID string, runIDs []string)
+	store               *team.Store
+	heartbeatTimeout    time.Duration
+	now                 func() time.Time
+	onRunStream         func(nodeID string, ev team.RunStreamEvent)
+	onNodeOnline        func(nodeID string)
+	onNodeOffline       func(nodeID string, runIDs []string)
+	onNodeRestart       func(NodeRestartEvent)
+	onSessionHello      func(nodeID string, hello agentproto.Hello)
+	onSessionEvent      func(nodeID string, sessionID string, ev agentproto.Event)
+	onSessionCommandAck func(nodeID string, ack agentproto.CommandAck)
+	onSessionDisconnect func(nodeID string, sessionID string, reason string)
+	hubVersion          string
+	hubBuildFingerprint string
 
 	mu          sync.RWMutex
 	nextID      atomic.Uint64
 	conns       map[string]*nodeConn
 	pending     map[string]chan Envelope
+	nodeMeta    map[string]nodeIdentityMeta
+	connReg     map[uint64]*connRegistrationState
+	sessions    map[string]sessionBinding
 	nodeDBMu    sync.Mutex
 	nodeDBLocks map[string]*sync.Mutex
 }
@@ -77,6 +120,9 @@ func NewRegistry(store *team.Store) *Registry {
 		now:              func() time.Time { return time.Now().UTC() },
 		conns:            map[string]*nodeConn{},
 		pending:          map[string]chan Envelope{},
+		nodeMeta:         map[string]nodeIdentityMeta{},
+		connReg:          map[uint64]*connRegistrationState{},
+		sessions:         map[string]sessionBinding{},
 		nodeDBLocks:      map[string]*sync.Mutex{},
 	}
 }
@@ -115,6 +161,17 @@ func (r *Registry) SetNodeLifecycleHooks(onOnline func(nodeID string), onOffline
 	r.onNodeOffline = onOffline
 }
 
+// SetRestartHandler registers a callback invoked outside Registry locks whenever
+// a node registers with a different non-empty boot_id than its previous session.
+func (r *Registry) SetRestartHandler(fn func(NodeRestartEvent)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onNodeRestart = fn
+}
+
 func (r *Registry) IsOnline(nodeID string) bool {
 	if r == nil {
 		return false
@@ -140,7 +197,25 @@ func (r *Registry) Call(ctx context.Context, nodeID, method string, req any, res
 	if nc == nil {
 		return fmt.Errorf("%w: %s", ErrNodeOffline, nodeID)
 	}
+	if methodRequiresCompatibility(method) {
+		if err := r.checkCompatibilityContext(ctx, nodeID); err != nil {
+			return err
+		}
+		r.mu.RLock()
+		nc = r.conns[nodeID]
+		r.mu.RUnlock()
+		if nc == nil {
+			return fmt.Errorf("%w: %s", ErrNodeOffline, nodeID)
+		}
+	}
+	return r.callConn(ctx, nc, method, req, resp)
+}
 
+func (r *Registry) callConn(ctx context.Context, nc *nodeConn, method string, req any, resp any) error {
+	if r == nil || nc == nil {
+		return ErrNodeOffline
+	}
+	nodeID := nc.nodeID
 	reqID := uuid.NewString()
 	env, err := NewEnvelope(EnvelopeReq, reqID, method, nodeID, req, nil)
 	if err != nil {
@@ -244,7 +319,8 @@ func (r *Registry) handleInboundEnvelope(ctx context.Context, nc *nodeConn, env 
 			_ = nc.writeJSON(pong)
 		}
 	case EnvelopeEvent:
-		if env.Method == MethodRunStream {
+		switch env.Method {
+		case MethodRunStream:
 			var ev team.RunStreamEvent
 			if len(env.Payload) > 0 && json.Unmarshal(env.Payload, &ev) == nil {
 				r.mu.Lock()
@@ -265,6 +341,14 @@ func (r *Registry) handleInboundEnvelope(ctx context.Context, nc *nodeConn, env 
 					handler(nc.nodeID, ev)
 				}
 			}
+		case MethodSessionEvents:
+			r.HandleSessionEvent(nc, env)
+		case MethodSessionDisconnect:
+			r.HandleSessionDisconnect(nc, env)
+		case MethodSessionHello:
+			r.handleSessionHello(nc, env)
+		case MethodSessionCommandAck:
+			r.handleSessionCommandAck(nc, env)
 		}
 	case EnvelopeReq:
 		r.handleNodeRequest(ctx, nc, env)
@@ -274,95 +358,290 @@ func (r *Registry) handleInboundEnvelope(ctx context.Context, nc *nodeConn, env 
 func (r *Registry) handleNodeRequest(ctx context.Context, nc *nodeConn, env Envelope) {
 	var replyPayload any
 	var rpcErr *RPCError
+	var sendReply = true
 
 	switch env.Method {
 	case MethodNodeRegister:
-		var reg RegisterPayload
-		if len(env.Payload) > 0 {
-			if err := json.Unmarshal(env.Payload, &reg); err != nil {
-				rpcErr = &RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
-			}
-		}
-		if rpcErr == nil && r.store != nil {
-			backendsJSON, _ := json.Marshal(reg.Backends)
-			profilesJSON, _ := json.Marshal(reg.LocalProfiles)
-			if len(reg.Backends) == 0 {
-				backendsJSON = []byte("[]")
-			}
-			if len(reg.LocalProfiles) == 0 {
-				profilesJSON = []byte("{}")
-			}
-			unlockDB := r.lockNodeDB(nc.nodeID)
-			r.mu.RLock()
-			stillCurrent := r.conns[nc.nodeID] == nc
-			onlineHook := r.onNodeOnline
-			r.mu.RUnlock()
-			if !stillCurrent {
-				unlockDB()
-				return
-			}
-			_, err := r.store.UpsertNode(ctx, team.NodeRecord{
-				ID:                nc.nodeID,
-				DisplayName:       reg.DisplayName,
-				OS:                reg.OS,
-				Arch:              reg.Arch,
-				Hostname:          reg.Hostname,
-				AgentVersion:      reg.AgentVersion,
-				BackendsJSON:      string(backendsJSON),
-				LocalProfilesJSON: string(profilesJSON),
-				Status:            team.NodeOnline,
-				LastHeartbeatAt:   r.now(),
-			})
-			unlockDB()
-			if err != nil {
-				rpcErr = &RPCError{Code: "STORE_ERROR", Message: err.Error()}
-			} else {
-				replyPayload = map[string]any{"status": "ok", "node_id": nc.nodeID}
-				if onlineHook != nil {
-					go onlineHook(nc.nodeID)
-				}
-			}
-		}
+		replyPayload, rpcErr, sendReply = r.handleNodeRegister(ctx, nc, env)
 	case MethodNodeHeartbeat:
-		var hb HeartbeatPayload
-		if len(env.Payload) > 0 {
-			if err := json.Unmarshal(env.Payload, &hb); err != nil {
-				rpcErr = &RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
-			}
-		}
-		if rpcErr == nil && r.store != nil {
-			var backendsJSON, profilesJSON string
-			if hb.Backends != nil {
-				raw, _ := json.Marshal(hb.Backends)
-				backendsJSON = string(raw)
-			}
-			if hb.LocalProfiles != nil {
-				raw, _ := json.Marshal(hb.LocalProfiles)
-				profilesJSON = string(raw)
-			}
-			unlockDB := r.lockNodeDB(nc.nodeID)
-			r.mu.RLock()
-			stillCurrent := r.conns[nc.nodeID] == nc
-			r.mu.RUnlock()
-			if !stillCurrent {
-				unlockDB()
-				return
-			}
-			err := r.store.UpdateNodeHeartbeat(ctx, nc.nodeID, backendsJSON, profilesJSON, hb.AgentVersion, r.now())
-			unlockDB()
-			if err != nil {
-				rpcErr = &RPCError{Code: "HEARTBEAT_REJECTED", Message: err.Error()}
-			} else {
-				replyPayload = map[string]any{"status": "ok"}
-			}
-		}
+		replyPayload, rpcErr, sendReply = r.handleNodeHeartbeat(ctx, nc, env)
 	default:
 		rpcErr = &RPCError{Code: "UNKNOWN_METHOD", Message: "unsupported hub RPC method: " + env.Method}
 	}
 
-	if env.ID != "" {
+	if sendReply && env.ID != "" {
 		if respEnv, err := NewEnvelope(EnvelopeResp, env.ID, env.Method, nc.nodeID, replyPayload, rpcErr); err == nil {
 			_ = nc.writeJSON(respEnv)
+		}
+	}
+}
+
+func (r *Registry) handleNodeRegister(ctx context.Context, nc *nodeConn, env Envelope) (any, *RPCError, bool) {
+	var reg RegisterPayload
+	if len(env.Payload) > 0 {
+		if err := json.Unmarshal(env.Payload, &reg); err != nil {
+			return nil, &RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}, true
+		}
+	}
+	effectiveProto := reg.ProtocolVersion
+	if effectiveProto <= 0 {
+		effectiveProto = env.V
+	}
+	if effectiveProto <= 0 {
+		effectiveProto = 1
+	}
+	backendsJSON, _ := json.Marshal(reg.Backends)
+	profilesJSON, _ := json.Marshal(reg.LocalProfiles)
+	backendsDetailJSON, _ := json.Marshal(reg.BackendsDetail)
+	profilesDetailJSON, _ := json.Marshal(reg.LocalProfilesDetail)
+	if len(reg.Backends) == 0 {
+		backendsJSON = []byte("[]")
+	}
+	if len(reg.LocalProfiles) == 0 {
+		profilesJSON = []byte("{}")
+	}
+	if len(reg.BackendsDetail) == 0 {
+		backendsDetailJSON = []byte("[]")
+	}
+	if len(reg.LocalProfilesDetail) == 0 {
+		profilesDetailJSON = []byte("{}")
+	}
+
+	unlockDB := r.lockNodeDB(nc.nodeID)
+	r.mu.RLock()
+	stillCurrent := r.conns[nc.nodeID] == nc
+	prevMeta, hasPrevMeta := r.nodeMeta[nc.nodeID]
+	store := r.store
+	hubVer := r.hubVersion
+	hubFP := r.hubBuildFingerprint
+	r.mu.RUnlock()
+	if !stillCurrent {
+		r.mu.Lock()
+		r.markConnRegisteredLocked(nc.id)
+		r.mu.Unlock()
+		unlockDB()
+		return nil, nil, false
+	}
+
+	var prevBootID, prevVersion, prevDisplayName string
+	if hasPrevMeta {
+		prevBootID = strings.TrimSpace(prevMeta.bootID)
+		prevVersion = strings.TrimSpace(prevMeta.agentVersion)
+		prevDisplayName = strings.TrimSpace(prevMeta.displayName)
+	}
+	if store != nil {
+		if prevRec, err := store.GetNode(ctx, nc.nodeID); err == nil {
+			if prevBootID == "" {
+				prevBootID = strings.TrimSpace(prevRec.BootID)
+			}
+			if prevVersion == "" {
+				prevVersion = strings.TrimSpace(prevRec.AgentVersion)
+			}
+			if prevDisplayName == "" {
+				prevDisplayName = strings.TrimSpace(prevRec.DisplayName)
+			}
+		}
+	}
+
+	now := r.now()
+	curBootID := strings.TrimSpace(reg.BootID)
+	curVersion := strings.TrimSpace(reg.AgentVersion)
+	curBuildFP := strings.TrimSpace(reg.BuildFingerprint)
+	displayName := strings.TrimSpace(reg.DisplayName)
+
+	if store != nil {
+		upserted, err := store.UpsertNode(ctx, team.NodeRecord{
+			ID:                      nc.nodeID,
+			DisplayName:             displayName,
+			OS:                      reg.OS,
+			Arch:                    reg.Arch,
+			Hostname:                reg.Hostname,
+			AgentVersion:            curVersion,
+			BootID:                  curBootID,
+			BuildFingerprint:        curBuildFP,
+			ProtocolVersion:         effectiveProto,
+			DefaultWorkspaceRoot:    strings.TrimSpace(reg.DefaultWorkspaceRoot),
+			InstallMode:             strings.TrimSpace(reg.InstallMode),
+			ExecutablePath:          strings.TrimSpace(reg.ExecutablePath),
+			BackendsJSON:            string(backendsJSON),
+			LocalProfilesJSON:       string(profilesJSON),
+			BackendsDetailJSON:      string(backendsDetailJSON),
+			LocalProfilesDetailJSON: string(profilesDetailJSON),
+			Status:                  team.NodeOnline,
+			LastHeartbeatAt:         now,
+		})
+		if err != nil {
+			unlockDB()
+			return nil, &RPCError{Code: "STORE_ERROR", Message: err.Error()}, true
+		}
+		if displayName == "" {
+			displayName = strings.TrimSpace(upserted.DisplayName)
+		}
+	}
+
+	r.mu.Lock()
+	stillCurrent = r.conns[nc.nodeID] == nc
+	var onlineHook func(string)
+	var restartHook func(NodeRestartEvent)
+	if stillCurrent {
+		if r.nodeMeta == nil {
+			r.nodeMeta = map[string]nodeIdentityMeta{}
+		}
+		resolvedName := displayName
+		if resolvedName == "" {
+			resolvedName = prevDisplayName
+		}
+		r.nodeMeta[nc.nodeID] = nodeIdentityMeta{
+			displayName:      resolvedName,
+			agentVersion:     curVersion,
+			bootID:           curBootID,
+			buildFingerprint: curBuildFP,
+			protocolVersion:  effectiveProto,
+		}
+		r.markConnRegisteredLocked(nc.id)
+		onlineHook = r.onNodeOnline
+		restartHook = r.onNodeRestart
+		displayName = resolvedName
+	}
+	r.mu.Unlock()
+	unlockDB()
+
+	if !stillCurrent {
+		return nil, nil, false
+	}
+
+	if displayName == "" {
+		displayName = nc.nodeID
+	}
+	compat := EvaluateNodeCompatibility(hubVer, hubFP, effectiveProto, curVersion, curBuildFP)
+	replyPayload := map[string]any{
+		"status":           "ok",
+		"node_id":          nc.nodeID,
+		"protocol_version": ProtocolVersion,
+		"compatibility":    compat.Status,
+	}
+
+	if onlineHook != nil {
+		go onlineHook(nc.nodeID)
+	}
+	if prevBootID != "" && curBootID != "" && prevBootID != curBootID && restartHook != nil {
+		ev := NodeRestartEvent{
+			NodeID:          nc.nodeID,
+			DisplayName:     displayName,
+			PreviousVersion: prevVersion,
+			CurrentVersion:  curVersion,
+			VersionChanged:  prevVersion != "" && curVersion != "" && prevVersion != curVersion,
+			PreviousBootID:  prevBootID,
+			CurrentBootID:   curBootID,
+			OccurredAt:      now,
+		}
+		go restartHook(ev)
+	}
+	return replyPayload, nil, true
+}
+
+func (r *Registry) handleNodeHeartbeat(ctx context.Context, nc *nodeConn, env Envelope) (any, *RPCError, bool) {
+	var hb HeartbeatPayload
+	if len(env.Payload) > 0 {
+		if err := json.Unmarshal(env.Payload, &hb); err != nil {
+			return nil, &RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}, true
+		}
+	}
+	var backendsJSON, profilesJSON, backendsDetailJSON, profilesDetailJSON string
+	if hb.Backends != nil {
+		raw, _ := json.Marshal(hb.Backends)
+		backendsJSON = string(raw)
+	}
+	if hb.LocalProfiles != nil {
+		raw, _ := json.Marshal(hb.LocalProfiles)
+		profilesJSON = string(raw)
+	}
+	if hb.BackendsDetail != nil {
+		raw, _ := json.Marshal(hb.BackendsDetail)
+		backendsDetailJSON = string(raw)
+	}
+	if hb.LocalProfilesDetail != nil {
+		raw, _ := json.Marshal(hb.LocalProfilesDetail)
+		profilesDetailJSON = string(raw)
+	}
+
+	unlockDB := r.lockNodeDB(nc.nodeID)
+	r.mu.RLock()
+	stillCurrent := r.conns[nc.nodeID] == nc
+	store := r.store
+	r.mu.RUnlock()
+	if !stillCurrent {
+		unlockDB()
+		return nil, nil, false
+	}
+
+	now := r.now()
+	if store != nil {
+		err := store.UpdateNodeHeartbeatDetails(ctx, nc.nodeID, team.NodeHeartbeatUpdate{
+			BackendsJSON:            backendsJSON,
+			LocalProfilesJSON:       profilesJSON,
+			BackendsDetailJSON:      backendsDetailJSON,
+			LocalProfilesDetailJSON: profilesDetailJSON,
+			AgentVersion:            strings.TrimSpace(hb.AgentVersion),
+			BootID:                  strings.TrimSpace(hb.BootID),
+			BuildFingerprint:        strings.TrimSpace(hb.BuildFingerprint),
+			ProtocolVersion:         hb.ProtocolVersion,
+			DefaultWorkspaceRoot:    strings.TrimSpace(hb.DefaultWorkspaceRoot),
+			InstallMode:             strings.TrimSpace(hb.InstallMode),
+			ExecutablePath:          strings.TrimSpace(hb.ExecutablePath),
+			HeartbeatAt:             now,
+		})
+		if err != nil {
+			unlockDB()
+			return nil, &RPCError{Code: "HEARTBEAT_REJECTED", Message: err.Error()}, true
+		}
+	}
+
+	r.mu.Lock()
+	if r.conns[nc.nodeID] == nc {
+		if r.nodeMeta == nil {
+			r.nodeMeta = map[string]nodeIdentityMeta{}
+		}
+		meta := r.nodeMeta[nc.nodeID]
+		if v := strings.TrimSpace(hb.AgentVersion); v != "" {
+			meta.agentVersion = v
+		}
+		if b := strings.TrimSpace(hb.BootID); b != "" {
+			meta.bootID = b
+		}
+		if fp := strings.TrimSpace(hb.BuildFingerprint); fp != "" {
+			meta.buildFingerprint = fp
+		}
+		if hb.ProtocolVersion > 0 {
+			meta.protocolVersion = hb.ProtocolVersion
+		}
+		r.nodeMeta[nc.nodeID] = meta
+	}
+	r.mu.Unlock()
+	unlockDB()
+	return map[string]any{"status": "ok"}, nil, true
+}
+
+func (r *Registry) markConnRegisteredLocked(connID uint64) {
+	if r.connReg == nil {
+		return
+	}
+	if state := r.connReg[connID]; state != nil {
+		if !state.registered {
+			state.registered = true
+			close(state.done)
+		}
+		delete(r.connReg, connID)
+	}
+	if len(r.connReg) > 32 {
+		active := make(map[uint64]struct{}, len(r.conns))
+		for _, nc := range r.conns {
+			active[nc.id] = struct{}{}
+		}
+		for id := range r.connReg {
+			if _, ok := active[id]; !ok {
+				delete(r.connReg, id)
+			}
 		}
 	}
 }

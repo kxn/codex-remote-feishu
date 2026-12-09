@@ -69,21 +69,26 @@ func TestThreadRuntimeStatusActiveMakesClaimedThreadBusyRunning(t *testing.T) {
 			},
 		},
 	})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
-	svc.root.Surfaces["surface-2"] = &state.SurfaceConsoleRecord{
-		SurfaceSessionID:   "surface-2",
-		ProductMode:        state.ProductModeVSCode,
-		AttachedInstanceID: "inst-1",
-		RouteMode:          state.RouteModeUnbound,
-		QueueItems:         map[string]*state.QueueItemRecord{},
-		StagedImages:       map[string]*state.StagedImageRecord{},
-		PendingRequests:    map[string]*state.RequestPromptRecord{},
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "feishu:app-1:chat:oc_1", GatewayID: "app-1", ChatID: "oc_1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "feishu:app-1:chat:oc_1", ThreadID: "thread-1"})
+	svc.root.Surfaces["feishu:app-2:chat:oc_1"] = &state.SurfaceConsoleRecord{
+		SurfaceSessionID:    "feishu:app-2:chat:oc_1",
+		Platform:            "feishu",
+		GatewayID:           "app-2",
+		ChatID:              "oc_1",
+		ProductMode:         state.ProductModeNormal,
+		Backend:             agentproto.BackendCodex,
+		ClaimedWorkspaceKey: "/data/dl/droid",
+		AttachedInstanceID:  "inst-1",
+		RouteMode:           state.RouteModeUnbound,
+		QueueItems:          map[string]*state.QueueItemRecord{},
+		StagedImages:        map[string]*state.StagedImageRecord{},
+		PendingRequests:     map[string]*state.RequestPromptRecord{},
 	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionUseThread,
-		SurfaceSessionID: "surface-2",
+		SurfaceSessionID: "feishu:app-2:chat:oc_1",
 		ThreadID:         "thread-1",
 	})
 	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_busy_running" {

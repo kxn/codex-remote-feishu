@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type PairOptions struct {
@@ -34,17 +35,27 @@ func Pair(ctx context.Context, opts PairOptions) (NodeConfig, error) {
 	if hubURL == "" || token == "" {
 		return NodeConfig{}, fmt.Errorf("hub URL and pairing token are required")
 	}
-	caps := DiscoverCapabilities(ctx, nodeID, opts.AgentVersion)
+	caps := DiscoverCapabilitiesWithOptions(ctx, nodeID, opts.AgentVersion, DiscoverOptions{
+		ForceProbe: true,
+	})
 	reqPayload := nodehub.PairRequest{
-		PairingToken:  token,
-		NodeID:        nodeID,
-		DisplayName:   strings.TrimSpace(opts.DisplayName),
-		OS:            caps.OS,
-		Arch:          caps.Arch,
-		Hostname:      caps.Hostname,
-		AgentVersion:  opts.AgentVersion,
-		Backends:      caps.Backends,
-		LocalProfiles: caps.LocalProfiles,
+		PairingToken:         token,
+		NodeID:               nodeID,
+		DisplayName:          strings.TrimSpace(opts.DisplayName),
+		OS:                   caps.OS,
+		Arch:                 caps.Arch,
+		Hostname:             caps.Hostname,
+		AgentVersion:         caps.AgentVersion,
+		BootID:               BootID(),
+		BuildFingerprint:     caps.BuildFingerprint,
+		ProtocolVersion:      nodehub.ProtocolVersion,
+		DefaultWorkspaceRoot: caps.DefaultWorkspaceRoot,
+		InstallMode:          caps.InstallMode,
+		ExecutablePath:       caps.ExecutablePath,
+		Backends:             caps.Backends,
+		LocalProfiles:        caps.LocalProfiles,
+		BackendsDetail:       caps.BackendsDetail,
+		LocalProfilesDetail:  caps.LocalProfilesDetail,
 	}
 	body, err := json.Marshal(reqPayload)
 	if err != nil {
@@ -90,6 +101,9 @@ type Agent struct {
 	cfg             NodeConfig
 	agentVersion    string
 	runMgr          *RunManager
+	sessionMgr      *SessionManager
+	catalogSvc      *CatalogService
+	fsSvc           *FSService
 	portAllowlist   *PortAllowlist
 	harnessUpgrader HarnessUpgrader
 	writeMu         sync.Mutex
@@ -97,12 +111,32 @@ type Agent struct {
 
 func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
 	normalized := cfg.Normalized("")
+	runMgr := NewRunManager(normalized, nil)
+	sessionMgr := NewSessionManager(normalized, runMgr, SessionCallbacks{})
+	runMgr.SetActiveSessionCheck(sessionMgr.HasActiveBackendSessions)
 	return &Agent{
 		cfg:           normalized,
 		agentVersion:  strings.TrimSpace(agentVersion),
-		runMgr:        NewRunManager(normalized, nil),
+		runMgr:        runMgr,
+		sessionMgr:    sessionMgr,
+		catalogSvc:    NewCatalogService(nil),
+		fsSvc:         NewFSService(normalized),
 		portAllowlist: NewPortAllowlist(),
 	}
+}
+
+func (a *Agent) SessionManager() *SessionManager {
+	if a == nil {
+		return nil
+	}
+	return a.sessionMgr
+}
+
+func (a *Agent) ActiveSessionCount() int {
+	if a == nil || a.sessionMgr == nil {
+		return 0
+	}
+	return a.sessionMgr.ActiveCount()
 }
 
 func (a *Agent) SetExecutor(exec RunExecutor) {
@@ -133,6 +167,9 @@ func (a *Agent) RunManager() *RunManager {
 
 func (a *Agent) Run(ctx context.Context) error {
 	defer func() {
+		if a != nil && a.sessionMgr != nil {
+			a.sessionMgr.CloseAll()
+		}
 		if a != nil && a.runMgr != nil {
 			a.runMgr.CancelAll()
 			a.runMgr.WaitAll()
@@ -188,15 +225,54 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 		_ = conn.Close()
 	}()
 
-	caps := DiscoverCapabilities(connCtx, a.cfg.NodeID, a.agentVersion)
+	if a.sessionMgr != nil {
+		a.sessionMgr.SetCallbacks(SessionCallbacks{
+			OnHello: func(hello agentproto.Hello) {
+				if frame, fErr := nodehub.NewEnvelope(nodehub.EnvelopeEvent, "", nodehub.MethodSessionHello, a.cfg.NodeID, hello, nil); fErr == nil {
+					_ = a.writeJSON(conn, frame)
+				}
+			},
+			OnEvent: func(_ string, batch agentproto.EventBatch) {
+				if frame, fErr := nodehub.NewEnvelope(nodehub.EnvelopeEvent, "", nodehub.MethodSessionEvents, a.cfg.NodeID, batch, nil); fErr == nil {
+					_ = a.writeJSON(conn, frame)
+				}
+			},
+			OnCommandAck: func(ack agentproto.CommandAck) {
+				if frame, fErr := nodehub.NewEnvelope(nodehub.EnvelopeEvent, "", nodehub.MethodSessionCommandAck, a.cfg.NodeID, ack, nil); fErr == nil {
+					_ = a.writeJSON(conn, frame)
+				}
+			},
+			OnDisconnect: func(sessionID, reason string) {
+				if frame, fErr := nodehub.NewEnvelope(nodehub.EnvelopeEvent, "", nodehub.MethodSessionDisconnect, a.cfg.NodeID, nodehub.SessionDisconnectEvent{
+					InstanceID: sessionID,
+					Reason:     reason,
+				}, nil); fErr == nil {
+					_ = a.writeJSON(conn, frame)
+				}
+			},
+		})
+	}
+
+	caps := DiscoverCapabilitiesWithOptions(connCtx, a.cfg.NodeID, a.agentVersion, DiscoverOptions{
+		ForceProbe:           true,
+		DefaultWorkspaceRoot: a.cfg.WorkspaceRootDir,
+	})
 	regEnv, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, "reg-initial", nodehub.MethodNodeRegister, a.cfg.NodeID, nodehub.RegisterPayload{
-		OS:            caps.OS,
-		Arch:          caps.Arch,
-		Hostname:      caps.Hostname,
-		AgentVersion:  a.agentVersion,
-		DisplayName:   a.cfg.DisplayName,
-		Backends:      caps.Backends,
-		LocalProfiles: caps.LocalProfiles,
+		OS:                   caps.OS,
+		Arch:                 caps.Arch,
+		Hostname:             caps.Hostname,
+		AgentVersion:         caps.AgentVersion,
+		DisplayName:          a.cfg.DisplayName,
+		BootID:               BootID(),
+		BuildFingerprint:     caps.BuildFingerprint,
+		ProtocolVersion:      nodehub.ProtocolVersion,
+		DefaultWorkspaceRoot: caps.DefaultWorkspaceRoot,
+		InstallMode:          caps.InstallMode,
+		ExecutablePath:       caps.ExecutablePath,
+		Backends:             caps.Backends,
+		LocalProfiles:        caps.LocalProfiles,
+		BackendsDetail:       caps.BackendsDetail,
+		LocalProfilesDetail:  caps.LocalProfilesDetail,
 	}, nil)
 	if err != nil {
 		return err
@@ -237,12 +313,23 @@ func (a *Agent) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interva
 			return
 		case <-ticker.C:
 			seq++
-			caps := DiscoverCapabilities(ctx, a.cfg.NodeID, a.agentVersion)
+			caps := DiscoverCapabilitiesWithOptions(ctx, a.cfg.NodeID, a.agentVersion, DiscoverOptions{
+				DefaultWorkspaceRoot: a.cfg.WorkspaceRootDir,
+			})
 			env, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, fmt.Sprintf("hb-%d", seq), nodehub.MethodNodeHeartbeat, a.cfg.NodeID, nodehub.HeartbeatPayload{
-				AgentVersion:  a.agentVersion,
-				Backends:      caps.Backends,
-				LocalProfiles: caps.LocalProfiles,
-				ActiveRuns:    a.runMgr.ActiveCount(),
+				AgentVersion:         caps.AgentVersion,
+				BootID:               BootID(),
+				BuildFingerprint:     caps.BuildFingerprint,
+				ProtocolVersion:      nodehub.ProtocolVersion,
+				DefaultWorkspaceRoot: caps.DefaultWorkspaceRoot,
+				InstallMode:          caps.InstallMode,
+				ExecutablePath:       caps.ExecutablePath,
+				Backends:             caps.Backends,
+				LocalProfiles:        caps.LocalProfiles,
+				BackendsDetail:       caps.BackendsDetail,
+				LocalProfilesDetail:  caps.LocalProfilesDetail,
+				ActiveRuns:           a.runMgr.ActiveCount(),
+				ActiveSessions:       a.ActiveSessionCount(),
 			}, nil)
 			if err != nil {
 				continue
@@ -434,6 +521,28 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 				respPayload = res
 			}
 		}
+	case nodehub.MethodSessionStartHeadless:
+		respPayload, rpcErr = a.sessionMgr.HandleStartSessionRPC(ctx, env.Payload)
+	case nodehub.MethodSessionKillHeadless:
+		respPayload, rpcErr = a.sessionMgr.HandleKillSessionRPC(ctx, env.Payload)
+	case nodehub.MethodSessionCommand:
+		respPayload, rpcErr = a.sessionMgr.HandleSessionCommandRPC(ctx, env.Payload)
+	case nodehub.MethodCatalogWorkspaces:
+		respPayload, rpcErr = a.catalogSvc.HandleCatalogWorkspacesRPC(ctx, env.Payload)
+	case nodehub.MethodCatalogThreads:
+		respPayload, rpcErr = a.catalogSvc.HandleCatalogThreadsRPC(ctx, env.Payload)
+	case nodehub.MethodFSList:
+		respPayload, rpcErr = a.fsSvc.HandleFSListRPC(ctx, env.Payload)
+	case nodehub.MethodGitImport:
+		respPayload, rpcErr = a.fsSvc.HandleGitImportRPC(ctx, env.Payload)
+	case nodehub.MethodGitWorktreeCreate:
+		respPayload, rpcErr = a.fsSvc.HandleGitWorktreeCreateRPC(ctx, env.Payload)
+	case nodehub.MethodFileStage:
+		respPayload, rpcErr = a.fsSvc.HandleFileStageRPC(ctx, env.Payload)
+	case nodehub.MethodFileExport:
+		respPayload, rpcErr = a.fsSvc.HandleFileExportRPC(ctx, env.Payload)
+	case nodehub.MethodNodeSelfUpgrade:
+		respPayload, rpcErr = a.handleSelfUpgradeRPC(ctx, env.Payload)
 	default:
 		rpcErr = &nodehub.RPCError{Code: "NOT_IMPLEMENTED", Message: "method not implemented on node yet: " + env.Method}
 	}

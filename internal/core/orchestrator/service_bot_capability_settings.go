@@ -191,9 +191,11 @@ func (s *Service) projectLatestBotCapabilitySettingsToSurface(surface *state.Sur
 	}
 	record, status := state.LookupSurfaceBotCapabilitySettings(s.root, surface)
 	if status != state.BotCapabilitySettingsLookupValid {
+		s.applyResolvedPreferencesToSurface(surface, s.surfaceBackend(surface), false, false)
 		return false
 	}
 	s.projectBotCapabilitySettingsToSurface(surface, record)
+	s.applyResolvedPreferencesToSurface(surface, normalizedBackendFromRecord(record), false, false)
 	return true
 }
 

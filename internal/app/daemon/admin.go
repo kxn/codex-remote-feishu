@@ -264,6 +264,8 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/admin/vision-assist", a.requireAdmin(a.handleVisionAssistPut))
 	mux.HandleFunc("GET /api/admin/external-access/status", a.requireAdmin(a.handleAdminExternalAccessStatus))
 	mux.HandleFunc("POST /api/admin/external-access/link", a.requireAdmin(a.handleAdminExternalAccessLink))
+	mux.HandleFunc("GET /api/admin/single-chat-defaults", a.requireAdmin(a.handleAdminSingleChatDefaultsGet))
+	mux.HandleFunc("PUT /api/admin/single-chat-defaults", a.requireAdmin(a.handleAdminSingleChatDefaultsPut))
 	mux.HandleFunc("GET /api/admin/feishu/manifest", a.requireAdmin(a.handleFeishuManifest))
 	mux.HandleFunc("GET /api/admin/feishu/apps", a.requireAdmin(a.handleFeishuAppsList))
 	mux.HandleFunc("POST /api/admin/feishu/apps", a.requireAdmin(a.handleFeishuAppCreate))
@@ -284,6 +286,8 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/feishu/apps/{id}/retry-apply", a.requireAdmin(a.handleFeishuAppRetryApply))
 	mux.HandleFunc("POST /api/admin/feishu/apps/{id}/enable", a.requireAdmin(a.handleFeishuAppEnable))
 	mux.HandleFunc("POST /api/admin/feishu/apps/{id}/disable", a.requireAdmin(a.handleFeishuAppDisable))
+	mux.HandleFunc("GET /api/admin/feishu/apps/{id}/single-chat-config", a.requireAdmin(a.handleAdminFeishuAppSingleChatConfigGet))
+	mux.HandleFunc("PUT /api/admin/feishu/apps/{id}/single-chat-config", a.requireAdmin(a.handleAdminFeishuAppSingleChatConfigPut))
 	mux.HandleFunc("GET /api/admin/storage/image-staging", a.requireAdmin(a.handleImageStagingStatus))
 	mux.HandleFunc("POST /api/admin/storage/image-staging/cleanup", a.requireAdmin(a.handleImageStagingCleanup))
 	mux.HandleFunc("GET /api/admin/storage/logs", a.requireAdmin(a.handleLogsStorageStatus))
@@ -303,11 +307,14 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/admin/team/roles/{id}", a.requireAdmin(a.handleAdminTeamRoleUpdate))
 	mux.HandleFunc("DELETE /api/admin/team/roles/{id}", a.requireAdmin(a.handleAdminTeamRoleDelete))
 	mux.HandleFunc("GET /api/admin/nodes", a.requireAdmin(a.handleAdminNodesList))
+	mux.HandleFunc("GET /api/admin/node-hub", a.requireAdmin(a.handleAdminNodeHubGet))
+	mux.HandleFunc("PUT /api/admin/node-hub", a.requireAdmin(a.handleAdminNodeHubPut))
 	mux.HandleFunc("POST /api/admin/nodes/pairing-token", a.requireAdmin(a.handleAdminNodesPairingToken))
+	mux.HandleFunc("POST /api/admin/nodes/onboarding", a.requireAdmin(a.handleAdminNodesOnboardingCreate))
+	mux.HandleFunc("POST /api/admin/nodes/{id}/probe", a.requireAdmin(a.handleAdminNodeProbe))
+	mux.HandleFunc("POST /api/admin/nodes/{id}/self-upgrade", a.requireAdmin(a.handleAdminNodeSelfUpgrade))
 	mux.HandleFunc("DELETE /api/admin/nodes/{id}", a.requireAdmin(a.handleAdminNodeDelete))
-	mux.HandleFunc("GET /api/admin/nodes/{id}/doctor", a.requireAdmin(a.handleAdminNodeDoctor))
-	mux.HandleFunc("GET /api/admin/nodes/{id}/logs", a.requireAdmin(a.handleAdminNodeLogs))
-	mux.HandleFunc("GET /api/admin/nodes/{id}/procs", a.requireAdmin(a.handleAdminNodeProcs))
+	mux.HandleFunc("GET /api/admin/nodes/{id}/{action}", a.requireAdmin(a.handleAdminNodeOrOnboardingActionGet))
 	mux.HandleFunc("POST /api/admin/nodes/{id}/bundle", a.requireAdmin(a.handleAdminNodeBundle))
 	mux.HandleFunc("POST /api/admin/nodes/{id}/upgrade", a.requireAdmin(a.handleAdminNodeUpgrade))
 	mux.HandleFunc("GET /api/admin/exchange/stats", a.requireAdmin(a.handleAdminExchangeStats))
@@ -353,6 +360,7 @@ func (a *App) ConfigureAdmin(opts AdminRuntimeOptions) {
 		envOverrideGatewayID: opts.EnvOverrideGatewayID,
 	}
 	a.mu.Unlock()
+	a.syncSingleChatDefaultsFromConfig()
 	a.reconcileProfileCatalogMigration()
 }
 

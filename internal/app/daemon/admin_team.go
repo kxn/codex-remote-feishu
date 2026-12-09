@@ -245,6 +245,20 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
+	if installed, reason, checkErr := a.isBackendInstalledOnNode(ctx, nodeID, backend); checkErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, apiError{
+			Code:    "node_capability_check_failed",
+			Message: "校验证节点后端可用性失败。",
+			Details: checkErr.Error(),
+		})
+		return
+	} else if !installed {
+		writeAPIError(w, http.StatusBadRequest, apiError{
+			Code:    "node_backend_not_installed",
+			Message: reason,
+		})
+		return
+	}
 
 	rawModelSource := strings.ToLower(strings.TrimSpace(req.ModelSource))
 	if rawModelSource != "" && rawModelSource != team.ModelSourceNodeLocal && rawModelSource != team.ModelSourceHubDispatch {
@@ -583,6 +597,12 @@ func validateHubDispatchedProvider(cfg config.AppConfig, backend, hubProviderID 
 		if strings.TrimSpace(p.ID) == hubProviderID {
 			if strings.TrimSpace(p.APIKey) == "" {
 				return "ERR_OAUTH_DISPATCH_FORBIDDEN", "所选 ModelProvider 未配置 API Key，禁止下发至远端节点。"
+			}
+			if !config.ModelProviderSupportsBackend(p.Protocol, backend) {
+				return "provider_backend_incompatible", fmt.Sprintf(
+					"所选 ModelProvider（协议 %q）与后端 %s 不兼容，请选择兼容协议的 API Key Provider。",
+					p.Protocol, backend,
+				)
 			}
 			return "", ""
 		}

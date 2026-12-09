@@ -279,4 +279,36 @@ describe("ModelProvidersSection", () => {
     expect(await screen.findByText(/保存没有完成/)).toBeInTheDocument();
     expect(screen.getByLabelText(/名称/)).toHaveValue("Shared Latest Name");
   });
+
+  it("shows 支持跨机下发 badge on API-Key providers and 仅本机可用 on keyless/OAuth providers", async () => {
+    const keyed = makeModelProvider({
+      id: "mp_keyed",
+      name: "Hub Keyed Provider",
+      protocol: "openai_responses",
+      hasAPIKey: true,
+    });
+    const keyless = makeModelProvider({
+      id: "mp_local",
+      name: "Local No-Key Provider",
+      protocol: "openai_chat",
+      hasAPIKey: false,
+    });
+
+    installMockFetch({
+      "/api/admin/model-providers/mp_keyed/references": { body: { references: [] } },
+      "/api/admin/model-providers/mp_local/references": { body: { references: [] } },
+    });
+
+    render(<Harness initialProviders={[keyed, keyless]} />);
+
+    const keyedListBtn = await screen.findByRole("button", { name: /Hub Keyed Provider/ });
+    expect(within(keyedListBtn).getByText("支持跨机下发")).toBeInTheDocument();
+
+    const localListBtn = screen.getByRole("button", { name: /Local No-Key Provider/ });
+    expect(within(localListBtn).getByText("仅本机可用")).toBeInTheDocument();
+
+    expect(
+      screen.getByText(/可用于远端节点「Hub API-Key 跨机下发」模式/),
+    ).toBeInTheDocument();
+  });
 });

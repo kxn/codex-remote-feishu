@@ -38,8 +38,6 @@ func (a *App) configureSurfaceResumeStateLocked(stateDir string) {
 	a.materializeFeishuRoomStateLocked()
 	a.materializeSurfaceResumeStateLocked()
 	a.syncSurfaceResumeRecoveryStateLocked()
-	a.surfaceResumeRuntime.vscodeStartupCheckDue = storedVSCodeResumeExists(store)
-	a.markVSCodeDetachedPromptScanDueLocked()
 }
 
 func (a *App) SurfaceResumeState(surfaceID string) *surfaceresume.Entry {
@@ -71,18 +69,6 @@ func (a *App) materializeSurfaceResumeStateLocked() {
 	}
 }
 
-func storedVSCodeResumeExists(store *surfaceresume.Store) bool {
-	if store == nil {
-		return false
-	}
-	for _, entry := range store.Entries() {
-		if state.IsVSCodeProductMode(state.ProductMode(entry.ProductMode)) {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *App) syncSurfaceResumeStateLocked(clearTargets map[string]bool) {
 	if !a.surfaceResumeRuntime.writable() || a.surfaceResumeRuntime.store == nil {
 		return
@@ -111,7 +97,6 @@ func (a *App) syncSurfaceResumeStateLocked(clearTargets map[string]bool) {
 		}
 		a.deleteSurfaceResumeEntryLocked(surfaceID)
 	}
-	a.syncVSCodeResumeNoticeStateLocked(desired)
 	a.syncSurfaceResumeRecoveryStateLocked()
 }
 
@@ -144,7 +129,6 @@ func (a *App) syncSurfaceResumeStateForInstanceLocked(instanceID string, clearTa
 	if !touched {
 		return
 	}
-	a.syncVSCodeResumeNoticeStateLocked(nil)
 	a.syncSurfaceResumeRecoveryStateLocked()
 }
 
@@ -189,7 +173,6 @@ func (a *App) syncSurfaceResumeStateForSurfacesLocked(surfaceIDs []string, clear
 	if !touched {
 		return
 	}
-	a.syncVSCodeResumeNoticeStateLocked(nil)
 	a.syncSurfaceResumeRecoveryStateLocked()
 }
 
@@ -204,7 +187,6 @@ func (a *App) putSurfaceResumeEntryLocked(entry surfaceresume.Entry, now time.Ti
 	if err := a.surfaceResumeRuntime.store.Put(entry); err != nil {
 		log.Printf("persist surface resume state failed: surface=%s err=%v", entry.SurfaceSessionID, err)
 	}
-	a.markVSCodeDetachedPromptScanDueLocked()
 	return true
 }
 
@@ -219,7 +201,6 @@ func (a *App) deleteSurfaceResumeEntryLocked(surfaceID string) bool {
 	if err := a.surfaceResumeRuntime.store.Delete(surfaceID); err != nil {
 		log.Printf("clear surface resume state failed: surface=%s err=%v", surfaceID, err)
 	}
-	a.markVSCodeDetachedPromptScanDueLocked()
 	return true
 }
 
@@ -232,6 +213,7 @@ func (a *App) currentSurfaceResumeEntryLocked(surface *state.SurfaceConsoleRecor
 		GatewayID:            strings.TrimSpace(surface.GatewayID),
 		ChatID:               strings.TrimSpace(surface.ChatID),
 		ActorUserID:          strings.TrimSpace(surface.ActorUserID),
+		NodeID:               a.surfaceTargetNodeIDLocked(surface),
 		ProductMode:          string(state.NormalizeProductMode(surface.ProductMode)),
 		Backend:              string(a.service.SurfaceBackend(surface.SurfaceSessionID)),
 		CodexProfileID:       strings.TrimSpace(a.service.SurfaceCodexProfileID(surface.SurfaceSessionID)),
@@ -470,11 +452,31 @@ func (a *App) surfaceResumeClearTargetsForActionLocked(action control.Action, be
 		if a.shouldClearModeSurfaceResumeTargetLocked(action, before) {
 			add(action.SurfaceSessionID)
 		}
+	case control.ActionNodeCommand:
+		if a.shouldClearNodeSurfaceResumeTargetLocked(action, before) {
+			add(action.SurfaceSessionID)
+		}
 	}
 	if len(targets) == 0 {
 		return nil
 	}
 	return targets
+}
+
+func (a *App) shouldClearNodeSurfaceResumeTargetLocked(action control.Action, before *control.Snapshot) bool {
+	after := a.service.SurfaceSnapshot(action.SurfaceSessionID)
+	if before == nil || after == nil {
+		return false
+	}
+	if state.NormalizeBotNodeID(before.NodeID) == state.NormalizeBotNodeID(after.NodeID) {
+		return false
+	}
+	if afterSurface := a.surfaceByIDLocked(action.SurfaceSessionID); afterSurface != nil {
+		if _, ok := a.currentSurfaceResumeTargetLocked(afterSurface); ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) shouldClearModeSurfaceResumeTargetLocked(action control.Action, before *control.Snapshot) bool {
@@ -563,12 +565,9 @@ func (a *App) syncSurfaceResumeRecoveryStateLocked() {
 	}
 }
 
-func (a *App) markVSCodeDetachedPromptScanDueLocked() {
-	a.surfaceResumeRuntime.vscodeDetachedPromptScanDue = true
-}
-
 func sameSurfaceResumeRecoveryTarget(left, right surfaceresume.Entry) bool {
 	commonMatch := strings.TrimSpace(left.SurfaceSessionID) == strings.TrimSpace(right.SurfaceSessionID) &&
+		state.NormalizeBotNodeID(left.NodeID) == state.NormalizeBotNodeID(right.NodeID) &&
 		strings.TrimSpace(left.ProductMode) == strings.TrimSpace(right.ProductMode) &&
 		state.NormalizeHeadlessBackend(agentproto.Backend(left.Backend)) == state.NormalizeHeadlessBackend(agentproto.Backend(right.Backend)) &&
 		strings.TrimSpace(left.CodexProfileID) == strings.TrimSpace(right.CodexProfileID) &&
@@ -581,29 +580,13 @@ func sameSurfaceResumeRecoveryTarget(left, right surfaceresume.Entry) bool {
 	if !commonMatch {
 		return false
 	}
-	switch {
-	case state.IsVSCodeProductMode(state.ProductMode(left.ProductMode)) || state.IsVSCodeProductMode(state.ProductMode(right.ProductMode)):
-		return state.IsVSCodeProductMode(state.ProductMode(left.ProductMode)) &&
-			state.IsVSCodeProductMode(state.ProductMode(right.ProductMode)) &&
-			strings.TrimSpace(left.ResumeInstanceID) == strings.TrimSpace(right.ResumeInstanceID)
-	case state.IsHeadlessProductMode(state.ProductMode(left.ProductMode)) && state.IsHeadlessProductMode(state.ProductMode(right.ProductMode)):
-		return strings.TrimSpace(left.ResumeThreadID) == strings.TrimSpace(right.ResumeThreadID) &&
-			state.ResolveWorkspaceClaimKey(left.ResumeThreadCWD) == state.ResolveWorkspaceClaimKey(right.ResumeThreadCWD) &&
-			state.ResolveHeadlessResumeWorkspaceKey(left.ResumeWorkspaceKey, left.ResumeThreadCWD) == state.ResolveHeadlessResumeWorkspaceKey(right.ResumeWorkspaceKey, right.ResumeThreadCWD)
-	default:
-		return false
-	}
+	return strings.TrimSpace(left.ResumeThreadID) == strings.TrimSpace(right.ResumeThreadID) &&
+		state.ResolveWorkspaceClaimKey(left.ResumeThreadCWD) == state.ResolveWorkspaceClaimKey(right.ResumeThreadCWD) &&
+		state.ResolveHeadlessResumeWorkspaceKey(left.ResumeWorkspaceKey, left.ResumeThreadCWD) == state.ResolveHeadlessResumeWorkspaceKey(right.ResumeWorkspaceKey, right.ResumeThreadCWD)
 }
 
 func surfaceResumeEntryNeedsRecovery(entry surfaceresume.Entry) bool {
-	switch {
-	case state.IsHeadlessProductMode(state.ProductMode(entry.ProductMode)):
-		return strings.TrimSpace(entry.ResumeThreadID) != "" || state.ResolveWorkspaceClaimKey(entry.ResumeWorkspaceKey) != ""
-	case state.IsVSCodeProductMode(state.ProductMode(entry.ProductMode)):
-		return strings.TrimSpace(entry.ResumeInstanceID) != ""
-	default:
-		return false
-	}
+	return strings.TrimSpace(entry.ResumeThreadID) != "" || state.ResolveWorkspaceClaimKey(entry.ResumeWorkspaceKey) != ""
 }
 
 func surfaceResumeRecoveryDue(recovery *surfaceResumeRecoveryState, now time.Time) bool {
@@ -623,9 +606,24 @@ func surfaceResumeRecoveryDueForProductMode(recovery *surfaceResumeRecoveryState
 	return state.NormalizeProductMode(state.ProductMode(recovery.Entry.ProductMode)) == state.NormalizeProductMode(productMode)
 }
 
+func (a *App) surfaceResumeRemoteNodeBlockedLocked(entry surfaceresume.Entry) bool {
+	targetNode := state.NormalizeBotNodeID(entry.NodeID)
+	if wkNode, _, ok := state.ParseRemoteWorkspaceKey(entry.ResumeWorkspaceKey); ok && a.isRemoteNodeIDValue(wkNode) {
+		targetNode = state.NormalizeBotNodeID(wkNode)
+	}
+	if !a.isRemoteNodeIDValue(targetNode) {
+		return false
+	}
+	nh := a.activeNodeHub()
+	return nh == nil || !nh.Registry().IsOnline(targetNode)
+}
+
 func (a *App) hasRunnableHeadlessSurfaceRecoveryLocked(now time.Time, allowMissingTargetFailure bool) bool {
 	for _, recovery := range a.surfaceResumeRuntime.recovery {
 		if recovery == nil || !surfaceResumeRecoveryDue(recovery, now) {
+			continue
+		}
+		if a.surfaceResumeRemoteNodeBlockedLocked(recovery.Entry) {
 			continue
 		}
 		if !state.IsHeadlessProductMode(state.ProductMode(recovery.Entry.ProductMode)) {
@@ -651,15 +649,6 @@ func (a *App) hasDueHeadlessSurfaceRecoveryLocked(now time.Time) bool {
 	return false
 }
 
-func (a *App) hasDueVSCodeSurfaceRecoveryLocked(now time.Time) bool {
-	for _, recovery := range a.surfaceResumeRuntime.recovery {
-		if surfaceResumeRecoveryDueForProductMode(recovery, now, state.ProductModeVSCode) {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.Event {
 	if len(a.surfaceResumeRuntime.recovery) == 0 {
 		return nil
@@ -678,6 +667,9 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 	for _, surfaceID := range surfaceIDs {
 		recovery := a.surfaceResumeRuntime.recovery[surfaceID]
 		if recovery == nil {
+			continue
+		}
+		if a.surfaceResumeRemoteNodeBlockedLocked(recovery.Entry) {
 			continue
 		}
 		if a.isBackendUpgradeActiveLocked(normalizeDaemonBackend(agentproto.Backend(recovery.Entry.Backend))) {
@@ -731,112 +723,6 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 	a.syncSurfaceResumeStateForSurfacesLocked(updatedSurfaceIDs, nil)
 	a.syncClaudeWorkspaceProfileStateLocked()
 	return events
-}
-
-func (a *App) maybeRecoverVSCodeSurfacesLocked(now time.Time) []eventcontract.Event {
-	if len(a.surfaceResumeRuntime.recovery) == 0 || !a.hasDueVSCodeSurfaceRecoveryLocked(now) {
-		return nil
-	}
-	surfaceIDs := make([]string, 0, len(a.surfaceResumeRuntime.recovery))
-	for surfaceID := range a.surfaceResumeRuntime.recovery {
-		surfaceIDs = append(surfaceIDs, surfaceID)
-	}
-	sort.Strings(surfaceIDs)
-	events := []eventcontract.Event{}
-	updatedSurfaceIDs := make([]string, 0, len(surfaceIDs))
-	for _, surfaceID := range surfaceIDs {
-		recovery := a.surfaceResumeRuntime.recovery[surfaceID]
-		if recovery == nil || !state.IsVSCodeProductMode(state.ProductMode(recovery.Entry.ProductMode)) {
-			continue
-		}
-		if !surfaceResumeRecoveryDue(recovery, now) {
-			continue
-		}
-		restoreEvents, result := a.service.TryAutoResumeVSCodeSurface(surfaceID, recovery.Entry.ResumeInstanceID)
-		switch result.Status {
-		case orchestrator.SurfaceResumeStatusInstanceAttached:
-			a.clearSurfaceResumeBackoffLocked(surfaceID)
-			events = append(events, restoreEvents...)
-			updatedSurfaceIDs = append(updatedSurfaceIDs, surfaceID)
-		case orchestrator.SurfaceResumeStatusFailed:
-			displayCode, emit := a.recordSurfaceResumeFailureLocked(surfaceID, result.FailureCode, now)
-			notice := orchestrator.NoticeForVSCodeSurfaceResumeFailure(displayCode)
-			if emit && notice != nil {
-				events = append(events, eventcontract.Event{
-					Kind:             eventcontract.KindNotice,
-					SurfaceSessionID: surfaceID,
-					Notice:           notice,
-				})
-			}
-		}
-	}
-	a.syncSurfaceResumeStateForSurfacesLocked(updatedSurfaceIDs, nil)
-	a.syncClaudeWorkspaceProfileStateLocked()
-	return events
-}
-
-func (a *App) maybePromptDetachedVSCodeSurfacesLocked() []eventcontract.Event {
-	if a.surfaceResumeRuntime.store == nil || !a.surfaceResumeRuntime.vscodeDetachedPromptScanDue {
-		return nil
-	}
-	a.surfaceResumeRuntime.vscodeDetachedPromptScanDue = false
-	entries := a.surfaceResumeRuntime.store.Entries()
-	if len(entries) == 0 {
-		return nil
-	}
-	surfaceIDs := make([]string, 0, len(entries))
-	for surfaceID := range entries {
-		surfaceIDs = append(surfaceIDs, surfaceID)
-	}
-	sort.Strings(surfaceIDs)
-	events := make([]eventcontract.Event, 0, len(surfaceIDs))
-	for _, surfaceID := range surfaceIDs {
-		entry := entries[surfaceID]
-		if !surfaceResumeEntryAllowsBackgroundRecovery(entry) {
-			continue
-		}
-		if !state.IsVSCodeProductMode(state.ProductMode(entry.ProductMode)) {
-			continue
-		}
-		if !entryPredatesDaemonStart(a.daemonStartedAt, entry.UpdatedAt) {
-			continue
-		}
-		if a.surfaceResumeRuntime.vscodeResumeNotices[strings.TrimSpace(surfaceID)] {
-			continue
-		}
-		snapshot := a.service.SurfaceSnapshot(surfaceID)
-		if snapshot == nil || !state.IsVSCodeProductMode(state.ProductMode(snapshot.ProductMode)) {
-			continue
-		}
-		if strings.TrimSpace(snapshot.Attachment.InstanceID) != "" || strings.TrimSpace(snapshot.PendingHeadless.InstanceID) != "" {
-			continue
-		}
-		a.surfaceResumeRuntime.vscodeResumeNotices[strings.TrimSpace(surfaceID)] = true
-		events = append(events, eventcontract.Event{
-			Kind:             eventcontract.KindNotice,
-			SurfaceSessionID: surfaceID,
-			Notice:           orchestrator.NoticeForVSCodeOpenPrompt(strings.TrimSpace(entry.ResumeInstanceID) != ""),
-		})
-	}
-	return events
-}
-
-func (a *App) syncVSCodeResumeNoticeStateLocked(entries map[string]surfaceresume.Entry) {
-	if a.surfaceResumeRuntime.vscodeResumeNotices == nil {
-		a.surfaceResumeRuntime.vscodeResumeNotices = map[string]bool{}
-	}
-	if entries == nil {
-		entries = map[string]surfaceresume.Entry{}
-		if a.surfaceResumeRuntime.store != nil {
-			entries = a.surfaceResumeRuntime.store.Entries()
-		}
-	}
-	for surfaceID := range a.surfaceResumeRuntime.vscodeResumeNotices {
-		entry, ok := entries[surfaceID]
-		if !ok || !state.IsVSCodeProductMode(state.ProductMode(entry.ProductMode)) {
-			delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
-		}
-	}
 }
 
 func entryPredatesDaemonStart(daemonStartedAt, updatedAt time.Time) bool {

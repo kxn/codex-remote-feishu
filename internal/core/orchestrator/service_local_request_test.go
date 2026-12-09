@@ -95,7 +95,10 @@ func TestFollowLocalSurfaceBindsOnLocalTurnStart(t *testing.T) {
 		},
 	})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionFollowLocal, SurfaceSessionID: "surface-1"})
+	followEvents := svc.ApplySurfaceAction(control.Action{Kind: control.ActionFollowLocal, SurfaceSessionID: "surface-1"})
+	if len(followEvents) != 1 || followEvents[0].Notice == nil || followEvents[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected /follow to fail closed as retired, got %#v", followEvents)
+	}
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:      agentproto.EventTurnStarted,
@@ -105,11 +108,13 @@ func TestFollowLocalSurfaceBindsOnLocalTurnStart(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.SelectedThreadID != "thread-3" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected follow-local surface to bind to local-ui turn thread, got selected=%q route=%q", surface.SelectedThreadID, surface.RouteMode)
+	if surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
+		t.Fatalf("expected unbound surface after retired /follow not to bind on local-ui turn, got selected=%q route=%q", surface.SelectedThreadID, surface.RouteMode)
 	}
-	if len(events) != 2 || events[1].ThreadSelection == nil || events[1].ThreadSelection.ThreadID != "thread-3" {
-		t.Fatalf("expected local pause notice plus follow selection update, got %#v", events)
+	for _, event := range events {
+		if event.ThreadSelection != nil {
+			t.Fatalf("expected no follow selection update after retired /follow, got %#v", events)
+		}
 	}
 }
 

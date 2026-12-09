@@ -9,6 +9,9 @@ import (
 )
 
 func inspectWorkspaceDisplayInfo(workspaceKey string) gitmeta.WorkspaceInfo {
+	if nodeID, _, ok := state.ParseRemoteWorkspaceKey(workspaceKey); ok && nodeID != "node:local" {
+		return gitmeta.WorkspaceInfo{}
+	}
 	info, err := gitmeta.InspectWorkspace(workspaceKey, gitmeta.InspectOptions{})
 	if err != nil {
 		return gitmeta.WorkspaceInfo{}
@@ -79,6 +82,9 @@ func targetPickerWorkspaceShortTails(entries []workspaceSelectionEntry) map[stri
 	for _, entry := range entries {
 		workspaceKey := state.ResolveWorkspaceKey(entry.workspaceKey)
 		if workspaceKey == "" {
+			continue
+		}
+		if nodeID, _, ok := state.ParseRemoteWorkspaceKey(workspaceKey); ok && nodeID != "node:local" {
 			continue
 		}
 		keys = append(keys, workspaceKey)

@@ -23,6 +23,9 @@ func (m *RunManager) beginBackendUpgrade(backend string) (func(), error) {
 			return nil, fmt.Errorf("%w: node has active runs for backend %s", ErrBackendBusy, backend)
 		}
 	}
+	if m.activeSessionCheck != nil && m.activeSessionCheck(backend) {
+		return nil, fmt.Errorf("%w: node has active interactive sessions for backend %s", ErrBackendBusy, backend)
+	}
 	if m.upgrading == nil {
 		m.upgrading = map[string]bool{}
 	}

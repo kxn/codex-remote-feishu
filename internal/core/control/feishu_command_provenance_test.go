@@ -109,11 +109,18 @@ func TestMatchesFeishuCommandCatalogContextRequiresExactCurrentContext(t *testin
 	}) {
 		t.Fatal("expected backend mismatch to fail")
 	}
-	if MatchesFeishuCommandCatalogContext(action, CatalogContext{
-		Backend:     agentproto.BackendClaude,
-		ProductMode: "vscode",
+	primaryAction := Action{
+		CatalogFamilyID:  FeishuCommandPrimary,
+		CatalogVariantID: "primary.codex.normal.user.unknown.unknown",
+		CatalogBackend:   agentproto.BackendCodex,
+	}
+	if MatchesFeishuCommandCatalogContext(primaryAction, CatalogContext{
+		Backend:          agentproto.BackendCodex,
+		ProductMode:      "normal",
+		SurfaceScopeKind: string(CatalogSurfaceScopeKindChat),
+		PrimaryBotState:  string(CatalogPrimaryBotStateNone),
 	}) {
-		t.Fatal("expected product mode mismatch to fail")
+		t.Fatal("expected surface scope mismatch to fail")
 	}
 }
 

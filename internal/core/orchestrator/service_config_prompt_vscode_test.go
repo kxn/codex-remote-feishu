@@ -49,8 +49,8 @@ func TestVSCodePromptWithoutLocalOverrideDoesNotSendObservedConfigAsOverride(t *
 	if snapshot == nil {
 		t.Fatal("expected surface snapshot")
 	}
-	if snapshot.NextPrompt.BaseModel != "gpt-5.3-codex" || snapshot.NextPrompt.BaseReasoningEffort != "medium" {
-		t.Fatalf("expected vscode snapshot to keep observed config for display, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.BaseModel != "" || snapshot.NextPrompt.BaseReasoningEffort != "" {
+		t.Fatalf("expected headless snapshot to ignore legacy instance cwd defaults, got %#v", snapshot.NextPrompt)
 	}
 	if snapshot.NextPrompt.ObservedThreadPlanMode != "on" {
 		t.Fatalf("expected observed plan mode in snapshot, got %#v", snapshot.NextPrompt)
@@ -63,15 +63,15 @@ func TestVSCodePromptWithoutLocalOverrideDoesNotSendObservedConfigAsOverride(t *
 		Text:             "继续",
 	})
 	command := promptSendCommandFromEvents(t, events)
-	if command.Overrides != (agentproto.PromptOverrides{}) {
-		t.Fatalf("expected vscode prompt without local override to preserve backend config, got %#v", command.Overrides)
+	if command.Overrides != (agentproto.PromptOverrides{AccessMode: agentproto.AccessModeFullAccess, PlanMode: string(state.PlanModeSettingOff)}) {
+		t.Fatalf("expected headless prompt without local override to use headless defaults, got %#v", command.Overrides)
 	}
 	item := svc.root.Surfaces["surface-1"].QueueItems[svc.root.Surfaces["surface-1"].ActiveQueueItemID]
 	if item == nil {
 		t.Fatal("expected active queue item")
 	}
-	if item.FrozenOverride != (state.ModelConfigRecord{}) || item.FrozenPlanMode != "" {
-		t.Fatalf("expected empty frozen overrides, got override=%#v plan=%q", item.FrozenOverride, item.FrozenPlanMode)
+	if item.FrozenOverride != (state.ModelConfigRecord{AccessMode: agentproto.AccessModeFullAccess}) || item.FrozenPlanMode != state.PlanModeSettingOff {
+		t.Fatalf("expected frozen headless defaults, got override=%#v plan=%q", item.FrozenOverride, item.FrozenPlanMode)
 	}
 }
 
@@ -108,8 +108,8 @@ func TestVSCodePromptOnlySendsLocalRequestedOverride(t *testing.T) {
 	if command.Overrides.Model != "gpt-5.5" || command.Overrides.ReasoningEffort != "high" {
 		t.Fatalf("expected explicit model/reasoning override, got %#v", command.Overrides)
 	}
-	if command.Overrides.AccessMode != "" || command.Overrides.PlanMode != "" {
-		t.Fatalf("expected observed access/plan to stay out of vscode override, got %#v", command.Overrides)
+	if command.Overrides.AccessMode != agentproto.AccessModeFullAccess || command.Overrides.PlanMode != string(state.PlanModeSettingOff) {
+		t.Fatalf("expected headless surface defaults for access/plan, got %#v", command.Overrides)
 	}
 }
 
@@ -152,8 +152,8 @@ func TestVSCodePlanClearReturnsToBackendState(t *testing.T) {
 	for _, current := range surface.QueueItems {
 		item = current
 	}
-	if item == nil || item.FrozenPlanMode != "" {
-		t.Fatalf("expected cleared vscode plan to avoid frozen override, got %#v", item)
+	if item == nil || item.FrozenPlanMode != state.PlanModeSettingOff {
+		t.Fatalf("expected cleared headless plan to freeze default off state, got %#v", item)
 	}
 }
 

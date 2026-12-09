@@ -241,11 +241,10 @@ func TestOldVSCodeAttachInstanceCardIsRejectedAfterSwitchingToHeadless(t *testin
 		InstanceID:       "inst-vscode",
 	})
 	svc.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionModeCommand,
+		Kind:             control.ActionDetach,
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
-		Text:             "/mode codex",
 	})
 
 	events := svc.ApplySurfaceAction(control.Action{
@@ -259,7 +258,7 @@ func TestOldVSCodeAttachInstanceCardIsRejectedAfterSwitchingToHeadless(t *testin
 
 	surface := svc.root.Surfaces["surface-1"]
 	if surface.ProductMode != state.ProductModeNormal || surface.Backend != "codex" || surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
-		t.Fatalf("expected old VS Code instance card to leave switched headless surface detached, got %#v", surface)
+		t.Fatalf("expected old VS Code instance card to leave detached headless surface detached, got %#v", surface)
 	}
 	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "attach_instance_headless_rejected" {
 		t.Fatalf("expected headless attach_instance rejection notice, got %#v", events)
@@ -376,7 +375,10 @@ func TestVSCodeModeDoesNotUseWorkspaceClaimForAttach(t *testing.T) {
 		},
 	})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionModeCommand, SurfaceSessionID: "surface-2", ChatID: "chat-2", ActorUserID: "user-2", Text: "/mode vscode"})
+	modeEvents := svc.ApplySurfaceAction(control.Action{Kind: control.ActionModeCommand, SurfaceSessionID: "surface-2", ChatID: "chat-2", ActorUserID: "user-2", Text: "/mode vscode"})
+	if len(modeEvents) != 1 || modeEvents[0].Notice == nil || modeEvents[0].Notice.Code != "mode_vscode_retired" {
+		t.Fatalf("expected /mode vscode to fail closed as retired, got %#v", modeEvents)
+	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionAttachInstance,
@@ -387,17 +389,14 @@ func TestVSCodeModeDoesNotUseWorkspaceClaimForAttach(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-2"]
-	if surface.ProductMode != state.ProductModeVSCode {
-		t.Fatalf("expected vscode mode, got %#v", surface)
+	if surface.ProductMode != state.ProductModeNormal {
+		t.Fatalf("expected retired /mode vscode to leave normal mode, got %#v", surface)
 	}
-	if surface.AttachedInstanceID != "inst-2" || surface.ClaimedWorkspaceKey != "" {
-		t.Fatalf("expected vscode attach without workspace claim, got %#v", surface)
+	if surface.AttachedInstanceID != "" || surface.ClaimedWorkspaceKey != "" || surface.RouteMode != state.RouteModeUnbound {
+		t.Fatalf("expected headless attach on busy workspace to remain detached, got %#v", surface)
 	}
-	if surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected vscode attach to land in follow-local on observed thread, got %#v", surface)
-	}
-	if len(events) == 0 || events[0].Notice == nil || events[0].Notice.Code != "attached" {
-		t.Fatalf("expected attach success, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "workspace_busy" {
+		t.Fatalf("expected workspace_busy rejection, got %#v", events)
 	}
 }
 
@@ -426,20 +425,20 @@ func TestVSCodeAttachWaitsWithoutObservedFocusedThread(t *testing.T) {
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected vscode attach to enter follow waiting, got %#v", surface)
+	if surface.AttachedInstanceID != "inst-1" || surface.ClaimedWorkspaceKey != "/data/dl/droid" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
+		t.Fatalf("expected headless attach without focused thread to enter unbound with workspace claim, got %#v", surface)
 	}
-	var sawWaitingSelection bool
+	var sawTargetPicker bool
 	for _, event := range events {
-		if event.ThreadSelection != nil && event.ThreadSelection.ThreadID == "" && event.ThreadSelection.RouteMode == string(state.RouteModeFollowLocal) {
-			sawWaitingSelection = true
+		if event.TargetPickerView != nil && event.TargetPickerView.WorkspaceSelectionLocked && event.TargetPickerView.AllowNewThread && event.TargetPickerView.SelectedWorkspaceKey == "/data/dl/droid" {
+			sawTargetPicker = true
 		}
 	}
-	if !sawWaitingSelection {
-		t.Fatalf("expected attach to publish follow waiting selection, got %#v", events)
+	if !sawTargetPicker {
+		t.Fatalf("expected attach without focused thread to open locked workspace target picker, got %#v", events)
 	}
-	if len(events) == 0 || events[0].Notice == nil || !strings.Contains(events[0].Notice.Text, "已进入跟随模式") {
-		t.Fatalf("expected attach waiting notice, got %#v", events)
+	if len(events) == 0 || events[0].Notice == nil || events[0].Notice.Code != "attached" || !strings.Contains(events[0].Notice.Text, "已接管工作区 /data/dl/droid") {
+		t.Fatalf("expected attach notice, got %#v", events)
 	}
 }
 
@@ -457,17 +456,15 @@ func TestVSCodeFollowWaitingTextGuidesVSCodeOrUse(t *testing.T) {
 	})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
 
-	events := svc.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionTextMessage,
+	followEvents := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionFollowLocal,
 		SurfaceSessionID: "surface-1",
-		MessageID:        "msg-1",
-		Text:             "直接发消息",
 	})
-
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "follow_waiting" {
-		t.Fatalf("expected follow waiting notice, got %#v", events)
+	if len(followEvents) != 1 || followEvents[0].Notice == nil || followEvents[0].Notice.Code != "follow_retired" {
+		t.Fatalf("expected /follow to fail closed as retired, got %#v", followEvents)
 	}
-	if !strings.Contains(events[0].Notice.Text, "VS Code") || !strings.Contains(events[0].Notice.Text, "/use") {
-		t.Fatalf("expected follow waiting guidance to mention VS Code and /use, got %#v", events[0].Notice)
+	surface := svc.root.Surfaces["surface-1"]
+	if surface.RouteMode != state.RouteModeUnbound || surface.SelectedThreadID != "" {
+		t.Fatalf("expected retired /follow not to mutate unbound state, got %#v", surface)
 	}
 }

@@ -63,8 +63,8 @@ func TestProjectSnapshotShowsFollowWaitingAndAbandoning(t *testing.T) {
 		t.Fatalf("unexpected ops: %#v", ops)
 	}
 	rendered := renderedV2CardText(t, ops[0])
-	if !containsAll(rendered, "正在断开，等待当前 turn 收尾", "跟随当前 VS Code（等待中）") {
-		t.Fatalf("expected snapshot rendering to show follow waiting and abandoning, got %q", rendered)
+	if !containsAll(rendered, "正在断开，等待当前 turn 收尾", "当前输入目标：未选择会话") {
+		t.Fatalf("expected snapshot rendering to show abandoning and unbound target, got %q", rendered)
 	}
 	if ops[0].cardEnvelope != cardEnvelopeV2 || ops[0].card == nil {
 		t.Fatalf("expected snapshot to use structured V2 send path, got %#v", ops[0])
@@ -1201,10 +1201,9 @@ func TestProjectSnapshotIncludesEffectivePromptConfig(t *testing.T) {
 	}
 	rendered := renderedV2CardText(t, ops[0])
 	if !containsAll(rendered,
-		"当前模式：vscode",
+		"当前模式：codex",
 		"Plan mode：关闭",
 		"当前目录：/data/dl/droid",
-		"接管对象类型：VS Code 实例",
 		"下条飞书消息：Plan 关闭，模型 gpt-5.5，推理 medium，权限 confirm",
 	) {
 		t.Fatalf("unexpected snapshot rendering: %q", rendered)

@@ -27,6 +27,11 @@ func TestFeishuUIIntentFromAction(t *testing.T) {
 			want:   &FeishuUIIntent{Kind: FeishuUIIntentShowModeCatalog, RawText: "/mode"},
 		},
 		{
+			name:   "bare node",
+			action: Action{Kind: ActionNodeCommand, Text: "/node"},
+			want:   &FeishuUIIntent{Kind: FeishuUIIntentShowNodeCatalog, RawText: "/node"},
+		},
+		{
 			name:   "bare claude profile",
 			action: Action{Kind: ActionClaudeProfileCommand, Text: "/claudeprofile"},
 			want:   &FeishuUIIntent{Kind: FeishuUIIntentShowClaudeProfileCatalog, RawText: "/claudeprofile"},

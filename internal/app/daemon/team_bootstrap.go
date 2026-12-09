@@ -81,6 +81,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		dbPath = filepath.Join(stateDir, "team.db")
 	}
 
+	a.closeNodeStore()
 	store, err := team.OpenStore(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open team store: %w", err)

@@ -555,7 +555,10 @@ func TestAttachBusyInstanceRejectsSecondSurface(t *testing.T) {
 		},
 	})
 	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionModeCommand, SurfaceSessionID: "surface-2", ChatID: "chat-2", ActorUserID: "user-2", Text: "/mode vscode"})
+	modeEvents := svc.ApplySurfaceAction(control.Action{Kind: control.ActionModeCommand, SurfaceSessionID: "surface-2", ChatID: "chat-2", ActorUserID: "user-2", Text: "/mode vscode"})
+	if len(modeEvents) != 1 || modeEvents[0].Notice == nil || modeEvents[0].Notice.Code != "mode_vscode_retired" {
+		t.Fatalf("expected /mode vscode to fail closed as retired, got %#v", modeEvents)
+	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionAttachInstance,
@@ -569,8 +572,8 @@ func TestAttachBusyInstanceRejectsSecondSurface(t *testing.T) {
 	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
 		t.Fatalf("expected second surface to remain detached, got attached=%q selected=%q route=%q", surface.AttachedInstanceID, surface.SelectedThreadID, surface.RouteMode)
 	}
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "instance_busy" {
-		t.Fatalf("expected instance_busy notice, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "workspace_busy" {
+		t.Fatalf("expected workspace_busy notice, got %#v", events)
 	}
 }
 
@@ -1415,21 +1418,26 @@ func TestUseBusyIdleThreadShowsKickPromptAndConfirmTransfersClaim(t *testing.T) 
 			"thread-2": {ThreadID: "thread-2", Name: "整理日志", CWD: "/data/dl/droid"},
 		},
 	})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.root.Surfaces["surface-2"] = &state.SurfaceConsoleRecord{
-		SurfaceSessionID:   "surface-2",
-		ProductMode:        state.ProductModeVSCode,
-		AttachedInstanceID: "inst-1",
-		RouteMode:          state.RouteModeUnbound,
-		QueueItems:         map[string]*state.QueueItemRecord{},
-		StagedImages:       map[string]*state.StagedImageRecord{},
-		PendingRequests:    map[string]*state.RequestPromptRecord{},
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "feishu:app-1:chat:oc_1", GatewayID: "app-1", ChatID: "oc_1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.root.Surfaces["feishu:app-2:chat:oc_1"] = &state.SurfaceConsoleRecord{
+		SurfaceSessionID:    "feishu:app-2:chat:oc_1",
+		Platform:            "feishu",
+		GatewayID:           "app-2",
+		ChatID:              "oc_1",
+		ProductMode:         state.ProductModeNormal,
+		Backend:             agentproto.BackendCodex,
+		ClaimedWorkspaceKey: "/data/dl/droid",
+		AttachedInstanceID:  "inst-1",
+		RouteMode:           state.RouteModeUnbound,
+		QueueItems:          map[string]*state.QueueItemRecord{},
+		StagedImages:        map[string]*state.StagedImageRecord{},
+		PendingRequests:     map[string]*state.RequestPromptRecord{},
 	}
-	svc.instanceClaims["inst-1"] = &instanceClaimRecord{InstanceID: "inst-1", SurfaceSessionID: "surface-1"}
+	svc.instanceClaims["inst-1"] = &instanceClaimRecord{InstanceID: "inst-1", SurfaceSessionID: "feishu:app-1:chat:oc_1"}
 
 	promptEvents := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionUseThread,
-		SurfaceSessionID: "surface-2",
+		SurfaceSessionID: "feishu:app-2:chat:oc_1",
 		ThreadID:         "thread-1",
 	})
 	if len(promptEvents) != 1 {
@@ -1442,28 +1450,28 @@ func TestUseBusyIdleThreadShowsKickPromptAndConfirmTransfersClaim(t *testing.T) 
 
 	confirm := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionConfirmKickThread,
-		SurfaceSessionID: "surface-2",
+		SurfaceSessionID: "feishu:app-2:chat:oc_1",
 		ThreadID:         "thread-1",
 	})
 
-	first := svc.root.Surfaces["surface-1"]
-	second := svc.root.Surfaces["surface-2"]
+	first := svc.root.Surfaces["feishu:app-1:chat:oc_1"]
+	second := svc.root.Surfaces["feishu:app-2:chat:oc_1"]
 	if first.SelectedThreadID != "" || first.RouteMode != state.RouteModeUnbound {
 		t.Fatalf("expected victim surface to become unbound, got selected=%q route=%q", first.SelectedThreadID, first.RouteMode)
 	}
-	if second.SelectedThreadID != "thread-1" || second.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected requesting surface to claim thread-1, got selected=%q route=%q", second.SelectedThreadID, second.RouteMode)
+	if second.SelectedThreadID != "thread-1" || second.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected requesting surface to claim thread-1 in pinned mode, got selected=%q route=%q", second.SelectedThreadID, second.RouteMode)
 	}
 	var sawVictimNotice, sawWinnerNotice bool
 	var victimPicker *control.FeishuTargetPickerView
 	for _, event := range confirm {
-		if event.SurfaceSessionID == "surface-1" && event.Notice != nil && event.Notice.Code == "thread_claim_lost" {
+		if event.SurfaceSessionID == "feishu:app-1:chat:oc_1" && event.Notice != nil && event.Notice.Code == "thread_claim_lost" {
 			sawVictimNotice = true
 		}
-		if event.SurfaceSessionID == "surface-1" && event.TargetPickerView != nil {
+		if event.SurfaceSessionID == "feishu:app-1:chat:oc_1" && event.TargetPickerView != nil {
 			victimPicker = event.TargetPickerView
 		}
-		if event.SurfaceSessionID == "surface-2" && event.Notice != nil && event.Notice.Code == "thread_kicked" {
+		if event.SurfaceSessionID == "feishu:app-2:chat:oc_1" && event.Notice != nil && event.Notice.Code == "thread_kicked" {
 			sawWinnerNotice = true
 		}
 	}
@@ -1491,19 +1499,24 @@ func TestUseBusyRunningThreadRejectsKick(t *testing.T) {
 			"thread-2": {ThreadID: "thread-2", Name: "整理日志", CWD: "/data/dl/droid"},
 		},
 	})
-	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
-	svc.root.Surfaces["surface-2"] = &state.SurfaceConsoleRecord{
-		SurfaceSessionID:   "surface-2",
-		ProductMode:        state.ProductModeVSCode,
-		AttachedInstanceID: "inst-1",
-		RouteMode:          state.RouteModeUnbound,
-		QueueItems:         map[string]*state.QueueItemRecord{},
-		StagedImages:       map[string]*state.StagedImageRecord{},
-		PendingRequests:    map[string]*state.RequestPromptRecord{},
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "feishu:app-1:chat:oc_1", GatewayID: "app-1", ChatID: "oc_1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.root.Surfaces["feishu:app-2:chat:oc_1"] = &state.SurfaceConsoleRecord{
+		SurfaceSessionID:    "feishu:app-2:chat:oc_1",
+		Platform:            "feishu",
+		GatewayID:           "app-2",
+		ChatID:              "oc_1",
+		ProductMode:         state.ProductModeNormal,
+		Backend:             agentproto.BackendCodex,
+		ClaimedWorkspaceKey: "/data/dl/droid",
+		AttachedInstanceID:  "inst-1",
+		RouteMode:           state.RouteModeUnbound,
+		QueueItems:          map[string]*state.QueueItemRecord{},
+		StagedImages:        map[string]*state.StagedImageRecord{},
+		PendingRequests:     map[string]*state.RequestPromptRecord{},
 	}
 	svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionTextMessage,
-		SurfaceSessionID: "surface-1",
+		SurfaceSessionID: "feishu:app-1:chat:oc_1",
 		MessageID:        "msg-1",
 		Text:             "你好",
 	})
@@ -1516,7 +1529,7 @@ func TestUseBusyRunningThreadRejectsKick(t *testing.T) {
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionUseThread,
-		SurfaceSessionID: "surface-2",
+		SurfaceSessionID: "feishu:app-2:chat:oc_1",
 		ThreadID:         "thread-1",
 	})
 	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "thread_busy_running" {
@@ -1556,13 +1569,16 @@ func TestNormalModeListWithoutOnlineWorkspacesShowsCreateWorkspacePicker(t *test
 func TestVSCodeModeListWithoutOnlineInstancesReturnsNotice(t *testing.T) {
 	now := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
-	svc.ApplySurfaceAction(control.Action{
+	modeEvents := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		Text:             "/mode vscode",
 	})
+	if len(modeEvents) != 1 || modeEvents[0].Notice == nil || modeEvents[0].Notice.Code != "mode_vscode_retired" {
+		t.Fatalf("expected /mode vscode to fail closed as retired, got %#v", modeEvents)
+	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionListInstances,
@@ -1571,11 +1587,12 @@ func TestVSCodeModeListWithoutOnlineInstancesReturnsNotice(t *testing.T) {
 		ActorUserID:      "user-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "no_online_instances" {
-		t.Fatalf("expected no_online_instances notice, got %#v", events)
+	if len(events) != 1 || events[0].TargetPickerView == nil {
+		t.Fatalf("expected headless /list target picker after retired /mode vscode, got %#v", events)
 	}
-	if !strings.Contains(events[0].Notice.Text, "当前没有在线 VS Code 实例") {
-		t.Fatalf("expected vscode-specific empty state notice, got %#v", events[0].Notice)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceList || len(view.WorkspaceOptions) != 0 {
+		t.Fatalf("expected empty headless /list target picker, got %#v", view)
 	}
 }
 
@@ -1615,14 +1632,14 @@ func TestModeCommandSwitchesDetachedSurface(t *testing.T) {
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
-		Text:             "/mode vscode",
+		Text:             "/mode claude",
 	})
 
-	if surface.ProductMode != state.ProductModeVSCode {
-		t.Fatalf("expected product mode vscode, got %q", surface.ProductMode)
+	if surface.ProductMode != state.ProductModeNormal {
+		t.Fatalf("expected product mode normal, got %q", surface.ProductMode)
 	}
-	if surface.Backend != agentproto.BackendCodex {
-		t.Fatalf("expected vscode mode to force codex backend, got %q", surface.Backend)
+	if surface.Backend != agentproto.BackendClaude {
+		t.Fatalf("expected /mode claude to switch to claude backend, got %q", surface.Backend)
 	}
 	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
 		t.Fatalf("expected detached unbound surface after mode switch, got %#v", surface)
@@ -1655,18 +1672,30 @@ func TestModeCommandDetachesIdleAttachmentBeforeSwitching(t *testing.T) {
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
-		Text:             "/mode vscode",
+		Text:             "/mode claude",
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.ProductMode != state.ProductModeVSCode {
-		t.Fatalf("expected product mode vscode, got %q", surface.ProductMode)
+	if surface.ProductMode != state.ProductModeNormal || surface.Backend != agentproto.BackendClaude {
+		t.Fatalf("expected normal claude mode, got mode=%q backend=%q", surface.ProductMode, surface.Backend)
 	}
 	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
 		t.Fatalf("expected mode switch to detach attached surface, got %#v", surface)
 	}
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "surface_mode_switched" {
-		t.Fatalf("expected surface_mode_switched notice, got %#v", events)
+	if surface.ClaimedWorkspaceKey != "/data/dl/droid" || surface.PendingHeadless == nil {
+		t.Fatalf("expected backend switch to preserve workspace claim and start claude headless, got %#v", surface)
+	}
+	var sawSwitchedNotice, sawStartHeadless bool
+	for _, event := range events {
+		if event.Notice != nil && event.Notice.Code == "surface_mode_switched" {
+			sawSwitchedNotice = true
+		}
+		if event.DaemonCommand != nil && event.DaemonCommand.Kind == control.DaemonCommandStartHeadless {
+			sawStartHeadless = true
+		}
+	}
+	if !sawSwitchedNotice || !sawStartHeadless {
+		t.Fatalf("expected surface_mode_switched notice and claude headless start, got %#v", events)
 	}
 }
 
@@ -1702,21 +1731,24 @@ func TestModeCommandCancelsPendingHeadlessBeforeSwitching(t *testing.T) {
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
-		Text:             "/mode vscode",
+		Text:             "/mode claude",
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.ProductMode != state.ProductModeVSCode {
-		t.Fatalf("expected product mode vscode, got %q", surface.ProductMode)
+	if surface.ProductMode != state.ProductModeNormal || surface.Backend != agentproto.BackendClaude {
+		t.Fatalf("expected normal claude mode, got mode=%q backend=%q", surface.ProductMode, surface.Backend)
 	}
-	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound || surface.PendingHeadless != nil {
-		t.Fatalf("expected mode switch to fully clear pending headless state, got %#v", surface)
+	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.RouteMode != state.RouteModeUnbound {
+		t.Fatalf("expected mode switch to leave surface unbound and detached, got %#v", surface)
 	}
-	if len(events) != 2 || events[0].DaemonCommand == nil || events[0].DaemonCommand.Kind != control.DaemonCommandKillHeadless || events[1].Notice == nil || events[1].Notice.Code != "surface_mode_switched" {
+	if surface.PendingHeadless == nil || surface.PendingHeadless.InstanceID == pending.InstanceID {
+		t.Fatalf("expected old codex pending headless to be replaced by new claude launch, got old=%#v new=%#v", pending, surface.PendingHeadless)
+	}
+	if len(events) < 2 || events[0].DaemonCommand == nil || events[0].DaemonCommand.Kind != control.DaemonCommandKillHeadless || events[1].Notice == nil || events[1].Notice.Code != "surface_mode_switched" {
 		t.Fatalf("expected kill + switched notice, got %#v", events)
 	}
 	if events[0].DaemonCommand.InstanceID != pending.InstanceID || events[0].DaemonCommand.ThreadID != pending.ThreadID {
-		t.Fatalf("expected mode switch to kill pending headless launch, got %#v", events[0].DaemonCommand)
+		t.Fatalf("expected mode switch to kill old pending headless launch, got %#v", events[0].DaemonCommand)
 	}
 }
 
@@ -1752,12 +1784,12 @@ func TestModeCommandRejectsSwitchWhileWorkIsRunning(t *testing.T) {
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
-		Text:             "/mode vscode",
+		Text:             "/mode claude",
 	})
 
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.ProductMode != state.ProductModeNormal {
-		t.Fatalf("expected mode to remain normal while busy, got %q", surface.ProductMode)
+	if surface.ProductMode != state.ProductModeNormal || surface.Backend != agentproto.BackendCodex {
+		t.Fatalf("expected mode to remain normal codex while busy, got mode=%q backend=%q", surface.ProductMode, surface.Backend)
 	}
 	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "surface_mode_busy" {
 		t.Fatalf("expected surface_mode_busy notice, got %#v", events)
@@ -1804,27 +1836,33 @@ func TestVSCodeAttachCanSwitchInstanceWithoutDetach(t *testing.T) {
 		InstanceID:       "inst-2",
 	})
 
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "attach_requires_detach" {
+		t.Fatalf("expected headless attach switch without /detach to reject, got %#v", events)
+	}
 	surface := svc.root.Surfaces["surface-1"]
-	if surface.AttachedInstanceID != "inst-2" || surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModeFollowLocal {
-		t.Fatalf("expected vscode attach switch to rebind follow-local on new instance, got %#v", surface)
+	if surface.AttachedInstanceID != "inst-1" || surface.SelectedThreadID != "thread-1" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected surface to remain attached to inst-1, got %#v", surface)
 	}
-	if surface.PromptOverride != (state.ModelConfigRecord{}) {
-		t.Fatalf("expected attach switch to clear prompt override, got %#v", surface.PromptOverride)
+	if surface.PromptOverride != (state.ModelConfigRecord{Model: "gpt-5.5"}) || len(surface.StagedImages) != 1 {
+		t.Fatalf("expected rejected attach switch not to clear overrides or staged images, got override=%#v images=%#v", surface.PromptOverride, surface.StagedImages)
 	}
-	if len(surface.StagedImages) != 0 {
-		t.Fatalf("expected attach switch to discard staged images, got %#v", surface.StagedImages)
+
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionDetach, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1"})
+	switchEvents := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionAttachInstance,
+		SurfaceSessionID: "surface-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		InstanceID:       "inst-2",
+	})
+	if surface.AttachedInstanceID != "inst-2" || surface.SelectedThreadID != "thread-2" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("expected attach after /detach to bind inst-2 in pinned mode, got %#v", surface)
 	}
 	if svc.instanceClaimSurface("inst-1") != nil || svc.instanceClaimSurface("inst-2") == nil {
-		t.Fatalf("expected instance claim to move to switched target")
+		t.Fatalf("expected instance claim to move after /detach + attach")
 	}
-	var sawSwitchNotice bool
-	for _, event := range events {
-		if event.Notice != nil && event.Notice.Code == "attached" && strings.Contains(event.Notice.Text, "已切换到") {
-			sawSwitchNotice = true
-		}
-	}
-	if !sawSwitchNotice {
-		t.Fatalf("expected switch notice, got %#v", events)
+	if len(switchEvents) == 0 || switchEvents[0].Notice == nil || switchEvents[0].Notice.Code != "attached" {
+		t.Fatalf("expected attached notice after /detach + attach, got %#v", switchEvents)
 	}
 }
 
@@ -1920,50 +1958,5 @@ func TestDetachReleasesWorkspaceClaim(t *testing.T) {
 	}
 	if len(events) == 0 || events[0].Notice == nil || events[0].Notice.Code != "attached" {
 		t.Fatalf("expected attach success after detach release, got %#v", events)
-	}
-}
-
-func TestNormalModeListIncludesHeadlessWorkspace(t *testing.T) {
-	now := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
-	svc := newServiceForTest(&now)
-	svc.UpsertInstance(&state.InstanceRecord{
-		InstanceID:    "inst-headless-1",
-		DisplayName:   "headless",
-		WorkspaceRoot: "/data/dl/runtime/headless",
-		WorkspaceKey:  "/data/dl/runtime/headless",
-		ShortName:     "headless",
-		Source:        "headless",
-		Managed:       true,
-		Online:        true,
-	})
-
-	events := svc.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionListInstances,
-		SurfaceSessionID: "feishu:app-1:chat:1",
-		ChatID:           "chat-1",
-		ActorUserID:      "user-1",
-	})
-
-	if len(events) != 1 {
-		t.Fatalf("expected one target picker for headless-only runtime, got %#v", events)
-	}
-	view := targetPickerFromEvent(t, events[0])
-	if view.Source != control.TargetPickerRequestSourceList || view.Title != "切换工作区与会话" {
-		t.Fatalf("unexpected target picker: %#v", view)
-	}
-	if len(view.WorkspaceOptions) != 1 {
-		t.Fatalf("expected only headless workspace in existing-workspace mode, got %#v", view.WorkspaceOptions)
-	}
-	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/runtime/headless"); !ok {
-		t.Fatalf("expected only headless workspace in target picker, got %#v", view.WorkspaceOptions)
-	}
-	if len(view.SessionOptions) != 1 {
-		t.Fatalf("expected headless-only workspace without sessions to offer new-thread only, got %#v", view.SessionOptions)
-	}
-	if option := view.SessionOptions[0]; option.Value != targetPickerNewThreadValue || option.Kind != control.FeishuTargetPickerSessionNewThread {
-		t.Fatalf("expected headless-only workspace to offer new-thread fallback, got %#v", view.SessionOptions)
-	}
-	if view.SelectedSessionValue != targetPickerNewThreadValue || view.ConfirmLabel != "新建会话" || !view.CanConfirm {
-		t.Fatalf("expected headless-only workspace to default to new-thread, got %#v", view)
 	}
 }

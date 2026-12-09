@@ -29,6 +29,9 @@ func (a *App) failGitWorkspaceWorktreeCreateCommandLocked(command control.Daemon
 }
 
 func (a *App) handleGitWorkspaceWorktreeCreateCommandLocked(command control.DaemonCommand) []eventcontract.Event {
+	if nodeID := a.resolveRemoteNodeForCommandLocked(command); a.isRemoteNodeIDValue(nodeID) {
+		return a.handleRemoteGitWorkspaceWorktreeCreateCommandLocked(command, nodeID)
+	}
 	request := gitworkspace.WorktreeRequest{
 		BaseWorkspacePath: strings.TrimSpace(command.WorkspaceKey),
 		BranchName:        strings.TrimSpace(command.BranchName),

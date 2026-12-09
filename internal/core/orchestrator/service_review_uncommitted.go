@@ -18,6 +18,8 @@ type reviewEntryContext struct {
 	InstanceID      string
 	ParentThreadID  string
 	ThreadCWD       string
+	NodeID          string
+	IsRemote        bool
 	SourceMessageID string
 	FailureCode     string
 	FailureText     string
@@ -27,6 +29,8 @@ type reviewStartState struct {
 	Ready           bool
 	ParentThreadID  string
 	ThreadCWD       string
+	NodeID          string
+	IsRemote        bool
 	SourceMessageID string
 	Target          agentproto.ReviewTarget
 	TargetLabel     string
@@ -56,6 +60,8 @@ func reviewStartFromEntry(entry reviewEntryContext, target agentproto.ReviewTarg
 		Ready:           true,
 		ParentThreadID:  strings.TrimSpace(entry.ParentThreadID),
 		ThreadCWD:       strings.TrimSpace(entry.ThreadCWD),
+		NodeID:          strings.TrimSpace(entry.NodeID),
+		IsRemote:        entry.IsRemote,
 		SourceMessageID: strings.TrimSpace(entry.SourceMessageID),
 		Target:          target.Normalized(),
 		TargetLabel:     strings.TrimSpace(label),
@@ -116,6 +122,9 @@ func (s *Service) startReview(surface *state.SurfaceConsoleRecord, start reviewS
 	executor := reviewExecutorForBackend(backend)
 	if executor == "" {
 		return notice(surface, "review_backend_unsupported", "当前服务类型暂不支持独立审阅。")
+	}
+	if start.IsRemote || s.surfaceTargetNodeID(surface) != "node:local" {
+		return notice(surface, "review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持在管理端读取待审阅 Git 上下文；请直接向 Agent 发送审阅指令。")
 	}
 	var reviewPrompt string
 	if backend != agentproto.BackendCodex {
@@ -411,11 +420,27 @@ func (s *Service) resolveReviewEntryFromThread(instanceID, parentThreadID, cwd, 
 	if cwd == "" {
 		return failedReviewEntryContext("review_parent_cwd_missing", "当前无法恢复原始会话的工作目录，请重新选择会话后再试。")
 	}
+	isRemote := false
+	nodeID := ""
+	if s != nil && s.root != nil {
+		if inst := s.root.Instances[strings.TrimSpace(instanceID)]; inst != nil && state.InstanceIsRemote(inst) {
+			isRemote = true
+			nodeID = state.InstanceNodeID(inst)
+		}
+	}
+	if !isRemote {
+		if parsedNodeID, _, ok := state.ParseRemoteWorkspaceKey(cwd); ok && parsedNodeID != "node:local" {
+			isRemote = true
+			nodeID = parsedNodeID
+		}
+	}
 	return reviewEntryContext{
 		Ready:           true,
 		InstanceID:      strings.TrimSpace(instanceID),
 		ParentThreadID:  parentThreadID,
 		ThreadCWD:       cwd,
+		NodeID:          strings.TrimSpace(nodeID),
+		IsRemote:        isRemote,
 		SourceMessageID: strings.TrimSpace(sourceMessageID),
 	}
 }
@@ -435,6 +460,12 @@ func (s *Service) resolveUncommittedReviewStartForBlock(surfaceID string, block 
 func (s *Service) resolveUncommittedReviewStartFromEntry(entry reviewEntryContext) reviewStartState {
 	if !entry.Ready {
 		return failedReviewStart(entry.FailureCode, entry.FailureText)
+	}
+	if entry.IsRemote {
+		return failedReviewStart("review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持在管理端检查待提交 Git 状态；请直接向 Agent 发送审阅指令。")
+	}
+	if nodeID, _, isRemote := state.ParseRemoteWorkspaceKey(entry.ThreadCWD); isRemote && nodeID != "node:local" {
+		return failedReviewStart("review_remote_git_unsupported", "当前会话运行在远端节点上，暂不支持在管理端检查待提交 Git 状态；请直接向 Agent 发送审阅指令。")
 	}
 	info, err := gitmeta.InspectWorkspace(entry.ThreadCWD, gitmeta.InspectOptions{IncludeStatus: true})
 	if err != nil {

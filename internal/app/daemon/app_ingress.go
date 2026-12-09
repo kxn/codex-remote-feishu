@@ -218,6 +218,12 @@ func (a *App) handleAction(ctx context.Context, action control.Action) *feishu.A
 	if action.Kind == control.ActionFeishuBotAddedToGroup {
 		return a.handleFeishuBotAddedToGroup(ctx, action)
 	}
+	var prepErr error
+	action, prepErr = a.prepareRemoteSingleChatActionBeforeLock(ctx, action)
+	if prepErr != nil {
+		a.handleRemotePrepareActionError(ctx, action, prepErr)
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.handleActionLocked(ctx, action)
@@ -550,6 +556,9 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		}
 	}
 	inst.DisplayName = hello.Instance.DisplayName
+	inst.NodeID = state.NormalizeBotNodeID(hello.Instance.NodeID)
+	inst.NodeDisplayName = strings.TrimSpace(hello.Instance.NodeDisplayName)
+	inst.NodeOS = strings.TrimSpace(hello.Instance.NodeOS)
 	inst.WorkspaceRoot = state.NormalizeWorkspaceKey(hello.Instance.WorkspaceRoot)
 	inst.WorkspaceKey = state.ResolveWorkspaceKey(hello.Instance.WorkspaceKey, inst.WorkspaceRoot)
 	inst.ShortName = strings.TrimSpace(hello.Instance.ShortName)
@@ -942,7 +951,6 @@ func (a *App) onTick(ctx context.Context, now time.Time) {
 		return
 	}
 	a.ensureMinIdleManagedHeadlessLocked(now)
-	a.surfaceResumeRuntime.vscodeStartupCheckDue = false
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
 		RunHeadlessRecovery: true,
 		HandleEvents:        true,

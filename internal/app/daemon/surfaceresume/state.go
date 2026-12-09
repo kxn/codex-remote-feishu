@@ -22,6 +22,7 @@ type Entry struct {
 	GatewayID                   string                      `json:"gatewayID,omitempty"`
 	ChatID                      string                      `json:"chatID,omitempty"`
 	ActorUserID                 string                      `json:"actorUserID,omitempty"`
+	NodeID                      string                      `json:"nodeID,omitempty"`
 	ProductMode                 string                      `json:"productMode,omitempty"`
 	Backend                     string                      `json:"backend,omitempty"`
 	LegacyCodexProviderID       string                      `json:"codexProviderID,omitempty"`
@@ -135,7 +136,16 @@ func NormalizeEntry(entry Entry) (Entry, bool) {
 	entry.GatewayID = strings.TrimSpace(entry.GatewayID)
 	entry.ChatID = strings.TrimSpace(entry.ChatID)
 	entry.ActorUserID = strings.TrimSpace(entry.ActorUserID)
-	entry.ProductMode = string(state.NormalizeProductMode(state.ProductMode(strings.TrimSpace(entry.ProductMode))))
+	entry.NodeID = state.NormalizeBotNodeID(entry.NodeID)
+	rawProductMode := strings.TrimSpace(entry.ProductMode)
+	entry.ProductMode = string(state.NormalizeProductMode(state.ProductMode(rawProductMode)))
+	if state.IsVSCodeProductModeToken(rawProductMode) {
+		entry.ResumeInstanceID = ""
+		entry.ResumeThreadID = ""
+		entry.ResumeThreadTitle = ""
+		entry.ResumeRouteMode = ""
+		entry.ResumeHeadless = false
+	}
 	entry.LegacyCodexProviderID = strings.TrimSpace(entry.LegacyCodexProviderID)
 	entry.CodexProfileID = strings.TrimSpace(entry.CodexProfileID)
 	entry.CodexProfileSelectionStatus = strings.TrimSpace(entry.CodexProfileSelectionStatus)
@@ -211,6 +221,7 @@ func SameEntryContent(left, right Entry) bool {
 		strings.TrimSpace(left.GatewayID) == strings.TrimSpace(right.GatewayID) &&
 		strings.TrimSpace(left.ChatID) == strings.TrimSpace(right.ChatID) &&
 		strings.TrimSpace(left.ActorUserID) == strings.TrimSpace(right.ActorUserID) &&
+		state.NormalizeBotNodeID(left.NodeID) == state.NormalizeBotNodeID(right.NodeID) &&
 		strings.TrimSpace(left.ProductMode) == strings.TrimSpace(right.ProductMode) &&
 		state.NormalizeHeadlessBackend(agentproto.Backend(left.Backend)) == state.NormalizeHeadlessBackend(agentproto.Backend(right.Backend)) &&
 		strings.TrimSpace(left.CodexProfileID) == strings.TrimSpace(right.CodexProfileID) &&

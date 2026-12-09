@@ -103,13 +103,13 @@ func TestSurfaceResumeStoreRoundTrip(t *testing.T) {
 	if entry.GatewayID != "app-1" || entry.ChatID != "chat-1" || entry.ActorUserID != "user-1" {
 		t.Fatalf("unexpected routing fields: %#v", entry)
 	}
-	if entry.ProductMode != "vscode" || entry.Verbosity != "verbose" || entry.ResumeInstanceID != "inst-1" || entry.ResumeThreadID != "thread-1" {
-		t.Fatalf("unexpected resume target fields: %#v", entry)
+	if entry.ProductMode != "normal" || entry.Verbosity != "verbose" || entry.ResumeInstanceID != "" || entry.ResumeThreadID != "" {
+		t.Fatalf("expected legacy vscode entry to normalize and clear attach target, got %#v", entry)
 	}
-	if entry.ResumeThreadTitle != "修复登录流程" || entry.ResumeThreadCWD != "/data/dl/droid" || entry.ResumeHeadless {
+	if entry.ResumeThreadTitle != "" || entry.ResumeThreadCWD != "/data/dl/droid" || entry.ResumeHeadless {
 		t.Fatalf("unexpected normalized resume metadata: %#v", entry)
 	}
-	if entry.ResumeWorkspaceKey != "/data/dl/droid" || entry.ResumeRouteMode != "follow_local" {
+	if entry.ResumeWorkspaceKey != "/data/dl/droid" || entry.ResumeRouteMode != "" {
 		t.Fatalf("unexpected normalized workspace or route: %#v", entry)
 	}
 	if !entry.UpdatedAt.Equal(updatedAt) {
@@ -634,12 +634,20 @@ func TestDaemonPersistsSurfaceModeAcrossRestart(t *testing.T) {
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
+		Text:             "/mode claude",
+	})
+	app.HandleAction(context.Background(), control.Action{
+		Kind:             control.ActionModeCommand,
+		GatewayID:        "app-1",
+		SurfaceSessionID: "surface-1",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
 		Text:             "/mode vscode",
 	})
 
 	entry := app.SurfaceResumeState("surface-1")
-	if entry == nil || entry.ProductMode != "vscode" {
-		t.Fatalf("expected persisted vscode surface mode, got %#v", entry)
+	if entry == nil || entry.ProductMode != "normal" || entry.Backend != "claude" {
+		t.Fatalf("expected persisted claude surface mode (with /mode vscode rejected), got %#v", entry)
 	}
 
 	restarted := newRestoreHintTestApp(stateDir)
@@ -647,8 +655,8 @@ func TestDaemonPersistsSurfaceModeAcrossRestart(t *testing.T) {
 	if snapshot == nil {
 		t.Fatal("expected latent surface to materialize from resume state")
 	}
-	if snapshot.ProductMode != "vscode" {
-		t.Fatalf("expected vscode mode after restart, got %#v", snapshot)
+	if snapshot.ProductMode != "normal" || snapshot.Backend != "claude" {
+		t.Fatalf("expected normal/claude mode after restart, got %#v", snapshot)
 	}
 	if snapshot.Attachment.InstanceID != "" || snapshot.PendingHeadless.InstanceID != "" {
 		t.Fatalf("expected restarted surface to stay detached, got %#v", snapshot)
@@ -1621,7 +1629,7 @@ func TestSurfaceResumeRecoveryTerminalFailureIsNotRunnableAfterBackoff(t *testin
 	}
 }
 
-func TestVSCodeResumeFailureSuppressesRepeatedBusyNotice(t *testing.T) {
+func TestLegacyVSCodeResumeEntryNormalizesToNormalWithoutRecovery(t *testing.T) {
 	t.Parallel()
 
 	stateDir := t.TempDir()
@@ -1635,82 +1643,12 @@ func TestVSCodeResumeFailureSuppressesRepeatedBusyNotice(t *testing.T) {
 		ResumeInstanceID: "inst-vscode-1",
 	})
 	app := newRestoreHintTestApp(stateDir)
-	app.service.UpsertInstance(&state.InstanceRecord{
-		InstanceID:    "inst-vscode-1",
-		DisplayName:   "droid",
-		WorkspaceRoot: "/data/dl/droid",
-		WorkspaceKey:  "/data/dl/droid",
-		ShortName:     "droid",
-		Source:        "vscode",
-		Backend:       agentproto.BackendCodex,
-		Online:        true,
-	})
-	app.service.MaterializeSurfaceResume(
-		"surface-owner",
-		"app-1",
-		"chat-owner",
-		"user-owner",
-		state.ProductModeVSCode,
-		agentproto.BackendCodex,
-		"",
-		state.SurfaceVerbosityNormal,
-		state.PlanModeSettingOff,
-	)
-	app.service.ApplySurfaceAction(control.Action{
-		Kind:             control.ActionAttachInstance,
-		SurfaceSessionID: "surface-owner",
-		ChatID:           "chat-owner",
-		ActorUserID:      "user-owner",
-		InstanceID:       "inst-vscode-1",
-	})
-
-	now := time.Date(2026, 6, 5, 3, 20, 0, 0, time.UTC)
-	events := app.maybeRecoverVSCodeSurfacesLocked(now)
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "surface_resume_instance_busy" {
-		t.Fatalf("expected first vscode busy resume notice, got %#v", events)
+	entry := app.SurfaceResumeState("surface-1")
+	if entry == nil || entry.ProductMode != "normal" || entry.ResumeInstanceID != "" {
+		t.Fatalf("expected legacy vscode entry to normalize to normal without resume instance, got %#v", entry)
 	}
-	events = app.maybeRecoverVSCodeSurfacesLocked(now.Add(time.Hour))
-	if len(events) != 0 {
-		t.Fatalf("expected repeated vscode busy failure to stay silent, got %#v", events)
-	}
-}
-
-func TestDetachedVSCodePromptScanUsesDirtyGate(t *testing.T) {
-	t.Parallel()
-
-	stateDir := t.TempDir()
-	updatedAt := time.Date(2026, 6, 5, 4, 0, 0, 0, time.UTC)
-	putSurfaceResumeStateForTest(t, stateDir, surfaceresume.Entry{
-		SurfaceSessionID: "surface-1",
-		GatewayID:        "app-1",
-		ChatID:           "chat-1",
-		ActorUserID:      "user-1",
-		ProductMode:      "vscode",
-		Backend:          "vscode",
-		ResumeInstanceID: "inst-vscode-1",
-		UpdatedAt:        updatedAt,
-	})
-	app := newRestoreHintTestApp(stateDir)
-	app.daemonStartedAt = updatedAt.Add(time.Second)
-
-	events := app.maybePromptDetachedVSCodeSurfacesLocked()
-	if len(events) != 1 {
-		t.Fatalf("expected initial detached VS Code prompt, got %#v", events)
-	}
-	if app.surfaceResumeRuntime.vscodeDetachedPromptScanDue {
-		t.Fatal("expected detached prompt scan gate to be cleared after scan")
-	}
-	if events := app.maybePromptDetachedVSCodeSurfacesLocked(); len(events) != 0 {
-		t.Fatalf("expected clean detached prompt scan to skip, got %#v", events)
-	}
-
-	app.markVSCodeDetachedPromptScanDueLocked()
-	events = app.maybePromptDetachedVSCodeSurfacesLocked()
-	if len(events) != 0 {
-		t.Fatalf("expected already-noticed detached VS Code surface to stay silent, got %#v", events)
-	}
-	if app.surfaceResumeRuntime.vscodeDetachedPromptScanDue {
-		t.Fatal("expected detached prompt scan gate to clear after dirty rescan")
+	if _, ok := app.surfaceResumeRuntime.recovery["surface-1"]; ok {
+		t.Fatalf("expected legacy vscode entry not to enter recovery, got %#v", app.surfaceResumeRuntime.recovery)
 	}
 }
 

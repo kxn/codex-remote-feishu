@@ -37,23 +37,24 @@ type LoadedAppConfig struct {
 }
 
 type AppConfig struct {
-	Version        int                    `json:"version"`
-	Relay          RelaySettings          `json:"relay"`
-	Admin          AdminSettings          `json:"admin"`
-	Tool           ToolSettings           `json:"tool,omitempty"`
-	ExternalAccess ExternalAccessSettings `json:"externalAccess,omitempty"`
-	NodeHub        NodeHubSettings        `json:"nodeHub,omitempty"`
-	Wrapper        WrapperSettings        `json:"wrapper"`
-	Codex          CodexSettings          `json:"codex,omitempty"`
-	Claude         ClaudeSettings         `json:"claude,omitempty"`
-	OpenCode       OpenCodeSettings       `json:"openCode,omitempty"`
-	Antigravity    AntigravitySettings    `json:"antigravity,omitempty"`
-	DeepSeek       DeepSeekSettings       `json:"deepseek,omitempty"`
-	ModelProviders []ModelProviderConfig  `json:"modelProviders,omitempty"`
-	Feishu         FeishuSettings         `json:"feishu"`
-	VisionAssist   VisionAssistSettings   `json:"visionAssist,omitempty"`
-	Debug          DebugSettings          `json:"debug"`
-	Storage        StorageSettings        `json:"storage,omitempty"`
+	Version            int                        `json:"version"`
+	Relay              RelaySettings              `json:"relay"`
+	Admin              AdminSettings              `json:"admin"`
+	Tool               ToolSettings               `json:"tool,omitempty"`
+	ExternalAccess     ExternalAccessSettings     `json:"externalAccess,omitempty"`
+	NodeHub            NodeHubSettings            `json:"nodeHub,omitempty"`
+	Wrapper            WrapperSettings            `json:"wrapper"`
+	Codex              CodexSettings              `json:"codex,omitempty"`
+	Claude             ClaudeSettings             `json:"claude,omitempty"`
+	OpenCode           OpenCodeSettings           `json:"openCode,omitempty"`
+	Antigravity        AntigravitySettings        `json:"antigravity,omitempty"`
+	DeepSeek           DeepSeekSettings           `json:"deepseek,omitempty"`
+	ModelProviders     []ModelProviderConfig      `json:"modelProviders,omitempty"`
+	Feishu             FeishuSettings             `json:"feishu"`
+	SingleChatDefaults SingleChatDefaultsSettings `json:"singleChatDefaults,omitempty"`
+	VisionAssist       VisionAssistSettings       `json:"visionAssist,omitempty"`
+	Debug              DebugSettings              `json:"debug"`
+	Storage            StorageSettings            `json:"storage,omitempty"`
 }
 
 type RelaySettings struct {
@@ -485,6 +486,7 @@ func (cfg AppConfig) normalized() AppConfig {
 		cfg.Storage.PreviewRootFolderName = defaults.Storage.PreviewRootFolderName
 	}
 	cfg.NodeHub = cfg.NodeHub.normalized()
+	cfg.SingleChatDefaults = cfg.SingleChatDefaults.normalized()
 
 	return cfg
 }

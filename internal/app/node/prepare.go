@@ -16,6 +16,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/app/workspacestatus"
 	"github.com/kxn/codex-remote-feishu/internal/atomicfile"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 var ErrOAuthDispatchForbidden = errors.New("ERR_OAUTH_DISPATCH_FORBIDDEN")
@@ -267,6 +268,16 @@ func validateModelDispatchPolicy(backend, modelSource string, provider *team.Dis
 	}
 	if provider == nil || strings.TrimSpace(provider.APIKey) == "" {
 		return fmt.Errorf("%w: hub_dispatch requires a configured API-key provider (OAuth dispatch forbidden)", ErrOAuthDispatchForbidden)
+	}
+	protocol := strings.TrimSpace(provider.Protocol)
+	if strings.Contains(strings.ToLower(protocol), "oauth") {
+		return fmt.Errorf("%w: hub_dispatch forbids OAuth credential dispatch (API-key only)", ErrOAuthDispatchForbidden)
+	}
+	if protocol == "" {
+		return fmt.Errorf("provider_protocol_missing: hub_dispatch requires an explicit provider protocol for %s", backend)
+	}
+	if !config.ModelProviderSupportsBackend(protocol, backend) {
+		return fmt.Errorf("provider_protocol_incompatible: %s cannot consume %s", backend, protocol)
 	}
 	return nil
 }

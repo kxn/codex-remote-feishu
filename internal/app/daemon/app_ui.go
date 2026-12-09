@@ -216,7 +216,7 @@ func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcont
 		previewErr error
 		didPreview bool
 	)
-	if a.finalBlockPreviewer != nil && event.Kind == eventcontract.KindBlockCommitted && event.Block != nil {
+	if a.finalBlockPreviewer != nil && event.Kind == eventcontract.KindBlockCommitted && event.Block != nil && !a.previewTargetIsRemote(event.SurfaceSessionID, *event.Block, appLocked) {
 		previewCtx, previewCancel := a.newTimeoutContext(ctx, a.finalPreviewTimeout)
 		previewReq = previewpkg.FinalBlockPreviewRequest{
 			GatewayID:        gatewayID,
@@ -568,6 +568,37 @@ func (a *App) queueGatewayFailureNotice(event eventcontract.Event, err error) {
 		SurfaceSessionID: event.SurfaceSessionID,
 		Notice:           &notice,
 	})
+}
+
+func (a *App) previewTargetIsRemote(surfaceID string, block render.Block, appLocked bool) bool {
+	if a == nil {
+		return false
+	}
+	instanceID := strings.TrimSpace(block.InstanceID)
+	if instanceID != "" && a.isRemoteSession(instanceID) {
+		return true
+	}
+	if !appLocked {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+	}
+	if instanceID == "" && a.service != nil {
+		instanceID = a.service.AttachedInstanceID(surfaceID)
+	}
+	if instanceID != "" {
+		if a.isRemoteSession(instanceID) {
+			return true
+		}
+		if a.service != nil && state.InstanceIsRemote(a.service.Instance(instanceID)) {
+			return true
+		}
+	}
+	if a.service != nil {
+		if surface := a.service.Surface(surfaceID); surface != nil && a.isRemoteNodeIDValue(a.surfaceTargetNodeIDLocked(surface)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) previewWorkspaceRoot(surfaceID string, block render.Block) string {

@@ -29,6 +29,9 @@ func (a *App) failGitWorkspaceImportCommandLocked(command control.DaemonCommand,
 }
 
 func (a *App) handleGitWorkspaceImportCommandLocked(command control.DaemonCommand) []eventcontract.Event {
+	if nodeID := a.resolveRemoteNodeForCommandLocked(command); a.isRemoteNodeIDValue(nodeID) {
+		return a.handleRemoteGitWorkspaceImportCommandLocked(command, nodeID)
+	}
 	request := gitworkspace.ImportRequest{
 		RepoURL:       strings.TrimSpace(command.RepoURL),
 		RefName:       strings.TrimSpace(command.RefName),

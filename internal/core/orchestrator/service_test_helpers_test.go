@@ -19,7 +19,7 @@ func newServiceForTest(now *time.Time) *Service {
 
 func materializeVSCodeSurfaceForTest(svc *Service, surfaceID string) {
 	svc.MaterializeSurface(surfaceID, "app-1", "chat-1", "user-1")
-	svc.root.Surfaces[surfaceID].ProductMode = state.ProductModeVSCode
+	svc.root.Surfaces[surfaceID].ProductMode = state.ProductModeNormal
 }
 
 func firstCommands(entries []control.CommandCatalogEntry) []string {

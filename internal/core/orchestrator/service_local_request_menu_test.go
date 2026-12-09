@@ -95,9 +95,9 @@ func TestHelpActionVSCodeModeKeepsSeparateSwitchTargetCommands(t *testing.T) {
 		}
 	}
 	got := firstCommands(switchEntries)
-	want := []string{"/list", "/use", "/useall", "/detach", "/follow"}
+	want := []string{"/workspace", "/workspace list", "/workspace new", "/workspace new dir", "/workspace new git", "/workspace new worktree", "/workspace detach"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode help switch_target commands = %#v, want %#v", got, want)
+		t.Fatalf("normalized help switch_target commands = %#v, want %#v", got, want)
 	}
 }
 
@@ -255,10 +255,13 @@ func TestMenuActionVSCodeSwitchTargetGroupShowsFollow(t *testing.T) {
 		Text:             "/menu switch_target",
 	})
 	catalog := commandCatalogFromEvent(t, events[0])
-	got := firstCommands(catalog.Sections[0].Entries)
-	want := []string{"/list", "/use", "/useall", "/detach", "/follow"}
+	got := firstButtonLabels(catalog.Sections[0].Entries)
+	want := []string{"切换", "从目录新建", "从 GIT URL 新建", "从 Worktree 新建", "解除接管"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode switch_target commands = %#v, want %#v", got, want)
+		t.Fatalf("normalized switch_target button labels = %#v, want %#v", got, want)
+	}
+	if catalog.CommandID != control.FeishuCommandWorkspace || len(catalog.RelatedButtons) != 1 || catalog.RelatedButtons[0].CommandText != "/menu" {
+		t.Fatalf("expected normalized switch_target menu group to open workspace root page, got %#v", catalog)
 	}
 }
 
@@ -325,9 +328,9 @@ func TestMenuActionVSCodeCurrentWorkGroupHidesNew(t *testing.T) {
 	})
 	catalog := commandCatalogFromEvent(t, events[0])
 	got := firstCommands(catalog.Sections[0].Entries)
-	want := []string{"/stop", "/compact", "/steerall", "/status"}
+	want := []string{"/stop", "/compact", "/steerall", "/new", "/status"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("vscode current_work commands = %#v, want %#v", got, want)
+		t.Fatalf("normalized current_work commands = %#v, want %#v", got, want)
 	}
 }
 

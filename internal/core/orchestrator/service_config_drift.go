@@ -70,6 +70,9 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 	if s == nil || s.root == nil || surface == nil {
 		return surfaceProfileDriftIssue{}, true
 	}
+	if s.surfaceTargetNodeID(surface) != "node:local" {
+		return surfaceProfileDriftIssue{}, true
+	}
 	backend = state.NormalizeHeadlessBackend(backend)
 	switch backend {
 	case agentproto.BackendClaude:

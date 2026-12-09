@@ -80,6 +80,9 @@ func (a *App) startManagedHeadless(command control.DaemonCommand) []eventcontrac
 }
 
 func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventcontract.Event {
+	if targetNodeID := a.resolveRemoteNodeForCommandLocked(command); a.isRemoteNodeIDValue(targetNodeID) {
+		return a.startRemoteSingleChatSessionLocked(command, targetNodeID)
+	}
 	cfg := a.headlessRuntime
 	now := time.Now().UTC()
 	if strings.TrimSpace(cfg.BinaryPath) == "" {
@@ -579,6 +582,11 @@ func resolveOpenCodeLaunchProfile(cfg config.AppConfig, profileID string, admiss
 }
 
 func (a *App) killManagedHeadless(command control.DaemonCommand) []eventcontract.Event {
+	if a.isRemoteSession(command.InstanceID) || a.isRemoteNodeIDValue(command.NodeID) {
+		a.killRemoteSingleChatSession(command.InstanceID, "daemon_kill")
+		a.service.RemoveInstance(command.InstanceID)
+		return nil
+	}
 	pid := 0
 	if managed := a.managedHeadlessRuntime.Processes[command.InstanceID]; managed != nil {
 		pid = managed.PID
@@ -635,6 +643,9 @@ func (a *App) observeManagedHeadless(inst *state.InstanceRecord) {
 	if inst == nil || !headlessruntime.IsManagedInstance(inst) {
 		return
 	}
+	if a.isRemoteSession(inst.InstanceID) || a.isRemoteNodeIDValue(inst.NodeID) {
+		return
+	}
 	now := time.Now().UTC()
 	managed := a.managedHeadlessRuntime.Processes[inst.InstanceID]
 	if managed == nil {
@@ -669,6 +680,8 @@ type managedHeadlessShutdownTarget struct {
 }
 
 func (a *App) shutdownManagedHeadless(skipStop map[string]struct{}) error {
+	a.shutdownRemoteSingleChatSessions()
+
 	a.mu.Lock()
 	killGrace := a.headlessRuntime.KillGrace
 	targets := a.collectManagedHeadlessShutdownTargetsLocked()
@@ -719,6 +732,9 @@ func (a *App) collectManagedHeadlessShutdownTargetsLocked() []managedHeadlessShu
 	}
 
 	for instanceID, managed := range a.managedHeadlessRuntime.Processes {
+		if a.isRemoteSession(instanceID) {
+			continue
+		}
 		if managed == nil {
 			appendTarget(instanceID, 0)
 			continue
@@ -734,6 +750,9 @@ func (a *App) collectManagedHeadlessShutdownTargetsLocked() []managedHeadlessShu
 
 	for _, inst := range a.service.Instances() {
 		if !headlessruntime.IsManagedInstance(inst) {
+			continue
+		}
+		if a.isRemoteSession(inst.InstanceID) || a.isRemoteNodeIDValue(inst.NodeID) {
 			continue
 		}
 		appendTarget(inst.InstanceID, inst.PID)

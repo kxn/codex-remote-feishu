@@ -2063,6 +2063,12 @@ retained-offline overlay 额外规则：
 
 2026-12-09 补充：`/status` 状态快照新增可选 `套餐余量` 投影，统一由 daemon 侧 `backendquota` Provider 抽象按后端能力维护 5 分钟 TTL 只读缓存。支持主动探测的后端（Codex `account/rateLimits/read` 与 Antigravity `agy usage --json`）在 `/status` 读取或实例连接时按 5 分钟 TTL 非阻塞后台刷新（Codex 同时承接被动 `account/rateLimits/updated` 并刷新 TTL 抑制重复轮询）；仅支持被动事件的后端（Claude `rate_limit_event`）不触发后台探测，仅展示已观察到的官方订阅余量。不支持该能力的后端（OpenCode / DeepSeek）、非官方登录态（API Key / 第三方中转 / 非 `inherit` 自定义配置）或尚无可用/已全部重置的数据，在 `/status` 中完全省略该行，不渲染“不支持”占位，也不阻塞或改变路由、队列、attach 状态迁移。
 
+2026-12-09 补充（VS Code 模式退场、执行节点一等化与单聊跨机主链）：
+1. VS Code 模式与 `/follow` 从单聊菜单、help 与产品主链彻底下线（`/mode` 仅暴露目标节点实际可用的 headless 后端 `codex`/`claude`/`opencode`/`antigravity`/`deepseek`，手动输入 `/mode vscode` 或 `/follow` 一律 fail closed 并保持原节点/模式/路由不动；`ProductModeVSCode` 仅作历史存量拒止，被动 `shim` 二进制保持冻结）。
+2. 执行节点（`Execution Node`）升级为一等资源并接入传统自由单聊：新增 `/node` 命令与卡片，`BotCapabilitySettingsRecord` 增加 `NodeID`、`NodeLockMode`（`flexible|pinned`）、`RemoteModelSource`、`RemoteLocalProfileName`、`RemoteHubProviderID`、`RemoteHubModel`、`DesiredAccessMode`、`DesiredReasoningEffort`，`SurfaceResumeState` 持久化 `NodeID`；跨机 workspace key 统一使用 `node:<nodeID>|<remotePath>`，与本机路径完全隔离，严禁 Hub 本地 `os.Stat` / `ValidateSendFilePath` / `workspaceSurfaceContextWriteFile` / `ensureWorkspaceContextGitExclude` 作用于远端工作区。
+3. `/access`（P2P 写入 `DesiredAccessMode`）与 `/reasoning`（写入 `DesiredReasoningEffort`）在切换节点 / `/mode` / Profile 时永不清空，支持全局默认值（`SingleChatDefaults`）到机器人 Desired 再到目标后端最接近档位（`ResolveEffectiveAccessMode` / `ResolveEffectiveReasoningEffort`，含平局偏保守向下取档）的确定性收敛并附轻量化内联说明，无阻塞确认弹窗。
+4. 远端节点空闲会话断连静默处理（`SuppressOfflineNotice: true`），仅活跃 turn 被打断时通知用户（`remote_node_disconnected_during_turn`，`flexible` 下附 `切回本机节点` `/node local` 快捷按钮）；远端 Edge `boot_id` 变化重连或 OTA 升级后触发 `NodeRestartEvent`，Hub 向指向该节点的活跃单聊投递一条简短重连/更新通知；`maintenance_upgrade_only` 兼容门控与离线节点均按 `checkRemoteNodeBlockedForAction` 阻断普通派发并在 `flexible` 下提示切回本机。
+
 ## 11. 待讨论取舍
 
 1. 群聊 on-demand 恢复遇到 terminal 失败后，同一恢复目标下的后续普通文本会被静默吞掉（不重复发失败卡），直到恢复目标变化、恢复成功或用户显式重选（`/list`、`/use`、`/new`）。这是为了避免刷屏的有意取舍；风险是用户可能误以为机器人无响应，需要错误卡上的指引文案足够明确。

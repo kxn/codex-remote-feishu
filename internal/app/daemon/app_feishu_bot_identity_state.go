@@ -249,9 +249,6 @@ func (a *App) purgeFeishuGatewayRuntimeStateLocked(gatewayID string, surfaceIDs 
 	for surfaceID := range a.surfaceResumeRuntime.recovery {
 		addSurface(surfaceID)
 	}
-	for surfaceID := range a.surfaceResumeRuntime.vscodeResumeNotices {
-		addSurface(surfaceID)
-	}
 	for surfaceID := range a.pendingGlobalRuntimeNotices {
 		addSurface(surfaceID)
 	}
@@ -285,7 +282,6 @@ func (a *App) purgeFeishuGatewayRuntimeStateLocked(gatewayID string, surfaceIDs 
 	}
 	for surfaceID := range surfaceSet {
 		delete(a.surfaceResumeRuntime.recovery, surfaceID)
-		delete(a.surfaceResumeRuntime.vscodeResumeNotices, surfaceID)
 		a.purgeGlobalRuntimeNoticesLocked(surfaceID)
 	}
 	for key, pending := range a.pendingThreadHistoryReads {

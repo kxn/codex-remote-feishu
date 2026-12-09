@@ -75,10 +75,10 @@ func TestDetachedFeishuPrivatePromptSettingViewsFollowBackendRuntimeRequirements
 			wantAttachment: true,
 		},
 		{
-			name:           "vscode model remains instance owned",
-			contract:       state.VSCodeSurfaceBackendContract(),
+			name:           "codex model stays instance/workspace scoped",
+			contract:       state.HeadlessCodexSurfaceBackendContract(""),
 			commandID:      control.FeishuCommandModel,
-			wantAttachment: true,
+			wantAttachment: false,
 		},
 	}
 

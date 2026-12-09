@@ -179,6 +179,7 @@ type ConfigSectionShellProps<TItem extends ConfigEditorItem> = {
   getItemTitle: (item: TItem) => string;
   getItemSummary: (item: TItem) => string;
   getItemTag?: (item: TItem) => string;
+  renderItemBadges?: (item: TItem) => ReactNode;
   newItemTitle?: string;
   newItemSummary?: string;
   detailCard: ReactNode;
@@ -201,6 +202,7 @@ export function ConfigSectionShell<TItem extends ConfigEditorItem>(
     getItemTitle,
     getItemSummary,
     getItemTag,
+    renderItemBadges,
     newItemTitle,
     newItemSummary,
     detailCard,
@@ -259,6 +261,9 @@ export function ConfigSectionShell<TItem extends ConfigEditorItem>(
                 </span>
               </div>
               <p>{getItemSummary(item)}</p>
+              {renderItemBadges ? (
+                <div className="row-tags">{renderItemBadges(item)}</div>
+              ) : null}
             </button>
           ))}
           <button

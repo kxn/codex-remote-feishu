@@ -11,6 +11,12 @@ const (
 	SurfaceCapabilitySettingsSourceSurface = "surface"
 	SurfaceCapabilitySettingsSourceBot     = "bot"
 	SurfaceCapabilitySettingsSourceInvalid = "invalid"
+
+	teamLocalNodeID           = "node:local"
+	BotNodeLockModeFlexible   = "flexible"
+	BotNodeLockModePinned     = "pinned"
+	BotRemoteModelNodeLocal   = "node_local"
+	BotRemoteModelHubDispatch = "hub_dispatch"
 )
 
 type BotCapabilitySettingsLookupStatus string
@@ -58,6 +64,14 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	record.OpenCodeProfileID = openCodeProfileID
 	record.AntigravityProfileID = antigravityProfileID
 	record.DeepSeekProfileID = deepSeekProfileID
+	record.NodeID = NormalizeBotNodeID(record.NodeID)
+	record.NodeLockMode = NormalizeBotNodeLockMode(record.NodeLockMode)
+	record.RemoteModelSource = NormalizeBotRemoteModelSource(record.RemoteModelSource)
+	record.RemoteLocalProfileName = strings.TrimSpace(record.RemoteLocalProfileName)
+	record.RemoteHubProviderID = strings.TrimSpace(record.RemoteHubProviderID)
+	record.RemoteHubModel = strings.TrimSpace(record.RemoteHubModel)
+	record.DesiredAccessMode = NormalizeDesiredAccessMode(record.DesiredAccessMode)
+	record.DesiredReasoningEffort = NormalizePreferredReasoningEffort(record.DesiredReasoningEffort)
 	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
 	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	record.OpenCodePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
@@ -289,4 +303,62 @@ func SurfaceUsesBotCapabilitySettings(surface *SurfaceConsoleRecord) bool {
 	}
 	ref, ok := feishuidentity.ParseSurfaceRef(surface.SurfaceSessionID)
 	return ok && ref.GatewayID == strings.TrimSpace(surface.GatewayID) && (ref.IsUser() || ref.IsChat())
+}
+
+func NormalizeBotNodeID(v string) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.EqualFold(trimmed, "local") || strings.EqualFold(trimmed, teamLocalNodeID) {
+		return teamLocalNodeID
+	}
+	return trimmed
+}
+
+func EffectiveBotNodeID(record BotCapabilitySettingsRecord) string {
+	if normalized := NormalizeBotNodeID(record.NodeID); normalized != "" {
+		return normalized
+	}
+	return teamLocalNodeID
+}
+
+func NormalizeBotNodeLockMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "":
+		return ""
+	case BotNodeLockModePinned:
+		return BotNodeLockModePinned
+	case BotNodeLockModeFlexible:
+		return BotNodeLockModeFlexible
+	default:
+		return ""
+	}
+}
+
+func EffectiveBotNodeLockMode(record BotCapabilitySettingsRecord) string {
+	if NormalizeBotNodeLockMode(record.NodeLockMode) == BotNodeLockModePinned {
+		return BotNodeLockModePinned
+	}
+	return BotNodeLockModeFlexible
+}
+
+func NormalizeBotRemoteModelSource(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "":
+		return ""
+	case BotRemoteModelHubDispatch:
+		return BotRemoteModelHubDispatch
+	case BotRemoteModelNodeLocal:
+		return BotRemoteModelNodeLocal
+	default:
+		return ""
+	}
+}
+
+func EffectiveBotRemoteModelSource(record BotCapabilitySettingsRecord) string {
+	if NormalizeBotRemoteModelSource(record.RemoteModelSource) == BotRemoteModelHubDispatch {
+		return BotRemoteModelHubDispatch
+	}
+	return BotRemoteModelNodeLocal
 }

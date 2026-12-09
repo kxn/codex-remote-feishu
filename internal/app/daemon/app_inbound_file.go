@@ -63,7 +63,9 @@ func (a *App) applyIngressFileActionLocked(action control.Action) []eventcontrac
 	}
 
 	events := a.service.ApplySurfaceAction(prepared)
-	if path := strings.TrimSpace(prepared.LocalPath); path != "" && !a.inboundFileRetainedLocked(prepared.SurfaceSessionID, prepared.MessageID, path) {
+	surface := a.service.Surface(prepared.SurfaceSessionID)
+	isRemote := a.isRemoteNodeIDValue(a.surfaceTargetNodeIDLocked(surface))
+	if path := strings.TrimSpace(prepared.LocalPath); path != "" && !isRemote && !a.inboundFileRetainedLocked(prepared.SurfaceSessionID, prepared.MessageID, path) {
 		if err := removeInboundWorkspaceFile(path); err != nil {
 			a.debugf("cleanup unretained inbound file failed: surface=%s message=%s path=%s err=%v", prepared.SurfaceSessionID, prepared.MessageID, path, err)
 		}
@@ -77,6 +79,9 @@ func (a *App) prepareInboundFileActionLocked(action control.Action) (control.Act
 	}
 	surface := a.service.Surface(action.SurfaceSessionID)
 	if surface == nil {
+		return action, nil
+	}
+	if a.isRemoteNodeIDValue(a.surfaceTargetNodeIDLocked(surface)) {
 		return action, nil
 	}
 	inst := a.service.Instance(strings.TrimSpace(surface.AttachedInstanceID))

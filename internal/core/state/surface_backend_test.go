@@ -10,8 +10,8 @@ func TestIsHeadlessProductMode(t *testing.T) {
 	if !IsHeadlessProductMode(ProductModeNormal) {
 		t.Fatal("expected ProductModeNormal to be treated as headless")
 	}
-	if IsHeadlessProductMode(ProductModeVSCode) {
-		t.Fatal("expected ProductModeVSCode to be non-headless")
+	if !IsHeadlessProductMode(ProductModeVSCode) || IsVSCodeProductMode(ProductModeVSCode) {
+		t.Fatal("expected legacy ProductModeVSCode to normalize to headless ProductModeNormal")
 	}
 }
 
@@ -25,7 +25,7 @@ func TestSurfaceModeAlias(t *testing.T) {
 		{name: "codex headless", mode: ProductModeNormal, backend: agentproto.BackendCodex, want: "codex"},
 		{name: "claude headless", mode: ProductModeNormal, backend: agentproto.BackendClaude, want: "claude"},
 		{name: "opencode headless", mode: ProductModeNormal, backend: agentproto.BackendOpenCode, want: "opencode"},
-		{name: "vscode forces codex alias", mode: ProductModeVSCode, backend: agentproto.BackendClaude, want: "vscode"},
+		{name: "legacy vscode normalizes to active backend alias", mode: ProductModeVSCode, backend: agentproto.BackendClaude, want: "claude"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

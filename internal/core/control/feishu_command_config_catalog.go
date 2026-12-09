@@ -23,6 +23,36 @@ func modePageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPageV
 	if view.Sealed {
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
 	}
+	if strings.TrimSpace(view.OverrideValue) == "node_backends_filtered" {
+		if len(view.FormOptions) == 0 {
+			return commandConfigPageView(def, view, bodySections, noticeSections, nil)
+		}
+		filtered := make([]FeishuCommandOption, 0, len(view.FormOptions))
+		for _, opt := range view.FormOptions {
+			val := strings.TrimSpace(opt.Value)
+			if val == "" {
+				continue
+			}
+			label := strings.TrimSpace(opt.Label)
+			if label == "" {
+				label = val
+			}
+			filtered = append(filtered, FeishuCommandOption{
+				Value:       val,
+				Label:       label,
+				CommandText: "/mode " + val,
+			})
+		}
+		if len(filtered) == 0 {
+			return commandConfigPageView(def, view, bodySections, noticeSections, nil)
+		}
+		return commandConfigPageView(def, view, bodySections, noticeSections, []CommandCatalogSection{{
+			Title: "当前节点可用模式",
+			Entries: []CommandCatalogEntry{{
+				Buttons: fixedChoiceButtonsFromOptions(filtered, strings.TrimSpace(view.CurrentValue), filtered[0].Value),
+			}},
+		}})
+	}
 	return commandConfigPageView(def, view, bodySections, noticeSections, []CommandCatalogSection{{
 		Title: "立即切换",
 		Entries: []CommandCatalogEntry{{

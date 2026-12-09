@@ -44,9 +44,7 @@ func globalRuntimeNoticeThrottleWindow(event eventcontract.Event) time.Duration 
 		return 0
 	}
 	switch event.Notice.DeliveryFamily {
-	case control.NoticeDeliveryFamilySurfaceResume,
-		control.NoticeDeliveryFamilyVSCodeResume,
-		control.NoticeDeliveryFamilyVSCodeOpenPrompt:
+	case control.NoticeDeliveryFamilySurfaceResume:
 		return 2 * time.Second
 	case control.NoticeDeliveryFamilyTransportDegraded,
 		control.NoticeDeliveryFamilyGatewayApplyFailure,

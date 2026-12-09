@@ -138,12 +138,21 @@ func (s *Service) handleRuntimeAccessCommand(surface *state.SurfaceConsoleRecord
 		events = append(events, s.finalizeDetachedSurface(surface)...)
 	}
 	spec.ApplyAccessMode(surface, target)
+	desiredValue := ""
+	if !clearing {
+		desiredValue = target
+	}
+	s.updateDesiredPreferencesForSurface(surface, &desiredValue, nil)
+	accessNote := ""
+	if clearing {
+		accessNote, _ = s.applyResolvedPreferencesToSurface(surface, spec.Backend, true, false)
+	}
 	reconcileEvents := s.reconcileGatewayHeadlessSurfacesAfterContractChange(surface)
 
 	statusText := spec.UpdatedText
 	noticeCode := spec.UpdatedNoticeCode
 	if clearing {
-		statusText = spec.ResetText
+		statusText = appendPreferenceNotes(spec.ResetText, accessNote)
 		noticeCode = spec.ResetNoticeCode
 	}
 	if restartNow {

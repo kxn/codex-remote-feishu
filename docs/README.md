@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: 增加团队本地与跨机器运行合同，明确共享实现边界、运行隔离和可恢复错误处理。
+> Updated: `2026-12-09`
+> Summary: 同步全 headless 术语基线、执行节点跨机单聊与偏好解析、卡片目录及 Hub/Edge Node Protocol v2/OTA 合同文档。
 
 ## 1. 适用范围
 

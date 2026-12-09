@@ -20,13 +20,22 @@ type sendFilePathPickerConsumer struct{}
 
 func (sendFilePathPickerConsumer) PathPickerOwnsConfirmLifecycle() bool { return true }
 
-func (sendFilePathPickerConsumer) PathPickerConfirmed(_ *Service, surface *state.SurfaceConsoleRecord, result control.PathPickerResult) []eventcontract.Event {
+func (sendFilePathPickerConsumer) PathPickerConfirmed(s *Service, surface *state.SurfaceConsoleRecord, result control.PathPickerResult) []eventcontract.Event {
 	if surface == nil {
 		return nil
 	}
 	selectedPath := strings.TrimSpace(result.SelectedPath)
 	if selectedPath == "" {
 		return notice(surface, "send_file_invalid", "未选中文件，请重新选择。")
+	}
+	targetNodeID := "node:local"
+	workspaceKey := ""
+	if s != nil {
+		targetNodeID = s.surfaceTargetNodeID(surface)
+		workspaceKey = s.surfaceCurrentWorkspaceKey(surface)
+	}
+	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(selectedPath); ok && isRemotePathPickerNode(targetNodeID) {
+		selectedPath = unwrapped
 	}
 	return []eventcontract.Event{{
 		Kind:             eventcontract.KindDaemonCommand,
@@ -37,6 +46,8 @@ func (sendFilePathPickerConsumer) PathPickerConfirmed(_ *Service, surface *state
 			GatewayID:        surface.GatewayID,
 			SurfaceSessionID: surface.SurfaceSessionID,
 			PickerID:         strings.TrimSpace(result.PickerID),
+			NodeID:           targetNodeID,
+			WorkspaceKey:     workspaceKey,
 			LocalPath:        selectedPath,
 		},
 	}}
@@ -123,7 +134,7 @@ func (s *Service) openSendFilePickerWithInline(surface *state.SurfaceConsoleReco
 		return nil
 	}
 	if !s.surfaceIsHeadless(surface) {
-		return sendFileUnavailableEvents(surface, "send_file_normal_only", sourceMessageID, "当前处于 vscode 模式，暂不支持从飞书选择文件发送。请先切到 headless 模式（`/mode codex`、`/mode claude` 或 `/mode opencode`）。", inline)
+		return sendFileUnavailableEvents(surface, "send_file_normal_only", sourceMessageID, "当前模式下暂不支持从飞书选择文件发送。请先切换受支持的 Agent 模式。", inline)
 	}
 	if strings.TrimSpace(surface.AttachedInstanceID) == "" {
 		return sendFileUnavailableEvents(surface, "send_file_requires_workspace", sourceMessageID, "当前还没有接管工作区。请先 `/list` 选择工作区，然后再发送文件。", inline)
@@ -137,11 +148,17 @@ func (s *Service) openSendFilePickerWithInline(surface *state.SurfaceConsoleReco
 			workspaceKey = root
 		}
 	}
+	initialPath := workspaceKey
+	if !isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) {
+		if _, _, isRemote := state.ParseRemoteWorkspaceKey(workspaceKey); !isRemote {
+			initialPath = filepath.Clean(workspaceKey)
+		}
+	}
 	return s.openPathPickerWithInline(surface, surface.ActorUserID, control.PathPickerRequest{
 		Mode:            control.PathPickerModeFile,
 		Title:           "选择要发送的文件",
 		RootPath:        workspaceKey,
-		InitialPath:     filepath.Clean(workspaceKey),
+		InitialPath:     initialPath,
 		SourceMessageID: strings.TrimSpace(sourceMessageID),
 		ConfirmLabel:    "发送到当前聊天",
 		CancelLabel:     "取消",
@@ -204,7 +221,7 @@ func (s *Service) HandleSendFileStarted(surfaceID, pickerID, selectedPath string
 }
 
 func sendFileStartedStatusSections(selectedPath string, sizeBytes int64) []control.FeishuCardTextSection {
-	name := strings.TrimSpace(filepath.Base(strings.TrimSpace(selectedPath)))
+	name := strings.TrimSpace(remotePathBase(strings.TrimSpace(selectedPath)))
 	if name == "" {
 		name = strings.TrimSpace(selectedPath)
 	}

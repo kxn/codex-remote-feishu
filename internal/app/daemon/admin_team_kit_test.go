@@ -22,6 +22,7 @@ func TestAdminTeamRoleSystemPromptDirectChatAndKitAPI(t *testing.T) {
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
 	})
+	installStubBackendsForTeamTest(t, app)
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath: configPath,
 		LoadConfig: func() (config.LoadedAppConfig, error) {
@@ -149,6 +150,7 @@ func TestAdminFeishuAppsIncludesTeamRoleBindingStatus(t *testing.T) {
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
 	})
+	installStubBackendsForTeamTest(t, app)
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath: configPath,
 		LoadConfig: func() (config.LoadedAppConfig, error) {

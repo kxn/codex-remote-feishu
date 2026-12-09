@@ -9,7 +9,65 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/pathcanon"
 )
 
+func cleanRemoteWorkspacePath(remotePath string) string {
+	trimmed := strings.TrimSpace(remotePath)
+	if trimmed == "" {
+		return ""
+	}
+	if IsWindowsVolumePath(trimmed) || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `\\?\`) || strings.HasPrefix(trimmed, `//?/`) {
+		return pathcanon.WorkspaceKeyForGOOS("windows", trimmed)
+	}
+	if strings.Contains(trimmed, `\`) && !strings.HasPrefix(trimmed, "/") {
+		return pathcanon.WorkspaceKeyForGOOS("windows", trimmed)
+	}
+	cleaned := path.Clean(strings.ReplaceAll(trimmed, `\`, "/"))
+	if cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+// ParseRemoteWorkspaceKey parses a remote workspace key of the form "node:<nodeID>|<remotePath>".
+// Local node keys ("node:local|...") return ok=false so local paths stay unprefixed.
+func ParseRemoteWorkspaceKey(value string) (nodeID string, remotePath string, ok bool) {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(trimmed, "node:") {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(trimmed, "node:")
+	nodePart, pathPart, hasSep := strings.Cut(rest, "|")
+	if !hasSep {
+		return "", "", false
+	}
+	nodePart = strings.TrimSpace(nodePart)
+	if nodePart == "" || strings.EqualFold(nodePart, "local") {
+		return "", "", false
+	}
+	return nodePart, strings.TrimSpace(pathPart), true
+}
+
+// FormatRemoteWorkspaceKey formats a workspace key targeting a node. For local/empty nodes it
+// falls back to standard NormalizeWorkspaceKey normalization.
+func FormatRemoteWorkspaceKey(nodeID, remotePath string) string {
+	trimmedNode := strings.TrimSpace(nodeID)
+	if trimmedNode == "" || strings.EqualFold(trimmedNode, "local") || strings.EqualFold(trimmedNode, "node:local") {
+		return NormalizeWorkspaceKey(remotePath)
+	}
+	trimmedNode = strings.TrimPrefix(trimmedNode, "node:")
+	if trimmedNode == "" || strings.EqualFold(trimmedNode, "local") {
+		return NormalizeWorkspaceKey(remotePath)
+	}
+	cleaned := cleanRemoteWorkspacePath(remotePath)
+	if cleaned == "" {
+		return ""
+	}
+	return "node:" + trimmedNode + "|" + cleaned
+}
+
 func NormalizeWorkspaceKey(value string) string {
+	if nodeID, remotePath, ok := ParseRemoteWorkspaceKey(value); ok {
+		return FormatRemoteWorkspaceKey(nodeID, remotePath)
+	}
 	return pathcanon.WorkspaceKey(value)
 }
 
@@ -53,6 +111,9 @@ func ResolveWorkspaceClaimKeyForGOOS(goos, value string) string {
 func ShouldResolveWorkspacePathOnHost(goos, raw string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
+		return false
+	}
+	if _, _, ok := ParseRemoteWorkspaceKey(raw); ok || strings.HasPrefix(raw, "node:") {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(goos)) {
@@ -100,6 +161,9 @@ func ResolveHeadlessResumeWorkspaceKey(workspaceKey, threadCWD string) string {
 }
 
 func ResolveWorkspaceRootOnHost(value string) (string, error) {
+	if nodeID, remotePath, ok := ParseRemoteWorkspaceKey(value); ok {
+		return FormatRemoteWorkspaceKey(nodeID, remotePath), nil
+	}
 	native := pathcanon.Native(value)
 	absolute, err := filepath.Abs(native)
 	if err != nil {
@@ -111,12 +175,42 @@ func ResolveWorkspaceRootOnHost(value string) (string, error) {
 	return NormalizeWorkspaceKey(absolute), nil
 }
 
+// InstanceNodeID returns the canonical execution node ID for inst, falling back
+// from inst.NodeID to parsed remote workspace prefixes, or "node:local".
+func InstanceNodeID(inst *InstanceRecord) string {
+	if inst == nil {
+		return teamLocalNodeID
+	}
+	if nid := NormalizeBotNodeID(inst.NodeID); nid != "" {
+		return nid
+	}
+	if wkNode, _, ok := ParseRemoteWorkspaceKey(inst.WorkspaceKey); ok {
+		return wkNode
+	}
+	if wrNode, _, ok := ParseRemoteWorkspaceKey(inst.WorkspaceRoot); ok {
+		return wrNode
+	}
+	return teamLocalNodeID
+}
+
+// InstanceIsRemote reports whether inst runs on a non-local remote execution node.
+func InstanceIsRemote(inst *InstanceRecord) bool {
+	nid := InstanceNodeID(inst)
+	return nid != "" && nid != teamLocalNodeID
+}
+
 func WorkspaceShortName(value string) string {
 	key := ResolveWorkspaceKey(value)
 	if key == "" {
 		return ""
 	}
-	short := strings.TrimSpace(path.Base(key))
+	if _, remotePath, ok := ParseRemoteWorkspaceKey(key); ok {
+		key = remotePath
+		if key == "" {
+			return ""
+		}
+	}
+	short := strings.TrimSpace(path.Base(strings.ReplaceAll(key, `\`, "/")))
 	if short == "" || short == "." || short == "/" {
 		return key
 	}

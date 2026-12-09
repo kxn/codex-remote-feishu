@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createNodeOnboarding,
   formatError,
+  getFeishuAppSingleChatConfig,
+  getNodeHubConfig,
+  getNodeOnboarding,
+  getSingleChatDefaults,
   isAuthExpiredError,
+  probeNode,
   requestJSON,
+  selfUpgradeNode,
   subscribeAuthExpired,
+  updateFeishuAppSingleChatConfig,
+  updateNodeHubConfig,
+  updateSingleChatDefaults,
   type AuthExpiredEvent,
 } from "./api";
 
@@ -111,5 +121,89 @@ describe("api helpers", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it("calls Step 6 node hub, onboarding, upgrade, single-chat defaults, and bot config endpoints with dot-relative paths", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const jsonResp = (data: unknown) =>
+      new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResp({
+          settings: { enabled: true, bindHost: "0.0.0.0", port: 9580, allowedCIDRs: [] },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResp({
+          settings: { enabled: true, bindHost: "0.0.0.0", port: 9581, allowedCIDRs: [] },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResp({ node: { id: "win-1", isLocal: false, status: "online", online: true } }))
+      .mockResolvedValueOnce(
+        jsonResp({
+          session: { id: "onb_1", targetOS: "linux", hubBaseURL: "http://hub:9580", oneLineCommand: "curl ...", manualPairCommand: "pair ...", status: "waiting", expiresAt: "2026-12-10T00:00:00Z" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResp({
+          session: { id: "onb_1", targetOS: "linux", hubBaseURL: "http://hub:9580", oneLineCommand: "curl ...", manualPairCommand: "pair ...", status: "online_ready", expiresAt: "2026-12-10T00:00:00Z" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResp({ accepted: true, targetVersion: "v1.8.0" }))
+      .mockResolvedValueOnce(jsonResp({ defaultAccessMode: "confirm", defaultReasoningEffort: "medium" }))
+      .mockResolvedValueOnce(jsonResp({ settings: { defaultAccessMode: "auto", defaultReasoningEffort: "high" } }))
+      .mockResolvedValueOnce(jsonResp({ config: { nodeId: "node:local", nodeLockMode: "flexible", backend: "codex" } }))
+      .mockResolvedValueOnce(jsonResp({ config: { nodeId: "win-1", nodeLockMode: "pinned", backend: "claude" } }));
+
+    await getNodeHubConfig();
+    await updateNodeHubConfig({ enabled: true, bindHost: "0.0.0.0", port: 9581 });
+    const probed = await probeNode("win-1");
+    expect(probed.node?.id).toBe("win-1");
+
+    const created = await createNodeOnboarding({ hintNodeId: "win-1" });
+    expect(created.session.id).toBe("onb_1");
+
+    const polled = await getNodeOnboarding("onb_1");
+    expect(polled.session.status).toBe("online_ready");
+
+    const upgrade = await selfUpgradeNode("win-1", true);
+    expect(upgrade.accepted).toBe(true);
+
+    const defaults = await getSingleChatDefaults();
+    expect(defaults.defaultAccessMode).toBe("confirm");
+
+    const updatedDefaults = await updateSingleChatDefaults({
+      defaultAccessMode: "auto",
+      defaultReasoningEffort: "high",
+    });
+    expect(updatedDefaults.defaultAccessMode).toBe("auto");
+
+    const botCfg = await getFeishuAppSingleChatConfig("bot-1");
+    expect(botCfg.config.backend).toBe("codex");
+
+    const updatedBotCfg = await updateFeishuAppSingleChatConfig("bot-1", {
+      nodeId: "win-1",
+      nodeLockMode: "pinned",
+      backend: "claude",
+    });
+    expect(updatedBotCfg.config.nodeLockMode).toBe("pinned");
+
+    const calledURLs = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(calledURLs).toEqual([
+      "./api/admin/node-hub",
+      "./api/admin/node-hub",
+      "./api/admin/nodes/win-1/probe",
+      "./api/admin/nodes/onboarding",
+      "./api/admin/nodes/onboarding/onb_1",
+      "./api/admin/nodes/win-1/self-upgrade",
+      "./api/admin/single-chat-defaults",
+      "./api/admin/single-chat-defaults",
+      "./api/admin/feishu/apps/bot-1/single-chat-config",
+      "./api/admin/feishu/apps/bot-1/single-chat-config",
+    ]);
   });
 });

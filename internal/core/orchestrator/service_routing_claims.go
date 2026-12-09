@@ -23,9 +23,7 @@ func (s *Service) defaultAttachThread(inst *state.InstanceRecord) string {
 }
 
 func (s *Service) surfaceThreadPickRouteMode(surface *state.SurfaceConsoleRecord) state.RouteMode {
-	if s.surfaceIsVSCode(surface) {
-		return state.RouteModeFollowLocal
-	}
+	_ = surface
 	return state.RouteModePinned
 }
 
@@ -69,7 +67,8 @@ func (s *Service) surfaceIsHeadless(surface *state.SurfaceConsoleRecord) bool {
 }
 
 func (s *Service) surfaceIsVSCode(surface *state.SurfaceConsoleRecord) bool {
-	return state.IsVSCodeProductMode(s.normalizeSurfaceProductMode(surface))
+	_ = surface
+	return false
 }
 
 func (s *Service) surfaceCurrentWorkspaceKey(surface *state.SurfaceConsoleRecord) string {

@@ -96,6 +96,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET "+HealthPath, s.withNodeAuth(s.handleHealth))
 	s.mux.HandleFunc("GET "+WSPath, s.withNodeAuth(s.handleWS))
 	s.mux.HandleFunc(TeamAPIPrefix, s.withCIDR(s.handleTeamProxy))
+	s.MountDistributionRoutes()
 }
 
 func (s *Server) Addr() string {
@@ -275,27 +276,48 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	if len(req.LocalProfiles) == 0 {
 		profilesJSON = []byte("{}")
 	}
+	backendsDetailJSON, _ := json.Marshal(req.BackendsDetail)
+	if len(req.BackendsDetail) == 0 {
+		backendsDetailJSON = []byte("[]")
+	}
+	profilesDetailJSON, _ := json.Marshal(req.LocalProfilesDetail)
+	if len(req.LocalProfilesDetail) == 0 {
+		profilesDetailJSON = []byte("{}")
+	}
 	if s.store != nil {
 		if _, err := s.store.UpsertNode(r.Context(), team.NodeRecord{
-			ID:                nodeID,
-			DisplayName:       displayName,
-			OS:                strings.TrimSpace(req.OS),
-			Arch:              strings.TrimSpace(req.Arch),
-			Hostname:          strings.TrimSpace(req.Hostname),
-			AgentVersion:      strings.TrimSpace(req.AgentVersion),
-			SecretHash:        HashNodeSecret(secret),
-			BackendsJSON:      string(backendsJSON),
-			LocalProfilesJSON: string(profilesJSON),
-			Status:            team.NodeOffline,
+			ID:                      nodeID,
+			DisplayName:             displayName,
+			OS:                      strings.TrimSpace(req.OS),
+			Arch:                    strings.TrimSpace(req.Arch),
+			Hostname:                strings.TrimSpace(req.Hostname),
+			AgentVersion:            strings.TrimSpace(req.AgentVersion),
+			BootID:                  strings.TrimSpace(req.BootID),
+			BuildFingerprint:        strings.TrimSpace(req.BuildFingerprint),
+			ProtocolVersion:         req.ProtocolVersion,
+			DefaultWorkspaceRoot:    strings.TrimSpace(req.DefaultWorkspaceRoot),
+			InstallMode:             strings.TrimSpace(req.InstallMode),
+			ExecutablePath:          strings.TrimSpace(req.ExecutablePath),
+			SecretHash:              HashNodeSecret(secret),
+			BackendsJSON:            string(backendsJSON),
+			LocalProfilesJSON:       string(profilesJSON),
+			BackendsDetailJSON:      string(backendsDetailJSON),
+			LocalProfilesDetailJSON: string(profilesDetailJSON),
+			Status:                  team.NodeOffline,
 		}); err != nil {
 			writeNodeJSON(w, http.StatusInternalServerError, map[string]any{"error": "store_error", "message": err.Error()})
 			return
 		}
 	}
+	s.Onboarding().MarkPaired(req.PairingToken, nodeID, displayName)
+	hubBaseURL := s.BaseURL()
+	if pub := strings.TrimRight(strings.TrimSpace(s.cfg.PublicBaseURL), "/"); pub != "" {
+		hubBaseURL = pub
+	}
 	writeNodeJSON(w, http.StatusOK, PairResponse{
 		NodeID:     nodeID,
 		NodeSecret: secret,
-		HubBaseURL: s.BaseURL(),
+		HubBaseURL: hubBaseURL,
 	})
 }
 

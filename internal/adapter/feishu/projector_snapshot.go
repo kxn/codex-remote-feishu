@@ -33,6 +33,9 @@ func snapshotSections(snapshot control.Snapshot, daemonBinary, currentDirectory 
 
 func snapshotSectionsAt(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary, now time.Time) []control.FeishuCardTextSection {
 	lines := []string{snapshotLine("当前模式", displaySnapshotMode(snapshot.ProductMode, snapshot.Backend))}
+	if nodeLine := formatSnapshotNodeLine(snapshot); nodeLine != "" {
+		lines = append(lines, snapshotLine("执行节点", nodeLine))
+	}
 	if profile := formatSnapshotClaudeProfile(snapshot); profile != "" {
 		lines = append(lines, snapshotLine("Claude 配置", profile))
 	}
@@ -77,8 +80,6 @@ func snapshotSectionsAt(snapshot control.Snapshot, daemonBinary, currentDirector
 			lines = append(lines, snapshotLine("当前输入目标", "未命名会话"))
 		case snapshot.Attachment.RouteMode == "new_thread_ready":
 			lines = append(lines, snapshotLine("当前输入目标", "新建会话（等待首条消息）"))
-		case snapshot.Attachment.RouteMode == "follow_local":
-			lines = append(lines, snapshotLine("当前输入目标", "跟随当前 VS Code（等待中）"))
 		default:
 			lines = append(lines, snapshotLine("当前输入目标", "未选择会话"))
 		}
@@ -295,6 +296,15 @@ func formatSnapshotGitFieldsPlain(worktree *gitWorktreeSummary) []string {
 }
 
 func snapshotGitProbeCWD(snapshot control.Snapshot) string {
+	if nodeID := state.NormalizeBotNodeID(snapshot.NodeID); nodeID != "" && nodeID != "node:local" {
+		return ""
+	}
+	if _, _, isRemote := state.ParseRemoteWorkspaceKey(snapshot.WorkspaceKey); isRemote {
+		return ""
+	}
+	if _, _, isRemote := state.ParseRemoteWorkspaceKey(snapshot.PendingHeadless.ThreadCWD); isRemote {
+		return ""
+	}
 	if cwd := strings.TrimSpace(snapshotCurrentDirectory(snapshot)); cwd != "" && filepath.IsAbs(cwd) {
 		return cwd
 	}
@@ -302,6 +312,29 @@ func snapshotGitProbeCWD(snapshot control.Snapshot) string {
 		return cwd
 	}
 	return ""
+}
+
+func formatSnapshotNodeLine(snapshot control.Snapshot) string {
+	nodeID := state.NormalizeBotNodeID(snapshot.NodeID)
+	if nodeID == "" {
+		return ""
+	}
+	label := xutil.FirstNonEmpty(strings.TrimSpace(snapshot.NodeDisplayName), nodeID)
+	if label != nodeID {
+		label = fmt.Sprintf("%s (%s)", label, nodeID)
+	}
+	stateText := "在线"
+	if !snapshot.NodeOnline {
+		stateText = "离线"
+	}
+	parts := []string{label, stateText}
+	if state.NormalizeBotNodeLockMode(snapshot.NodeLockMode) == state.BotNodeLockModePinned {
+		parts = append(parts, "已锁定")
+	}
+	if strings.TrimSpace(snapshot.NodeCompatibility) == "maintenance_upgrade_only" {
+		parts = append(parts, "版本不兼容（仅允许升级维护）")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func snapshotCurrentDirectory(snapshot control.Snapshot) string {
@@ -359,9 +392,7 @@ func compactSnapshotStatusText(text string, limit int) string {
 }
 
 func displaySnapshotMode(mode string, backend agentproto.Backend) string {
-	if state.IsVSCodeProductModeToken(mode) {
-		return string(state.ProductModeVSCode)
-	}
+	_ = mode
 	switch agentproto.NormalizeBackend(backend) {
 	case agentproto.BackendClaude:
 		return string(agentproto.BackendClaude)

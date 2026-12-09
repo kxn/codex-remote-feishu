@@ -1,4 +1,18 @@
 import { isExternalGrantMount, relativeLocalPath } from "./paths";
+import type {
+  FeishuAppSingleChatConfigResponse,
+  FeishuAppSingleChatConfigWriteRequest,
+  NodeHubConfigResponse,
+  NodeHubConfigWriteRequest,
+  NodeOnboardingCreateRequest,
+  NodeOnboardingSession,
+  NodeOnboardingSessionResponse,
+  NodeProbeResponse,
+  NodeSelfUpgradeResponse,
+  SingleChatDefaultsResponse,
+  SingleChatDefaultsSettings,
+  TeamNodeSummary,
+} from "./types";
 
 export interface APIErrorShape {
   error?: {
@@ -394,4 +408,115 @@ function formatErrorDetails(details: unknown): string {
   } catch {
     return String(details);
   }
+}
+
+export async function getNodeHubConfig(): Promise<NodeHubConfigResponse> {
+  return requestJSON<NodeHubConfigResponse>("/api/admin/node-hub");
+}
+
+export async function updateNodeHubConfig(
+  req: NodeHubConfigWriteRequest,
+): Promise<NodeHubConfigResponse> {
+  return sendJSON<NodeHubConfigResponse>("/api/admin/node-hub", "PUT", req);
+}
+
+export async function probeNode(nodeId: string): Promise<NodeProbeResponse> {
+  const res = await sendJSON<NodeProbeResponse | TeamNodeSummary>(
+    `/api/admin/nodes/${encodeURIComponent(nodeId)}/probe`,
+    "POST",
+    {},
+  );
+  if (res && typeof res === "object" && "node" in res) {
+    return res as NodeProbeResponse;
+  }
+  if (res && typeof res === "object" && "id" in res) {
+    return { ok: true, node: res as TeamNodeSummary };
+  }
+  return res as NodeProbeResponse;
+}
+
+export async function createNodeOnboarding(
+  req: NodeOnboardingCreateRequest,
+): Promise<NodeOnboardingSessionResponse> {
+  const res = await sendJSON<NodeOnboardingSessionResponse | NodeOnboardingSession>(
+    "/api/admin/nodes/onboarding",
+    "POST",
+    req,
+  );
+  if (res && typeof res === "object" && "session" in res && res.session) {
+    return res as NodeOnboardingSessionResponse;
+  }
+  return { session: res as NodeOnboardingSession };
+}
+
+export async function getNodeOnboarding(
+  sessionId: string,
+): Promise<NodeOnboardingSessionResponse> {
+  const res = await requestJSON<NodeOnboardingSessionResponse | NodeOnboardingSession>(
+    `/api/admin/nodes/onboarding/${encodeURIComponent(sessionId)}`,
+  );
+  if (res && typeof res === "object" && "session" in res && res.session) {
+    return res as NodeOnboardingSessionResponse;
+  }
+  return { session: res as NodeOnboardingSession };
+}
+
+export async function selfUpgradeNode(
+  nodeId: string,
+  force?: boolean,
+): Promise<NodeSelfUpgradeResponse> {
+  return sendJSON<NodeSelfUpgradeResponse>(
+    `/api/admin/nodes/${encodeURIComponent(nodeId)}/self-upgrade`,
+    "POST",
+    { force: Boolean(force) },
+  );
+}
+
+export async function getSingleChatDefaults(): Promise<SingleChatDefaultsSettings> {
+  const res = await requestJSON<SingleChatDefaultsResponse | SingleChatDefaultsSettings>(
+    "/api/admin/single-chat-defaults",
+  );
+  if (res && typeof res === "object" && "settings" in res && res.settings) {
+    return res.settings;
+  }
+  return res as SingleChatDefaultsSettings;
+}
+
+export async function updateSingleChatDefaults(
+  req: SingleChatDefaultsSettings,
+): Promise<SingleChatDefaultsSettings> {
+  const res = await sendJSON<SingleChatDefaultsResponse | SingleChatDefaultsSettings>(
+    "/api/admin/single-chat-defaults",
+    "PUT",
+    req,
+  );
+  if (res && typeof res === "object" && "settings" in res && res.settings) {
+    return res.settings;
+  }
+  return res as SingleChatDefaultsSettings;
+}
+
+export async function getFeishuAppSingleChatConfig(
+  appId: string,
+): Promise<FeishuAppSingleChatConfigResponse> {
+  const res = await requestJSON<
+    FeishuAppSingleChatConfigResponse | FeishuAppSingleChatConfigResponse["config"]
+  >(`/api/admin/feishu/apps/${encodeURIComponent(appId)}/single-chat-config`);
+  if (res && typeof res === "object" && "config" in res && res.config) {
+    return res as FeishuAppSingleChatConfigResponse;
+  }
+  return { config: res as FeishuAppSingleChatConfigResponse["config"] };
+}
+
+export async function updateFeishuAppSingleChatConfig(
+  appId: string,
+  req: FeishuAppSingleChatConfigWriteRequest,
+): Promise<FeishuAppSingleChatConfigResponse> {
+  const res = await sendJSON<
+    FeishuAppSingleChatConfigResponse | FeishuAppSingleChatConfigResponse["config"]
+  >(`/api/admin/feishu/apps/${encodeURIComponent(appId)}/single-chat-config`, "PUT", req);
+  if (res && typeof res === "object" && "config" in res && res.config) {
+    return res as FeishuAppSingleChatConfigResponse;
+  }
+  return { config: res as FeishuAppSingleChatConfigResponse["config"] };
 }

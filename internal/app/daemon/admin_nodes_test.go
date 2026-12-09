@@ -28,8 +28,9 @@ func setupAdminNodesTestApp(t *testing.T, nodeHubEnabled bool) (*App, *TeamRunti
 	cfg.NodeHub.BindHost = "127.0.0.1"
 	cfg.NodeHub.Port = 0
 	cfg.ModelProviders = []config.ModelProviderConfig{
-		{ID: "prov-keyed", Name: "Keyed Provider", Protocol: "openai", BaseURL: "https://api.example.com/v1", APIKey: "sk-test-123"},
-		{ID: "prov-nokey", Name: "Empty Key Provider", Protocol: "openai", BaseURL: "https://api.example.com/v1", APIKey: ""},
+		{ID: "prov-keyed", Name: "Keyed Provider", Protocol: config.ModelProviderProtocolOpenAIResponses, BaseURL: "https://api.example.com/v1", APIKey: "sk-test-123"},
+		{ID: "prov-chat", Name: "Chat Provider", Protocol: config.ModelProviderProtocolOpenAIChat, BaseURL: "https://api.example.com/v1", APIKey: "sk-chat-123"},
+		{ID: "prov-nokey", Name: "Empty Key Provider", Protocol: config.ModelProviderProtocolOpenAIResponses, BaseURL: "https://api.example.com/v1", APIKey: ""},
 	}
 	configPath := filepath.Join(evalSymlinkForTest(t, t.TempDir()), "config.json")
 
@@ -37,6 +38,7 @@ func setupAdminNodesTestApp(t *testing.T, nodeHubEnabled bool) (*App, *TeamRunti
 	app.SetHeadlessRuntime(HeadlessRuntimeConfig{
 		Paths: relayruntime.Paths{StateDir: stateDir, LogsDir: stateDir},
 	})
+	installStubBackendsForTeamTest(t, app)
 	app.ConfigureAdmin(AdminRuntimeOptions{
 		ConfigPath: configPath,
 		LoadConfig: func() (config.LoadedAppConfig, error) {

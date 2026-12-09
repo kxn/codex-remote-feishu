@@ -122,28 +122,20 @@ func (s *Service) attachInstanceWithMode(surface *state.SurfaceConsoleRecord, in
 	instanceBackend := state.EffectiveInstanceBackend(inst)
 	workspaceKey := instanceWorkspaceClaimKey(inst)
 	switchingInstance := surface.AttachedInstanceID != "" && surface.AttachedInstanceID != instanceID
-	if s.surfaceIsVSCode(surface) && (instanceBackend != agentproto.BackendCodex || !isVSCodeInstance(inst)) {
-		return notice(surface, "mode_backend_mismatch", "当前处于 vscode 模式，只能接管 Codex VS Code 实例。请先选择 VS Code 实例，或切回 `/mode codex` / `/mode claude` / `/mode opencode`。")
-	}
-	if s.surfaceIsHeadless(surface) && instanceBackend != surfaceBackend {
+	if instanceBackend != surfaceBackend {
 		return notice(surface, "mode_backend_mismatch", fmt.Sprintf("当前处于 %s 模式，不能直接接管 %s backend。请先 `/mode %s`。", s.surfaceModeAlias(surface), instanceBackend, instanceBackend))
 	}
-	if switchingInstance && !s.surfaceIsVSCode(surface) {
+	if switchingInstance {
 		return notice(surface, "attach_requires_detach", "当前会话已接管其他工作区，请先 /detach。")
 	}
-	if switchingInstance {
-		if blocked := s.blockFreshThreadAttach(surface, surfaceOverlayRouteCleanupOptions{}); blocked != nil {
-			return blocked
-		}
-	}
 	if surface.AttachedInstanceID == instanceID {
-		if !s.surfaceIsVSCode(surface) && workspaceKey != "" {
+		if workspaceKey != "" {
 			return notice(surface, "already_attached", fmt.Sprintf("当前已接管工作区：%s。", workspaceKey))
 		}
 		return notice(surface, "already_attached", fmt.Sprintf("当前已接管 %s。", inst.DisplayName))
 	}
 	if s.surfaceUsesWorkspaceClaims(surface) && workspaceKey == "" {
-		return notice(surface, "workspace_key_missing", "当前无法确定目标对应的工作区，暂时不能在 headless 模式接管。请切到 `/mode vscode` 后再试。")
+		return notice(surface, "workspace_key_missing", "当前无法确定目标对应的工作区，请重新 /list 选择工作区。")
 	}
 	if owner := s.workspaceBusyOwnerForSurface(surface, workspaceKey); owner != nil {
 		return notice(surface, "workspace_busy", "目标 workspace 当前已被其他飞书会话接管，请等待对方 /detach。")
@@ -159,16 +151,6 @@ func (s *Service) attachInstanceWithMode(surface *state.SurfaceConsoleRecord, in
 	events := s.prepareSurfaceForExecutionReattachWithOverlayCleanup(surface, surfaceOverlayRouteCleanupOptions{})
 	if blocked := s.restoreCurrentClaudeWorkspaceProfileSnapshot(surface); len(blocked) != 0 {
 		return append(events, blocked...)
-	}
-
-	if s.surfaceIsVSCode(surface) {
-		if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
-			AttachedInstanceID: instanceID,
-			RouteMode:          state.RouteModeFollowLocal,
-		}) {
-			return append(events, notice(surface, "instance_busy", fmt.Sprintf("%s 当前已被其他飞书会话接管，请等待对方 /detach。", inst.DisplayName))...)
-		}
-		return append(events, s.attachVSCodeInstance(surface, inst, switchingInstance, mode)...)
 	}
 
 	initialThreadID := s.defaultAttachThread(inst)
@@ -213,11 +195,7 @@ func (s *Service) attachInstanceWithMode(surface *state.SurfaceConsoleRecord, in
 	} else if len(visibleThreads(inst)) != 0 {
 		text = fmt.Sprintf("%s 当前还没有选择会话，请先通过 /use 选择一个会话。", text)
 	} else {
-		if s.surfaceIsVSCode(surface) {
-			text = fmt.Sprintf("%s 当前没有可用会话，请等待 VS Code 切到会话后再 /use，或直接 /detach。", text)
-		} else {
-			text = fmt.Sprintf("%s 当前工作区还没有可用会话；你可以稍后再 /use，或直接发送文本开启新会话（也可 /new 先进入待命）。", text)
-		}
+		text = fmt.Sprintf("%s 当前工作区还没有可用会话；你可以稍后再 /use，或直接发送文本开启新会话（也可 /new 先进入待命）。", text)
 	}
 	events = append(events, eventcontract.Event{
 		Kind:             eventcontract.KindNotice,
@@ -235,64 +213,6 @@ func (s *Service) attachInstanceWithMode(surface *state.SurfaceConsoleRecord, in
 		events = append(events, s.autoPromptUseThread(surface, inst)...)
 	}
 	return events
-}
-
-func (s *Service) attachVSCodeInstance(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, switched bool, mode attachInstanceMode) []eventcontract.Event {
-	if surface == nil || inst == nil {
-		return nil
-	}
-	if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
-		AttachedInstanceID: inst.InstanceID,
-		RouteMode:          state.RouteModeFollowLocal,
-	}) {
-		return notice(surface, "instance_busy", fmt.Sprintf("%s 当前已被其他飞书会话接管，请等待对方 /detach。", inst.DisplayName))
-	}
-	events := s.reevaluateFollowSurface(surface)
-	if len(events) == 0 && surface.SelectedThreadID == "" {
-		events = append(events, s.threadSelectionEvents(surface, "", string(state.RouteModeFollowLocal), "跟随当前 VS Code（等待中）")...)
-	}
-
-	verb := "已接管"
-	if switched {
-		verb = "已切换到"
-	}
-	noticeCode := "attached"
-	text := fmt.Sprintf("%s %s。", verb, inst.DisplayName)
-	if mode == attachInstanceModeSurfaceResume {
-		noticeCode = "surface_resume_instance_attached"
-		text = fmt.Sprintf("已恢复到 VS Code 实例 %s。", inst.DisplayName)
-	}
-	if surface.SelectedThreadID != "" {
-		thread := s.ensureThread(inst, surface.SelectedThreadID)
-		text = fmt.Sprintf("%s 当前跟随会话：%s", text, displayThreadTitle(inst, thread))
-	} else if len(visibleThreads(inst)) != 0 {
-		if mode == attachInstanceModeSurfaceResume {
-			text = fmt.Sprintf("%s 当前还没有新的 VS Code 焦点；请先在 VS Code 里再说一句话，或发送 /use 选择当前实例已知会话。", text)
-		} else {
-			text = fmt.Sprintf("%s 已进入跟随模式；当前还没有可接管的 VS Code 焦点。请先在 VS Code 里实际操作一次会话，或发送 /use 选择当前实例已知会话。", text)
-		}
-	} else {
-		if mode == attachInstanceModeSurfaceResume {
-			text = fmt.Sprintf("%s 当前还没有观测到新的 VS Code 活动；请先在 VS Code 里再说一句话，或稍后重试。", text)
-		} else {
-			text = fmt.Sprintf("%s 已进入跟随模式；当前还没有观测到会话。请先在 VS Code 里实际操作一次会话，或稍后重试。", text)
-		}
-	}
-
-	result := []eventcontract.Event{{
-		Kind:             eventcontract.KindNotice,
-		SurfaceSessionID: surface.SurfaceSessionID,
-		Notice: &control.Notice{
-			Code: noticeCode,
-			Text: text,
-		},
-	}}
-	result = append(result, events...)
-	if surface.SelectedThreadID != "" {
-		result = append(result, s.replayThreadUpdate(surface, inst, surface.SelectedThreadID)...)
-	}
-	result = append(result, s.maybeRequestThreadRefresh(surface, inst, surface.SelectedThreadID)...)
-	return result
 }
 
 func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, pending *state.HeadlessLaunchRecord) []eventcontract.Event {

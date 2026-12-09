@@ -19,9 +19,22 @@ func (targetPickerWorkspaceCreatePathPickerConsumer) PathPickerConfirmed(s *Serv
 	if s == nil || surface == nil {
 		return nil
 	}
-	workspaceKey, err := state.ResolveWorkspaceRootOnHost(result.SelectedPath)
-	if err != nil {
-		return notice(surface, "workspace_create_invalid", fmt.Sprintf("目录路径无效：%v", err))
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	var workspaceKey string
+	if isRemotePathPickerNode(targetNodeID) {
+		raw := strings.TrimSpace(result.SelectedPath)
+		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(raw); ok {
+			raw = unwrapped
+		}
+		if norm := remotePathNormalize(raw); norm != "" {
+			workspaceKey = state.FormatRemoteWorkspaceKey(targetNodeID, norm)
+		}
+	} else {
+		var err error
+		workspaceKey, err = state.ResolveWorkspaceRootOnHost(result.SelectedPath)
+		if err != nil {
+			return notice(surface, "workspace_create_invalid", fmt.Sprintf("目录路径无效：%v", err))
+		}
 	}
 	if workspaceKey == "" {
 		return notice(surface, "workspace_create_invalid", "目录路径无效，请重新选择。")
@@ -162,6 +175,11 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 	if owner := s.workspaceBusyOwnerForSurface(surface, workspaceKey); owner != nil {
 		return notice(surface, "workspace_busy", "目标 workspace 当前已被其他飞书会话接管，请等待对方 /detach。")
 	}
+	if !options.AutoRestore {
+		if blocked := s.checkRemoteNodeAvailableForDispatch(surface); blocked != nil {
+			return blocked
+		}
+	}
 	if options.ValidateRoomWorkspaceSet {
 		if blocked := s.prepareFeishuRoomWorkspaceChange(surface, workspaceKey); blocked != nil {
 			return blocked
@@ -248,6 +266,7 @@ func (s *Service) startWorkspaceHeadlessLaunchWithOverlayCleanup(surface *state.
 					AutoRestore:      options.AutoRestore,
 				}
 				s.applyHeadlessLaunchContract(command, launchContract)
+				s.populateDaemonCommandNodeAndPreferences(surface, command)
 				return command
 			}(),
 		},

@@ -153,7 +153,7 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 				Notice:           headlessRestoreFailureNotice("thread_cwd_missing"),
 			}}
 		}
-		return notice(surface, "workspace_key_missing", "当前无法确定目标会话所属的 workspace，暂时不能在 headless 模式接管。请切到 `/mode vscode` 后再试。")
+		return notice(surface, "workspace_key_missing", "当前无法确定目标会话所属的工作区，请重新 /list 选择工作区。")
 	}
 	currentWorkspace := s.surfaceCurrentWorkspaceKey(surface)
 	if surface.AttachedInstanceID != "" && currentWorkspace != "" && currentWorkspace != workspaceKey {
@@ -386,6 +386,11 @@ func (s *Service) startHeadlessForResolvedThreadWithModeAndOverlayCleanup(surfac
 	if blocked := s.prepareFeishuRoomWorkspaceChange(surface, workspaceKey); blocked != nil {
 		return blocked
 	}
+	if mode != startHeadlessModeHeadlessRestore {
+		if blocked := s.checkRemoteNodeAvailableForDispatch(surface); blocked != nil {
+			return blocked
+		}
+	}
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
 	s.nextHeadlessID++
 	instanceID := fmt.Sprintf("inst-headless-%d-%d", s.now().UnixNano(), s.nextHeadlessID)
@@ -413,7 +418,7 @@ func (s *Service) startHeadlessForResolvedThreadWithModeAndOverlayCleanup(surfac
 			}
 			return append(events, notice(surface, "workspace_busy", "目标 workspace 当前已被其他飞书会话接管。")...)
 		}
-		return append(events, notice(surface, "workspace_key_missing", "当前无法确定目标会话所属的 workspace，暂时不能在 headless 模式恢复。请切到 `/mode vscode` 后再试。")...)
+		return append(events, notice(surface, "workspace_key_missing", "当前无法确定目标会话所属的工作区，请重新 /list 选择工作区。")...)
 	}
 	targetBackend := agentproto.NormalizeBackend(view.Backend)
 	if targetBackend == "" {
@@ -495,6 +500,7 @@ func (s *Service) startHeadlessForResolvedThreadWithModeAndOverlayCleanup(surfac
 				AutoRestore:      mode == startHeadlessModeHeadlessRestore,
 			}
 			s.applyHeadlessLaunchContract(command, launchContract)
+			s.populateDaemonCommandNodeAndPreferences(surface, command)
 			return command
 		}(),
 	})

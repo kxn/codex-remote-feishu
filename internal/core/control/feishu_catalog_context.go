@@ -114,8 +114,6 @@ func NormalizeCatalogContext(ctx CatalogContext) CatalogContext {
 		switch {
 		case instanceID == "":
 			attachedKind = CatalogAttachedKindDetached
-		case productMode == "vscode":
-			attachedKind = CatalogAttachedKindInstance
 		default:
 			attachedKind = CatalogAttachedKindWorkspace
 		}
@@ -126,11 +124,7 @@ func NormalizeCatalogContext(ctx CatalogContext) CatalogContext {
 		case CatalogAttachedKindDetached:
 			menuStage = FeishuCommandMenuStageDetached
 		default:
-			if productMode == "vscode" {
-				menuStage = FeishuCommandMenuStageVSCodeWorking
-			} else {
-				menuStage = FeishuCommandMenuStageNormalWorking
-			}
+			menuStage = FeishuCommandMenuStageNormalWorking
 		}
 	}
 	caps := agentproto.EffectiveCapabilitiesForBackend(backend, ctx.Capabilities)

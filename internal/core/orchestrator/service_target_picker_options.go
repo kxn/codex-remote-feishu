@@ -39,10 +39,15 @@ func (s *Service) targetPickerWorkspaceEntriesForRecord(surface *state.SurfaceCo
 }
 
 func (s *Service) targetPickerWorkspaceEntriesForMode(surface *state.SurfaceConsoleRecord, mode targetPickerWorkspaceEntryMode) []workspaceSelectionEntry {
+	targetNodeID := s.surfaceTargetNodeID(surface)
+	isRemoteNode := isRemotePathPickerNode(targetNodeID)
 	grouped := map[string][]*state.InstanceRecord{}
 	targetBackend, filterByBackend := s.normalModeThreadBackend(surface)
 	for _, inst := range s.root.Instances {
 		if inst == nil || !inst.Online {
+			continue
+		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
 			continue
 		}
 		if filterByBackend && state.EffectiveInstanceBackend(inst) != targetBackend {
@@ -54,9 +59,6 @@ func (s *Service) targetPickerWorkspaceEntriesForMode(surface *state.SurfaceCons
 	}
 	views := s.mergedThreadViews(surface)
 	visibleWorkspaces := s.normalModeListWorkspaceSetWithViews(surface, views)
-	if len(visibleWorkspaces) == 0 {
-		return nil
-	}
 	recoverableWorkspaces := map[string]time.Time{}
 	recoverableWorkspaceSeen := map[string]bool{}
 	for _, view := range views {
@@ -71,7 +73,14 @@ func (s *Service) targetPickerWorkspaceEntriesForMode(surface *state.SurfaceCons
 		}
 	}
 	s.mergeWorkspaceSelectionRecencyFromOnlineThreads(surface, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
-	s.mergeWorkspaceSelectionRecencyFromPersistedWorkspaces(surface, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
+	if isRemoteNode {
+		s.mergeRemoteWorkspacesForTargetNode(surface, targetNodeID, targetBackend, filterByBackend, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
+	} else {
+		s.mergeWorkspaceSelectionRecencyFromPersistedWorkspaces(surface, recoverableWorkspaces, recoverableWorkspaceSeen, visibleWorkspaces)
+	}
+	if len(visibleWorkspaces) == 0 {
+		return nil
+	}
 
 	currentWorkspaceKey := ""
 	if surface != nil {
@@ -110,10 +119,13 @@ func (s *Service) targetPickerWorkspaceEntriesForMode(surface *state.SurfaceCons
 			attachable = s.resolveWorkspaceAttachInstanceFromCandidates(surface, workspaceKey, instances) != nil
 		}
 		gitInfo := gitmeta.WorkspaceInfo{}
-		if !recoverableOnly || mode != targetPickerWorkspaceEntryModeAttach {
+		if !isRemoteNode && (!recoverableOnly || mode != targetPickerWorkspaceEntryModeAttach) {
 			gitInfo = inspectWorkspaceDisplayInfo(workspaceKey)
 		}
 		worktreeBase := s.config.GitAvailable && gitInfo.InRepo()
+		if isRemoteNode {
+			worktreeBase = attachable || recoverableOnly
+		}
 		busy := s.workspaceBusyOwnerForSurface(surface, workspaceKey) != nil
 		switch mode {
 		case targetPickerWorkspaceEntryModeWorktreeBase:

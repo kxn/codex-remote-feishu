@@ -119,14 +119,14 @@ func TestBuildCatalogContextUsesAttachedInstanceRuntimeSeam(t *testing.T) {
 	if ctx.Backend != agentproto.BackendClaude {
 		t.Fatalf("Backend = %q, want %q", ctx.Backend, agentproto.BackendClaude)
 	}
-	if ctx.ProductMode != string(state.ProductModeVSCode) {
-		t.Fatalf("ProductMode = %q, want %q", ctx.ProductMode, state.ProductModeVSCode)
+	if ctx.ProductMode != string(state.ProductModeNormal) {
+		t.Fatalf("ProductMode = %q, want %q", ctx.ProductMode, state.ProductModeNormal)
 	}
-	if ctx.MenuStage != string(control.FeishuCommandMenuStageVSCodeWorking) {
-		t.Fatalf("MenuStage = %q, want %q", ctx.MenuStage, control.FeishuCommandMenuStageVSCodeWorking)
+	if ctx.MenuStage != string(control.FeishuCommandMenuStageNormalWorking) {
+		t.Fatalf("MenuStage = %q, want %q", ctx.MenuStage, control.FeishuCommandMenuStageNormalWorking)
 	}
-	if ctx.AttachedKind != string(control.CatalogAttachedKindInstance) {
-		t.Fatalf("AttachedKind = %q, want %q", ctx.AttachedKind, control.CatalogAttachedKindInstance)
+	if ctx.AttachedKind != string(control.CatalogAttachedKindWorkspace) {
+		t.Fatalf("AttachedKind = %q, want %q", ctx.AttachedKind, control.CatalogAttachedKindWorkspace)
 	}
 	if ctx.InstanceID != "inst-claude" {
 		t.Fatalf("InstanceID = %q, want inst-claude", ctx.InstanceID)

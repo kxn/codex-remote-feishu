@@ -63,7 +63,7 @@ func TestWorkspaceSurfaceContextWrittenAndRemovedForNormalMode(t *testing.T) {
 	}
 }
 
-func TestWorkspaceSurfaceContextNotWrittenForVSCodeMode(t *testing.T) {
+func TestWorkspaceSurfaceContextRejectsVSCodeModeCommandAndUsesNormalMode(t *testing.T) {
 	workspaceRoot := t.TempDir()
 	app := New("127.0.0.1:0", "127.0.0.1:0", nil, agentproto.ServerIdentity{StartedAt: time.Now().UTC()})
 	app.service.UpsertInstance(&state.InstanceRecord{
@@ -90,7 +90,7 @@ func TestWorkspaceSurfaceContextNotWrittenForVSCodeMode(t *testing.T) {
 		InstanceID:       "inst-1",
 	})
 
-	if _, err := os.Stat(workspaceSurfaceContextPath(workspaceRoot)); !os.IsNotExist(err) {
-		t.Fatalf("expected no workspace context file in vscode mode, stat err=%v", err)
+	if snapshot := app.service.SurfaceSnapshot("surface-1"); snapshot == nil || snapshot.ProductMode != "normal" {
+		t.Fatalf("expected /mode vscode to fail closed and keep normal mode, got %#v", snapshot)
 	}
 }

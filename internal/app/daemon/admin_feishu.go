@@ -62,24 +62,28 @@ type adminFeishuTeamRoleBinding struct {
 	RoleName          string `json:"roleName"`
 	IsLeader          bool   `json:"isLeader,omitempty"`
 	DirectChatEnabled bool   `json:"directChatEnabled"`
+	NodeID            string `json:"nodeId,omitempty"`
+	NodeDisplayName   string `json:"nodeDisplayName,omitempty"`
+	NodeOnline        *bool  `json:"nodeOnline,omitempty"`
 }
 
 type adminFeishuAppSummary struct {
-	ID              string                       `json:"id"`
-	Name            string                       `json:"name,omitempty"`
-	AppID           string                       `json:"appId,omitempty"`
-	ConsoleLinks    feishuAppConsoleLinks        `json:"consoleLinks,omitempty"`
-	HasSecret       bool                         `json:"hasSecret"`
-	Enabled         bool                         `json:"enabled"`
-	VerifiedAt      *time.Time                   `json:"verifiedAt,omitempty"`
-	Persisted       bool                         `json:"persisted"`
-	RuntimeOnly     bool                         `json:"runtimeOnly,omitempty"`
-	RuntimeOverride bool                         `json:"runtimeOverride,omitempty"`
-	ReadOnly        bool                         `json:"readOnly,omitempty"`
-	ReadOnlyReason  string                       `json:"readOnlyReason,omitempty"`
-	Status          *feishu.GatewayStatus        `json:"status,omitempty"`
-	RuntimeApply    *adminFeishuRuntimeApplyView `json:"runtimeApply,omitempty"`
-	TeamRole        *adminFeishuTeamRoleBinding  `json:"teamRole,omitempty"`
+	ID               string                          `json:"id"`
+	Name             string                          `json:"name,omitempty"`
+	AppID            string                          `json:"appId,omitempty"`
+	ConsoleLinks     feishuAppConsoleLinks           `json:"consoleLinks,omitempty"`
+	HasSecret        bool                            `json:"hasSecret"`
+	Enabled          bool                            `json:"enabled"`
+	VerifiedAt       *time.Time                      `json:"verifiedAt,omitempty"`
+	Persisted        bool                            `json:"persisted"`
+	RuntimeOnly      bool                            `json:"runtimeOnly,omitempty"`
+	RuntimeOverride  bool                            `json:"runtimeOverride,omitempty"`
+	ReadOnly         bool                            `json:"readOnly,omitempty"`
+	ReadOnlyReason   string                          `json:"readOnlyReason,omitempty"`
+	Status           *feishu.GatewayStatus           `json:"status,omitempty"`
+	RuntimeApply     *adminFeishuRuntimeApplyView    `json:"runtimeApply,omitempty"`
+	TeamRole         *adminFeishuTeamRoleBinding     `json:"teamRole,omitempty"`
+	SingleChatConfig *adminFeishuAppSingleChatConfig `json:"singleChatConfig,omitempty"`
 }
 
 type feishuAppConsoleLinks struct {

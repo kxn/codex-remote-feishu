@@ -12,8 +12,6 @@ type NoticeDeliveryFamily string
 
 const (
 	NoticeDeliveryFamilySurfaceResume       NoticeDeliveryFamily = "surface_resume"
-	NoticeDeliveryFamilyVSCodeResume        NoticeDeliveryFamily = "vscode_resume"
-	NoticeDeliveryFamilyVSCodeOpenPrompt    NoticeDeliveryFamily = "vscode_open_prompt"
 	NoticeDeliveryFamilyTransportDegraded   NoticeDeliveryFamily = "transport_degraded"
 	NoticeDeliveryFamilyDaemonShutdown      NoticeDeliveryFamily = "daemon_shutdown"
 	NoticeDeliveryFamilyGatewayApplyFailure NoticeDeliveryFamily = "gateway_apply_failure"

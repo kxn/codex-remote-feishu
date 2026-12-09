@@ -6,6 +6,7 @@ type FeishuConfigFlowValueKey string
 
 const (
 	FeishuConfigFlowValueSurfaceProductMode         FeishuConfigFlowValueKey = "surface_product_mode"
+	FeishuConfigFlowValueSurfaceNodeID              FeishuConfigFlowValueKey = "surface_node_id"
 	FeishuConfigFlowValueSurfaceCodexProfile        FeishuConfigFlowValueKey = "surface_codex_profile"
 	FeishuConfigFlowValueSurfaceClaudeProfile       FeishuConfigFlowValueKey = "surface_claude_profile"
 	FeishuConfigFlowValueSurfaceOpenCodeProfile     FeishuConfigFlowValueKey = "surface_opencode_profile"
@@ -103,6 +104,14 @@ var feishuConfigFlowDefinitions = []FeishuConfigFlowDefinition{
 		IntentKind:      FeishuUIIntentShowModeCatalog,
 		PageBuilder:     modePageViewFromCommandConfigView,
 		CurrentValueKey: FeishuConfigFlowValueSurfaceProductMode,
+	},
+	{
+		CommandID:       FeishuCommandNode,
+		ActionKind:      ActionNodeCommand,
+		BareCommand:     "/node",
+		IntentKind:      FeishuUIIntentShowNodeCatalog,
+		PageBuilder:     nodePageViewFromCommandConfigView,
+		CurrentValueKey: FeishuConfigFlowValueSurfaceNodeID,
 	},
 	{
 		CommandID:       FeishuCommandCodexProfile,

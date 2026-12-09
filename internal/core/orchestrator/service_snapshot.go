@@ -20,6 +20,7 @@ func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Sn
 		CodexProfileID:   s.surfaceCodexProfileID(surface),
 		AutoContinue:     snapshotAutoContinueSummary(surface),
 	}
+	s.populateSnapshotNodeSummary(surface, snapshot)
 	if snapshot.Backend == agentproto.BackendClaude && state.IsHeadlessProductMode(s.normalizeSurfaceProductMode(surface)) {
 		snapshot.ClaudeProfileID = s.surfaceClaudeProfileID(surface)
 		snapshot.ClaudeProfileName = s.claudeProfileDisplayName(snapshot.ClaudeProfileID)

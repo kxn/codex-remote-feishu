@@ -64,6 +64,42 @@ export interface FeishuTeamRoleBinding {
   roleName: string;
   isLeader?: boolean;
   directChatEnabled: boolean;
+  nodeId?: string;
+  nodeDisplayName?: string;
+  nodeOnline?: boolean;
+}
+
+export interface FeishuAppSingleChatConfig {
+  gatewayId?: string;
+  nodeId: string;
+  nodeLockMode: "flexible" | "pinned" | string;
+  backend: "codex" | "claude" | "opencode" | "antigravity" | "deepseek" | string;
+  codexProfileId?: string;
+  claudeProfileId?: string;
+  openCodeProfileId?: string;
+  antigravityProfileId?: string;
+  deepSeekProfileId?: string;
+  remoteModelSource?: "node_local" | "hub_dispatch" | string;
+  remoteLocalProfileName?: string;
+  remoteHubProviderId?: string;
+  remoteHubModel?: string;
+  desiredAccessMode?: string;
+  desiredReasoningEffort?: string;
+  effectiveAccessMode?: string;
+  effectivePlanMode?: boolean;
+  accessMappingNote?: string;
+  effectiveReasoningEffort?: string;
+  reasoningMappingNote?: string;
+}
+
+export interface FeishuAppSingleChatConfigResponse {
+  config: FeishuAppSingleChatConfig;
+  notes?: string[];
+}
+
+export interface SingleChatDefaultsSettings {
+  defaultAccessMode?: string;
+  defaultReasoningEffort?: string;
 }
 
 export interface FeishuAppSummary {
@@ -88,6 +124,7 @@ export interface FeishuAppSummary {
   status?: GatewayStatus;
   runtimeApply?: FeishuRuntimeApplyState;
   teamRole?: FeishuTeamRoleBinding;
+  singleChatConfig?: FeishuAppSingleChatConfig;
 }
 
 export interface FeishuBotFacts {
@@ -912,6 +949,35 @@ export interface TeamArchetypePreset {
   responsibilities: string;
 }
 
+export type NodeCompatibilityStatus =
+  | "compatible"
+  | "update_recommended"
+  | "incompatible"
+  | string;
+
+export interface NodeBackendCapability {
+  backend: "codex" | "claude" | "opencode" | "antigravity" | "deepseek" | string;
+  installed: boolean;
+  version?: string;
+  reason?: string;
+  binaryPath?: string;
+}
+
+export interface NodeLocalProfileSummary {
+  id: string;
+  name: string;
+  model?: string;
+  available: boolean;
+  reason?: string;
+}
+
+export interface NodeUsageSummary {
+  singleChatBots?: Array<{ id: string; name?: string; pinned?: boolean }>;
+  teamRoles?: Array<{ id: string; name: string }>;
+  activeRuns?: number;
+  activeSessions?: number;
+}
+
 export interface TeamNodeSummary {
   id: string;
   displayName?: string;
@@ -920,8 +986,19 @@ export interface TeamNodeSummary {
   arch?: string;
   hostname?: string;
   agentVersion?: string;
+  bootId?: string;
+  buildFingerprint?: string;
+  protocolVersion?: number;
+  defaultWorkspaceRoot?: string;
+  installMode?: string;
+  executablePath?: string;
+  compatibility?: NodeCompatibilityStatus;
+  compatibilityReason?: string;
   backends?: string[];
   localProfiles?: Record<string, string[]>;
+  backendsDetail?: NodeBackendCapability[];
+  localProfilesDetail?: Record<string, NodeLocalProfileSummary[]>;
+  usage?: NodeUsageSummary;
   status: "online" | "offline" | "disabled" | string;
   online: boolean;
   lastHeartbeatAt?: string;
@@ -972,10 +1049,98 @@ export interface TeamProjectSummary {
 
 export interface AdminNodesListResponse {
   nodeHubEnabled: boolean;
+  hubVersion?: string;
+  hubBuildFingerprint?: string;
+  hubProtocolVersion?: number;
   listenAddr?: string;
   baseURL?: string;
   nodes: TeamNodeSummary[];
 }
+
+export interface NodeHubTLSSettings {
+  enabled: boolean;
+  certFile?: string;
+  keyFile?: string;
+}
+
+export interface NodeHubConfigSettings {
+  enabled: boolean;
+  bindHost: string;
+  port: number;
+  allowedCIDRs: string[];
+  listenAddr?: string;
+  publicBaseURL?: string;
+  tls?: NodeHubTLSSettings;
+}
+
+export interface NodeHubConfigResponse {
+  settings: NodeHubConfigSettings;
+  listenAddr?: string;
+  baseURL?: string;
+  publicBaseURL?: string;
+}
+
+export interface NodeHubConfigWriteRequest {
+  enabled: boolean;
+  bindHost?: string;
+  port?: number;
+  listenAddr?: string;
+  publicBaseURL?: string;
+  allowedCIDRs?: string[];
+  tls?: NodeHubTLSSettings;
+}
+
+export interface NodeProbeResponse {
+  ok?: boolean;
+  node?: TeamNodeSummary;
+}
+
+export interface NodeOnboardingSession {
+  id: string;
+  targetOS: "windows" | "darwin" | "linux" | string;
+  hintNodeId?: string;
+  displayName?: string;
+  hubBaseURL: string;
+  oneLineCommand: string;
+  manualPairCommand: string;
+  linuxCommand?: string;
+  windowsCommand?: string;
+  status: "waiting" | "paired" | "online_ready" | "expired" | string;
+  pairedNodeId?: string;
+  node?: TeamNodeSummary | null;
+  expiresAt: string;
+}
+
+export interface NodeOnboardingCreateRequest {
+  targetOS?: "windows" | "darwin" | "linux" | string;
+  hintNodeId?: string;
+  displayName?: string;
+  ttlMinutes?: number;
+}
+
+export interface NodeOnboardingSessionResponse {
+  session: NodeOnboardingSession;
+}
+
+export interface NodeSelfUpgradeResponse {
+  accepted: boolean;
+  targetVersion?: string;
+  message?: string;
+}
+
+export interface SingleChatDefaultsResponse {
+  settings: SingleChatDefaultsSettings;
+}
+
+export type FeishuAppSingleChatConfigWriteRequest = Omit<
+  FeishuAppSingleChatConfig,
+  | "gatewayId"
+  | "effectiveAccessMode"
+  | "effectivePlanMode"
+  | "accessMappingNote"
+  | "effectiveReasoningEffort"
+  | "reasoningMappingNote"
+>;
 
 export interface NodePairingTokenResponse {
   token: string;

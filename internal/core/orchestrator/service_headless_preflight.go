@@ -262,6 +262,7 @@ func (s *Service) startPromptDispatchRestart(
 					ThreadCWD:        threadCWD,
 				}
 				s.applyHeadlessLaunchContract(command, launchContract)
+				s.populateDaemonCommandNodeAndPreferences(surface, command)
 				return command
 			}(),
 		},

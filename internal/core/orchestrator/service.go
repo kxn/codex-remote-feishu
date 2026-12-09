@@ -77,6 +77,10 @@ type Service struct {
 	goalUserCommands          map[string]goalUserCommand
 	pendingGoalFingerprints   map[string]pendingGoalFingerprint
 	codexNativeDefaults       state.ModelConfigRecord
+	nodeCatalog               NodeCatalogProvider
+	remoteDirectoryLister     RemoteDirectoryLister
+	remoteWorkspaceCatalog    RemoteWorkspaceCatalogProvider
+	singleChatDefaults        singleChatDefaultsCache
 }
 
 type itemBuffer struct {
@@ -395,6 +399,9 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 	if blocked := s.blockFeishuRoomNoWorkspaceDataPlane(surface, action); blocked != nil {
 		return s.filterEventsForSurfaceVisibility(blocked)
 	}
+	if blocked := s.checkRemoteNodeBlockedForAction(surface, action); blocked != nil {
+		return s.filterEventsForSurfaceVisibility(blocked)
+	}
 	var events []eventcontract.Event
 	switch action.Kind {
 	case control.ActionListInstances:
@@ -429,7 +436,7 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = s.applyReviewSessionResult(surface, action)
 	case control.ActionAttachInstance:
 		if s.surfaceIsHeadless(surface) && action.IsCardAction() {
-			events = notice(surface, "attach_instance_headless_rejected", "这个旧实例入口已失效。请重新发送 /list，从当前工作区/会话选择器继续。")
+			events = notice(surface, "attach_instance_headless_rejected", "该旧实例接入入口已下线。请使用 /list 选择工作区与托管会话。")
 			break
 		}
 		events = s.attachInstance(surface, action.InstanceID)
@@ -482,6 +489,8 @@ func (s *Service) ApplySurfaceAction(action control.Action) []eventcontract.Even
 		events = s.handleAutoContinueCommand(surface, action)
 	case control.ActionModeCommand:
 		events = s.handleModeCommand(surface, action)
+	case control.ActionNodeCommand:
+		events = s.handleNodeCommand(surface, action)
 	case control.ActionCodexProfileCommand:
 		events = s.handleCodexProfileCommand(surface, action)
 	case control.ActionClaudeProfileCommand:
@@ -834,7 +843,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		if finalizeTurnOutput {
 			finalRenderSummary = summary
 			finalRenderTurnDiff = turnDiff
-			finalRenderTurnSummary = finalTurnSummaryForBinding(s.now().UTC(), s.lookupRemoteTurn(instanceID, event.ThreadID, event.TurnID), thread)
+			finalRenderTurnSummary = finalTurnSummaryForBinding(s.now().UTC(), s.lookupRemoteTurn(instanceID, event.ThreadID, event.TurnID), inst, thread)
 		}
 		events := s.flushPendingTurnTextWithSummary(
 			instanceID,

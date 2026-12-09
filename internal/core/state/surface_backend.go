@@ -42,13 +42,6 @@ type HeadlessLaunchContract struct {
 	DeepSeekRuntimeAccessMode    string
 }
 
-func VSCodeSurfaceBackendContract() SurfaceBackendContract {
-	return SurfaceBackendContract{
-		ProductMode: ProductModeVSCode,
-		Backend:     agentproto.BackendCodex,
-	}
-}
-
 func HeadlessCodexSurfaceBackendContract(profileID string) SurfaceBackendContract {
 	return SurfaceBackendContract{
 		ProductMode:    ProductModeNormal,
@@ -231,9 +224,6 @@ func NormalizeSurfaceBackend(mode ProductMode, backend agentproto.Backend) agent
 
 func NormalizeSurfaceBackendContract(contract SurfaceBackendContract) SurfaceBackendContract {
 	contract.ProductMode = NormalizeProductMode(contract.ProductMode)
-	if !IsHeadlessProductMode(contract.ProductMode) {
-		return VSCodeSurfaceBackendContract()
-	}
 	switch NormalizeHeadlessBackend(contract.Backend) {
 	case agentproto.BackendClaude:
 		return HeadlessClaudeSurfaceBackendContract(contract.ClaudeProfileID)
@@ -609,9 +599,7 @@ func IsTeamSurfaceID(surfaceID string) bool {
 // SurfaceModeAlias projects the stored runtime shape + backend pair back to the
 // current user-visible mode names.
 func SurfaceModeAlias(mode ProductMode, backend agentproto.Backend) string {
-	if !IsHeadlessProductMode(mode) {
-		return string(ProductModeVSCode)
-	}
+	_ = mode
 	switch NormalizeHeadlessBackend(backend) {
 	case agentproto.BackendClaude:
 		return "claude"

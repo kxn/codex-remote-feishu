@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -43,6 +44,10 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 			summary = applyFeishuRuntimePending(summary, pending)
 		}
 		summary.TeamRole = teamBindings[gatewayID]
+		if summary.TeamRole == nil {
+			scCfg, _ := a.buildBotSingleChatConfigView(gatewayID, loaded.Config)
+			summary.SingleChatConfig = &scCfg
+		}
 		summaries = append(summaries, summary)
 		seen[gatewayID] = true
 	}
@@ -58,6 +63,10 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 					summary = applyFeishuRuntimePending(summary, pending)
 				}
 				summary.TeamRole = teamBindings[gatewayID]
+				if summary.TeamRole == nil {
+					scCfg, _ := a.buildBotSingleChatConfigView(gatewayID, loaded.Config)
+					summary.SingleChatConfig = &scCfg
+				}
 				summaries = append(summaries, summary)
 				seen[gatewayID] = true
 			}
@@ -78,6 +87,10 @@ func (a *App) adminFeishuApps(loaded config.LoadedAppConfig) ([]adminFeishuAppSu
 		}
 		summary = applyFeishuRuntimePending(summary, pending)
 		summary.TeamRole = teamBindings[canonicalGatewayID(gatewayID)]
+		if summary.TeamRole == nil {
+			scCfg, _ := a.buildBotSingleChatConfigView(gatewayID, loaded.Config)
+			summary.SingleChatConfig = &scCfg
+		}
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil
@@ -93,16 +106,36 @@ func (a *App) feishuTeamRoleBindings() map[string]*adminFeishuTeamRoleBinding {
 		return nil
 	}
 	bindings := make(map[string]*adminFeishuTeamRoleBinding, len(roles))
+	nh := a.activeNodeHub()
+	nodeNames := map[string]string{team.LocalNodeID: "本机"}
+	if nodes, nodesErr := tr.Store.ListNodes(context.Background()); nodesErr == nil {
+		for _, n := range nodes {
+			nid := team.NormalizeNodeID(n.ID)
+			if nid == "" {
+				continue
+			}
+			nodeNames[nid] = xutil.FirstNonEmpty(strings.TrimSpace(n.DisplayName), nid)
+		}
+	}
 	for _, role := range roles {
 		gw := canonicalGatewayID(role.GatewayID)
 		if gw == "" {
 			continue
 		}
+		nodeID := team.NormalizeNodeID(role.NodeID)
+		online := true
+		if nodeID != team.LocalNodeID {
+			online = nh != nil && nh.Registry().IsOnline(nodeID)
+		}
+		nodeOnline := online
 		bindings[gw] = &adminFeishuTeamRoleBinding{
 			RoleID:            role.ID,
 			RoleName:          strings.TrimSpace(role.Name),
 			IsLeader:          role.IsLeader,
 			DirectChatEnabled: role.DirectChatEnabled,
+			NodeID:            nodeID,
+			NodeDisplayName:   xutil.FirstNonEmpty(nodeNames[nodeID], nodeID),
+			NodeOnline:        &nodeOnline,
 		}
 	}
 	return bindings

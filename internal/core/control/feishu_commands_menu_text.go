@@ -50,7 +50,7 @@ func normalizeAccessMenuArgument(value string) (string, bool) {
 func normalizeModeMenuArgument(value string) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(value))
 	switch mode {
-	case "normal", "codex", "claude", "opencode", "vscode":
+	case "normal", "codex", "claude", "opencode":
 		return mode, true
 	case "antigravity", "agy":
 		return "antigravity", true

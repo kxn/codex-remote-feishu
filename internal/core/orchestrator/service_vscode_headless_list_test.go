@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -22,13 +21,16 @@ func TestVSCodeModeListHeadlessOnlyReturnsNoVSCodeNotice(t *testing.T) {
 		Managed:       true,
 		Online:        true,
 	})
-	svc.ApplySurfaceAction(control.Action{
+	modeEvents := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionModeCommand,
 		SurfaceSessionID: "surface-1",
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 		Text:             "/mode vscode",
 	})
+	if len(modeEvents) != 1 || modeEvents[0].Notice == nil || modeEvents[0].Notice.Code != "mode_vscode_retired" {
+		t.Fatalf("expected /mode vscode to fail closed as retired, got %#v", modeEvents)
+	}
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionListInstances,
@@ -37,10 +39,14 @@ func TestVSCodeModeListHeadlessOnlyReturnsNoVSCodeNotice(t *testing.T) {
 		ActorUserID:      "user-1",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "no_online_instances" {
-		t.Fatalf("expected no_online_instances notice for headless-only runtime, got %#v", events)
+	if len(events) != 1 || events[0].TargetPickerView == nil {
+		t.Fatalf("expected headless /list to open target picker after retired /mode vscode, got %#v", events)
 	}
-	if !strings.Contains(events[0].Notice.Text, "当前没有在线 VS Code 实例") {
-		t.Fatalf("expected vscode-specific empty state notice, got %#v", events[0].Notice)
+	view := targetPickerFromEvent(t, events[0])
+	if view.Source != control.TargetPickerRequestSourceList {
+		t.Fatalf("expected /list picker source, got %#v", view)
+	}
+	if _, ok := targetPickerWorkspaceOption(view, "/data/dl/runtime/headless"); !ok {
+		t.Fatalf("expected headless workspace option in target picker, got %#v", view.WorkspaceOptions)
 	}
 }

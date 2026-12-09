@@ -856,4 +856,191 @@ describe("TeamSection", () => {
     expect(screen.getByLabelText(/^模型来源/)).toBeDisabled();
     expect(screen.getByLabelText(/^模型来源/)).toHaveValue("node_local");
   });
+
+  it("removes nodes sub-tab, enforces strict 3-level cascading with uninstalled backend warning & ModelComboInput, and supports node+path workspace editor", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/team/overview": {
+        body: {
+          roles: [
+            {
+              id: "role-legacy-uninstalled",
+              name: "老角色",
+              isLeader: false,
+              responsibilities: "测试",
+              backend: "claude",
+              modelProfile: "",
+              nodeId: "win-dev-01",
+              gatewayId: "bot-1",
+            },
+          ],
+          projects: [
+            {
+              id: "proj-win",
+              name: "跨机项目",
+              chatId: "oc_win_1",
+              leaderRoleId: "role-legacy-uninstalled",
+              workspaceRoot: "D:\\repos\\legacy-app",
+              primaryWorkspaceNodeId: "win-dev-01",
+              status: "active",
+              activeRuns: 0,
+              openTasks: 0,
+              pendingDecisions: 0,
+              membersCount: 1,
+            },
+          ],
+          nodes: [
+            {
+              id: "node:local",
+              displayName: "本机节点 (Hub)",
+              isLocal: true,
+              status: "online",
+              online: true,
+              backendsDetail: [
+                { backend: "codex", installed: true },
+                { backend: "claude", installed: true },
+              ],
+            },
+            {
+              id: "win-dev-01",
+              displayName: "Windows 构建机",
+              isLocal: false,
+              status: "online",
+              online: true,
+              backendsDetail: [
+                { backend: "codex", installed: true, version: "0.175.0" },
+                { backend: "claude", installed: false, reason: "missing claude binary" },
+                { backend: "opencode", installed: false },
+                { backend: "antigravity", installed: false },
+                { backend: "deepseek", installed: false },
+              ],
+            },
+          ],
+        },
+      },
+      "/api/admin/team/roles": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          status: 201,
+          body: {
+            role: {
+              id: "role-remote-dispatch",
+              ...body,
+            },
+          },
+        };
+      },
+      "/api/admin/team/projects/proj-win/workspace": (call) => {
+        const body = JSON.parse(String(call.init?.body ?? "{}"));
+        return {
+          body: {
+            project: {
+              id: "proj-win",
+              name: "跨机项目",
+              chatId: "oc_win_1",
+              leaderRoleId: "role-legacy-uninstalled",
+              workspaceRoot: "C:\\work\\new-app",
+              primaryWorkspaceNodeId: body.primaryWorkspaceNodeId || "win-dev-01",
+              status: "active",
+              activeRuns: 0,
+              openTasks: 0,
+              pendingDecisions: 0,
+              membersCount: 1,
+            },
+          },
+        };
+      },
+    });
+
+    render(
+      <TeamSection
+        {...makeTeamTestProps()}
+        modelProviders={[
+          {
+            id: "mp_codex",
+            revision: 1,
+            name: "Hub Codex API",
+            protocol: "openai_responses",
+            supportedBackends: ["codex"],
+            hasAPIKey: true,
+            extraModels: ["gpt-5.4"],
+            referenceCount: 0,
+          },
+          {
+            id: "mp_oauth_only",
+            revision: 1,
+            name: "OAuth Only",
+            protocol: "openai_responses",
+            supportedBackends: ["codex"],
+            hasAPIKey: false,
+            referenceCount: 0,
+          },
+        ]}
+      />,
+    );
+
+    // 1. No nodes sub-tab inside AI Team
+    const roleBtn = await screen.findByRole("button", { name: /老角色/ });
+    expect(screen.queryByRole("button", { name: /执行节点与交换区/ })).not.toBeInTheDocument();
+
+    // 2. Role list card displays Node name + online badge
+    expect(within(roleBtn).getByText("Windows 构建机")).toBeInTheDocument();
+    expect(within(roleBtn).getByText("在线")).toBeInTheDocument();
+
+    // 3. Legacy saved role with uninstalled backend displays warning banner & disabled option
+    expect(
+      screen.getByText(/当前角色配置的对话后端「Claude Code」在节点「Windows 构建机」上未安装/),
+    ).toBeInTheDocument();
+    const disabledClaudeOpt = screen.getByRole("option", {
+      name: "Claude Code（该节点未安装）",
+    }) as HTMLOptionElement;
+    expect(disabledClaudeOpt.disabled).toBe(true);
+
+    // 4. Creating a new remote role with hub_dispatch + ModelComboInput
+    await user.click(screen.getByRole("button", { name: /新增 AI 同事/ }));
+    await user.type(screen.getByLabelText(/角色名称/), "远端构建师");
+    await user.selectOptions(screen.getByLabelText("运行节点"), "win-dev-01");
+    await user.selectOptions(screen.getByLabelText("模型来源"), "hub_dispatch");
+    expect(screen.getByRole("option", { name: /Hub Codex API/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /OAuth Only/ })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("中心 API 模型源"), "mp_codex");
+    const modelInput = screen.getByLabelText("下发模型");
+    await user.type(modelInput, "gpt-5.4");
+    await user.click(screen.getByRole("button", { name: "创建角色" }));
+
+    expect(await screen.findByText("AI 同事角色已创建。")).toBeInTheDocument();
+    const createCall = calls.find(
+      (c) => c.method === "POST" && c.path === "/api/admin/team/roles",
+    );
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
+      nodeId: "win-dev-01",
+      backend: "codex",
+      modelSource: "hub_dispatch",
+      hubProviderId: "mp_codex",
+      modelProfile: "gpt-5.4",
+    });
+
+    // 5. Project workspace editor uses Node dropdown + Path input without mangling Windows drive letters
+    await user.click(screen.getByRole("button", { name: "群协作项目 (1)" }));
+    const wsNodeSelect = (await screen.findByLabelText(
+      "工作目录所在节点",
+    )) as HTMLSelectElement;
+    const wsPathInput = screen.getByLabelText("工作目录") as HTMLInputElement;
+    expect(wsNodeSelect.value).toBe("win-dev-01");
+    expect(wsPathInput.value).toBe("D:\\repos\\legacy-app");
+
+    await user.clear(wsPathInput);
+    await user.type(wsPathInput, "C:\\work\\new-app");
+    await user.click(screen.getByRole("button", { name: "保存目录" }));
+
+    expect(await screen.findByText("项目工作目录已更新。")).toBeInTheDocument();
+    const wsCall = calls.find(
+      (c) => c.method === "PUT" && c.path === "/api/admin/team/projects/proj-win/workspace",
+    );
+    expect(JSON.parse(String(wsCall?.init?.body))).toEqual({
+      workspaceRoot: "win-dev-01:C:\\work\\new-app",
+      primaryWorkspaceNodeId: "win-dev-01",
+    });
+  });
 });

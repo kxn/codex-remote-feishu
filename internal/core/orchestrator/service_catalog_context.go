@@ -60,11 +60,7 @@ func (s *Service) buildCatalogContextWithWorkspaceKey(surface *state.SurfaceCons
 	}
 	attachedKind := string(control.CatalogAttachedKindDetached)
 	if instanceID != "" {
-		if productMode == state.ProductModeVSCode {
-			attachedKind = string(control.CatalogAttachedKindInstance)
-		} else {
-			attachedKind = string(control.CatalogAttachedKindWorkspace)
-		}
+		attachedKind = string(control.CatalogAttachedKindWorkspace)
 	}
 	surfaceScopeKind := string(control.CatalogSurfaceScopeKindUser)
 	primaryBotState := string(control.CatalogPrimaryBotStateUnknown)

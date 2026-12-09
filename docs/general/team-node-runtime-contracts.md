@@ -1,12 +1,14 @@
 # 团队本地与跨机器运行合同
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: 记录 Hub/Edge 共用的原生执行、工作区与源发布合同，以及旧目录复制迁移、快照引用保活和有界恢复。
+> Updated: `2026-12-09`
+> Summary: 记录 Hub/Edge Node Protocol v2、单聊跨机交互与数据面（`node.session.*` / `node.catalog.*` / `node.fs.*` / `node.git.*` / `node.file.*`）、节点向导分发与 OTA 自升级，以及共享原生执行与恢复合同。
 
 ## 1. 当前边界
 
-Hub 持有飞书身份、项目/任务事实和工具 API；角色静态绑定执行节点。`node_local` 使用该节点的原生登录态和具名配置，`hub_dispatch` 仅下发手工 API 配置。飞书凭据和 OAuth 登录态不复制到 Edge。未绑定角色的机器人继续使用传统工作台。
+Hub 持有飞书身份、项目/任务事实、单聊机器人设置与工具 API；执行节点（`node:local` 与配对的 Edge Node）升级为全平台一等资源，同时服务 AI 团队角色与传统单聊机器人（单聊通过 `BotCapabilitySettingsRecord.NodeID`、`NodeLockMode`=`flexible|pinned` 与工作区键 `node:<nodeID>|<remotePath>` 绑定节点）。`node_local` 使用目标节点原生登录态与具名配置（`LocalProfilesDetail`），`hub_dispatch` 仅允许具备 API Key 且协议兼容的 `ModelProvider` 注入临时运行配置；飞书凭据与 Hub OAuth（如 Antigravity）严禁跨节点下发（`ERR_OAUTH_DISPATCH_FORBIDDEN`）。
+
+Node Protocol v2（`nodehub.ProtocolVersion = 2`）在 `RegisterPayload` / `HeartbeatPayload` 中统一上报 `boot_id`、`build_fingerprint`、`protocol_version`、`default_workspace_root`、`install_mode`、`executable_path`、`backends_detail` 与 `local_profiles_detail`；协议版本不匹配或低于兼容下限的节点进入 `maintenance_upgrade_only`（阻断新运行、会话及数据面 RPC，仅放行健康检查与 OTA 自升级）。Node 进程 `boot_id` 发生变化重连时触发 `NodeRestartEvent`，Hub 向当前指向该节点的活跃单聊会话投递一条重连/更新提示；空闲远端会话断连保持静默（`SuppressOfflineNotice: true`），仅当活跃 turn 被打断时发断连提示并附 `/node local` 快捷切换（`flexible` 下）。
 
 [多机架构草案](../draft/multi-machine-edge-node-design.md)保留设计期背景；本文件记录本轮落实的运行合同。产品入口及卡片语义分别以 [remote surface 状态机](./remote-surface-state-machine.md)和[卡片 UI 状态机](./feishu-card-ui-state-machine.md)为准。
 
@@ -83,7 +85,12 @@ Exchange 对象存储服务端按扩展名与文件头采样规范化 `filename`
 
 不能仅因两个入口现在不同就认为应永久维护两套实现；也不能为了合并代码而共享一份可变进程环境、跨机器原生会话目录或飞书凭据。
 
-## 6. 验证入口
+### 6.1 单聊跨机交互面、数据面与节点向导 OTA（2026-12-09 新增）
+
+1. **单聊远端执行与数据面**：Hub `daemon` 通过 `node/session_manager.go` 与 `wrapper.StartNativeSession` 在 Edge 托管单聊交互会话；远端会话在 Hub 强制标记 `PID = 0`，不写入 local `relayConnections` 与 `managedHeadlessRuntime.Processes`，不调用 Hub 本地 `stopProcess` 或写入 Hub OS 文件/git exclude（`workspace_surface_context.go`）。所有来自 `/ws/node` 读协程的 `node.session.*` 上行帧通过独立 `remoteSessionIngress` FIFO 队列序列化投递给 `App`，避免同连接同步 RPC 死锁。Hub 在 `a.mu` 锁外通过 `prepareRemoteSingleChatActionBeforeLock` + `remoteSingleChatDataCache` 预热 `node.catalog.workspaces`、`node.catalog.threads`、`node.fs.list`，并通过独立 `appExchangeObjectStore` + `node.file.stage` / `node.file.export` 完成单聊入站文件/图片与 `/sendfile` 中转；Git 导入与 worktree 创建通过 `node.git.import` / `node.git.worktree_create` 在 `a.mu` 外执行并返回 `node:<nodeID>|<remotePath>`。
+2. **节点接入向导、三层二进制分发与 Edge OTA**：Admin Web 与 `nodehub` 支持单次消费 onboarding 令牌（24 小时 TTL、`nodehub/onboarding.go`）、平台安装脚本渲染、Hub 同构平台复用 / 受信任同平台缓存目录 / 同版本校验下载（`binary_serve.go` -> `nodehub`），以及 `POST /api/admin/nodes/{id}/upgrade` 触发的 `node.upgrade`（SHA256 校验、Unix 原子替换重启、`windows-node.exe` 自重启置换脚本）。
+
+## 7. 验证入口
 
 回归覆盖真实子进程 stdin/stdout 后端合同、首轮/续聊、审批、协议错误、取消、并行项目隔离、工作区成果恢复、同步冲突后的继续执行、旧离线回调与新运行隔离、角色变更后的迟到会话写入，以及管理页实际节点资产。
 

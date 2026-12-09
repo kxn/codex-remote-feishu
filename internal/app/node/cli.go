@@ -36,6 +36,8 @@ func RunMain(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.
 		return runInstallCLI(args[1:], stdout)
 	case "uninstall":
 		return runUninstallCLI(stdout)
+	case "apply-upgrade":
+		return runApplyUpgradeCLI(ctx, args[1:], stdout)
 	default:
 		_, _ = io.WriteString(stderr, nodeUsageText())
 		return fmt.Errorf("unknown node subcommand %q", args[0])
@@ -163,6 +165,32 @@ func runUninstallCLI(stdout io.Writer) error {
 	return nil
 }
 
+func runApplyUpgradeCLI(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("node apply-upgrade", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	target := fs.String("target", "", "Target executable path to replace")
+	backup := fs.String("backup", "", "Backup executable path")
+	serviceManaged := fs.Bool("service-managed", false, "Whether the node agent runs under an OS service manager")
+	pid := fs.Int("pid", 0, "Old agent PID to wait for before swapping")
+	staged := fs.String("staged", "", "Staged binary path (defaults to current executable)")
+	cfgPath := fs.String("config", "", "Node config path for detached re-exec when not service-managed")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := ApplyUpgrade(ctx, ApplyUpgradeOptions{
+		TargetPath:     *target,
+		BackupPath:     *backup,
+		ServiceManaged: *serviceManaged,
+		OldPID:         *pid,
+		StagedPath:     *staged,
+		ConfigPath:     *cfgPath,
+	}); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "Applied node upgrade to %s\n", *target)
+	return nil
+}
+
 func nodeUsageText() string {
 	return `Usage:
   codex-remote node pair --hub <url> --token <token> [--node-id <id>] [--name <label>] [--config <path>] [--insecure]
@@ -171,5 +199,6 @@ func nodeUsageText() string {
   codex-remote node doctor [--config <path>]
   codex-remote node install [--config <path>] [--binary <path>]
   codex-remote node uninstall
+  codex-remote node apply-upgrade --target <path> [--backup <path>] [--service-managed] [--pid <pid>] [--staged <path>] [--config <path>]
 `
 }

@@ -16,7 +16,7 @@ func TestFeishuMenuGroupClassificationMatchesTaskModel(t *testing.T) {
 		},
 		{
 			groupID: FeishuCommandGroupSendSettings,
-			want:    []string{FeishuCommandMode, FeishuCommandReasoning, FeishuCommandModel, FeishuCommandAccess, FeishuCommandPlan, FeishuCommandVerbose, FeishuCommandAutoContinue, FeishuCommandCodexProfile, FeishuCommandClaudeProfile, FeishuCommandGoal, FeishuCommandOpenCodeProfile, FeishuCommandDeepSeekProfile, FeishuCommandAntigravityProfile},
+			want:    []string{FeishuCommandMode, FeishuCommandNode, FeishuCommandReasoning, FeishuCommandModel, FeishuCommandAccess, FeishuCommandPlan, FeishuCommandVerbose, FeishuCommandAutoContinue, FeishuCommandCodexProfile, FeishuCommandClaudeProfile, FeishuCommandGoal, FeishuCommandOpenCodeProfile, FeishuCommandDeepSeekProfile, FeishuCommandAntigravityProfile},
 		},
 		{
 			groupID: FeishuCommandGroupSwitchTarget,
@@ -32,7 +32,6 @@ func TestFeishuMenuGroupClassificationMatchesTaskModel(t *testing.T) {
 				FeishuCommandUse,
 				FeishuCommandUseAll,
 				FeishuCommandDetach,
-				FeishuCommandFollow,
 			},
 		},
 		{

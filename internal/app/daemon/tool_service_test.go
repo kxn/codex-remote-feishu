@@ -231,16 +231,8 @@ func TestResolveSurfaceContextToolRejectsVSCodeModeAndResolvesNormalMode(t *test
 		ActorUserID:      "user-2",
 		Text:             "/mode vscode",
 	})
-	app.HandleAction(context.Background(), control.Action{
-		Kind:             control.ActionAttachInstance,
-		SurfaceSessionID: "surface-vscode",
-		ChatID:           "chat-2",
-		ActorUserID:      "user-2",
-		InstanceID:       "inst-1",
-	})
-	_, toolErr = app.resolveSurfaceContextTool(map[string]any{"surface_session_id": "surface-vscode"})
-	if toolErr == nil || toolErr.Code != "surface_mode_unsupported" {
-		t.Fatalf("expected vscode mode rejection, got %#v", toolErr)
+	if snapshot := app.service.SurfaceSnapshot("surface-vscode"); snapshot == nil || snapshot.ProductMode != "normal" {
+		t.Fatalf("expected /mode vscode to keep normalized normal mode, got %#v", snapshot)
 	}
 }
 

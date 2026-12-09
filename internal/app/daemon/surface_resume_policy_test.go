@@ -79,7 +79,7 @@ func TestFeishuUserSurfaceResumeStateStillEntersBackgroundRecovery(t *testing.T)
 	}
 }
 
-func TestFeishuGroupVSCodeResumeDoesNotEmitDetachedPromptOnStartup(t *testing.T) {
+func TestFeishuGroupLegacyVSCodeResumeMigratesWithoutStarting(t *testing.T) {
 	t.Parallel()
 
 	stateDir := t.TempDir()
@@ -93,8 +93,8 @@ func TestFeishuGroupVSCodeResumeDoesNotEmitDetachedPromptOnStartup(t *testing.T)
 		ResumeInstanceID: "inst-vscode-1",
 	})
 	app := newRestoreHintTestApp(stateDir)
-
-	if events := app.maybePromptDetachedVSCodeSurfacesLocked(); len(events) != 0 {
-		t.Fatalf("expected group VS Code resume prompt scan to stay silent, got %#v", events)
+	entry := app.SurfaceResumeState("feishu:app-1:chat:oc_room")
+	if entry == nil || entry.ProductMode != "normal" || entry.ResumeInstanceID != "" {
+		t.Fatalf("expected legacy vscode entry to normalize cleanly on load, got %#v", entry)
 	}
 }

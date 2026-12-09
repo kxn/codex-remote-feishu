@@ -148,7 +148,7 @@ function makeAdminAutoConfigPlan(
 
 async function openAdminArea(
   user: ReturnType<typeof userEvent.setup>,
-  name: "总览" | "机器人" | "AI 团队" | "对话后端" | "系统",
+  name: "总览" | "机器人" | "AI 团队" | "执行节点" | "对话后端" | "系统",
 ) {
   await user.click(screen.getAllByRole("button", { name })[0]);
 }
@@ -1802,5 +1802,141 @@ describe("AdminRoute", () => {
     expect(within(detailPane).getByText("AI 团队 · 架构师")).toBeInTheDocument();
     expect(within(detailPane).getByText("角色模式已开启")).toBeInTheDocument();
     expect(within(detailPane).getByRole("button", { name: "前往 AI 团队" })).toBeInTheDocument();
+  });
+
+  it("wires top-level 执行节点 tab, overview node alerts, system single-chat defaults + exchange GC, and bot single-chat/node views", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+    const bots = [
+      makeApp({
+        id: "bot-free",
+        name: "自由单聊",
+        appId: "cli_free",
+        singleChatConfig: {
+          nodeId: "node:local",
+          nodeLockMode: "flexible",
+          backend: "codex",
+        },
+      }),
+      makeApp({
+        id: "bot-team",
+        name: "团队节点机器人",
+        appId: "cli_team",
+        teamRole: {
+          roleId: "role-win",
+          roleName: "构建员",
+          directChatEnabled: true,
+          nodeId: "win-dev-01",
+          nodeDisplayName: "Windows 构建机",
+          nodeOnline: false,
+        },
+      }),
+    ];
+
+    const { calls } = installMockFetch(
+      withClaudeProfiles({
+        "/api/admin/bootstrap-state": { body: makeBootstrap() },
+        "/api/admin/feishu/apps": { body: { apps: bots } },
+        "/api/admin/autostart/detect": {
+          body: { platform: "linux", supported: true, enabled: true, canApply: true },
+        },
+        "/api/admin/storage/image-staging": { body: makeImageStagingStatus() },
+        "/api/admin/storage/logs": { body: makeLogsStorageStatus() },
+        "/api/admin/storage/preview-drive/bot-free": { body: makePreviewDriveStatus() },
+        "/api/admin/storage/preview-drive/bot-team": { body: makePreviewDriveStatus() },
+        "/api/admin/nodes": {
+          body: {
+            nodeHubEnabled: true,
+            hubVersion: "v1.8.0",
+            nodes: [
+              {
+                id: "node:local",
+                displayName: "本机节点 (Hub)",
+                isLocal: true,
+                compatibility: "compatible",
+                backends: ["codex", "claude"],
+                status: "online",
+                online: true,
+              },
+              {
+                id: "win-dev-01",
+                displayName: "Windows 构建机",
+                isLocal: false,
+                compatibility: "incompatible",
+                compatibilityReason: "协议不兼容",
+                backends: ["codex"],
+                status: "offline",
+                online: false,
+              },
+            ],
+          },
+        },
+        "/api/admin/node-hub": {
+          body: {
+            settings: {
+              enabled: true,
+              bindHost: "0.0.0.0",
+              port: 9580,
+              allowedCIDRs: [],
+            },
+          },
+        },
+        "/api/admin/exchange/stats": {
+          body: {
+            driver: "local",
+            used_bytes: 512000,
+            physical_bytes: 512000,
+            object_count: 5,
+            quota_bytes: 10485760,
+            warn_percent: 80,
+            warning: false,
+            percent_used: 5,
+          },
+        },
+        "/api/admin/exchange/gc": {
+          body: { deletedObjects: 2, freedBytes: 1024, removedBlobs: 1 },
+        },
+        "/api/admin/single-chat-defaults": {
+          body: { defaultAccessMode: "confirm", defaultReasoningEffort: "medium" },
+        },
+        "/api/admin/feishu/apps/bot-free/single-chat-config": {
+          body: {
+            config: {
+              nodeId: "node:local",
+              nodeLockMode: "flexible",
+              backend: "codex",
+            },
+          },
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+
+    // 1. Overview shows Execution Nodes stat card and incompatible/offline node alerts
+    expect(await screen.findByText("节点「Windows 构建机」版本不兼容，请执行 OTA 升级")).toBeInTheDocument();
+    expect(screen.getByText("远端节点「Windows 构建机」当前离线")).toBeInTheDocument();
+    expect(screen.getByText(/1 个在线 · 存在不兼容节点/)).toBeInTheDocument();
+
+    // 2. Top-level 执行节点 tab renders NodesSection
+    await openAdminArea(user, "执行节点");
+    expect(await screen.findByRole("heading", { name: "执行节点" })).toBeInTheDocument();
+    expect(await screen.findByText("多机节点服务设置")).toBeInTheDocument();
+
+    // 3. System tab renders SingleChatDefaultsSection & Exchange GC in storage maintenance
+    await openAdminArea(user, "系统");
+    expect(await screen.findByRole("heading", { name: "全局单聊默认偏好" })).toBeInTheDocument();
+    expect(screen.getByText("跨机文件交换区")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "清理过期对象" }));
+    expect(await screen.findByText(/已清理 2 个过期交换文件/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/admin/exchange/gc")).toBe(true);
+
+    // 4. Bots tab embeds BotSingleChatSettingsCard for unbound bot and node badge for bound bot
+    await openAdminArea(user, "机器人");
+    expect(await screen.findByRole("heading", { name: "单聊执行配置" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /团队节点机器人/ }));
+    const detailPane = document.querySelector(".detail-pane") as HTMLElement;
+    expect(await within(detailPane).findByText("节点：Windows 构建机")).toBeInTheDocument();
+    expect(within(detailPane).getByText("节点离线")).toBeInTheDocument();
   });
 });

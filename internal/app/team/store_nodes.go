@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const nodeSelectColumns = `id, display_name, is_local, os, arch, hostname, agent_version, secret_hash, backends_json, local_profiles_json, status, last_heartbeat_at, created_at, updated_at`
+const nodeSelectColumns = `id, display_name, is_local, os, arch, hostname, agent_version, boot_id, build_fingerprint, protocol_version, default_workspace_root, install_mode, executable_path, secret_hash, backends_json, local_profiles_json, backends_detail_json, local_profiles_detail_json, status, last_heartbeat_at, created_at, updated_at`
 
 func getRoleTx(ctx context.Context, tx *sql.Tx, roleID string) (Role, error) {
 	return queryOneTx(ctx, tx, scanRoleRow, `SELECT `+roleSelectColumns+` FROM roles WHERE id = ?`, strings.TrimSpace(roleID))
@@ -22,7 +22,9 @@ func scanNodeRow(r rowScanner) (NodeRecord, error) {
 	var status, lastHB, createdAt, updatedAt string
 	err := r.Scan(
 		&n.ID, &n.DisplayName, &isLocal, &n.OS, &n.Arch, &n.Hostname, &n.AgentVersion,
-		&n.SecretHash, &n.BackendsJSON, &n.LocalProfilesJSON, &status, &lastHB, &createdAt, &updatedAt,
+		&n.BootID, &n.BuildFingerprint, &n.ProtocolVersion, &n.DefaultWorkspaceRoot, &n.InstallMode, &n.ExecutablePath,
+		&n.SecretHash, &n.BackendsJSON, &n.LocalProfilesJSON, &n.BackendsDetailJSON, &n.LocalProfilesDetailJSON,
+		&status, &lastHB, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return NodeRecord{}, err
@@ -34,6 +36,15 @@ func scanNodeRow(r rowScanner) (NodeRecord, error) {
 	}
 	if n.LocalProfilesJSON == "" {
 		n.LocalProfilesJSON = "{}"
+	}
+	if n.BackendsDetailJSON == "" {
+		n.BackendsDetailJSON = "[]"
+	}
+	if n.LocalProfilesDetailJSON == "" {
+		n.LocalProfilesDetailJSON = "{}"
+	}
+	if n.ProtocolVersion <= 0 {
+		n.ProtocolVersion = 1
 	}
 	n.LastHeartbeatAt = parseTime(lastHB)
 	n.CreatedAt = parseTime(createdAt)
@@ -51,12 +62,26 @@ func (s *Store) UpsertNode(ctx context.Context, node NodeRecord) (NodeRecord, er
 	node.Arch = strings.TrimSpace(node.Arch)
 	node.Hostname = strings.TrimSpace(node.Hostname)
 	node.AgentVersion = strings.TrimSpace(node.AgentVersion)
+	node.BootID = strings.TrimSpace(node.BootID)
+	node.BuildFingerprint = strings.TrimSpace(node.BuildFingerprint)
+	if node.ProtocolVersion <= 0 {
+		node.ProtocolVersion = 1
+	}
+	node.DefaultWorkspaceRoot = strings.TrimSpace(node.DefaultWorkspaceRoot)
+	node.InstallMode = strings.TrimSpace(node.InstallMode)
+	node.ExecutablePath = strings.TrimSpace(node.ExecutablePath)
 	node.SecretHash = strings.TrimSpace(node.SecretHash)
 	if strings.TrimSpace(node.BackendsJSON) == "" {
 		node.BackendsJSON = "[]"
 	}
 	if strings.TrimSpace(node.LocalProfilesJSON) == "" {
 		node.LocalProfilesJSON = "{}"
+	}
+	if strings.TrimSpace(node.BackendsDetailJSON) == "" {
+		node.BackendsDetailJSON = "[]"
+	}
+	if strings.TrimSpace(node.LocalProfilesDetailJSON) == "" {
+		node.LocalProfilesDetailJSON = "{}"
 	}
 	if node.Status == "" {
 		node.Status = NodeOffline
@@ -74,9 +99,10 @@ func (s *Store) UpsertNode(ctx context.Context, node NodeRecord) (NodeRecord, er
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO nodes (
 				id, display_name, is_local, os, arch, hostname, agent_version,
-				secret_hash, backends_json, local_profiles_json, status, last_heartbeat_at,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				boot_id, build_fingerprint, protocol_version, default_workspace_root, install_mode, executable_path,
+				secret_hash, backends_json, local_profiles_json, backends_detail_json, local_profiles_detail_json,
+				status, last_heartbeat_at, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE nodes.display_name END,
 				is_local = excluded.is_local,
@@ -84,15 +110,24 @@ func (s *Store) UpsertNode(ctx context.Context, node NodeRecord) (NodeRecord, er
 				arch = CASE WHEN excluded.arch != '' THEN excluded.arch ELSE nodes.arch END,
 				hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE nodes.hostname END,
 				agent_version = CASE WHEN excluded.agent_version != '' THEN excluded.agent_version ELSE nodes.agent_version END,
+				boot_id = CASE WHEN excluded.boot_id != '' THEN excluded.boot_id ELSE nodes.boot_id END,
+				build_fingerprint = CASE WHEN excluded.build_fingerprint != '' THEN excluded.build_fingerprint ELSE nodes.build_fingerprint END,
+				protocol_version = CASE WHEN excluded.protocol_version > 0 THEN excluded.protocol_version ELSE nodes.protocol_version END,
+				default_workspace_root = CASE WHEN excluded.default_workspace_root != '' THEN excluded.default_workspace_root ELSE nodes.default_workspace_root END,
+				install_mode = CASE WHEN excluded.install_mode != '' THEN excluded.install_mode ELSE nodes.install_mode END,
+				executable_path = CASE WHEN excluded.executable_path != '' THEN excluded.executable_path ELSE nodes.executable_path END,
 				secret_hash = CASE WHEN excluded.secret_hash != '' THEN excluded.secret_hash ELSE nodes.secret_hash END,
 				backends_json = excluded.backends_json,
 				local_profiles_json = excluded.local_profiles_json,
+				backends_detail_json = CASE WHEN excluded.backends_detail_json != '[]' THEN excluded.backends_detail_json ELSE nodes.backends_detail_json END,
+				local_profiles_detail_json = CASE WHEN excluded.local_profiles_detail_json != '{}' THEN excluded.local_profiles_detail_json ELSE nodes.local_profiles_detail_json END,
 				status = excluded.status,
 				last_heartbeat_at = CASE WHEN excluded.last_heartbeat_at != '' THEN excluded.last_heartbeat_at ELSE nodes.last_heartbeat_at END,
 				updated_at = excluded.updated_at
 		`, node.ID, node.DisplayName, boolToInt(node.IsLocal), node.OS, node.Arch, node.Hostname, node.AgentVersion,
-			node.SecretHash, node.BackendsJSON, node.LocalProfilesJSON, string(node.Status), formatTime(node.LastHeartbeatAt),
-			formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
+			node.BootID, node.BuildFingerprint, node.ProtocolVersion, node.DefaultWorkspaceRoot, node.InstallMode, node.ExecutablePath,
+			node.SecretHash, node.BackendsJSON, node.LocalProfilesJSON, node.BackendsDetailJSON, node.LocalProfilesDetailJSON,
+			string(node.Status), formatTime(node.LastHeartbeatAt), formatTime(node.CreatedAt), formatTime(node.UpdatedAt))
 		return err
 	})
 	if err != nil {
@@ -113,11 +148,36 @@ func (s *Store) ListNodes(ctx context.Context) ([]NodeRecord, error) {
 	`)
 }
 
+type NodeHeartbeatUpdate struct {
+	BackendsJSON            string
+	LocalProfilesJSON       string
+	BackendsDetailJSON      string
+	LocalProfilesDetailJSON string
+	AgentVersion            string
+	BootID                  string
+	BuildFingerprint        string
+	ProtocolVersion         int
+	DefaultWorkspaceRoot    string
+	InstallMode             string
+	ExecutablePath          string
+	HeartbeatAt             time.Time
+}
+
 func (s *Store) UpdateNodeHeartbeat(ctx context.Context, nodeID, backendsJSON, localProfilesJSON, agentVersion string, heartbeatAt time.Time) error {
+	return s.UpdateNodeHeartbeatDetails(ctx, nodeID, NodeHeartbeatUpdate{
+		BackendsJSON:      backendsJSON,
+		LocalProfilesJSON: localProfilesJSON,
+		AgentVersion:      agentVersion,
+		HeartbeatAt:       heartbeatAt,
+	})
+}
+
+func (s *Store) UpdateNodeHeartbeatDetails(ctx context.Context, nodeID string, upd NodeHeartbeatUpdate) error {
 	nodeID = strings.TrimSpace(nodeID)
 	if nodeID == "" {
 		return ErrInvalidArgument
 	}
+	heartbeatAt := upd.HeartbeatAt
 	if heartbeatAt.IsZero() {
 		heartbeatAt = s.nowUTC()
 	}
@@ -130,13 +190,29 @@ func (s *Store) UpdateNodeHeartbeat(ctx context.Context, nodeID, backendsJSON, l
 			    last_heartbeat_at = ?,
 			    backends_json = CASE WHEN ? != '' THEN ? ELSE backends_json END,
 			    local_profiles_json = CASE WHEN ? != '' THEN ? ELSE local_profiles_json END,
+			    backends_detail_json = CASE WHEN ? != '' THEN ? ELSE backends_detail_json END,
+			    local_profiles_detail_json = CASE WHEN ? != '' THEN ? ELSE local_profiles_detail_json END,
 			    agent_version = CASE WHEN ? != '' THEN ? ELSE agent_version END,
+			    boot_id = CASE WHEN ? != '' THEN ? ELSE boot_id END,
+			    build_fingerprint = CASE WHEN ? != '' THEN ? ELSE build_fingerprint END,
+			    protocol_version = CASE WHEN ? > 0 THEN ? ELSE protocol_version END,
+			    default_workspace_root = CASE WHEN ? != '' THEN ? ELSE default_workspace_root END,
+			    install_mode = CASE WHEN ? != '' THEN ? ELSE install_mode END,
+			    executable_path = CASE WHEN ? != '' THEN ? ELSE executable_path END,
 			    updated_at = ?
 			WHERE id = ? AND status != ?
 		`, string(NodeOnline), hbStr,
-			strings.TrimSpace(backendsJSON), strings.TrimSpace(backendsJSON),
-			strings.TrimSpace(localProfilesJSON), strings.TrimSpace(localProfilesJSON),
-			strings.TrimSpace(agentVersion), strings.TrimSpace(agentVersion),
+			strings.TrimSpace(upd.BackendsJSON), strings.TrimSpace(upd.BackendsJSON),
+			strings.TrimSpace(upd.LocalProfilesJSON), strings.TrimSpace(upd.LocalProfilesJSON),
+			strings.TrimSpace(upd.BackendsDetailJSON), strings.TrimSpace(upd.BackendsDetailJSON),
+			strings.TrimSpace(upd.LocalProfilesDetailJSON), strings.TrimSpace(upd.LocalProfilesDetailJSON),
+			strings.TrimSpace(upd.AgentVersion), strings.TrimSpace(upd.AgentVersion),
+			strings.TrimSpace(upd.BootID), strings.TrimSpace(upd.BootID),
+			strings.TrimSpace(upd.BuildFingerprint), strings.TrimSpace(upd.BuildFingerprint),
+			upd.ProtocolVersion, upd.ProtocolVersion,
+			strings.TrimSpace(upd.DefaultWorkspaceRoot), strings.TrimSpace(upd.DefaultWorkspaceRoot),
+			strings.TrimSpace(upd.InstallMode), strings.TrimSpace(upd.InstallMode),
+			strings.TrimSpace(upd.ExecutablePath), strings.TrimSpace(upd.ExecutablePath),
 			nowStr, nodeID, string(NodeDisabled))
 		if err != nil {
 			return err

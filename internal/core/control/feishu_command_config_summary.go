@@ -46,10 +46,25 @@ func commandConfigBaseSummarySections(view FeishuCatalogConfigView) []FeishuCard
 	}
 	switch strings.TrimSpace(view.CommandID) {
 	case FeishuCommandMode:
-		return []FeishuCardTextSection{
+		sections := []FeishuCardTextSection{
 			singleValueCardSection("当前模式", commandDisplayValue(view.CurrentValue, "未设置")),
-			singleValueCardSection("兼容说明", "`/mode normal` 仍兼容，但它等价于 `/mode codex`。"),
 		}
+		if strings.TrimSpace(view.OverrideExtraValue) != "" {
+			sections = append(sections, singleValueCardSection("当前节点", strings.TrimSpace(view.OverrideExtraValue)))
+		}
+		sections = append(sections, singleValueCardSection("兼容说明", "`/mode normal` 仍兼容，但它等价于 `/mode codex`。"))
+		return sections
+	case FeishuCommandNode:
+		sections := []FeishuCardTextSection{
+			singleValueCardSection("当前节点", commandCatalogOptionLabel(view.FormOptions, view.CurrentValue, commandDisplayValue(view.CurrentValue, "本机 (node:local)"))),
+		}
+		if lockText := strings.TrimSpace(view.OverrideValue); lockText != "" {
+			sections = append(sections, singleValueCardSection("锁定策略", lockText))
+		}
+		if backendsText := strings.TrimSpace(view.OverrideExtraValue); backendsText != "" {
+			sections = append(sections, singleValueCardSection("可用 Agent", backendsText))
+		}
+		return append(sections, singleValueCardSection("切换方式", "切换执行节点后会清理不兼容的工作区，保留当前偏好设置，并仅保留目标节点已安装的 Agent。"))
 	case FeishuCommandCodexProfile:
 		return []FeishuCardTextSection{
 			singleValueCardSection("当前 Profile", commandCatalogOptionLabel(view.FormOptions, view.CurrentValue, commandDisplayValue(view.CurrentValue, "本机默认"))),

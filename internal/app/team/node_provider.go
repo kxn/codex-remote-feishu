@@ -34,17 +34,52 @@ func ExecutionWorkspaceTaskID(taskID string, isolated *bool) string {
 	return strings.TrimSpace(taskID)
 }
 
+// NodeCompatibilityStatus describes Hub-vs-Node binary and protocol compatibility.
+type NodeCompatibilityStatus string
+
+const (
+	NodeCompatibilityCompatible        NodeCompatibilityStatus = "compatible"
+	NodeCompatibilityUpdateRecommended NodeCompatibilityStatus = "update_recommended"
+	NodeCompatibilityIncompatible      NodeCompatibilityStatus = "incompatible"
+)
+
+// NodeBackendCapability describes the availability and metadata of one agent backend on a node.
+type NodeBackendCapability struct {
+	Backend    string `json:"backend"`
+	Installed  bool   `json:"installed"`
+	Version    string `json:"version,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	BinaryPath string `json:"binaryPath,omitempty"`
+}
+
+// NodeLocalProfileSummary describes one zero-secret local backend profile discovered on a node.
+type NodeLocalProfileSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Model     string `json:"model,omitempty"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 // NodeCapabilitySummary describes fixed runtime facts reported by a self-registering node.
 type NodeCapabilitySummary struct {
-	NodeID        string              `json:"node_id"`
-	Hostname      string              `json:"hostname"`
-	OS            string              `json:"os"`
-	Arch          string              `json:"arch"`
-	AgentVersion  string              `json:"agent_version"`
-	Backends      []string            `json:"backends"`
-	LocalProfiles map[string][]string `json:"local_profiles"`
-	Online        bool                `json:"online"`
-	LastHeartbeat time.Time           `json:"last_heartbeat"`
+	NodeID               string                               `json:"node_id"`
+	Hostname             string                               `json:"hostname"`
+	OS                   string                               `json:"os"`
+	Arch                 string                               `json:"arch"`
+	AgentVersion         string                               `json:"agent_version"`
+	BootID               string                               `json:"boot_id,omitempty"`
+	BuildFingerprint     string                               `json:"build_fingerprint,omitempty"`
+	ProtocolVersion      int                                  `json:"protocol_version,omitempty"`
+	DefaultWorkspaceRoot string                               `json:"default_workspace_root,omitempty"`
+	InstallMode          string                               `json:"install_mode,omitempty"`
+	ExecutablePath       string                               `json:"executable_path,omitempty"`
+	Backends             []string                             `json:"backends"`
+	LocalProfiles        map[string][]string                  `json:"local_profiles"`
+	BackendsDetail       []NodeBackendCapability              `json:"backends_detail,omitempty"`
+	LocalProfilesDetail  map[string][]NodeLocalProfileSummary `json:"local_profiles_detail,omitempty"`
+	Online               bool                                 `json:"online"`
+	LastHeartbeat        time.Time                            `json:"last_heartbeat"`
 }
 
 // DispatchedModel captures API-key model provider settings dispatched by Hub (never OAuth).

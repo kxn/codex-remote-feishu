@@ -25,13 +25,10 @@ type surfaceResumeRecoveryState struct {
 
 type surfaceResumeRuntimeState struct {
 	persistedStoreRuntimeState[*surfaceresume.Store]
-	recovery                    map[string]*surfaceResumeRecoveryState
-	vscodeResumeNotices         map[string]bool
-	vscodeStartupCheckDue       bool
-	vscodeDetachedPromptScanDue bool
-	startupRefreshPending       map[string]bool
-	startupRefreshSeen          bool
-	workspaceContextRoots       map[string]string
+	recovery              map[string]*surfaceResumeRecoveryState
+	startupRefreshPending map[string]bool
+	startupRefreshSeen    bool
+	workspaceContextRoots map[string]string
 }
 
 type claudeWorkspaceProfileRuntimeState struct {
@@ -77,11 +74,9 @@ type feishuRuntimeState struct {
 
 func newSurfaceResumeRuntimeState() surfaceResumeRuntimeState {
 	return surfaceResumeRuntimeState{
-		recovery:                    map[string]*surfaceResumeRecoveryState{},
-		vscodeResumeNotices:         map[string]bool{},
-		vscodeDetachedPromptScanDue: true,
-		startupRefreshPending:       map[string]bool{},
-		workspaceContextRoots:       map[string]string{},
+		recovery:              map[string]*surfaceResumeRecoveryState{},
+		startupRefreshPending: map[string]bool{},
+		workspaceContextRoots: map[string]string{},
 	}
 }
 

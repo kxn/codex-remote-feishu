@@ -1,11 +1,21 @@
 package install
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInstallAndUninstallNodeServiceLinuxIsolated(t *testing.T) {
@@ -80,5 +90,357 @@ func TestInstallNodeServiceDarwinUsesIsolatedLabel(t *testing.T) {
 	}
 	if _, err := os.Stat(res.UnitPath); err != nil {
 		t.Fatalf("expected plist written: %v", err)
+	}
+}
+
+func TestNodeServiceLifecycleLinuxUserAndSystem(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origHome := serviceUserHomeDir
+	origUserRunner := systemctlUserRunner
+	origSysRunner := systemctlSystemRunner
+	origSysDir := nodeLinuxSystemUnitDir
+	origPoll := nodeServicePollInterval
+	origStopTimeout := nodeServiceStopTimeout
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		serviceUserHomeDir = origHome
+		systemctlUserRunner = origUserRunner
+		systemctlSystemRunner = origSysRunner
+		nodeLinuxSystemUnitDir = origSysDir
+		nodeServicePollInterval = origPoll
+		nodeServiceStopTimeout = origStopTimeout
+	})
+
+	serviceRuntimeGOOS = "linux"
+	nodeServicePollInterval = time.Millisecond
+	nodeServiceStopTimeout = 50 * time.Millisecond
+	homeDir := t.TempDir()
+	serviceUserHomeDir = func() (string, error) { return homeDir, nil }
+	sysDir := filepath.Join(t.TempDir(), "systemd-system")
+	nodeLinuxSystemUnitDir = sysDir
+
+	// 1. User unit active -> inspect, stop, start, restart.
+	userUnit := nodeLinuxUnitPath(homeDir)
+	if err := os.MkdirAll(filepath.Dir(userUnit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userUnit, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	userRunning := true
+	var userCalls []string
+	systemctlUserRunner = func(_ context.Context, args ...string) (string, error) {
+		userCalls = append(userCalls, strings.Join(args, " "))
+		switch args[0] {
+		case "show":
+			if userRunning {
+				return "LoadState=loaded\nActiveState=active\nMainPID=4242\n", nil
+			}
+			return "LoadState=loaded\nActiveState=inactive\nMainPID=0\n", nil
+		case "stop":
+			userRunning = false
+			return "", nil
+		case "start", "restart":
+			userRunning = true
+			return "", nil
+		}
+		return "", nil
+	}
+	systemctlSystemRunner = func(_ context.Context, _ ...string) (string, error) {
+		return "", os.ErrNotExist
+	}
+
+	st, err := InspectNodeService(context.Background())
+	if err != nil {
+		t.Fatalf("InspectNodeService user: %v", err)
+	}
+	if !st.Installed || !st.Running || st.ServiceName != NodeLinuxSystemdUnitName || st.Platform != "linux" {
+		t.Fatalf("unexpected user status: %+v", st)
+	}
+	if err := StopNodeService(context.Background()); err != nil {
+		t.Fatalf("StopNodeService user: %v", err)
+	}
+	st, _ = InspectNodeService(context.Background())
+	if !st.Installed || st.Running {
+		t.Fatalf("expected stopped user service, got %+v", st)
+	}
+	if err := StartNodeService(context.Background()); err != nil {
+		t.Fatalf("StartNodeService user: %v", err)
+	}
+	if err := RestartNodeService(context.Background()); err != nil {
+		t.Fatalf("RestartNodeService user: %v", err)
+	}
+	if st, _ = InspectNodeService(context.Background()); !st.Running {
+		t.Fatalf("expected running after restart, got %+v", st)
+	}
+
+	// 2. Remove user unit, verify system unit fallback works.
+	_ = os.Remove(userUnit)
+	systemctlUserRunner = func(_ context.Context, _ ...string) (string, error) {
+		return "LoadState=not-found\nActiveState=inactive\nMainPID=0\n", nil
+	}
+	sysUnit := filepath.Join(sysDir, NodeLinuxSystemdUnitName)
+	if err := os.MkdirAll(filepath.Dir(sysUnit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sysUnit, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sysRunning := false
+	var sysCalls []string
+	systemctlSystemRunner = func(_ context.Context, args ...string) (string, error) {
+		sysCalls = append(sysCalls, strings.Join(args, " "))
+		switch args[0] {
+		case "show":
+			if sysRunning {
+				return "LoadState=loaded\nActiveState=active\nMainPID=888\n", nil
+			}
+			return "LoadState=loaded\nActiveState=inactive\nMainPID=0\n", nil
+		case "start":
+			sysRunning = true
+			return "", nil
+		case "stop":
+			sysRunning = false
+			return "", nil
+		}
+		return "", nil
+	}
+	st, err = InspectNodeService(context.Background())
+	if err != nil {
+		t.Fatalf("InspectNodeService system: %v", err)
+	}
+	if !st.Installed || st.Running || !strings.Contains(st.Detail, "system") {
+		t.Fatalf("unexpected system unit status: %+v", st)
+	}
+	if err := StartNodeService(context.Background()); err != nil {
+		t.Fatalf("StartNodeService system: %v", err)
+	}
+	if len(sysCalls) == 0 {
+		t.Fatal("expected systemctl system runner to be called")
+	}
+}
+
+func TestNodeServiceLifecycleDarwin(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origHome := serviceUserHomeDir
+	origRunner := launchctlUserRunner
+	origPoll := nodeServicePollInterval
+	origStopTimeout := nodeServiceStopTimeout
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		serviceUserHomeDir = origHome
+		launchctlUserRunner = origRunner
+		nodeServicePollInterval = origPoll
+		nodeServiceStopTimeout = origStopTimeout
+	})
+
+	serviceRuntimeGOOS = "darwin"
+	nodeServicePollInterval = time.Millisecond
+	nodeServiceStopTimeout = 50 * time.Millisecond
+	homeDir := t.TempDir()
+	serviceUserHomeDir = func() (string, error) { return homeDir, nil }
+	plist := nodeDarwinPlistPath(homeDir)
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plist, []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded := true
+	launchctlUserRunner = func(_ context.Context, args ...string) (string, error) {
+		switch args[0] {
+		case "print":
+			if !loaded {
+				return "", errors.New("Could not find service")
+			}
+			return "gui/501/com.codex-remote-node.service = {\n\tstate = running\n\tpid = 9191\n}", nil
+		case "bootout":
+			loaded = false
+			return "", nil
+		case "bootstrap", "kickstart":
+			loaded = true
+			return "", nil
+		}
+		return "", nil
+	}
+
+	st, err := InspectNodeService(context.Background())
+	if err != nil {
+		t.Fatalf("InspectNodeService darwin: %v", err)
+	}
+	if !st.Installed || !st.Running || st.ServiceName != NodeDarwinLaunchdLabel {
+		t.Fatalf("unexpected darwin status: %+v", st)
+	}
+	if err := RestartNodeService(context.Background()); err != nil {
+		t.Fatalf("RestartNodeService darwin: %v", err)
+	}
+	if st, _ = InspectNodeService(context.Background()); !st.Running {
+		t.Fatalf("expected running after darwin restart, got %+v", st)
+	}
+}
+
+func TestNodeServiceLifecycleWindowsSCAndTaskFallback(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origHome := serviceUserHomeDir
+	origSC := scRunner
+	origTask := taskSchedulerRunner
+	origPoll := nodeServicePollInterval
+	origStopTimeout := nodeServiceStopTimeout
+	origStartTimeout := nodeServiceStartTimeout
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		serviceUserHomeDir = origHome
+		scRunner = origSC
+		taskSchedulerRunner = origTask
+		nodeServicePollInterval = origPoll
+		nodeServiceStopTimeout = origStopTimeout
+		nodeServiceStartTimeout = origStartTimeout
+	})
+
+	serviceRuntimeGOOS = "windows"
+	nodeServicePollInterval = time.Millisecond
+	nodeServiceStopTimeout = 50 * time.Millisecond
+	nodeServiceStartTimeout = 50 * time.Millisecond
+	homeDir := t.TempDir()
+	serviceUserHomeDir = func() (string, error) { return homeDir, nil }
+
+	scRunning := true
+	scRunner = func(_ context.Context, args ...string) (string, error) {
+		switch args[0] {
+		case "query":
+			if scRunning {
+				return "SERVICE_NAME: CodexRemoteNode\n        STATE              : 4  RUNNING\n", nil
+			}
+			return "SERVICE_NAME: CodexRemoteNode\n        STATE              : 1  STOPPED\n", nil
+		case "stop":
+			scRunning = false
+			return "", nil
+		case "start":
+			scRunning = true
+			return "", nil
+		}
+		return "", nil
+	}
+	taskSchedulerRunner = func(_ context.Context, _ ...string) (string, error) {
+		t.Fatal("unexpected schtasks call when sc.exe service exists")
+		return "", nil
+	}
+
+	st, err := InspectNodeService(context.Background())
+	if err != nil {
+		t.Fatalf("InspectNodeService windows sc: %v", err)
+	}
+	if !st.Installed || !st.Running || st.ServiceName != NodeWindowsTaskName {
+		t.Fatalf("unexpected windows sc status: %+v", st)
+	}
+	if err := StopNodeService(context.Background()); err != nil {
+		t.Fatalf("StopNodeService windows sc: %v", err)
+	}
+	if st, _ = InspectNodeService(context.Background()); st.Running {
+		t.Fatalf("expected windows sc stopped, got %+v", st)
+	}
+	if err := StartNodeService(context.Background()); err != nil {
+		t.Fatalf("StartNodeService windows sc: %v", err)
+	}
+	if st, _ = InspectNodeService(context.Background()); !st.Running {
+		t.Fatalf("expected windows sc running, got %+v", st)
+	}
+
+	// Scheduled Task fallback when sc.exe reports service 1060 does not exist.
+	scRunner = func(_ context.Context, _ ...string) (string, error) {
+		return "", errors.New("OpenService FAILED 1060: The specified service does not exist")
+	}
+	taskRunning := true
+	taskSchedulerRunner = func(_ context.Context, args ...string) (string, error) {
+		switch args[0] {
+		case "/Query":
+			if taskRunning {
+				return "TaskName: \\CodexRemoteNode\nStatus: Running\n", nil
+			}
+			return "TaskName: \\CodexRemoteNode\nStatus: Ready\n", nil
+		case "/End":
+			taskRunning = false
+			return "", nil
+		case "/Run":
+			taskRunning = true
+			return "", nil
+		}
+		return "", nil
+	}
+	st, err = InspectNodeService(context.Background())
+	if err != nil {
+		t.Fatalf("InspectNodeService windows task: %v", err)
+	}
+	if !st.Installed || !st.Running || !strings.Contains(st.Detail, "scheduled task") {
+		t.Fatalf("unexpected windows task status: %+v", st)
+	}
+	if err := RestartNodeService(context.Background()); err != nil {
+		t.Fatalf("RestartNodeService windows task: %v", err)
+	}
+	if st, _ = InspectNodeService(context.Background()); !st.Running {
+		t.Fatalf("expected windows task running after restart, got %+v", st)
+	}
+}
+
+func TestFetchReleaseBinaryForPlatform(t *testing.T) {
+	payload := []byte("#!/bin/sh\necho v1.2.3\n")
+	var tarBuf bytes.Buffer
+	gzw := gzip.NewWriter(&tarBuf)
+	tw := tar.NewWriter(gzw)
+	entryName := "codex-remote-feishu_1.2.3_darwin_arm64/codex-remote"
+	if err := tw.WriteHeader(&tar.Header{
+		Name: entryName,
+		Mode: 0o755,
+		Size: int64(len(payload)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+
+	archiveBytes := tarBuf.Bytes()
+	archiveSum := sha256.Sum256(archiveBytes)
+	archiveHex := hex.EncodeToString(archiveSum[:])
+	assetName := "codex-remote-feishu_1.2.3_darwin_arm64.tar.gz"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/checksums.txt":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", archiveHex, assetName)
+		case "/" + assetName:
+			_, _ = w.Write(archiveBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "node-binaries", "v1.2.3", "darwin-arm64", "codex-remote")
+	gotPath, gotSHA, err := FetchReleaseBinaryForPlatform(context.Background(), PlatformReleaseBinaryOptions{
+		BaseURL:        srv.URL,
+		Version:        "v1.2.3",
+		TargetOS:       "darwin",
+		TargetArch:     "arm64",
+		DestBinaryPath: dest,
+		Client:         srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("FetchReleaseBinaryForPlatform: %v", err)
+	}
+	if gotPath != dest {
+		t.Fatalf("gotPath=%q want %q", gotPath, dest)
+	}
+	wantBinSum := sha256.Sum256(payload)
+	if gotSHA != hex.EncodeToString(wantBinSum[:]) {
+		t.Fatalf("sha mismatch: got %s want %s", gotSHA, hex.EncodeToString(wantBinSum[:]))
+	}
+	gotContent, err := os.ReadFile(dest)
+	if err != nil || !bytes.Equal(gotContent, payload) {
+		t.Fatalf("dest content mismatch: err=%v len=%d", err, len(gotContent))
 	}
 }

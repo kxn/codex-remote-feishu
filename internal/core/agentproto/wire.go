@@ -43,6 +43,9 @@ type BinaryIdentity struct {
 
 type InstanceHello struct {
 	InstanceID                   string  `json:"instanceId"`
+	NodeID                       string  `json:"nodeId,omitempty"`
+	NodeDisplayName              string  `json:"nodeDisplayName,omitempty"`
+	NodeOS                       string  `json:"nodeOs,omitempty"`
 	DisplayName                  string  `json:"displayName,omitempty"`
 	WorkspaceRoot                string  `json:"workspaceRoot,omitempty"`
 	WorkspaceKey                 string  `json:"workspaceKey,omitempty"`

@@ -27,6 +27,7 @@ type relayShutdownObservedInstance struct {
 	PID     int
 	Source  string
 	Managed bool
+	NodeID  string
 }
 
 func (a *App) Shutdown(ctx context.Context) error {
@@ -278,6 +279,9 @@ func (a *App) collectRelayShutdownTargets() []relayShutdownTarget {
 		if !ok || !state.IsInstanceSource(observed.Source, state.InstanceSourceHeadless) || !observed.Managed {
 			continue
 		}
+		if a.isRemoteSession(instanceID) || a.isRemoteNodeIDValue(observed.NodeID) {
+			continue
+		}
 		target := relayShutdownTarget{
 			InstanceID: strings.TrimSpace(instanceID),
 			PID:        connection.PID,
@@ -306,6 +310,7 @@ func (a *App) snapshotRelayInstancesForShutdown() map[string]relayShutdownObserv
 			PID:     inst.PID,
 			Source:  inst.Source,
 			Managed: inst.Managed,
+			NodeID:  inst.NodeID,
 		}
 	}
 	return snapshot
@@ -363,6 +368,7 @@ func (a *App) stopIngressAndServers() {
 		_ = nh.Shutdown(shutCtx)
 		cancel()
 	}
+	a.stopRemoteSessionIngress()
 	a.mu.Lock()
 	a.toolRuntime.RemoveStateLocked()
 	a.clearWorkspaceSurfaceContextFilesLocked()
@@ -373,6 +379,7 @@ func (a *App) stopIngressAndServers() {
 
 func (a *App) finishShutdown(errs ...error) error {
 	a.closeTeamRuntime()
+	a.closeNodeStore()
 	if a.rawLogger != nil {
 		_ = a.rawLogger.Close()
 	}

@@ -510,6 +510,13 @@ func TestCodexProfileCommandRejectedInVSCodeMode(t *testing.T) {
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-vscode")
 	materializeTestCodexProfiles(svc, state.CodexProfileSummary{ID: "team-proxy", Name: "Team Proxy"})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: "surface-vscode",
+		ChatID:           "chat-vscode",
+		ActorUserID:      "user-vscode",
+		Text:             "/mode claude",
+	})
 
 	events := svc.ApplySurfaceAction(control.Action{
 		Kind:             control.ActionCodexProfileCommand,
@@ -519,8 +526,8 @@ func TestCodexProfileCommandRejectedInVSCodeMode(t *testing.T) {
 		Text:             "/codexprofile team-proxy",
 	})
 
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "codex_profile_mode_required" {
-		t.Fatalf("expected vscode mode to reject codex profile switch, got %#v", events)
+	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "command_rejected" {
+		t.Fatalf("expected non-codex mode to reject codex profile switch, got %#v", events)
 	}
 	if !strings.Contains(events[0].Notice.Text, "/mode codex") {
 		t.Fatalf("expected guidance to switch to codex mode, got %#v", events[0].Notice)

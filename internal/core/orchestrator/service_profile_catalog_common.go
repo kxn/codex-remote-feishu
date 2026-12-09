@@ -247,6 +247,8 @@ func (s *Service) handleProfileSwitchCommand(surface *state.SurfaceConsoleRecord
 	if target.ApplySelection != nil {
 		target.ApplySelection(surface, currentWorkspaceKey)
 	}
+	accessNote := s.applyResolvedAccessOnlyToSurface(surface, s.surfaceBackend(surface), true)
+	prefNotes := appendPreferenceNotes("", accessNote)
 	var reconcileEvents []eventcontract.Event
 	if target.ReconcileGateway != nil {
 		reconcileEvents = target.ReconcileGateway(surface)
@@ -254,7 +256,7 @@ func (s *Service) handleProfileSwitchCommand(surface *state.SurfaceConsoleRecord
 		reconcileEvents = s.reconcileGatewayHeadlessSurfacesAfterContractChange(surface)
 	}
 	if currentWorkspaceKey == "" {
-		text := fmt.Sprintf("已切换到 %s：%s。当前没有接管中的工作区。", spec.EntityLabel, target.Label)
+		text := fmt.Sprintf("已切换到 %s：%s。当前没有接管中的工作区。%s", spec.EntityLabel, target.Label, prefNotes)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				Sealed:     true,
@@ -275,9 +277,9 @@ func (s *Service) handleProfileSwitchCommand(surface *state.SurfaceConsoleRecord
 	if len(extraResumeEvents) > 0 {
 		resumeEvents = append(extraResumeEvents, resumeEvents...)
 	}
-	statusText := fmt.Sprintf("已切换到 %s：%s。正在重新准备当前工作区。", spec.EntityLabel, target.Label)
+	statusText := fmt.Sprintf("已切换到 %s：%s。正在重新准备当前工作区。%s", spec.EntityLabel, target.Label, prefNotes)
 	if restartSuffix != "" {
-		statusText = fmt.Sprintf("已切换到 %s：%s。%s", spec.EntityLabel, target.Label, restartSuffix)
+		statusText = fmt.Sprintf("已切换到 %s：%s。%s%s", spec.EntityLabel, target.Label, restartSuffix, prefNotes)
 	}
 	if commandCardOwnsInlineResult(action) {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{

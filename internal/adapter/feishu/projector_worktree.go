@@ -7,6 +7,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu/texttags"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/gitmeta"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/displaypath"
 )
 
@@ -22,6 +23,9 @@ type gitWorktreeSummary struct {
 
 func (p *Projector) formatFinalWorktreeSummaryLine(summary *control.FinalTurnSummary) string {
 	if summary == nil || summary.Elapsed <= 0 {
+		return ""
+	}
+	if isRemoteTurnSummary(summary) {
 		return ""
 	}
 	cwd := strings.TrimSpace(summary.ThreadCWD)
@@ -53,9 +57,28 @@ func (p *Projector) formatFinalWorktreeSummaryLine(summary *control.FinalTurnSum
 	return strings.Join(parts, " ")
 }
 
+func isRemoteTurnSummary(summary *control.FinalTurnSummary) bool {
+	if summary == nil {
+		return false
+	}
+	if summary.IsRemote {
+		return true
+	}
+	if nodeID := state.NormalizeBotNodeID(summary.NodeID); nodeID != "" && nodeID != "node:local" {
+		return true
+	}
+	if nodeID, _, isRemote := state.ParseRemoteWorkspaceKey(summary.ThreadCWD); isRemote && nodeID != "node:local" {
+		return true
+	}
+	return false
+}
+
 func inspectGitWorktreeSummary(cwd string) *gitWorktreeSummary {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
+		return nil
+	}
+	if nodeID, _, isRemote := state.ParseRemoteWorkspaceKey(cwd); isRemote && nodeID != "node:local" {
 		return nil
 	}
 	info, err := gitmeta.InspectWorkspace(cwd, gitmeta.InspectOptions{IncludeStatus: true})

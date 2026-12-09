@@ -38,9 +38,6 @@ func MaterializeBackendConfig(roleHome, workDir, standingPromptPath string, req 
 	if err := validateModelDispatchPolicy(backend, req.ModelSource, req.HubProvider); err != nil {
 		return nil, err
 	}
-	if team.NormalizeModelSource(req.ModelSource) == team.ModelSourceHubDispatch && req.HubProvider != nil && req.HubProvider.Protocol != "" && !config.ModelProviderSupportsBackend(req.HubProvider.Protocol, backend) {
-		return nil, fmt.Errorf("provider_protocol_incompatible: %s cannot consume %s", backend, req.HubProvider.Protocol)
-	}
 	if roleHome == "" {
 		return nil, fmt.Errorf("roleHome is required for backend materialization")
 	}
