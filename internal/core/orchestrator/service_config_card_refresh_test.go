@@ -376,10 +376,7 @@ func TestReasoningCommandRefreshAndDefaultModelFallbackWithoutOverrideMutation(t
 			surface, inst := attachConfigRefreshBackendTestInstance(t, svc, tc.backend, tc.instanceID, "/tmp/ws-"+tc.name, caps)
 
 			catalogModel := "default-model"
-			switch tc.backend {
-			case agentproto.BackendCodex:
-				catalogModel = defaultModel
-			case agentproto.BackendOpenCode:
+			if tc.backend == agentproto.BackendOpenCode {
 				inst.Threads["thread-1"].ThreadSettings = &agentproto.ThreadSettingsUpdate{
 					ThreadID: "thread-1",
 					Model:    "default-model",
@@ -429,11 +426,9 @@ func TestReasoningCommandRefreshAndDefaultModelFallbackWithoutOverrideMutation(t
 			}
 
 			// Default catalog fallback MUST NOT inject model into resolveFrozenPromptOverride.
-			if tc.backend != agentproto.BackendCodex {
-				frozen := svc.resolveFrozenPromptOverride(inst, surface, "thread-1", inst.WorkspaceRoot, surface.PromptOverride)
-				if frozen.Model != "" {
-					t.Fatalf("expected resolveFrozenPromptOverride.Model to stay empty when using catalog fallback, got %q", frozen.Model)
-				}
+			frozen := svc.resolveFrozenPromptOverride(inst, surface, "thread-1", inst.WorkspaceRoot, surface.PromptOverride)
+			if frozen.Model != "" {
+				t.Fatalf("expected resolveFrozenPromptOverride.Model to stay empty when using catalog fallback, got %q", frozen.Model)
 			}
 		})
 	}
@@ -592,8 +587,8 @@ func TestDetachedCodexAndAntigravityModelCatalogLivePatchAndIsolation(t *testing
 				},
 			},
 			{
-				ID:          defaultModel,
-				Model:       defaultModel,
+				ID:          "gpt-5.5",
+				Model:       "gpt-5.5",
 				DisplayName: "GPT-5.5",
 				SupportedReasoningEfforts: []agentproto.ReasoningEffortOption{
 					{ReasoningEffort: "low"},

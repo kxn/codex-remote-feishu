@@ -434,6 +434,60 @@ func TestResolveCodexConfigPathUsesFSPrefixWhenHomeMissingInEnv(t *testing.T) {
 	}
 }
 
+func TestResolveCodexNativeDefaultsReadsConfigAndActiveProfile(t *testing.T) {
+	t.Run("top level under default HOME", func(t *testing.T) {
+		homeDir := t.TempDir()
+		writeCodexConfigForTest(t, filepath.Join(homeDir, ".codex"), `
+model = "gpt-5.6"
+model_reasoning_effort = "high"
+`)
+		got := ResolveCodexNativeDefaults([]string{"HOME=" + homeDir})
+		if got.Model != "gpt-5.6" || got.ReasoningEffort != "high" {
+			t.Fatalf("ResolveCodexNativeDefaults = %#v, want gpt-5.6/high", got)
+		}
+	})
+
+	t.Run("active profile overrides top level with partial fallback", func(t *testing.T) {
+		homeDir := t.TempDir()
+		writeCodexConfigForTest(t, filepath.Join(homeDir, ".codex"), `
+profile = "work"
+model = "gpt-5.5"
+model_reasoning_effort = "medium"
+
+[profiles.work]
+model = "gpt-5.6"
+`)
+		got := ResolveCodexNativeDefaults([]string{"HOME=" + homeDir})
+		if got.Model != "gpt-5.6" || got.ReasoningEffort != "medium" {
+			t.Fatalf("ResolveCodexNativeDefaults = %#v, want gpt-5.6/medium", got)
+		}
+	})
+
+	t.Run("custom CODEX_HOME overrides HOME", func(t *testing.T) {
+		homeDir := t.TempDir()
+		customHome := filepath.Join(t.TempDir(), "custom-codex")
+		writeCodexConfigForTest(t, filepath.Join(homeDir, ".codex"), `
+model = "gpt-5.5"
+`)
+		writeCodexConfigForTest(t, customHome, `
+model = "gpt-5.6"
+model_reasoning_effort = "xhigh"
+`)
+		got := ResolveCodexNativeDefaults([]string{"HOME=" + homeDir, "CODEX_HOME=" + customHome})
+		if got.Model != "gpt-5.6" || got.ReasoningEffort != "xhigh" {
+			t.Fatalf("ResolveCodexNativeDefaults = %#v, want gpt-5.6/xhigh", got)
+		}
+	})
+
+	t.Run("missing config returns empty defaults", func(t *testing.T) {
+		homeDir := t.TempDir()
+		got := ResolveCodexNativeDefaults([]string{"HOME=" + homeDir})
+		if got != (CodexNativeDefaults{}) {
+			t.Fatalf("expected empty defaults when config.toml missing, got %#v", got)
+		}
+	})
+}
+
 func writeCodexConfigForTest(t *testing.T, codexHome string, body string) {
 	t.Helper()
 	if err := os.MkdirAll(codexHome, 0o755); err != nil {

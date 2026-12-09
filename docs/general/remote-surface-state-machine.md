@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-09`
-> Summary: 记录远程面状态、ACP 按需探测与动态参数传播、团队共用原生执行、目录隔离与迁移、快照引用生命周期、有界续接及 `/status` 官方套餐余量投影；保持连接、队列和源发布一致性。
+> Summary: 记录远程面状态、ACP 按需探测与动态参数传播、团队共用原生执行、目录隔离与迁移、快照引用生命周期、有界续接、`/status` 官方套餐余量投影，以及 Codex 原生 `config.toml`/目录默认模型解析规则。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -297,6 +297,7 @@ surface 不是单一枚举，而是五层正交状态叠加。
    6. 普通 `resume_existing + follow_execution_thread` dispatch 仍保留第二道兼容检查：旧 thread 模型优先取 `CodexEffectiveThread.Model`，再取 `ExplicitModel` / `ThreadSettings.Model` / `LastModelReroute.ToModel`；目标模型优先取非 thread 来源的 prompt config，再取当前 `CodexThreadPolicy` 的 explicit/default 目标。若旧组与目标组分别可判定且不同，本次输入会改写为 `start_new`，surface 同步进入 `R5 NewThreadReady`，`PreparedFromThreadID` 记录旧 thread，`PreparedThreadCWD` 保留原 cwd，并追加 `codex_model_group_new_thread` notice。不可判定或同组时继续复用旧 thread。
    7. 跨模型组自动新会话不进入 detour / review / keep-selection 临时会话路径，也不在 adapter 清理 Codex 历史。若目标模型来自 `CodexThreadPolicy`，dispatch 会清掉由旧 thread base config 推导出的 model override，避免 prompt override 反向覆盖目标 Profile policy。
    8. headless 主链的 base config 当前只读取 thread explicit config、backend/profile-scoped workspace defaults、fixed Codex API Profile 的 profile 模型策略与 surface override；旧 `InstanceRecord.CWDDefaults` 和旧 workspace-defaults storage key 都不再参与 headless fallback。`CWDDefaults` 仅保留给 `vscode` 的 observed-config 展示与 freeze 语义。
+   9. Codex 不再硬编码 `gpt-5.5` / `xhigh` 作为 `surface_default`：当本机默认 Codex surface 没有 thread/workspace/surface 显式模型配置时，展示与推理候选依次读取 `$CODEX_HOME/config.toml`（含激活 `[profiles.<name>]`）的 `model`/`model_reasoning_effort`（来源 `codex_config`）与当前模型目录默认条目（来源 `catalog_default`），且仅作展示与目录查询用途，不向 queue item 冻结或下发隐式 `model` 覆盖；translator 仅从 `thread/start` / `thread/resume` 响应补齐 `collaborationMode.settings.model` 以满足协议约束，从而让 Codex CLI 原生遵循用户配置或自身内置默认值。
    9. Claude headless 的 runtime `permissionMode` 现在会通过标准 `config.observed(thread)` 回填 thread observed access/plan；`/status`、`/access`、`/plan` 和 headless prompt freeze 都读这条 observed state，而不是把它误持久成 workspace default。
    10. Claude headless 在没有飞书显式 `/access` override 时，下一条 prompt 的 base access 会优先跟随当前 thread observed access；旧的 Claude workspace default access 不再参与这条解析。
    11. OpenCode `/access` 只保留 `full_access` / `confirm` runtime desired；queue item 冻结该字段用于 dispatch preflight 的 launch-contract 比较，但 `prompt.send` 不携带 ACP per-turn `AccessMode` override。空 `AccessMode` 表示继承 OpenCode 本机默认，并要求 current child 的 `OpenCodeRuntimeAccessMode` 同样为空才算兼容。

@@ -232,6 +232,109 @@ func TestTranslatePromptSendPlanModeOffMapsToUpstreamDefaultMode(t *testing.T) {
 	}
 }
 
+func TestTranslatePromptSendPopulatesCollaborationModeFromThreadStartAndResumeResponses(t *testing.T) {
+	t.Run("thread/start response populates collaborationMode.settings.model without forcing top-level model", func(t *testing.T) {
+		tr := NewTranslator("inst-1")
+		commands, err := tr.TranslateCommand(agentproto.Command{
+			Kind:      agentproto.CommandPromptSend,
+			Origin:    agentproto.Origin{ChatID: "surface-1"},
+			Target:    agentproto.Target{CWD: "/tmp/project"},
+			Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hello"}}},
+			Overrides: agentproto.PromptOverrides{PlanMode: "off", AccessMode: agentproto.AccessModeFullAccess},
+		})
+		if err != nil || len(commands) != 1 {
+			t.Fatalf("translate thread/start: len=%d err=%v", len(commands), err)
+		}
+		var threadStart map[string]any
+		if err := json.Unmarshal(commands[0], &threadStart); err != nil {
+			t.Fatal(err)
+		}
+		startParams, _ := threadStart["params"].(map[string]any)
+		if startParams["model"] != nil {
+			t.Fatalf("expected thread/start model to stay null when unconfigured, got %#v", startParams["model"])
+		}
+
+		res, err := tr.ObserveServer([]byte(`{"id":"relay-thread-start-0","result":{"thread":{"id":"thread-created"},"model":"gpt-5.6","modelProvider":"openai","reasoningEffort":"high"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Events) != 1 || res.Events[0].Kind != agentproto.EventConfigObserved || res.Events[0].Model != "gpt-5.6" || res.Events[0].ReasoningEffort != "high" {
+			t.Fatalf("expected EventConfigObserved from thread/start result, got %#v", res.Events)
+		}
+		if len(res.OutboundToCodex) != 1 {
+			t.Fatalf("expected followup turn/start, got %d", len(res.OutboundToCodex))
+		}
+		var turnStart map[string]any
+		if err := json.Unmarshal(res.OutboundToCodex[0], &turnStart); err != nil {
+			t.Fatal(err)
+		}
+		params, _ := turnStart["params"].(map[string]any)
+		if params["model"] != nil {
+			t.Fatalf("expected top-level turn/start model to remain nil, got %#v", params["model"])
+		}
+		collab, _ := params["collaborationMode"].(map[string]any)
+		settings, _ := collab["settings"].(map[string]any)
+		if collab["mode"] != "default" || settings["model"] != "gpt-5.6" || settings["reasoning_effort"] != "high" {
+			t.Fatalf("expected collaborationMode settings populated from thread/start response, got %#v", params["collaborationMode"])
+		}
+	})
+
+	t.Run("thread/resume response populates plan collaborationMode and honors explicit override precedence", func(t *testing.T) {
+		tr := NewTranslator("inst-1")
+		if _, err := tr.TranslateCommand(agentproto.Command{
+			Kind:      agentproto.CommandPromptSend,
+			Origin:    agentproto.Origin{ChatID: "surface-1"},
+			Target:    agentproto.Target{ThreadID: "thread-2", CWD: "/tmp/project"},
+			Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "plan this"}}},
+			Overrides: agentproto.PromptOverrides{PlanMode: "on"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := tr.ObserveServer([]byte(`{"id":"relay-thread-resume-0","result":{"thread":{"id":"thread-2"},"model":"gpt-5.6","modelProvider":"openai","reasoningEffort":"medium"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Events) != 1 || res.Events[0].Kind != agentproto.EventConfigObserved || res.Events[0].Model != "gpt-5.6" {
+			t.Fatalf("expected EventConfigObserved from thread/resume result, got %#v", res.Events)
+		}
+		var turnStart map[string]any
+		if err := json.Unmarshal(res.OutboundToCodex[0], &turnStart); err != nil {
+			t.Fatal(err)
+		}
+		params, _ := turnStart["params"].(map[string]any)
+		if params["model"] != nil {
+			t.Fatalf("expected top-level turn/start model to remain nil, got %#v", params["model"])
+		}
+		collab, _ := params["collaborationMode"].(map[string]any)
+		settings, _ := collab["settings"].(map[string]any)
+		if collab["mode"] != "plan" || settings["model"] != "gpt-5.6" || settings["reasoning_effort"] != "medium" {
+			t.Fatalf("expected collaborationMode settings populated from thread/resume response, got %#v", params["collaborationMode"])
+		}
+
+		// Explicit model override takes precedence over observed thread model.
+		cmds, err := tr.TranslateCommand(agentproto.Command{
+			Kind:      agentproto.CommandPromptSend,
+			Origin:    agentproto.Origin{ChatID: "surface-1"},
+			Target:    agentproto.Target{ThreadID: "thread-2", CWD: "/tmp/project"},
+			Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "explicit"}}},
+			Overrides: agentproto.PromptOverrides{Model: "gpt-5.7", PlanMode: "on"},
+		})
+		if err != nil || len(cmds) != 1 {
+			t.Fatalf("translate explicit override: len=%d err=%v", len(cmds), err)
+		}
+		var explicitTurn map[string]any
+		if err := json.Unmarshal(cmds[0], &explicitTurn); err != nil {
+			t.Fatal(err)
+		}
+		explicitParams, _ := explicitTurn["params"].(map[string]any)
+		explicitCollab, _ := explicitParams["collaborationMode"].(map[string]any)
+		explicitSettings, _ := explicitCollab["settings"].(map[string]any)
+		if explicitParams["model"] != "gpt-5.7" || explicitSettings["model"] != "gpt-5.7" {
+			t.Fatalf("expected explicit override model to win, got params=%#v", explicitParams)
+		}
+	})
+}
+
 func TestObserveClientTurnStartReportsObservedAccessMode(t *testing.T) {
 	tr := NewTranslator("inst-1")
 

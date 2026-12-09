@@ -196,6 +196,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			if pending.Command.Target.CWD != "" {
 				t.knownThreadCWD[threadID] = pathcanon.Native(pending.Command.Target.CWD)
 			}
+			events := t.recordThreadStartOrResumeObservedConfig(threadID, pending.Command.Target.CWD, message)
 			followup, followupID, err := t.directTurnStart(threadID, pending.Command, true)
 			if err != nil {
 				return Result{}, err
@@ -204,6 +205,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			t.Debugf("observe server %s result: request=%s thread=%s followup=%s", action, requestID, threadID, followupID)
 			return Result{
 				Suppress:        true,
+				Events:          events,
 				OutboundToCodex: [][]byte{followup},
 			}, nil
 		}
@@ -245,6 +247,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			if pending.Command.Target.CWD != "" {
 				t.knownThreadCWD[pending.ThreadID] = pathcanon.Native(pending.Command.Target.CWD)
 			}
+			events := t.recordThreadStartOrResumeObservedConfig(pending.ThreadID, pending.Command.Target.CWD, message)
 			switch pending.Command.Kind {
 			case agentproto.CommandThreadCompactStart:
 				followup, followupID, err := t.directCompactStart(pending.Command)
@@ -254,6 +257,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				t.Debugf("observe server thread/resume result: request=%s thread=%s compactFollowup=%s", requestID, pending.ThreadID, followupID)
 				return Result{
 					Suppress:        true,
+					Events:          events,
 					OutboundToCodex: [][]byte{followup},
 				}, nil
 			default:
@@ -264,6 +268,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				t.Debugf("observe server thread/resume result: request=%s thread=%s followup=%s", requestID, pending.ThreadID, followupID)
 				return Result{
 					Suppress:        true,
+					Events:          events,
 					OutboundToCodex: [][]byte{followup},
 				}, nil
 			}

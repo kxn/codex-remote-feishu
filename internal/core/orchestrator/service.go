@@ -76,6 +76,7 @@ type Service struct {
 	goalPauseNoticeAt         map[string]time.Time
 	goalUserCommands          map[string]goalUserCommand
 	pendingGoalFingerprints   map[string]pendingGoalFingerprint
+	codexNativeDefaults       state.ModelConfigRecord
 }
 
 type itemBuffer struct {
@@ -224,9 +225,19 @@ const (
 	requestCaptureModeDeclineWithFeedback = "decline_with_feedback"
 	requestCaptureModeSameRequestDecline  = "same_request_decline_with_feedback"
 	requestCaptureModePlanReviseFeedback  = "plan_revise_feedback"
-	defaultModel                          = "gpt-5.5"
-	defaultReasoningEffort                = "xhigh"
 )
+
+// SetCodexNativeDefaults updates the in-memory Codex CLI config.toml default
+// model and reasoning effort used for native Codex surfaces without explicit overrides.
+func (s *Service) SetCodexNativeDefaults(model, reasoningEffort string) {
+	if s == nil {
+		return
+	}
+	s.codexNativeDefaults = state.ModelConfigRecord{
+		Model:           strings.TrimSpace(model),
+		ReasoningEffort: normalizeModelReasoningEffort(reasoningEffort),
+	}
+}
 
 func NewService(now func() time.Time, cfg Config, planner *renderer.Planner) *Service {
 	if now == nil {

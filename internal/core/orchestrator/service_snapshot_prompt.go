@@ -172,8 +172,12 @@ func (s *Service) resolveFrozenPromptOverride(inst *state.InstanceRecord, surfac
 		requestedOverride = compactPromptOverrideForBackend(backend, settings.PromptOverride)
 	}
 	resolution := s.resolvePromptConfig(inst, surface, threadID, cwd, override)
+	frozenModel := resolution.EffectiveModel.Value
+	if resolution.EffectiveModel.Source == "codex_config" || resolution.EffectiveModel.Source == "catalog_default" {
+		frozenModel = ""
+	}
 	return state.NormalizePromptOverrideForBackend(backend, state.ModelConfigRecord{
-		Model:           resolution.EffectiveModel.Value,
+		Model:           frozenModel,
 		ReasoningEffort: requestedOverride.ReasoningEffort,
 		AccessMode:      resolution.EffectiveAccessMode,
 	})
@@ -263,16 +267,16 @@ func (s *Service) resolvePromptConfig(inst *state.InstanceRecord, surface *state
 	if override.Model != "" {
 		effectiveModel = configValue{Value: override.Model, Source: "surface_override"}
 	} else if effectiveModel.Value == "" {
-		if defaultValue := defaultPromptModelForBackend(backend); defaultValue != "" {
-			effectiveModel = configValue{Value: defaultValue, Source: "surface_default"}
+		if defaultValue, defaultSource := s.defaultPromptModelForSurface(inst, surface, backend); defaultValue != "" {
+			effectiveModel = configValue{Value: defaultValue, Source: defaultSource}
 		}
 	}
 	effectiveEffort := baseEffort
 	if override.ReasoningEffort != "" {
 		effectiveEffort = configValue{Value: override.ReasoningEffort, Source: "surface_override"}
 	} else if effectiveEffort.Value == "" {
-		if defaultValue := defaultPromptReasoningEffortForBackend(backend); defaultValue != "" {
-			effectiveEffort = configValue{Value: defaultValue, Source: "surface_default"}
+		if defaultValue, defaultSource := s.defaultPromptReasoningEffortForSurface(inst, surface, backend, effectiveModel.Value); defaultValue != "" {
+			effectiveEffort = configValue{Value: defaultValue, Source: defaultSource}
 		}
 	}
 	effectiveAccessModeSource := ""
@@ -321,18 +325,54 @@ func (s *Service) promptConfigClaudeProfileID(inst *state.InstanceRecord, surfac
 	return state.DefaultClaudeProfileID
 }
 
-func defaultPromptModelForBackend(backend agentproto.Backend) string {
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
-		return defaultModel
+func (s *Service) surfaceUsesCodexNativeConfigDefaults(surface *state.SurfaceConsoleRecord) bool {
+	if surface == nil {
+		return true
 	}
-	return ""
+	return s.surfaceCodexProfileID(surface) == state.NativeCodexProfileID
 }
 
-func defaultPromptReasoningEffortForBackend(backend agentproto.Backend) string {
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendCodex {
-		return defaultReasoningEffort
+func (s *Service) defaultPromptModelForSurface(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, backend agentproto.Backend) (string, string) {
+	if agentproto.NormalizeBackend(backend) != agentproto.BackendCodex || s == nil {
+		return "", ""
 	}
-	return ""
+	if s.surfaceUsesCodexNativeConfigDefaults(surface) {
+		if model := strings.TrimSpace(s.codexNativeDefaults.Model); model != "" {
+			return model, "codex_config"
+		}
+	}
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
+	if entry, ok := defaultCatalogModelEntry(catalogInst); ok {
+		if model := strings.TrimSpace(entry.Model); model != "" {
+			return model, "catalog_default"
+		}
+	}
+	return "", ""
+}
+
+func (s *Service) defaultPromptReasoningEffortForSurface(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, backend agentproto.Backend, effectiveModel string) (string, string) {
+	if agentproto.NormalizeBackend(backend) != agentproto.BackendCodex || s == nil {
+		return "", ""
+	}
+	if s.surfaceUsesCodexNativeConfigDefaults(surface) {
+		if effort := normalizeModelReasoningEffort(s.codexNativeDefaults.ReasoningEffort); effort != "" {
+			return effort, "codex_config"
+		}
+	}
+	catalogInst := s.modelCatalogInstanceForSurface(surface, inst, backend)
+	if strings.TrimSpace(effectiveModel) != "" {
+		if entry, ok := modelCatalogEntryForModel(catalogInst, effectiveModel); ok {
+			if effort := normalizeModelReasoningEffort(entry.DefaultReasoningEffort); effort != "" {
+				return effort, "catalog_default"
+			}
+		}
+	}
+	if entry, ok := defaultCatalogModelEntry(catalogInst); ok {
+		if effort := normalizeModelReasoningEffort(entry.DefaultReasoningEffort); effort != "" {
+			return effort, "catalog_default"
+		}
+	}
+	return "", ""
 }
 
 func (s *Service) resolveBasePromptConfig(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, threadID, cwd string) (configValue, configValue, configValue) {

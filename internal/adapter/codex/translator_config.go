@@ -186,6 +186,26 @@ func applyPromptOverridesToTurnStart(template map[string]any, overrides agentpro
 	}
 }
 
+func applyObservedThreadModelToCollaborationMode(template map[string]any, observed codexObservedThread, overrides agentproto.PromptOverrides) {
+	collaborationMode, ok := template["collaborationMode"].(map[string]any)
+	if !ok || len(collaborationMode) == 0 {
+		return
+	}
+	settings := lookupMapFromAny(collaborationMode["settings"])
+	if xutil.LookupStringFromAny(settings["model"]) != "" || strings.TrimSpace(observed.Model) == "" {
+		return
+	}
+	settings["model"] = strings.TrimSpace(observed.Model)
+	if xutil.LookupStringFromAny(settings["reasoning_effort"]) == "" {
+		effort := choose(strings.TrimSpace(overrides.ReasoningEffort), strings.TrimSpace(observed.ReasoningEffort))
+		if effort != "" {
+			settings["reasoning_effort"] = effort
+		}
+	}
+	collaborationMode["settings"] = settings
+	template["collaborationMode"] = collaborationMode
+}
+
 func applyCodexResumePolicyToTurnStart(template map[string]any, policy *agentproto.CodexResumePolicy) {
 	policy = agentproto.NormalizeCodexResumePolicy(policy)
 	if policy == nil {

@@ -43,8 +43,7 @@ func (s *Service) maybeStartNewThreadForCodexModelGroupSwitch(surface *state.Sur
 		return adjustment
 	}
 	sourceGroup := codexModelGroup(codexThreadModelForGroupSwitch(thread))
-	targetModel, targetSource := s.codexTargetModelForGroupSwitch(inst, surface, threadID, dispatchPlan.CWD, requestedOverride, threadPolicy)
-	targetGroup := codexModelGroup(targetModel)
+	targetGroup, targetSource := s.codexTargetModelGroupForSwitch(inst, surface, threadID, dispatchPlan.CWD, requestedOverride, threadPolicy)
 	if sourceGroup == "" || targetGroup == "" || sourceGroup == targetGroup {
 		return adjustment
 	}
@@ -128,7 +127,7 @@ func (s *Service) codexCurrentThreadModelGroupForSwitch(surface *state.SurfaceCo
 		}
 	}
 	if inst != nil {
-		if group := codexThreadPolicyModelGroup(inst.CodexThreadPolicy); group != "" {
+		if group := s.codexThreadPolicyModelGroup(inst, surface, inst.CodexThreadPolicy); group != "" {
 			return group, true
 		}
 		if profile, ok := s.codexProfileSummaryByID(instCodexProfileID(inst)); ok {
@@ -138,7 +137,7 @@ func (s *Service) codexCurrentThreadModelGroupForSwitch(surface *state.SurfaceCo
 		}
 	}
 	if surface != nil {
-		if group := codexThreadPolicyModelGroup(surface.CodexThreadPolicy); group != "" {
+		if group := s.codexThreadPolicyModelGroup(inst, surface, surface.CodexThreadPolicy); group != "" {
 			return group, true
 		}
 		if profile, ok := s.surfaceCodexProfileSummary(surface); ok {
@@ -148,24 +147,35 @@ func (s *Service) codexCurrentThreadModelGroupForSwitch(surface *state.SurfaceCo
 	return "", false
 }
 
-func (s *Service) codexTargetModelForGroupSwitch(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, threadID, cwd string, requestedOverride state.ModelConfigRecord, threadPolicy *state.CodexThreadPolicy) (string, string) {
+func (s *Service) codexDefaultModelGroup(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord) string {
+	if s != nil {
+		if model, _ := s.defaultPromptModelForSurface(inst, surface, agentproto.BackendCodex); model != "" {
+			if group := codexModelGroup(model); group != "" {
+				return group
+			}
+		}
+	}
+	return "gpt"
+}
+
+func (s *Service) codexTargetModelGroupForSwitch(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, threadID, cwd string, requestedOverride state.ModelConfigRecord, threadPolicy *state.CodexThreadPolicy) (string, string) {
 	resolution := s.resolvePromptConfig(inst, surface, threadID, cwd, requestedOverride)
 	threadPolicy = state.CloneCodexThreadPolicy(threadPolicy)
 	if threadPolicy != nil && strings.TrimSpace(threadPolicy.ModelMode) == state.CodexThreadValueExplicit && strings.TrimSpace(threadPolicy.Model) != "" {
-		return strings.TrimSpace(threadPolicy.Model), "codex_thread_policy"
+		return codexModelGroup(strings.TrimSpace(threadPolicy.Model)), "codex_thread_policy"
 	}
 	if resolution.EffectiveModel.Source != "thread" && strings.TrimSpace(resolution.EffectiveModel.Value) != "" {
-		return strings.TrimSpace(resolution.EffectiveModel.Value), resolution.EffectiveModel.Source
+		return codexModelGroup(strings.TrimSpace(resolution.EffectiveModel.Value)), resolution.EffectiveModel.Source
 	}
 	if threadPolicy != nil {
 		if strings.TrimSpace(threadPolicy.ModelMode) == state.CodexThreadValueDefault {
-			return defaultPromptModelForBackend(agentproto.BackendCodex), "codex_thread_policy"
+			return s.codexDefaultModelGroup(inst, surface), "codex_thread_policy"
 		}
 	}
 	return "", ""
 }
 
-func codexThreadPolicyModelGroup(policy *state.CodexThreadPolicy) string {
+func (s *Service) codexThreadPolicyModelGroup(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord, policy *state.CodexThreadPolicy) string {
 	policy = state.CloneCodexThreadPolicy(policy)
 	if policy == nil {
 		return ""
@@ -174,7 +184,7 @@ func codexThreadPolicyModelGroup(policy *state.CodexThreadPolicy) string {
 	case state.CodexThreadValueExplicit:
 		return codexModelGroup(policy.Model)
 	case state.CodexThreadValueDefault:
-		return codexModelGroup(defaultPromptModelForBackend(agentproto.BackendCodex))
+		return s.codexDefaultModelGroup(inst, surface)
 	default:
 		return ""
 	}

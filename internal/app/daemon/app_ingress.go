@@ -309,6 +309,10 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action) *fe
 	if action.Kind == control.ActionCoworkersCommand {
 		previousCoworkersLimit = a.service.FeishuRoomConcurrencyLimit(action.SurfaceSessionID)
 	}
+	switch action.Kind {
+	case control.ActionStatus, control.ActionModelCommand, control.ActionReasoningCommand:
+		a.syncCodexNativeDefaultsLocked()
+	}
 	before := a.service.SurfaceSnapshot(action.SurfaceSessionID)
 	events := a.applyIngressActionLocked(action)
 	clearTargets := a.surfaceResumeClearTargetsForActionLocked(action, before, events)

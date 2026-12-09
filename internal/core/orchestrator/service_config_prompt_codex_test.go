@@ -52,11 +52,11 @@ func TestCodexHeadlessObservedCWDDefaultsDoNotPersistWorkspaceDefaults(t *testin
 	if snapshot == nil {
 		t.Fatal("expected surface snapshot")
 	}
-	if snapshot.NextPrompt.EffectiveModel != "gpt-5.5" || snapshot.NextPrompt.EffectiveModelSource != "surface_default" {
-		t.Fatalf("expected codex observed cwd model not to affect snapshot, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.EffectiveModel != "" || snapshot.NextPrompt.EffectiveModelSource != "unknown" {
+		t.Fatalf("expected codex observed cwd model not to become fallback, got %#v", snapshot.NextPrompt)
 	}
-	if snapshot.NextPrompt.EffectiveReasoningEffort != "xhigh" || snapshot.NextPrompt.EffectiveReasoningEffortSource != "surface_default" {
-		t.Fatalf("expected codex observed cwd effort not to affect snapshot, got %#v", snapshot.NextPrompt)
+	if snapshot.NextPrompt.EffectiveReasoningEffort != "" || snapshot.NextPrompt.EffectiveReasoningEffortSource != "unknown" {
+		t.Fatalf("expected codex observed cwd effort not to become fallback, got %#v", snapshot.NextPrompt)
 	}
 	if snapshot.NextPrompt.EffectiveAccessMode != agentproto.AccessModeFullAccess || snapshot.NextPrompt.EffectiveAccessModeSource != "surface_default" {
 		t.Fatalf("expected codex observed cwd access not to affect snapshot, got %#v", snapshot.NextPrompt)
@@ -77,8 +77,8 @@ func TestCodexHeadlessObservedCWDDefaultsDoNotPersistWorkspaceDefaults(t *testin
 	if item == nil {
 		t.Fatal("expected queue item")
 	}
-	if item.FrozenOverride.Model != "gpt-5.5" || item.FrozenOverride.ReasoningEffort != "" {
-		t.Fatalf("expected queue item to freeze fallback model without implicit reasoning override, got %#v", item.FrozenOverride)
+	if item.FrozenOverride.Model != "" || item.FrozenOverride.ReasoningEffort != "" {
+		t.Fatalf("expected queue item not to freeze implicit fallback model or reasoning override, got %#v", item.FrozenOverride)
 	}
 	if item.FrozenOverride.AccessMode != agentproto.AccessModeFullAccess {
 		t.Fatalf("expected queue item to freeze fallback access, got %#v", item.FrozenOverride)
@@ -225,5 +225,126 @@ func TestDynamicCodexAPIProfileModelFeedsPromptFreeze(t *testing.T) {
 	}
 	if item.FrozenOverride.Model != "deepseek-v4-flash" || item.FrozenOverride.ReasoningEffort != "" {
 		t.Fatalf("expected queue item to freeze API profile model without implicit reasoning override, got %#v", item.FrozenOverride)
+	}
+}
+
+func TestCodexNativeConfigDefaultsFeedDisplayWithoutForcingWireOverride(t *testing.T) {
+	now := time.Date(2026, 12, 9, 11, 20, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.SetCodexNativeDefaults("gpt-5.6", "high")
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-native",
+		Backend:       agentproto.BackendCodex,
+		WorkspaceRoot: "/data/dl/repo",
+		WorkspaceKey:  "/data/dl/repo",
+		Online:        true,
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionAttachInstance,
+		SurfaceSessionID: "surface-native",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		InstanceID:       "inst-native",
+	})
+
+	snapshot := svc.SurfaceSnapshot("surface-native")
+	if snapshot == nil {
+		t.Fatal("expected native snapshot")
+	}
+	if snapshot.NextPrompt.EffectiveModel != "gpt-5.6" || snapshot.NextPrompt.EffectiveModelSource != "codex_config" {
+		t.Fatalf("expected config.toml model as codex_config display default, got %#v", snapshot.NextPrompt)
+	}
+	if snapshot.NextPrompt.EffectiveReasoningEffort != "high" || snapshot.NextPrompt.EffectiveReasoningEffortSource != "codex_config" {
+		t.Fatalf("expected config.toml reasoning as codex_config display default, got %#v", snapshot.NextPrompt)
+	}
+
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: "surface-native",
+		MessageID:        "msg-native",
+		Text:             "hello",
+	})
+	var item *state.QueueItemRecord
+	for _, current := range svc.root.Surfaces["surface-native"].QueueItems {
+		item = current
+	}
+	if item == nil {
+		t.Fatal("expected native queue item")
+	}
+	if item.FrozenOverride.Model != "" || item.FrozenOverride.ReasoningEffort != "" {
+		t.Fatalf("codex_config default must not force wire model/reasoning override, got %#v", item.FrozenOverride)
+	}
+
+	// Explicit /model overrides codex_config and does freeze on wire.
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModelCommand,
+		SurfaceSessionID: "surface-native",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		Text:             "/model gpt-5.7",
+	})
+	explicitSnap := svc.SurfaceSnapshot("surface-native")
+	if explicitSnap.NextPrompt.EffectiveModel != "gpt-5.7" || explicitSnap.NextPrompt.EffectiveModelSource != "surface_override" {
+		t.Fatalf("expected explicit /model to override codex_config, got %#v", explicitSnap.NextPrompt)
+	}
+
+	// OAuth profile must NOT inherit native ~/.codex/config.toml defaults.
+	svc.MaterializeCodexProfiles([]state.CodexProfileSummary{
+		{ID: state.NativeCodexProfileID, Kind: state.CodexProfileKindNative, Name: "本机默认", Available: true},
+		{ID: state.OAuthCodexProfileID, Kind: state.CodexProfileKindOAuth, Name: "ChatGPT 登录", Available: true},
+	})
+	svc.MaterializeSurfaceResumeWithCodexProfile("surface-oauth", "", "chat-2", "user-2", state.ProductModeNormal, agentproto.BackendCodex, state.OAuthCodexProfileID, "", "", "")
+	oauthSummary := svc.resolveNextPromptSummary(nil, svc.root.Surfaces["surface-oauth"], "", "", state.ModelConfigRecord{})
+	if oauthSummary.EffectiveModel != "" || oauthSummary.EffectiveModelSource != "unknown" {
+		t.Fatalf("OAuth profile must not inherit native config.toml defaults, got %#v", oauthSummary)
+	}
+}
+
+func TestCodexCatalogDefaultFeedsDisplayWhenConfigDefaultsEmpty(t *testing.T) {
+	now := time.Date(2026, 12, 9, 11, 25, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-cat",
+		Backend:       agentproto.BackendCodex,
+		WorkspaceRoot: "/data/dl/repo",
+		WorkspaceKey:  "/data/dl/repo",
+		Online:        true,
+		ModelCatalog: &agentproto.ModelCatalogSnapshot{
+			Entries: []agentproto.ModelCatalogEntry{
+				{ID: "gpt-6.0", Model: "gpt-6.0", DisplayName: "GPT-6.0", IsDefault: true, DefaultReasoningEffort: "medium"},
+			},
+		},
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionAttachInstance,
+		SurfaceSessionID: "surface-cat",
+		ChatID:           "chat-1",
+		ActorUserID:      "user-1",
+		InstanceID:       "inst-cat",
+	})
+
+	snapshot := svc.SurfaceSnapshot("surface-cat")
+	if snapshot.NextPrompt.EffectiveModel != "gpt-6.0" || snapshot.NextPrompt.EffectiveModelSource != "catalog_default" {
+		t.Fatalf("expected catalog_default model, got %#v", snapshot.NextPrompt)
+	}
+	if snapshot.NextPrompt.EffectiveReasoningEffort != "medium" || snapshot.NextPrompt.EffectiveReasoningEffortSource != "catalog_default" {
+		t.Fatalf("expected catalog_default reasoning, got %#v", snapshot.NextPrompt)
+	}
+
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: "surface-cat",
+		MessageID:        "msg-cat",
+		Text:             "hello",
+	})
+	var item *state.QueueItemRecord
+	for _, current := range svc.root.Surfaces["surface-cat"].QueueItems {
+		item = current
+	}
+	if item == nil {
+		t.Fatal("expected catalog queue item")
+	}
+	if item.FrozenOverride.Model != "" || item.FrozenOverride.ReasoningEffort != "" {
+		t.Fatalf("catalog_default must not force wire model/reasoning override, got %#v", item.FrozenOverride)
 	}
 }

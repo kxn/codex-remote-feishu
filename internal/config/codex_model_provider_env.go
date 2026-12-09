@@ -25,15 +25,24 @@ type CodexModelProviderEnvInfo struct {
 	RequiredEnvKey string
 }
 
+type CodexNativeDefaults struct {
+	Model           string
+	ReasoningEffort string
+}
+
 type codexConfigToml struct {
-	Profile        string                            `toml:"profile"`
-	ModelProvider  string                            `toml:"model_provider"`
-	Profiles       map[string]codexProfileToml       `toml:"profiles"`
-	ModelProviders map[string]codexModelProviderToml `toml:"model_providers"`
+	Profile              string                            `toml:"profile"`
+	Model                string                            `toml:"model"`
+	ModelReasoningEffort string                            `toml:"model_reasoning_effort"`
+	ModelProvider        string                            `toml:"model_provider"`
+	Profiles             map[string]codexProfileToml       `toml:"profiles"`
+	ModelProviders       map[string]codexModelProviderToml `toml:"model_providers"`
 }
 
 type codexProfileToml struct {
-	ModelProvider string `toml:"model_provider"`
+	Model                string `toml:"model"`
+	ModelReasoningEffort string `toml:"model_reasoning_effort"`
+	ModelProvider        string `toml:"model_provider"`
 }
 
 type codexModelProviderToml struct {
@@ -177,6 +186,32 @@ func ResolveCodexModelProviderEnv(args []string, env []string) (CodexModelProvid
 		info.RequiredEnvKey = strings.TrimSpace(provider.EnvKey)
 	}
 	return info, pathErr
+}
+
+// ResolveCodexNativeDefaults reads default model and model_reasoning_effort
+// from $CODEX_HOME/config.toml (or $HOME/.codex/config.toml), honoring the
+// active [profiles.<name>] table when configured.
+func ResolveCodexNativeDefaults(env []string) CodexNativeDefaults {
+	configPath, err := resolveCodexConfigPath(env)
+	if err != nil || configPath == "" {
+		return CodexNativeDefaults{}
+	}
+	cfg, err := loadCodexConfigToml(configPath)
+	if err != nil {
+		return CodexNativeDefaults{}
+	}
+	model := strings.TrimSpace(cfg.Model)
+	effort := strings.TrimSpace(cfg.ModelReasoningEffort)
+	if activeProfile := strings.TrimSpace(cfg.Profile); activeProfile != "" {
+		if profile, ok := cfg.Profiles[activeProfile]; ok {
+			model = chooseNonEmpty(profile.Model, model)
+			effort = chooseNonEmpty(profile.ModelReasoningEffort, effort)
+		}
+	}
+	return CodexNativeDefaults{
+		Model:           strings.TrimSpace(model),
+		ReasoningEffort: strings.TrimSpace(effort),
+	}
 }
 
 func supplementCodexModelProviderEnv(env, args []string) ([]string, error) {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"log"
+	"os"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -9,10 +10,23 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
+func (a *App) syncCodexNativeDefaultsLocked() {
+	if a == nil || a.service == nil {
+		return
+	}
+	env := a.headlessRuntime.BaseEnv
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	defaults := config.ResolveCodexNativeDefaults(env)
+	a.service.SetCodexNativeDefaults(defaults.Model, defaults.ReasoningEffort)
+}
+
 func (a *App) syncCodexProfilesCatalogLocked(cfg config.AppConfig) {
 	if a == nil || a.service == nil {
 		return
 	}
+	a.syncCodexNativeDefaultsLocked()
 	a.service.MaterializeCodexProfiles(a.materializeCodexProfileSummariesLocked(cfg))
 }
 

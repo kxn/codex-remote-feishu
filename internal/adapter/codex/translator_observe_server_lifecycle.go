@@ -193,6 +193,24 @@ func (t *Translator) mergeObservedThread(threadID, providerID, model, reasoning 
 	t.observedThreads[threadID] = observed
 }
 
+func (t *Translator) recordThreadStartOrResumeObservedConfig(threadID, cwd string, message map[string]any) []agentproto.Event {
+	observedProvider := lookupString(message, "result", "modelProvider")
+	observedModel := lookupString(message, "result", "model")
+	observedEffort := lookupString(message, "result", "reasoningEffort")
+	t.mergeObservedThread(threadID, observedProvider, observedModel, observedEffort)
+	if observedModel == "" && observedEffort == "" {
+		return nil
+	}
+	return []agentproto.Event{{
+		Kind:            agentproto.EventConfigObserved,
+		ThreadID:        threadID,
+		CWD:             cwd,
+		Model:           observedModel,
+		ReasoningEffort: observedEffort,
+		ConfigScope:     "thread",
+	}}
+}
+
 func (t *Translator) codexEffectiveThreadFromObserved(threadID, turnID string, policy *agentproto.CodexResumePolicy, params map[string]any) (*agentproto.CodexEffectiveThreadContract, *agentproto.ErrorInfo) {
 	policy = agentproto.NormalizeCodexResumePolicy(policy)
 	if policy == nil {

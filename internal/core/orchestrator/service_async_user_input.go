@@ -255,8 +255,8 @@ func (s *Service) asyncUserInputDispatchBlocked(surface *state.SurfaceConsoleRec
 		return blocked
 	}
 	thread := inst.Threads[record.ThreadID]
-	model, _ := s.codexTargetModelForGroupSwitch(inst, surface, record.ThreadID, thread.CWD, state.ModelConfigRecord{}, surface.CodexThreadPolicy)
-	sourceGroup, targetGroup := codexModelGroup(codexThreadModelForGroupSwitch(thread)), codexModelGroup(model)
+	targetGroup, _ := s.codexTargetModelGroupForSwitch(inst, surface, record.ThreadID, thread.CWD, state.ModelConfigRecord{}, surface.CodexThreadPolicy)
+	sourceGroup := codexModelGroup(codexThreadModelForGroupSwitch(thread))
 	if sourceGroup != "" && targetGroup != "" && sourceGroup != targetGroup {
 		return notice(surface, "async_question_model_changed", "当前模型设置与原会话不兼容，请恢复原模型后回答。")
 	}

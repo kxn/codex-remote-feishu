@@ -359,6 +359,7 @@ func (a *App) SetHeadlessRuntime(cfg HeadlessRuntimeConfig) {
 	}
 	a.mu.Lock()
 	a.headlessRuntime = cfg
+	a.syncCodexNativeDefaultsLocked()
 	a.configureFeishuBotIdentityStateLocked(cfg.Paths.StateDir)
 	a.configureFeishuFactsStateLocked(cfg.Paths.StateDir)
 	a.configureBotCapabilitySettingsStateLocked(cfg.Paths.StateDir)
