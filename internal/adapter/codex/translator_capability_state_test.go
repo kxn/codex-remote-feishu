@@ -108,3 +108,36 @@ func TestObserveServerCapabilityStateNotificationsProduceStateOnlyEvents(t *test
 		})
 	}
 }
+
+func TestObserveServerAccountRateLimitsEmitsAndSuppressesAccountQuota(t *testing.T) {
+	tr := NewTranslator("inst-quota")
+
+	if _, err := tr.ObserveServer([]byte(`{"method":"account/updated","params":{"authMode":"chatgpt","planType":"pro"}}`)); err != nil {
+		t.Fatalf("account/updated failed: %v", err)
+	}
+	res, err := tr.ObserveServer([]byte(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1796817600}}}}`))
+	if err != nil {
+		t.Fatalf("rateLimits/updated failed: %v", err)
+	}
+	if len(res.Events) != 1 || res.Events[0].CapabilityState == nil || res.Events[0].CapabilityState.AccountQuota == nil {
+		t.Fatalf("expected AccountQuota on capability state event, got %#v", res.Events)
+	}
+	quota := res.Events[0].CapabilityState.AccountQuota
+	if !quota.OfficialPlan || quota.PlanType != "pro" || len(quota.Groups) != 1 || *quota.Groups[0].Windows[0].RemainingPercent != 75 {
+		t.Fatalf("unexpected quota snapshot: %#v", quota)
+	}
+
+	if _, err := tr.ObserveServer([]byte(`{"method":"account/updated","params":{"authMode":"apiKey"}}`)); err != nil {
+		t.Fatalf("account/updated apiKey failed: %v", err)
+	}
+	res2, err := tr.ObserveServer([]byte(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":10,"windowDurationMins":300}}}}`))
+	if err != nil {
+		t.Fatalf("rateLimits/updated after apiKey failed: %v", err)
+	}
+	if len(res2.Events) != 1 || res2.Events[0].CapabilityState == nil {
+		t.Fatalf("expected state event for RateLimits preservation, got %#v", res2.Events)
+	}
+	if res2.Events[0].CapabilityState.AccountQuota != nil {
+		t.Fatalf("expected AccountQuota suppressed for apiKey authMode, got %#v", res2.Events[0].CapabilityState.AccountQuota)
+	}
+}

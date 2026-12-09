@@ -1,10 +1,12 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-08`
-> Summary: 记录卡片 owner、旧卡 fencing、append/replace、config 卡原位 live refresh 及角色实际节点状态；同步团队恢复反馈与预算耗尽语义。
+> Updated: `2026-12-09`
+> Summary: 记录卡片 owner、旧卡 fencing、append/replace、config 卡原位 live refresh、`/status` 官方套餐余量可选投影及角色实际节点状态；同步团队恢复反馈与预算耗尽语义。
 
 ## 1. 文档定位
+
+2026-12-09 补充（`/status` 官方套餐余量可选投影）：纯文本 `/status`（append-only）与 stamped `/menu -> /status`（`ReplaceCurrentCard`）现在都通过 daemon 统一快照补全入口填充 `Snapshot.AccountQuota`（由 `backendquota` 5 分钟 TTL 缓存驱动：Codex/Antigravity 非阻塞后台探测 + 被动事件更新，Claude 仅被动更新）。仅当当前后端与配置属于官方套餐登录且存在未过期余量数据时才在状态卡渲染 `套餐余量` 行，不支持或不可用时完全省略；callback payload 协议、owner 分类、inline replace 规则与旧卡 fencing 保持不变。
 
 2026-12-08 补充（菜单与配置卡原位实时刷新）：`/menu` 页现在统一以 `Patchable: true` 发送并记录 `TrackingKey`。通过私聊/文字或 `/menu` 打开未封口配置卡（`/model`、`/reasoning`、`/access`、`/plan`）时，orchestrator 会在 `surface` 上记录当前打开的配置页跟踪状态（绑定 `RecordPageTrackingMessage` 赋回的 `MessageID` 或 `/menu` 回调携带的 `MessageID`），并在打开 `/model` 或 `/reasoning` 时按支持能力下发后台 `CommandModelList`。当绑定的后端实例后续上报 `EventModelCatalogUpdated`、`EventThreadSettingsUpdated` 或 `EventConfigObserved` 时，orchestrator 重新渲染并对比页面指纹，仅在内容变化时发出带 `MessageID` + `Patchable: true` 的 `KindPage` 更新以调用 `OperationUpdateCard` 原位刷新（从 `/menu` 打开时继续保留 `返回菜单` 按钮；内容一致则抑制重复 patch）。一旦配置卡提交封口（`Sealed`）、退回 `/menu`、清理上下文 overlay 或超出 TTL 过期，即清除跟踪并停止后续刷新。
 

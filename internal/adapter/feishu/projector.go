@@ -84,10 +84,18 @@ type Projector struct {
 	readGitWorktree func(string) *gitWorktreeSummary
 	snapshotBinary  string
 	menuHomeVersion string
+	now             func() time.Time
 }
 
 func NewProjector() *Projector {
 	return &Projector{readGitWorktree: inspectGitWorktreeSummary}
+}
+
+func (p *Projector) nowTime() time.Time {
+	if p != nil && p.now != nil {
+		return p.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (p *Projector) SetSnapshotBinary(value string) {

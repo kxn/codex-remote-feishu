@@ -11,6 +11,7 @@ type CapabilityStateUpdate struct {
 	Apps                   []AppStateRecord              `json:"apps,omitempty"`
 	Account                *AccountState                 `json:"account,omitempty"`
 	RateLimits             map[string]map[string]any     `json:"rateLimits,omitempty"`
+	AccountQuota           *AccountQuotaSnapshot         `json:"accountQuota,omitempty"`
 	AccountLoginCompleted  *AccountLoginCompletionState  `json:"accountLoginCompleted,omitempty"`
 }
 
@@ -55,6 +56,7 @@ func NormalizeCapabilityStateUpdate(update *CapabilityStateUpdate) *CapabilitySt
 		ThreadID:      strings.TrimSpace(update.ThreadID),
 		SkillsChanged: update.SkillsChanged,
 		RateLimits:    cloneRateLimits(update.RateLimits),
+		AccountQuota:  NormalizeAccountQuotaSnapshot(update.AccountQuota),
 	}
 	if update.MCPServerStartupStatus != nil {
 		status := *update.MCPServerStartupStatus
@@ -124,7 +126,7 @@ func NormalizeCapabilityStateUpdate(update *CapabilityStateUpdate) *CapabilitySt
 	if !normalized.SkillsChanged && normalized.MCPServerStartupStatus == nil &&
 		normalized.MCPOAuthLoginCompleted == nil && len(normalized.Apps) == 0 &&
 		normalized.Account == nil && len(normalized.RateLimits) == 0 &&
-		normalized.AccountLoginCompleted == nil {
+		normalized.AccountQuota == nil && normalized.AccountLoginCompleted == nil {
 		return nil
 	}
 	return normalized
@@ -150,6 +152,7 @@ func CloneCapabilityStateUpdate(update *CapabilityStateUpdate) *CapabilityStateU
 		cloned.Account = &account
 	}
 	cloned.RateLimits = cloneRateLimits(normalized.RateLimits)
+	cloned.AccountQuota = CloneAccountQuotaSnapshot(normalized.AccountQuota)
 	if normalized.AccountLoginCompleted != nil {
 		completed := *normalized.AccountLoginCompleted
 		cloned.AccountLoginCompleted = &completed

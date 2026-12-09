@@ -152,6 +152,9 @@ func (a *App) backendUpgradeBusyReasonsLocked(backend agentproto.Backend, _ stri
 			reasons = append(reasons, codexUpgradeBusyReason{Reason: "codex_probe_in_flight"})
 		}
 	}
+	if a.accountQuota != nil && a.accountQuota.HasInFlight(backend) {
+		reasons = append(reasons, codexUpgradeBusyReason{Reason: "quota_probe_in_flight"})
+	}
 	return reasons
 }
 

@@ -37,6 +37,9 @@ func (t *Translator) observeSystemMessage(message map[string]any) Result {
 			xutil.LookupStringFromAny(message["permissionMode"]),
 			t.permissionMode,
 		)
+		if apiKeySource := strings.TrimSpace(xutil.LookupStringFromAny(message["apiKeySource"])); apiKeySource != "" {
+			t.lastAccountTokenSource = apiKeySource
+		}
 	case "status":
 		if mode := strings.TrimSpace(xutil.LookupStringFromAny(message["permissionMode"])); mode != "" {
 			t.permissionMode = mode
@@ -852,6 +855,7 @@ func (t *Translator) observeToolApprovalRequest(requestID, toolName, toolUseID, 
 
 func (t *Translator) observeControlResponse(message map[string]any) Result {
 	response := lookupMap(message, "response")
+	t.captureAccountControlResponse(response)
 	requestID := strings.TrimSpace(xutil.LookupStringFromAny(response["request_id"]))
 	if requestID == "" {
 		return Result{}

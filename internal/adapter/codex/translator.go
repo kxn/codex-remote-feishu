@@ -54,6 +54,8 @@ type Translator struct {
 	pendingPrediction         map[string]pendingPredictionRequest
 	activePredictionByThread  map[string]string
 	sampleUnsupported         bool
+	lastAccountAuthMode       string
+	lastAccountPlanType       string
 }
 
 type pendingThreadCreate struct {

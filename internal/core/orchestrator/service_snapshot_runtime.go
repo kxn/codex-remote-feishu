@@ -942,3 +942,43 @@ func (s *Service) RemoveInstance(instanceID string) {
 	s.clearMCPToolCallProgress(instanceID, "", "")
 	s.clearPendingProgressTextForInstance(instanceID)
 }
+
+// InstanceQuotaTarget returns the normalized backend and profile ID associated
+// with an instance for account quota cache lookups and passive updates.
+func (s *Service) InstanceQuotaTarget(instanceID string) (agentproto.Backend, string, bool) {
+	if s == nil || s.root == nil {
+		return "", "", false
+	}
+	inst := s.root.Instances[strings.TrimSpace(instanceID)]
+	if inst == nil {
+		return "", "", false
+	}
+	backend := state.EffectiveInstanceBackend(inst)
+	switch backend {
+	case agentproto.BackendCodex:
+		return backend, state.NormalizeCodexProfileID(inst.CodexProfileID), true
+	case agentproto.BackendClaude:
+		return backend, state.NormalizeClaudeProfileID(inst.ClaudeProfileID), true
+	default:
+		return backend, "", true
+	}
+}
+
+// CodexProfileKind returns the materialized profile kind for a Codex profile ID.
+func (s *Service) CodexProfileKind(profileID string) (state.CodexProfileKind, bool) {
+	norm := state.NormalizeCodexProfileID(profileID)
+	switch norm {
+	case state.NativeCodexProfileID:
+		return state.CodexProfileKindNative, true
+	case state.OAuthCodexProfileID:
+		return state.CodexProfileKindOAuth, true
+	}
+	if s == nil || s.root == nil || s.root.CodexProfiles == nil {
+		return "", false
+	}
+	summary, ok := s.root.CodexProfiles[norm]
+	if !ok || summary.Kind == "" {
+		return "", false
+	}
+	return summary.Kind, true
+}

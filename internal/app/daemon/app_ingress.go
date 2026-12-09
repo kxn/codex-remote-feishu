@@ -424,6 +424,10 @@ func (a *App) inlineViewCurrentCardActionResultLocked(action control.Action, eve
 		}
 		return nil, events[1:]
 	}
+	if event.Snapshot != nil {
+		a.populateSnapshotEventRuntimeFields(&event, true)
+		event.Payload = nil
+	}
 	event.DaemonLifecycleID = a.daemonLifecycleID
 	ops := a.projector.ProjectEvent(a.service.SurfaceChatID(event.SurfaceSessionID), event.Normalized())
 	if len(ops) != 1 || ops[0].Kind != feishu.OperationSendCard {
@@ -493,6 +497,10 @@ func (a *App) projectFirstCardAsReplacementLocked(action control.Action, event e
 	}
 	if strings.TrimSpace(event.SurfaceSessionID) == "" {
 		event.SurfaceSessionID = action.SurfaceSessionID
+	}
+	if event.Snapshot != nil {
+		a.populateSnapshotEventRuntimeFields(&event, true)
+		event.Payload = nil
 	}
 	event.DaemonLifecycleID = a.daemonLifecycleID
 	ops := a.projector.ProjectEvent(a.service.SurfaceChatID(event.SurfaceSessionID), event.Normalized())
@@ -587,6 +595,7 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	inst.Online = true
 	a.service.UpsertInstance(inst)
 	a.observeManagedHeadless(inst)
+	a.warmAccountQuotaForInstanceLocked(inst)
 	log.Printf(
 		"relay instance connected: id=%s workspace=%s display=%s backend=%s source=%s managed=%t pid=%d",
 		inst.InstanceID,
@@ -702,6 +711,9 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 			)
 		}
 		uiEvents := a.service.ApplyAgentEvent(instanceID, event)
+		if event.Kind == agentproto.EventCapabilityStateUpdated && event.CapabilityState != nil && event.CapabilityState.AccountQuota != nil {
+			a.observeInstanceAccountQuotaLocked(instanceID, event.CapabilityState.AccountQuota)
+		}
 		a.logThreadRefreshCommand(instanceID, event, uiEvents)
 		if event.Kind == agentproto.EventTurnStarted {
 			a.traceTurnLifecycle(instanceID, event)

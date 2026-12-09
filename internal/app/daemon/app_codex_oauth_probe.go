@@ -7,6 +7,8 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/codexoauthstate"
+	"github.com/kxn/codex-remote-feishu/internal/config"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -181,6 +183,7 @@ func (a *App) runCodexOAuthProbeTask(ctx context.Context, task codexOAuthProbeTa
 		return preferenceErr
 	}
 	a.codexOAuthProfileState.probeCompleted = true
+	a.invalidateAccountQuotaLocked(agentproto.BackendCodex, config.CodexOAuthProfileID)
 	if configErr == nil {
 		a.syncCodexProfilesCatalogLocked(loaded.Config)
 	}

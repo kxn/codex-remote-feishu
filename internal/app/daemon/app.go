@@ -15,6 +15,7 @@ import (
 	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/app/adminauth"
+	"github.com/kxn/codex-remote-feishu/internal/app/backendquota"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
 	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/goalinterlockstore"
@@ -179,6 +180,8 @@ type App struct {
 	codexRuntimeCapability        codexRuntimeCapabilityState
 	codexOAuthProfileState        codexOAuthProfileRuntimeState
 	codexNativeConnection         codexNativeConnectionRuntimeState
+	accountQuota                  *backendquota.Manager
+	accountQuotaCustom            bool
 	goalInterlockRuntime          persistedStoreRuntimeState[*goalinterlockstore.Store]
 	profileCatalogMigrationErr    error
 
@@ -260,6 +263,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		probeOpenCodeNative:         probeOpenCodeNativeAvailability,
 		detachedModelProbeInFlight:  map[string]bool{},
 		detachedModelProbeFetchedAt: map[string]time.Time{},
+		accountQuota:                backendquota.NewDefaultManager(),
 		stopProcess:                 relayruntime.TerminateProcess,
 		ingress:                     newIngressPump(),
 		relayConnections:            map[string]*relayConnectionState{},

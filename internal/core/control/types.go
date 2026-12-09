@@ -240,6 +240,7 @@ type Snapshot struct {
 	CodexProfileID    string
 	ClaudeProfileID   string
 	ClaudeProfileName string
+	AccountQuota      *agentproto.AccountQuotaSnapshot
 	Attachment        AttachmentSummary
 	PendingHeadless   PendingHeadlessSummary
 	NextPrompt        PromptRouteSummary

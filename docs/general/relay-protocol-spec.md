@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-11-26`
-> Summary: 在既有 canonical 协议基础上补充 `capabilities.promptPrediction`、`thread.prediction.request` / `thread.prediction.cancel`、`thread.prompt_suggestion` 以及既有 `thread.shell_command` 等边界。
+> Updated: `2026-12-09`
+> Summary: 在既有 canonical 协议基础上补充 `capabilities.promptPrediction`、`thread.prediction.request` / `thread.prediction.cancel`、`thread.prompt_suggestion`、`capabilityState.accountQuota`（官方套餐余量被动投影）以及既有 `thread.shell_command` 等边界。
 
 ## 1. 文档定位
 
@@ -675,6 +675,7 @@ queue interlock 状态机（`pause_pending -> quiescing -> draining -> resume_pe
 - `account/rateLimits/updated`
 - `account/login/completed`
 - `accountLoginCompleted`
+- Claude `rate_limit_event`（`stream-json` 被动配额事件）
 
 关键字段：
 
@@ -690,6 +691,8 @@ queue interlock 状态机（`pause_pending -> quiescing -> draining -> resume_pe
 - `capabilityState.account.authMode?/planType?`
 - `capabilityState.rateLimits`
   - sparse map，按 upstream 原样保留已出现字段
+- `capabilityState.accountQuota`
+  - 规范化的官方套餐余量快照（`backend`、`officialPlan`、`authMode?`、`planType?`、`source`、`observedAt`、`groups[].windows[]`、`creditsText?`）；仅在官方订阅账号且存在可展示配额窗口/余额时填充，非官方（API Key / 第三方中转）或仅含无利用率的 `"allowed"` 状态时省略
 - `capabilityState.accountLoginCompleted.loginId?/success/error?`
 
 当前语义：
@@ -698,7 +701,7 @@ queue interlock 状态机（`pause_pending -> quiescing -> draining -> resume_pe
 - `skills/changed` 只是 invalidation signal；是否主动触发 `skills/list` 或刷新用户菜单不在当前 carrier 语义内。
 - `mcpServer/startupStatus/updated.failureReason=reauthenticationRequired` 会被保留，供后续诊断页或 OAuth 引导判断使用。
 - `mcpServer/oauthLogin/completed` 有 pending `/mcpoauth` 主动流程时仍会生成原有 `mcp.oauth_login.completed` 完成事件；无 pending flow 的 completion 不广播到无关 chat，只进入 `capability.state.updated`。
-- `account/rateLimits/updated` 按 sparse update 处理，不假设每次都是全量 rate limit snapshot。
+- `account/rateLimits/updated` 按 sparse update 处理，不假设每次都是全量 rate limit snapshot；其规范化的 `capabilityState.accountQuota` 与 Claude `rate_limit_event` 一起喂入 daemon 侧统一 `backendquota` 缓存（按稀疏窗口合并，不直接主动发送聊天卡片）。
 - 主动 `mcpServer/oauth/login` lifecycle、账号登录入口、app/skills 管理 UI 仍属于后续产品或相邻 issue，不由这条 state-only carrier 承诺。
 
 ### 5.5 `config.observed`

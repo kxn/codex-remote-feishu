@@ -2,8 +2,10 @@ package feishu
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu/cardkit"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -18,13 +20,24 @@ const (
 )
 
 func projectSnapshotElements(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary) []map[string]any {
-	return cardkit.AppendTextSections(nil, snapshotSections(snapshot, daemonBinary, currentDirectory, worktree))
+	return projectSnapshotElementsAt(snapshot, daemonBinary, currentDirectory, worktree, time.Now().UTC())
+}
+
+func projectSnapshotElementsAt(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary, now time.Time) []map[string]any {
+	return cardkit.AppendTextSections(nil, snapshotSectionsAt(snapshot, daemonBinary, currentDirectory, worktree, now))
 }
 
 func snapshotSections(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary) []control.FeishuCardTextSection {
+	return snapshotSectionsAt(snapshot, daemonBinary, currentDirectory, worktree, time.Now().UTC())
+}
+
+func snapshotSectionsAt(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary, now time.Time) []control.FeishuCardTextSection {
 	lines := []string{snapshotLine("当前模式", displaySnapshotMode(snapshot.ProductMode, snapshot.Backend))}
 	if profile := formatSnapshotClaudeProfile(snapshot); profile != "" {
 		lines = append(lines, snapshotLine("Claude 配置", profile))
+	}
+	if label, value := formatSnapshotAccountQuota(snapshot.AccountQuota, now); value != "" {
+		lines = append(lines, snapshotLine(label, value))
 	}
 	if planMode := snapshotPlanModeText(snapshot.NextPrompt, snapshot.Dispatch); planMode != "" {
 		lines = append(lines, snapshotLine("Plan mode", planMode))
@@ -130,7 +143,144 @@ func (p *Projector) projectSnapshotElements(snapshot control.Snapshot) []map[str
 			worktree = p.readGitWorktree(cwd)
 		}
 	}
-	return projectSnapshotElements(snapshot, daemonBinary, formatSnapshotCurrentDirectoryPlain(snapshotCurrentDirectory(snapshot), gitBranchFromWorktree(worktree)), worktree)
+	return projectSnapshotElementsAt(snapshot, daemonBinary, formatSnapshotCurrentDirectoryPlain(snapshotCurrentDirectory(snapshot), gitBranchFromWorktree(worktree)), worktree, p.nowTime())
+}
+
+func formatSnapshotAccountQuota(quota *agentproto.AccountQuotaSnapshot, now time.Time) (string, string) {
+	pruned := agentproto.PruneExpiredAccountQuotaWindows(quota, now)
+	if pruned == nil || !pruned.HasDisplayableQuota() {
+		return "", ""
+	}
+	nowUTC := now.UTC()
+	if now.IsZero() {
+		nowUTC = time.Now().UTC()
+	}
+
+	label := "套餐余量"
+	if planLabel := formatAccountQuotaPlanLabel(pruned.PlanType); planLabel != "" {
+		label = "套餐余量（" + planLabel + "）"
+	}
+
+	groupParts := make([]string, 0, len(pruned.Groups))
+	for _, grp := range pruned.Groups {
+		winParts := make([]string, 0, len(grp.Windows))
+		for _, win := range grp.Windows {
+			formatted := formatAccountQuotaWindow(win, nowUTC)
+			if formatted != "" {
+				winParts = append(winParts, formatted)
+			}
+		}
+		if len(winParts) == 0 {
+			continue
+		}
+		if name := strings.TrimSpace(grp.Name); name != "" {
+			groupParts = append(groupParts, name+" "+strings.Join(winParts, " / "))
+		} else {
+			groupParts = append(groupParts, strings.Join(winParts, " · "))
+		}
+	}
+
+	body := strings.Join(groupParts, "；")
+	if credits := strings.TrimSpace(pruned.CreditsText); credits != "" {
+		if body != "" {
+			body += " · " + credits
+		} else {
+			body = credits
+		}
+	}
+	if body == "" {
+		return "", ""
+	}
+	return label, body
+}
+
+func formatAccountQuotaPlanLabel(planType string) string {
+	trimmed := strings.TrimSpace(planType)
+	if trimmed == "" || strings.EqualFold(trimmed, "unknown") {
+		return ""
+	}
+	switch strings.ToLower(trimmed) {
+	case "plus":
+		return "Plus"
+	case "pro":
+		return "Pro"
+	case "max":
+		return "Max"
+	case "team":
+		return "Team"
+	case "prolite":
+		return "Pro Lite"
+	case "promax":
+		return "Pro Max"
+	case "business":
+		return "Business"
+	case "enterprise":
+		return "Enterprise"
+	case "free":
+		return "Free"
+	default:
+		runes := []rune(trimmed)
+		return strings.ToUpper(string(runes[:1])) + string(runes[1:])
+	}
+}
+
+func formatAccountQuotaWindow(win agentproto.AccountQuotaWindow, now time.Time) string {
+	label := strings.TrimSpace(win.Label)
+	if label == "" {
+		label = strings.TrimSpace(win.ID)
+	}
+	var base string
+	switch {
+	case win.RemainingPercent != nil:
+		pct := int(math.Round(*win.RemainingPercent))
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		if label != "" {
+			base = fmt.Sprintf("%s 剩 %d%%", label, pct)
+		} else {
+			base = fmt.Sprintf("剩 %d%%", pct)
+		}
+	case strings.EqualFold(strings.TrimSpace(win.Status), "rejected"):
+		if label != "" {
+			base = fmt.Sprintf("%s 已达上限", label)
+		} else {
+			base = "已达上限"
+		}
+	default:
+		return ""
+	}
+	if win.ResetsAt != nil && win.ResetsAt.After(now) {
+		base += "（" + formatQuotaResetCountdown(*win.ResetsAt, now) + "后重置）"
+	}
+	return base
+}
+
+func formatQuotaResetCountdown(resetAt, now time.Time) string {
+	d := resetAt.UTC().Sub(now.UTC())
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	if d < 24*time.Hour {
+		h := int(d / time.Hour)
+		m := int((d % time.Hour) / time.Minute)
+		if m == 0 {
+			return fmt.Sprintf("%dh", h)
+		}
+		return fmt.Sprintf("%dh%dm", h, m)
+	}
+	days := int(d / (24 * time.Hour))
+	hours := int((d % (24 * time.Hour)) / time.Hour)
+	if hours == 0 {
+		return fmt.Sprintf("%d天", days)
+	}
+	return fmt.Sprintf("%d天%dh", days, hours)
 }
 
 func formatSnapshotGitFieldsPlain(worktree *gitWorktreeSummary) []string {

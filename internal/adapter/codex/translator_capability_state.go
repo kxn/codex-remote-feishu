@@ -2,13 +2,33 @@ package codex
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 func (t *Translator) observeCapabilityState(method string, message map[string]any) Result {
-	update := extractCapabilityStateUpdate(method, message)
+	params := lookupMap(message, "params")
+	switch strings.TrimSpace(method) {
+	case "account/updated":
+		t.lastAccountAuthMode = strings.TrimSpace(xutil.LookupStringFromAny(params["authMode"]))
+		if strings.EqualFold(t.lastAccountAuthMode, "chatgpt") || t.lastAccountAuthMode == "" {
+			if pt := strings.TrimSpace(xutil.LookupStringFromAny(params["planType"])); pt != "" {
+				t.lastAccountPlanType = pt
+			}
+		} else {
+			t.lastAccountPlanType = ""
+		}
+	}
+	var cachedAccount *agentproto.AccountState
+	if t.lastAccountAuthMode != "" || t.lastAccountPlanType != "" {
+		cachedAccount = &agentproto.AccountState{
+			AuthMode: t.lastAccountAuthMode,
+			PlanType: t.lastAccountPlanType,
+		}
+	}
+	update := extractCapabilityStateUpdateWithAccount(method, message, cachedAccount, time.Now().UTC())
 	if update == nil {
 		return Result{}
 	}
@@ -20,6 +40,10 @@ func (t *Translator) observeCapabilityState(method string, message map[string]an
 }
 
 func extractCapabilityStateUpdate(method string, message map[string]any) *agentproto.CapabilityStateUpdate {
+	return extractCapabilityStateUpdateWithAccount(method, message, nil, time.Now().UTC())
+}
+
+func extractCapabilityStateUpdateWithAccount(method string, message map[string]any, account *agentproto.AccountState, observedAt time.Time) *agentproto.CapabilityStateUpdate {
 	params := lookupMap(message, "params")
 	update := &agentproto.CapabilityStateUpdate{
 		Method:   strings.TrimSpace(method),
@@ -52,6 +76,7 @@ func extractCapabilityStateUpdate(method string, message map[string]any) *agentp
 		}
 	case "account/rateLimits/updated":
 		update.RateLimits = extractSparseRateLimits(params["rateLimits"])
+		update.AccountQuota = ParseRateLimitsQuotaSnapshot(params, account, agentproto.AccountQuotaSourcePassive, observedAt)
 	case "account/login/completed", "accountLoginCompleted":
 		update.AccountLoginCompleted = &agentproto.AccountLoginCompletionState{
 			LoginID: xutil.LookupStringFromAny(params["loginId"]),

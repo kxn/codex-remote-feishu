@@ -46,9 +46,12 @@ type Translator struct {
 
 	currentMessage *messageState
 
-	toolStates            map[string]*toolState
-	pendingRequests       map[string]*pendingRequest
-	pendingControlReplies map[string]pendingControlReply
+	toolStates             map[string]*toolState
+	pendingRequests        map[string]*pendingRequest
+	pendingControlReplies  map[string]pendingControlReply
+	lastSubscriptionType   string
+	lastAccountAPIProvider string
+	lastAccountTokenSource string
 }
 
 type turnState struct {
@@ -188,6 +191,8 @@ func (t *Translator) ObserveServer(line []byte) (Result, error) {
 		result = t.observeResultMessage(message)
 	case "prompt_suggestion":
 		result = t.observePromptSuggestionMessage(message)
+	case "rate_limit_event":
+		result = t.observeRateLimitEvent(message)
 	default:
 		return Result{}, nil
 	}
@@ -207,6 +212,9 @@ func (t *Translator) PrepareForChildLaunch(resumeThreadID string) {
 	t.model = ""
 	t.cwd = ""
 	t.permissionMode = ""
+	t.lastSubscriptionType = ""
+	t.lastAccountAPIProvider = ""
+	t.lastAccountTokenSource = ""
 	t.sessionID = strings.TrimSpace(resumeThreadID)
 	t.awaitingInit = t.sessionID == ""
 }

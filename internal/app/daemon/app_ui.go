@@ -258,7 +258,7 @@ func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcont
 	}
 	event.DaemonLifecycleID = a.daemonLifecycleID
 	if event.Snapshot != nil {
-		a.populateSnapshotFeishuPermissionGaps(event.Snapshot, event.SurfaceSessionID)
+		a.populateSnapshotEventRuntimeFields(&event, appLocked)
 	}
 	// Root fields may be enriched or rewritten above. Rebuild canonical payload from
 	// the updated root state so payload-first projection stays aligned.

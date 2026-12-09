@@ -80,7 +80,7 @@ func ClassifyOAuthProbe(evidence OAuthProbeEvidence) OAuthProbeResult {
 		result.Status = OAuthProbeStatusDetected
 		result.AccountHint = redactEmail(evidence.Email)
 		result.PlanType = strings.TrimSpace(evidence.PlanType)
-		if !isOfficialChatGPTBaseURL(evidence.ChatGPTBaseURL) {
+		if !IsOfficialChatGPTBaseURL(evidence.ChatGPTBaseURL) {
 			result.AvailabilityCode = ErrorOAuthDeploymentUnsupported
 		}
 		return result
@@ -114,7 +114,8 @@ func mustMarshalProbeParams(params any) json.RawMessage {
 	return raw
 }
 
-func isOfficialChatGPTBaseURL(value string) bool {
+// IsOfficialChatGPTBaseURL reports whether value targets the official ChatGPT backend.
+func IsOfficialChatGPTBaseURL(value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		value = OfficialChatGPTBaseURL
