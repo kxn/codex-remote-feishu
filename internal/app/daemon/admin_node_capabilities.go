@@ -2,12 +2,9 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,10 +15,10 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/buildinfo"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
@@ -48,24 +45,20 @@ func (a *App) localNodeBuildFingerprint() string {
 		return ""
 	}
 	a.localFingerprintOnce.Do(func() {
+		if fp := strings.TrimSpace(a.serverIdentity.BuildFingerprint); fp != "" {
+			a.localFingerprint = fp
+			return
+		}
 		binaryPath, err := a.currentBinaryPath()
-		h := sha256.New()
-		_, _ = io.WriteString(h, strings.TrimSpace(a.serverIdentity.Version))
-		_, _ = io.WriteString(h, "|")
-		_, _ = io.WriteString(h, string(buildinfo.CurrentFlavor()))
-		_, _ = io.WriteString(h, "|")
-		_, _ = io.WriteString(h, runtime.GOOS+"/"+runtime.GOARCH)
 		if err == nil && strings.TrimSpace(binaryPath) != "" {
-			if f, openErr := os.Open(binaryPath); openErr == nil {
-				_, _ = io.Copy(h, f)
-				_ = f.Close()
+			if id, idErr := relayruntime.BinaryIdentityForPathWithBranch(binaryPath, a.serverIdentity.Version, ""); idErr == nil {
+				a.localFingerprint = strings.TrimSpace(id.BuildFingerprint)
+				return
 			}
 		}
-		sum := hex.EncodeToString(h.Sum(nil))
-		if len(sum) > 16 {
-			sum = sum[:16]
+		if id, idErr := relayruntime.CurrentBinaryIdentityWithBranch(a.serverIdentity.Version, ""); idErr == nil {
+			a.localFingerprint = strings.TrimSpace(id.BuildFingerprint)
 		}
-		a.localFingerprint = sum
 	})
 	return a.localFingerprint
 }

@@ -16,7 +16,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
 func newTestNodeOTAMux(app *App) *http.ServeMux {
@@ -312,5 +314,42 @@ func TestAdminNodeSelfUpgradeValidationBusyAndForceSuccess(t *testing.T) {
 	}
 	if len(forceEvs) != 1 || forceEvs[0].Notice == nil || forceEvs[0].Notice.Code != "node_self_upgrade_accepted" {
 		t.Fatalf("expected accepted notice on force upgrade, got %+v", forceEvs)
+	}
+}
+
+func TestLocalNodeBuildFingerprintMatchesEdgeBinaryIdentity(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "codex-remote")
+	if err := os.WriteFile(binPath, []byte("identical-hub-edge-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	edgeID, err := relayruntime.BinaryIdentityForPathWithBranch(binPath, "dev", "")
+	if err != nil {
+		t.Fatalf("BinaryIdentityForPathWithBranch: %v", err)
+	}
+	if !strings.HasPrefix(edgeID.BuildFingerprint, "sha256:") {
+		t.Fatalf("expected sha256: prefix, got %q", edgeID.BuildFingerprint)
+	}
+
+	app := &App{
+		serverIdentity: agentproto.ServerIdentity{
+			BinaryIdentity: agentproto.BinaryIdentity{Version: "dev"},
+		},
+		headlessRuntime: HeadlessRuntimeConfig{BinaryPath: binPath},
+	}
+	hubFP := app.localNodeBuildFingerprint()
+	if hubFP != edgeID.BuildFingerprint {
+		t.Fatalf("hubFP = %q, want edgeFP %q", hubFP, edgeID.BuildFingerprint)
+	}
+
+	compat, reason := computeNodeCompatibility(team.NodeRecord{
+		ID:               "linux-edge",
+		OS:               runtime.GOOS,
+		Arch:             runtime.GOARCH,
+		ProtocolVersion:  nodehub.ProtocolVersion,
+		AgentVersion:     "dev",
+		BuildFingerprint: edgeID.BuildFingerprint,
+	}, "dev", hubFP, nodehub.ProtocolVersion)
+	if compat != team.NodeCompatibilityCompatible {
+		t.Fatalf("compat = %q (%q), want compatible", compat, reason)
 	}
 }
