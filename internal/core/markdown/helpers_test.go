@@ -336,3 +336,40 @@ func TestUnwrapSingleCodeSpan(t *testing.T) {
 		}
 	}
 }
+
+func TestIsClosingFenceAndSplitFenceSegmentsStrictClosing(t *testing.T) {
+	cases := []struct {
+		line string
+		char byte
+		len  int
+		want bool
+	}{
+		{"```\n", '`', 3, true},
+		{"   ```   \r\n", '`', 3, true},
+		{"````\n", '`', 3, true},
+		{"```go\n", '`', 3, false},
+		{"``` text\n", '`', 3, false},
+		{"``\n", '`', 3, false},
+		{"~~~\n", '`', 3, false},
+	}
+	for _, tc := range cases {
+		if got := IsClosingFence(tc.line, tc.char, tc.len); got != tc.want {
+			t.Errorf("IsClosingFence(%q, %q, %d) = %v, want %v", tc.line, tc.char, tc.len, got, tc.want)
+		}
+	}
+
+	source := "before\n````markdown\n```go\nfunc main() {}\n```\n````\n[a](file:///tmp/x.go)\n"
+	segments := SplitFenceSegments(source)
+	if len(segments) != 3 {
+		t.Fatalf("expected 3 segments (before, single fenced block, after), got %d: %#v", len(segments), segments)
+	}
+	if segments[0].Fenced || !segments[1].Fenced || segments[2].Fenced {
+		t.Fatalf("unexpected fence flags: %#v", segments)
+	}
+
+	nestedWithInnerInfo := "```\n```go\nhello\n``` text\n```\nafter"
+	nestedSegments := SplitFenceSegments(nestedWithInnerInfo)
+	if len(nestedSegments) != 2 || !nestedSegments[0].Fenced || nestedSegments[1].Fenced {
+		t.Fatalf("inner info/text fences must not prematurely close fence: %#v", nestedSegments)
+	}
+}

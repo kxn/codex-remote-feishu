@@ -50,7 +50,7 @@ func SplitFenceSegments(text string) []FenceSegment {
 			fenceLen = count
 		case inFence:
 			current.WriteString(line)
-			if ok && char == fenceChar && count >= fenceLen {
+			if IsClosingFence(line, fenceChar, fenceLen) {
 				flush(true)
 				inFence = false
 				fenceChar = 0
@@ -84,6 +84,17 @@ func FenceMarker(line string) (byte, int, bool) {
 		}
 	}
 	return 0, 0, false
+}
+
+// IsClosingFence reports whether line closes a fence with the given character
+// and minimum length. A closing fence may only be followed by whitespace.
+func IsClosingFence(line string, fenceChar byte, fenceLen int) bool {
+	char, count, ok := FenceMarker(line)
+	if !ok || char != fenceChar || count < fenceLen {
+		return false
+	}
+	trimmed := strings.TrimLeft(line, " \t")
+	return strings.Trim(trimmed[count:], " \t\r\n") == ""
 }
 
 // ConsecutiveByteRun counts how many consecutive bytes starting at position

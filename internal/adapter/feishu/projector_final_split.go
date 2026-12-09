@@ -91,7 +91,7 @@ func consumeFinalReplyChunk(units []string, title, subtitle, themeKey string, el
 			return chunk, rest
 		}
 		exploded := explodeFinalReplyUnit(queue[0])
-		if len(exploded) == 1 && exploded[0] == queue[0] {
+		if !explodedUnitsShrink(exploded, len(queue[0])) {
 			prefix, suffix := splitFinalReplyUnitRunes(queue[0])
 			if prefix == "" {
 				return "", nil
@@ -102,6 +102,18 @@ func consumeFinalReplyChunk(units []string, title, subtitle, themeKey string, el
 		queue = append(exploded, queue[1:]...)
 	}
 	return "", nil
+}
+
+func explodedUnitsShrink(parts []string, originalLen int) bool {
+	if len(parts) <= 1 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) >= originalLen {
+			return false
+		}
+	}
+	return true
 }
 
 func packFinalReplyUnits(units []string, title, subtitle, themeKey string, elements []map[string]any) (string, []string, bool) {
@@ -207,26 +219,35 @@ func explodeFencedFinalReplyUnit(unit string) []string {
 	open := lines[0]
 	closeLine := lines[len(lines)-1]
 	openChar, openCount, openOK := markdown.FenceMarker(open)
-	closeChar, closeCount, closeOK := markdown.FenceMarker(closeLine)
-	if !openOK || !closeOK || openChar != closeChar || closeCount < openCount {
+	if !openOK || !markdown.IsClosingFence(closeLine, openChar, openCount) {
 		return nil
 	}
 	inner := lines[1 : len(lines)-1]
+	var first, second string
 	if len(inner) >= 2 {
 		mid := len(inner) / 2
-		return []string{
-			open + strings.Join(inner[:mid], "") + closeLine,
-			open + strings.Join(inner[mid:], "") + closeLine,
+		first = open + strings.Join(inner[:mid], "") + closeLine
+		second = open + strings.Join(inner[mid:], "") + closeLine
+	} else {
+		prefix, suffix := splitFinalReplyUnitRunes(inner[0])
+		if prefix == "" || suffix == "" {
+			return nil
 		}
+		first = open + prefix
+		if !strings.HasSuffix(first, "\n") {
+			first += "\n"
+		}
+		first += closeLine
+		second = open + suffix
+		if !strings.HasSuffix(second, "\n") {
+			second += "\n"
+		}
+		second += closeLine
 	}
-	prefix, suffix := splitFinalReplyUnitRunes(inner[0])
-	if prefix == "" || suffix == "" {
+	if len(first) >= len(unit) || len(second) >= len(unit) {
 		return nil
 	}
-	return []string{
-		open + prefix + closeLine,
-		open + suffix + closeLine,
-	}
+	return []string{first, second}
 }
 
 func splitPreservingDoubleNewlines(text string) []string {
@@ -256,6 +277,9 @@ func splitPreservingLines(text string) []string {
 		return nil
 	}
 	parts := strings.SplitAfter(text, "\n")
+	if len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
 	if len(parts) <= 1 {
 		return nil
 	}
