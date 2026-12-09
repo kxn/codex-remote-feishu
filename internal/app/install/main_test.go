@@ -9,6 +9,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/editor"
 	"github.com/kxn/codex-remote-feishu/internal/app/installshim"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 )
 
 func TestMain(m *testing.M) {
@@ -39,6 +40,8 @@ func TestMain(m *testing.M) {
 	setenvOrExit("XDG_CONFIG_HOME", configHome)
 	setenvOrExit("XDG_DATA_HOME", dataHome)
 	setenvOrExit("XDG_STATE_HOME", stateHome)
+	setenvOrExit(config.UnifiedConfigEnvPath, "")
+	setenvOrExit("CODEX_HOME", "")
 	setenvOrExit(repoRootEnvVar, repoRoot)
 
 	originalHome := serviceUserHomeDir

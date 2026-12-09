@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 	setenvOrExit("XDG_CONFIG_HOME", configHome)
 	setenvOrExit("XDG_DATA_HOME", dataHome)
 	setenvOrExit("XDG_STATE_HOME", stateHome)
+	// Explicit config/home overrides take precedence over the isolated TestMain dirs.
+	setenvOrExit(config.UnifiedConfigEnvPath, "")
+	setenvOrExit("CODEX_HOME", "")
 	setenvOrExit("CODEX_REMOTE_REPO_ROOT", repoRoot)
 
 	// Mirror the main-process registration in launcher.Main.

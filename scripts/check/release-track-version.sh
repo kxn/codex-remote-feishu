@@ -12,6 +12,13 @@ trap cleanup EXIT
 
 repo_dir="${work_dir}/repo"
 mkdir -p "${repo_dir}"
+
+# Hooks export repository-local Git settings; cd alone does not isolate writes.
+while IFS= read -r name; do
+  unset "${name}"
+done < <(git rev-parse --local-env-vars)
+# Older Git versions may omit this config-file override from the list above.
+unset GIT_CONFIG
 cd "${repo_dir}"
 
 git init -q

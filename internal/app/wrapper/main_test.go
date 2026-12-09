@@ -38,6 +38,8 @@ func TestMain(m *testing.M) {
 	setenvOrExit("XDG_CONFIG_HOME", configHome)
 	setenvOrExit("XDG_DATA_HOME", dataHome)
 	setenvOrExit("XDG_STATE_HOME", stateHome)
+	setenvOrExit(config.UnifiedConfigEnvPath, "")
+	setenvOrExit("CODEX_HOME", "")
 
 	restoreShellLookup := config.SetUserShellEnvLookupForTest(func([]string, string) (string, error) {
 		return "", os.ErrNotExist

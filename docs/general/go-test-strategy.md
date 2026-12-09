@@ -1,8 +1,8 @@
 # Go 测试策略
 
 > Type: `general`
-> Updated: `2026-04-06`
-> Summary: 迁移到 `docs/general` 并统一文档元信息头，测试策略内容未做实质改动。
+> Updated: `2026-12-09`
+> Summary: 明确 daemon/install/wrapper 测试清理继承的配置路径与 CODEX_HOME，保护测试环境外的在用配置文件。
 
 ## 1. 目标
 
@@ -120,6 +120,12 @@
 ```bash
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy go test ./...
 ```
+
+### 4.1 配置路径隔离
+
+`CODEX_REMOTE_CONFIG` 与 `CODEX_HOME` 的优先级高于 `HOME` / `XDG_*` 默认路径，单独替换 `HOME` 不足以隔离从运行中服务继承的配置或 Codex 状态目录。`daemon`、`install`、`wrapper` 的 `TestMain` 在执行测试前清空这两个变量，并将 `HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME` 设为临时目录；测试内部仍可用 `t.Setenv` 指向 `t.TempDir()` 下的临时路径。
+
+`TestDaemonTestEnvironmentIsolatesInheritedConfig` 通过子进程重新进入 `TestMain` 并执行管理页初始化与配置迁移，验证父环境传入的外部配置文件不会被修改或创建。
 
 ## 5. 除了单元测试还应该做什么
 
