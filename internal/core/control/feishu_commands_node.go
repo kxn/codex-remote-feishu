@@ -14,8 +14,8 @@ func nodeCommandSpec() feishuCommandSpec {
 			ArgumentFormHint: "local",
 			ArgumentFormNote: "选择本机 (`local`) 或已配对的远端执行节点 ID。",
 			ArgumentSubmit:   "切换",
-			Description:      "查看当前单聊目标执行节点，或在空闲时切换到本机/其他在线执行节点。",
-			Examples:         []string{"/node", "/node local", "/node mac-01"},
+			Description:      "查看当前单聊目标执行节点，切换到本机/其他执行节点，或通过 `/node upgrade [节点ID] [--force]` 升级远端节点。",
+			Examples:         []string{"/node", "/node local", "/node mac-01", "/node upgrade"},
 			ShowInHelp:       true,
 			ShowInMenu:       true,
 		},
@@ -45,7 +45,7 @@ func nodePageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPageV
 	if !commandCatalogFormOptionExists(view.FormOptions, defaultValue) {
 		defaultValue = ""
 	}
-	return commandConfigPageView(def, view, bodySections, noticeSections, []CommandCatalogSection{{
+	sections := []CommandCatalogSection{{
 		Title: "切换执行节点",
 		Entries: []CommandCatalogEntry{{
 			Form: &CommandCatalogForm{
@@ -63,5 +63,19 @@ func nodePageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPageV
 				},
 			},
 		}},
-	}})
+	}}
+	if defaultValue != "" && defaultValue != "node:local" {
+		sections = append(sections, CommandCatalogSection{
+			Title: "远端节点维护",
+			Entries: []CommandCatalogEntry{{
+				Buttons: []CommandCatalogButton{{
+					Label:       "升级当前节点",
+					Kind:        CommandCatalogButtonAction,
+					CommandText: "/node upgrade " + defaultValue,
+					Style:       "default",
+				}},
+			}},
+		})
+	}
+	return commandConfigPageView(def, view, bodySections, noticeSections, sections)
 }

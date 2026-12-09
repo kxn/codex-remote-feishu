@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
 func newTestNodeOTAMux(app *App) *http.ServeMux {
@@ -77,6 +78,9 @@ func TestAdminNodeSelfUpgradeValidationBusyAndForceSuccess(t *testing.T) {
 	offlineRec := doMuxRequest(mux, http.MethodPost, "/api/admin/nodes/ota-node-1/self-upgrade", `{}`)
 	if offlineRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 for offline node, got %d (%s)", offlineRec.Code, offlineRec.Body.String())
+	}
+	if !strings.Contains(offlineRec.Body.String(), "manualCommand") {
+		t.Fatalf("expected offline self-upgrade response to include manualCommand details, got %s", offlineRec.Body.String())
 	}
 
 	// 4. Connect WS node and verify busy -> 409 and force -> 200.
@@ -219,5 +223,94 @@ func TestAdminNodeSelfUpgradeValidationBusyAndForceSuccess(t *testing.T) {
 	crossRec := doMuxRequest(mux, http.MethodPost, "/api/admin/nodes/ota-cross-dev/self-upgrade", `{}`)
 	if crossRec.Code != http.StatusNotFound || !strings.Contains(crossRec.Body.String(), "cross_os_binary_unavailable") {
 		t.Fatalf("expected 404 cross_os_binary_unavailable, got %d (%s)", crossRec.Code, crossRec.Body.String())
+	}
+
+	// 6. Legacy Protocol v1 node returning UNKNOWN_METHOD yields HTTP 200 requiresManual=true + one-line command,
+	//    and DaemonCommandNodeSelfUpgrade renders Feishu cards for busy/accepted/manual outcomes.
+	if _, err := tr.Store.UpsertNode(context.Background(), team.NodeRecord{
+		ID:              "ota-legacy-v1",
+		DisplayName:     "Legacy V1",
+		OS:              runtime.GOOS,
+		Arch:            runtime.GOARCH,
+		ProtocolVersion: 1,
+		SecretHash:      nodehub.HashNodeSecret(nodeSecret),
+		Status:          team.NodeOnline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacyConn, _, err := websocket.DefaultDialer.Dial(wsURL, func() http.Header {
+		h := http.Header{}
+		h.Set(nodehub.HeaderNodeID, "ota-legacy-v1")
+		h.Set(nodehub.HeaderAuthorization, "Bearer "+nodeSecret)
+		return h
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacyConn.Close()
+	regLegacy, _ := nodehub.NewEnvelope(nodehub.EnvelopeReq, "reg-legacy", nodehub.MethodNodeRegister, "ota-legacy-v1", nodehub.RegisterPayload{
+		OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: "legacy-host", AgentVersion: "dev", ProtocolVersion: 1,
+	}, nil)
+	_ = legacyConn.WriteJSON(regLegacy)
+	var regLegacyAck nodehub.Envelope
+	_ = legacyConn.ReadJSON(&regLegacyAck)
+	go func() {
+		for {
+			var in nodehub.Envelope
+			if rErr := legacyConn.ReadJSON(&in); rErr != nil {
+				return
+			}
+			if in.Type == nodehub.EnvelopeReq && in.Method == nodehub.MethodNodeSelfUpgrade {
+				reply, _ := nodehub.NewEnvelope(nodehub.EnvelopeResp, in.ID, in.Method, "ota-legacy-v1", nil, &nodehub.RPCError{
+					Code:    "UNKNOWN_METHOD",
+					Message: "unknown method node.self_upgrade",
+				})
+				_ = legacyConn.WriteJSON(reply)
+			}
+		}
+	}()
+
+	legacyRec := doMuxRequest(mux, http.MethodPost, "/api/admin/nodes/ota-legacy-v1/self-upgrade", `{}`)
+	if legacyRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 requiresManual for legacy v1, got %d (%s)", legacyRec.Code, legacyRec.Body.String())
+	}
+	var legacyResp adminNodeSelfUpgradeResponse
+	if err := json.Unmarshal(legacyRec.Body.Bytes(), &legacyResp); err != nil {
+		t.Fatal(err)
+	}
+	if legacyResp.Accepted || !legacyResp.RequiresManual || !strings.Contains(legacyResp.ManualCommand, "curl ") {
+		t.Fatalf("expected requiresManual=true with curl command, got %+v", legacyResp)
+	}
+
+	// Daemon command for Feishu: legacy -> manual command card; busy -> force button; force=true -> accepted notice.
+	app.mu.Lock()
+	legacyEvs := app.handleNodeSelfUpgradeDaemonCommandLocked(control.DaemonCommand{
+		Kind:             control.DaemonCommandNodeSelfUpgrade,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "feishu:gw-1:user:ou_1",
+		NodeID:           "ota-legacy-v1",
+	})
+	busyEvs := app.handleNodeSelfUpgradeDaemonCommandLocked(control.DaemonCommand{
+		Kind:             control.DaemonCommandNodeSelfUpgrade,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "feishu:gw-1:user:ou_1",
+		NodeID:           "ota-node-1",
+	})
+	forceEvs := app.handleNodeSelfUpgradeDaemonCommandLocked(control.DaemonCommand{
+		Kind:             control.DaemonCommandNodeSelfUpgrade,
+		GatewayID:        "gw-1",
+		SurfaceSessionID: "feishu:gw-1:user:ou_1",
+		NodeID:           "ota-node-1",
+		Force:            true,
+	})
+	app.mu.Unlock()
+	if len(legacyEvs) != 1 || legacyEvs[0].Notice == nil || legacyEvs[0].Notice.Code != "node_self_upgrade_manual_required" || !strings.Contains(legacyEvs[0].Notice.Text, "curl ") {
+		t.Fatalf("expected manual upgrade notice for legacy node, got %+v", legacyEvs)
+	}
+	if len(busyEvs) != 1 || busyEvs[0].Notice == nil || busyEvs[0].Notice.Code != "node_self_upgrade_busy" || len(busyEvs[0].Notice.ActionButtons) != 1 || busyEvs[0].Notice.ActionButtons[0].CommandText != "/node upgrade ota-node-1 --force" {
+		t.Fatalf("expected busy notice with --force button, got %+v", busyEvs)
+	}
+	if len(forceEvs) != 1 || forceEvs[0].Notice == nil || forceEvs[0].Notice.Code != "node_self_upgrade_accepted" {
+		t.Fatalf("expected accepted notice on force upgrade, got %+v", forceEvs)
 	}
 }

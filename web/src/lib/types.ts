@@ -1124,8 +1124,12 @@ export interface NodeOnboardingSessionResponse {
 
 export interface NodeSelfUpgradeResponse {
   accepted: boolean;
+  requiresManual?: boolean;
   targetVersion?: string;
   message?: string;
+  manualCommand?: string;
+  manualCommandOS?: string;
+  hubBaseURL?: string;
 }
 
 export interface SingleChatDefaultsResponse {

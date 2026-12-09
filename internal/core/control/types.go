@@ -688,6 +688,7 @@ const (
 	DaemonCommandGitWorkspaceImportCancel   DaemonCommandKind = "workspace.git_import.cancel"
 	DaemonCommandGitWorkspaceWorktreeCreate DaemonCommandKind = "workspace.git_worktree.create"
 	DaemonCommandGitWorkspaceWorktreeCancel DaemonCommandKind = "workspace.git_worktree.cancel"
+	DaemonCommandNodeSelfUpgrade            DaemonCommandKind = "node.self_upgrade"
 )
 
 type DaemonCommand struct {
@@ -726,6 +727,7 @@ type DaemonCommand struct {
 	BranchName                   string
 	DirectoryName                string
 	NodeID                       string
+	Force                        bool
 	RemoteModelSource            string
 	RemoteLocalProfileName       string
 	RemoteHubProviderID          string

@@ -55,7 +55,7 @@ func TestInstallAndUninstallNodeServiceLinuxIsolated(t *testing.T) {
 	if !strings.Contains(string(raw), `"node" "run"`) || !strings.Contains(string(raw), `"--config"`) {
 		t.Fatalf("unexpected unit content:\n%s", raw)
 	}
-	if len(calls) != 2 || calls[1] != "enable --now codex-remote-node.service" {
+	if len(calls) != 3 || calls[1] != "enable codex-remote-node.service" || calls[2] != "restart codex-remote-node.service" {
 		t.Fatalf("unexpected systemctl calls: %v", calls)
 	}
 

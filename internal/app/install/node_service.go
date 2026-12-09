@@ -138,7 +138,10 @@ WantedBy=default.target
 		if _, err := systemctlUserRunner(ctx, "daemon-reload"); err != nil {
 			return NodeServiceResult{}, err
 		}
-		if _, err := systemctlUserRunner(ctx, "enable", "--now", NodeLinuxSystemdUnitName); err != nil {
+		if _, err := systemctlUserRunner(ctx, "enable", NodeLinuxSystemdUnitName); err != nil {
+			return NodeServiceResult{}, err
+		}
+		if _, err := systemctlUserRunner(ctx, "restart", NodeLinuxSystemdUnitName); err != nil {
 			return NodeServiceResult{}, err
 		}
 		return NodeServiceResult{Manager: ServiceManagerSystemdUser, UnitPath: unitPath, TaskName: NodeLinuxSystemdUnitName}, nil
@@ -220,6 +223,7 @@ WantedBy=default.target
 		if _, err := taskSchedulerPowerShellRunner(ctx, script); err != nil {
 			return NodeServiceResult{}, err
 		}
+		_, _ = taskSchedulerRunner(ctx, "/End", "/TN", NodeWindowsTaskName)
 		_, _ = taskSchedulerRunner(ctx, "/Run", "/TN", NodeWindowsTaskName)
 		return NodeServiceResult{Manager: ServiceManagerTaskSchedulerLogon, UnitPath: xmlPath, TaskName: NodeWindowsTaskName}, nil
 

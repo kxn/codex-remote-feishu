@@ -61,6 +61,7 @@ func TestBootstrapEndpointsRequireValidTokenAndRenderScripts(t *testing.T) {
 		"x-binary-sha256",
 		"node pair",
 		"node install",
+		"command -v codex-remote",
 		"node-linux-1",
 		sess.Token,
 	} {

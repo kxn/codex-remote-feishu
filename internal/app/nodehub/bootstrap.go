@@ -190,6 +190,15 @@ fi
 
 chmod 0755 "${BIN_TMP}"
 if [ -z "${INSTALL_DIR}" ]; then
+  EXISTING_BIN="$(command -v codex-remote 2>/dev/null || true)"
+  if [ -n "${EXISTING_BIN}" ]; then
+    EXISTING_DIR="$(dirname "${EXISTING_BIN}")"
+    if [ -d "${EXISTING_DIR}" ] && [ -w "${EXISTING_DIR}" ]; then
+      INSTALL_DIR="${EXISTING_DIR}"
+    fi
+  fi
+fi
+if [ -z "${INSTALL_DIR}" ]; then
   if [ -d "/usr/local/bin" ] && [ -w "/usr/local/bin" ]; then
     INSTALL_DIR="/usr/local/bin"
   else

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/core/workspaceimport"
 	"github.com/kxn/codex-remote-feishu/internal/feishuidentity"
@@ -636,4 +637,51 @@ func (s *Service) remoteTargetPickerNodeWarning(surface *state.SurfaceConsoleRec
 		return fmt.Sprintf("远端节点 %s (%s) 当前处于离线状态，暂时无法读取该节点上的工作区或会话列表。", nodeLabel, targetNodeID)
 	}
 	return ""
+}
+
+func (s *Service) handleNodeUpgradeSubcommand(surface *state.SurfaceConsoleRecord, action control.Action, args []string) []eventcontract.Event {
+	var rawTarget string
+	force := false
+	for _, arg := range args {
+		trimmed := strings.TrimSpace(arg)
+		if trimmed == "" {
+			continue
+		}
+		if strings.EqualFold(trimmed, "--force") || strings.EqualFold(trimmed, "-f") || strings.EqualFold(trimmed, "force") {
+			force = true
+			continue
+		}
+		if rawTarget == "" {
+			rawTarget = trimmed
+		}
+	}
+	if rawTarget == "" {
+		rawTarget = s.surfaceTargetNodeID(surface)
+	}
+	targetNodeID := state.NormalizeBotNodeID(rawTarget)
+	if s.nodeCatalog != nil {
+		if info, ok := s.resolveTargetNodeForCommand(rawTarget); ok {
+			targetNodeID = state.NormalizeBotNodeID(info.ID)
+		} else if targetNodeID != "node:local" {
+			return notice(surface, "node_not_found", fmt.Sprintf("找不到执行节点「%s」。请发送 `/node` 查看可用节点列表。", rawTarget))
+		}
+	}
+	if targetNodeID == "" || targetNodeID == "node:local" {
+		return notice(surface, "node_upgrade_local_unsupported", "本机节点请使用 `/upgrade` 执行升级；远端节点请指定节点 ID，例如 `/node upgrade linux-deepl2`。")
+	}
+	return []eventcontract.Event{{
+		Kind:             eventcontract.KindDaemonCommand,
+		GatewayID:        surface.GatewayID,
+		SurfaceSessionID: surface.SurfaceSessionID,
+		SourceMessageID:  action.MessageID,
+		DaemonCommand: &control.DaemonCommand{
+			Kind:             control.DaemonCommandNodeSelfUpgrade,
+			GatewayID:        surface.GatewayID,
+			SurfaceSessionID: surface.SurfaceSessionID,
+			ActorUserID:      action.ActorUserID,
+			SourceMessageID:  action.MessageID,
+			NodeID:           targetNodeID,
+			Force:            force,
+		},
+	}}
 }

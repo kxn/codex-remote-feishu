@@ -450,7 +450,7 @@ func TestIncompatibleNodeWarningsBlocksAndEmptyPickerMessages(t *testing.T) {
 		t.Fatalf("expected version incompatibility notice on /node, got %+v", nodeEvents)
 	}
 
-	// 2. Dispatch, sendfile (when workspace claimed), open_path_picker, and workspace_new_dir all block with remote_node_incompatible and /node local button.
+	// 2. Dispatch, sendfile (when workspace claimed), open_path_picker, and workspace_new_dir all block with remote_node_incompatible + upgrade & local buttons.
 	surface.ClaimedWorkspaceKey = state.FormatRemoteWorkspaceKey("edge-v1", "/home/demo/repo")
 	for _, kind := range []control.ActionKind{
 		control.ActionTextMessage,
@@ -469,18 +469,43 @@ func TestIncompatibleNodeWarningsBlocksAndEmptyPickerMessages(t *testing.T) {
 		if len(evs) != 1 || evs[0].Notice == nil || evs[0].Notice.Code != "remote_node_incompatible" {
 			t.Fatalf("action %s: expected remote_node_incompatible notice, got %+v", kind, evs)
 		}
-		if len(evs[0].Notice.ActionButtons) != 1 || evs[0].Notice.ActionButtons[0].CommandText != "/node local" {
-			t.Fatalf("action %s: expected /node local quick button for flexible bot, got %+v", kind, evs[0].Notice.ActionButtons)
+		btns := evs[0].Notice.ActionButtons
+		if len(btns) != 2 || btns[0].CommandText != "/node upgrade edge-v1" || btns[1].CommandText != "/node local" {
+			t.Fatalf("action %s: expected [/node upgrade edge-v1, /node local] buttons for flexible bot, got %+v", kind, btns)
 		}
 	}
 
-	// Pinned bot omits quick switch button.
+	// Pinned bot keeps /node upgrade button and omits /node local button.
 	rec := svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("gw-compat")]
 	rec.NodeLockMode = state.BotNodeLockModePinned
 	svc.root.BotCapabilitySettings[state.BotCapabilitySettingsKey("gw-compat")] = rec
 	pinned := svc.checkRemoteNodeAvailableForDispatch(surface)
-	if len(pinned) != 1 || pinned[0].Notice == nil || len(pinned[0].Notice.ActionButtons) != 0 {
-		t.Fatalf("expected pinned bot to omit /node local button, got %+v", pinned)
+	if len(pinned) != 1 || pinned[0].Notice == nil || len(pinned[0].Notice.ActionButtons) != 1 || pinned[0].Notice.ActionButtons[0].CommandText != "/node upgrade edge-v1" {
+		t.Fatalf("expected pinned bot to have only /node upgrade button, got %+v", pinned)
+	}
+
+	// /node upgrade works even when pinned, accepts --force, and rejects local.
+	upgEv := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "gw-compat",
+		SurfaceSessionID: surface.SurfaceSessionID,
+		ChatID:           "ou_1",
+		ActorUserID:      "ou_1",
+		Text:             "/node upgrade --force",
+	})
+	if len(upgEv) != 1 || upgEv[0].DaemonCommand == nil || upgEv[0].DaemonCommand.Kind != control.DaemonCommandNodeSelfUpgrade || upgEv[0].DaemonCommand.NodeID != "edge-v1" || !upgEv[0].DaemonCommand.Force {
+		t.Fatalf("expected DaemonCommandNodeSelfUpgrade with Force=true, got %+v", upgEv)
+	}
+	localUpgEv := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionNodeCommand,
+		GatewayID:        "gw-compat",
+		SurfaceSessionID: surface.SurfaceSessionID,
+		ChatID:           "ou_1",
+		ActorUserID:      "ou_1",
+		Text:             "/node upgrade local",
+	})
+	if len(localUpgEv) != 1 || localUpgEv[0].Notice == nil || localUpgEv[0].Notice.Code != "node_upgrade_local_unsupported" {
+		t.Fatalf("expected /node upgrade local rejection, got %+v", localUpgEv)
 	}
 
 	// 3. /list on incompatible node explains incompatibility both when workspace list is non-empty and when empty.

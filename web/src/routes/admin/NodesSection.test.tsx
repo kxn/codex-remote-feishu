@@ -312,4 +312,64 @@ describe("NodesSection", () => {
     expect(JSON.parse(String(upgradeCalls[0]?.init?.body))).toEqual({ force: false });
     expect(JSON.parse(String(upgradeCalls[1]?.init?.body))).toEqual({ force: true });
   });
+
+  it("shows copyable one-line manual upgrade command when legacy v1 node returns requiresManual", async () => {
+    const user = userEvent.setup();
+    installMockFetch({
+      "/api/admin/node-hub": {
+        body: {
+          settings: {
+            enabled: true,
+            bindHost: "0.0.0.0",
+            port: 9580,
+            allowedCIDRs: [],
+          },
+        },
+      },
+      "/api/admin/nodes": {
+        body: {
+          nodeHubEnabled: true,
+          hubVersion: "v1.8.0",
+          nodes: [
+            {
+              id: "linux-v1",
+              displayName: "Legacy Linux",
+              isLocal: false,
+              os: "linux",
+              arch: "amd64",
+              agentVersion: "dev",
+              protocolVersion: 1,
+              compatibility: "incompatible",
+              compatibilityReason: "node protocol v1 is below minimum v2",
+              status: "online",
+              online: true,
+            },
+          ],
+        },
+      },
+      "/api/admin/nodes/linux-v1/self-upgrade": () => ({
+        body: {
+          accepted: false,
+          requiresManual: true,
+          targetVersion: "v1.8.0",
+          manualCommand: 'curl -fsSL "http://10.10.10.9:9580/api/node/v1/bootstrap.sh?token=tok1" | sh',
+          manualCommandOS: "linux",
+          message: "该节点当前运行旧版协议，请先执行一次手动升级命令。",
+        },
+      }),
+    });
+
+    render(<NodesSection />);
+
+    const card = await screen.findByRole("article", { name: "节点 Legacy Linux" });
+    await user.click(within(card).getByRole("button", { name: "OTA 升级" }));
+    await user.click(within(card).getByRole("button", { name: "开始 OTA 升级" }));
+
+    expect(
+      await within(card).findByText(/curl -fsSL "http:\/\/10\.10\.10\.9:9580\/api\/node\/v1\/bootstrap\.sh\?token=tok1" \| sh/),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: "复制升级命令" }),
+    ).toBeInTheDocument();
+  });
 });

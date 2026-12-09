@@ -63,6 +63,8 @@ func (a *App) handleDaemonCommandLocked(command control.DaemonCommand) []eventco
 		return a.handleGitWorkspaceWorktreeCreateCommandLocked(command)
 	case control.DaemonCommandGitWorkspaceWorktreeCancel:
 		return a.handleGitWorkspaceWorktreeCancelCommandLocked(command)
+	case control.DaemonCommandNodeSelfUpgrade:
+		return a.handleNodeSelfUpgradeDaemonCommandLocked(command)
 	default:
 		return nil
 	}

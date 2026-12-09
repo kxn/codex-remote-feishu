@@ -288,8 +288,14 @@ func (s *Service) nodeCommandOptions() []control.CommandCatalogFormFieldOption {
 		if !n.Online {
 			stateText = "离线"
 		}
+		compatText := ""
+		if isNodeIncompatibleStatus(n.CompatibilityStatus) {
+			compatText = " · 版本不兼容"
+		} else if strings.EqualFold(strings.TrimSpace(n.CompatibilityStatus), "update_recommended") {
+			compatText = " · 建议升级"
+		}
 		backendsText := s.formatNodeBackendsShort(n)
-		fullLabel := fmt.Sprintf("%s (%s) · %s", label, nid, stateText)
+		fullLabel := fmt.Sprintf("%s (%s) · %s%s", label, nid, stateText, compatText)
 		if backendsText != "" {
 			fullLabel += " [" + backendsText + "]"
 		}
@@ -370,6 +376,9 @@ func (s *Service) handleNodeCommand(surface *state.SurfaceConsoleRecord, action 
 	parts := strings.Fields(strings.TrimSpace(action.Text))
 	if len(parts) <= 1 {
 		return s.openConfigCommandPageForAction(surface, action)
+	}
+	if strings.EqualFold(parts[1], "upgrade") {
+		return s.handleNodeUpgradeSubcommand(surface, action, parts[2:])
 	}
 	if s.surfaceNodeLockMode(surface) == state.BotNodeLockModePinned {
 		msg := "当前机器人已在管理后台锁定节点（pinned），不能通过飞书 /node 切换。请到管理后台解除锁定或直接更改。"
@@ -498,7 +507,7 @@ func (s *Service) handleNodeCommand(surface *state.SurfaceConsoleRecord, action 
 		notes = append(notes, "提示：该节点当前处于离线状态，恢复在线后即可发送消息。")
 	} else if isNodeIncompatibleStatus(targetNode.CompatibilityStatus) {
 		reason := xutil.FirstNonEmpty(strings.TrimSpace(targetNode.CompatibilityReason), "协议版本不兼容")
-		notes = append(notes, fmt.Sprintf("提示：该节点当前版本与 Hub 不兼容（%s），无法读取工作区/会话或执行消息。请先在管理页「执行节点」中升级该节点，或切回其他节点。", reason))
+		notes = append(notes, fmt.Sprintf("提示：该节点当前版本与 Hub 不兼容（%s），无法读取工作区/会话或执行消息。请运行 `/node upgrade %s` 或在管理页「执行节点」中升级该节点。", reason, targetNodeID))
 	}
 	if autoSwitchedNote != "" {
 		notes = append(notes, autoSwitchedNote)
@@ -516,6 +525,22 @@ func (s *Service) handleNodeCommand(surface *state.SurfaceConsoleRecord, action 
 			StatusKind: "success",
 			StatusText: statusText,
 		}, events...)
+	}
+	if isNodeIncompatibleStatus(targetNode.CompatibilityStatus) && surfaceFeishuRoomID(surface) == "" {
+		return append(events, eventcontract.Event{
+			Kind:             eventcontract.KindNotice,
+			SurfaceSessionID: surface.SurfaceSessionID,
+			Notice: &control.Notice{
+				Code: "node_switched",
+				Text: statusText,
+				ActionButtons: []control.CommandCatalogButton{{
+					Label:       "立即升级该节点",
+					Kind:        control.CommandCatalogButtonAction,
+					CommandText: "/node upgrade " + targetNodeID,
+					Style:       "primary",
+				}},
+			},
+		})
 	}
 	return append(events, notice(surface, "node_switched", statusText)...)
 }
@@ -698,17 +723,29 @@ func (s *Service) checkRemoteNodeAvailableForDispatch(surface *state.SurfaceCons
 		code = "remote_node_incompatible"
 		title = "远端执行节点版本不兼容"
 		reason := xutil.FirstNonEmpty(strings.TrimSpace(info.CompatibilityReason), "节点版本与 Hub 不兼容，仅允许升级维护。")
-		text = fmt.Sprintf("目标执行节点 %s (%s) 当前版本不兼容：%s\n请先在管理页「执行节点」中升级该节点后再试。", nodeLabel, targetNodeID, reason)
+		text = fmt.Sprintf("目标执行节点 %s (%s) 当前版本不兼容：%s\n请运行 `/node upgrade %s` 或在管理页「执行节点」中升级该节点。", nodeLabel, targetNodeID, reason, targetNodeID)
 	}
 	var buttons []control.CommandCatalogButton
+	if incompatible && surfaceFeishuRoomID(surface) == "" {
+		buttons = append(buttons, control.CommandCatalogButton{
+			Label:       "立即升级该节点",
+			Kind:        control.CommandCatalogButtonAction,
+			CommandText: "/node upgrade " + targetNodeID,
+			Style:       "primary",
+		})
+	}
 	if s.surfaceNodeLockMode(surface) == state.BotNodeLockModeFlexible && surfaceFeishuRoomID(surface) == "" {
 		text += "\n你可以点击下方按钮切换回本机节点继续使用。"
-		buttons = []control.CommandCatalogButton{{
+		style := "primary"
+		if incompatible {
+			style = "default"
+		}
+		buttons = append(buttons, control.CommandCatalogButton{
 			Label:       "切回本机节点",
 			Kind:        control.CommandCatalogButtonAction,
 			CommandText: "/node local",
-			Style:       "primary",
-		}}
+			Style:       style,
+		})
 	}
 	return []eventcontract.Event{{
 		Kind:             eventcontract.KindNotice,
