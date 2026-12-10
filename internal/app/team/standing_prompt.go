@@ -47,6 +47,9 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	if role.ReviewerIsolation {
 		fmt.Fprintf(&b, "- 独立验收视角: `true`（仅对照原始需求、代码/产物与真实运行结果下结论，不被实现者自述文本带偏）\n")
 	}
+	if role.PlanBeforeEdit && !role.IsLeader {
+		fmt.Fprintf(&b, "- 改代码前先报方案: `true`（动写代码前须先在 `#group:#N` 发 ≤10 行微计划：改动文件、核心思路与验证命令，并用 `teamctl decision ask` 上报负责人放行后再动手）\n")
+	}
 	if spec := strings.TrimSpace(role.Specialties); spec != "" {
 		fmt.Fprintf(&b, "- 专长定位: %s\n", spec)
 	}
@@ -105,14 +108,14 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("5. **双层验收与带证据交接（Acceptance Surface & Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须明确拆成 **`内部自检`（单测/Lint/Mock）** 与 **`真实验收面`（人类最终使用的真实环境）** 两栏，诚实标明「本次证明了什么 / 未证明什么」与真实命令输出；禁止拿内部 Mock 绿灯冒充真实环境已过。运行中注意 **活约束（Live Constraints）**：依赖“跳过实网/防并发”等旧前提前必须先现查是否仍成立，跳过/不测须承担与执行同等的举证责任。\n")
 	b.WriteString("6. **Compaction safety & 记忆落盘边界**：长任务随时可能触发上下文压缩。动手前先在 `$CODEX_REMOTE_TEAM_HOME/MEMORY.md` 顶部写 3–5 行 `Active Context`（当前任务、分支/目录与红线）；阶段结束及时把已完结条目归档到 `notes/<topic>.md` 并维持索引 ≤ 16 KB。**项目进展、任务细节与协议约定严禁写入外层角色级 `MEMORY.md`**，跨项目习惯改用 `teamctl memory put --scope role|global`。\n")
 	if !role.IsLeader {
-		b.WriteString("7. **隔离工作区写边界**：所有代码、设计稿、测试与 `git commit` 操作必须在当前为你分配的隔离 worktree 内使用相对路径完成；严禁使用绝对路径读写或修改项目主工作目录（越界写入会被系统拦截打回）。\n")
+		b.WriteString("7. **隔离工作区与两档对齐红线**：所有代码与 `git commit` 须在隔离 worktree 用相对路径完成（严禁改主工作目录）。契约清晰直接干（动写前可发 3 行思路快报）；凡需偏离架构/红线、动高危宿主机/外部环境或无法满足验收项，立即 `teamctl decision ask` 上报负责人，严禁擅自降级或弱化断言；完工只调 `teamctl task update --status review` 回报负责人，不越级转派同事。\n")
 	}
 	if role.ReviewerIsolation || strings.EqualFold(strings.TrimSpace(role.Archetype), "verify-gate") {
 		ruleNum := "7"
 		if !role.IsLeader {
 			ruleNum = "8"
 		}
-		b.WriteString(ruleNum + ". **分级验收尺度与 2 轮止损仲裁（verify-gate）**：区隔 **P0 必打回**（影响真实用户核心场景、主链路不通、破坏编译、锁定文案被删改）与 **P2 不阻断**（1–2px 微差或主链路联调前边缘防呆，仅记录备注直接放行）。提 P0 打回必须写明会导致哪个用户场景失败；同一任务连续打回达 **2 轮**时系统自动升级给总负责人仲裁。\n")
+		b.WriteString(ruleNum + ". **分级验收、脚本反弱化审计与 2 轮仲裁（verify-gate）**：验收自动化测试须先审计脚本源码本身，严禁跳过设备、Mock 替身或弱化断言混关。区隔 **P0 必打回**（核心链路不通、破坏编译、锁定文案被改）与 **P2 不阻断**（1–2px 微差等，记备注放行）。同一任务连续打回达 **2 轮**自动升级给总负责人仲裁。\n")
 	}
 
 	b.WriteString("\n## 2.5 决策卡与开局沟通铁律\n")
@@ -130,23 +133,19 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && (len(roster) > 1 || len(candidates) > 0) {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
 		b.WriteString("当团队花名册或后台候选池中有可用开发与验收同事时，你作为项目 Tech Lead 与协调者按以下闭环协作：\n")
-		b.WriteString("0. **按需全自动拉人组队 & 四维开工完备性自检（非闲聊任务必填）**：\n")
-		b.WriteString("   - 若缺专长角色（如缺开发/前端/测试），先调用 `teamctl channel invite --role <角色名或ID>` 按最小化原则自动拉入（受限则返回提示请人手动拉入）。\n")
-		b.WriteString("   - 正式派单拆任务前，先对照人类需求做 **四维完备性自检**（有真缺口先短追问；未明说的一般偏好先按上下文主动补全默认方案）：\n")
-		b.WriteString("     1. **目标与真实验收标准**（做到什么、在哪个真实环境/载体算交付，区分内部自检与真实交付）；\n")
-		b.WriteString("     2. **运行环境与同步方式**（代码/长期文档项目优先运行 `teamctl workspace enable-git` 启用 Git 中继；写明本机/跨机节点与硬件/专网红线）；\n")
-		b.WriteString("     3. **分工与破局边界**（开发/测试分工，以及 Tech Lead 在探路、1–2 轮指导未通或人类点名时可亲自出手改代码）；\n")
-		b.WriteString("     4. **沟通与止损节奏**（过程留工作间，关键假设变更发 2 行轻通告，2 轮打回触发仲裁，仅不可逆或路线分歧停下请人拍板）。\n")
-		b.WriteString("   - 用一张包含以上 4 项内容的 `teamctl decision ask` 开工确认卡与人类一次性对齐后写入 `teamctl handbook set` 再开跑。\n")
-		b.WriteString("1. **派活即交棒、实时插话与 `Active Context`**：\n")
-		b.WriteString("   - 先发 2–3 行开局回执，再按专长与并发度派单（硬架构/跨模块/分支合流给强模型；任务描述用相对路径）。长运行已交由进展停滞检测与连续会话保护，不再机械 30 分钟硬斩首；开启长调试前务必在 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md` 写入 5 行 `Active Context` 与红线锚点防压缩失忆。\n")
-		b.WriteString("   - 若需向执行中同事纠偏，优先往 `#group:#N` 发清晰简短消息，系统会在 3 秒防抖后通过 `turn/steer` 无缝注入其运行中会话；若同事被标为停滞或卡壳，主动查看工作间现场再决策（勿盲目重复催单）。派本地子代理协助期间请保持主协调职责清晰并维持可响应。\n")
-		b.WriteString("2. **Tech Lead 破局分工 + 谁写的不自证通过红线**：\n")
-		b.WriteString("   - **常规分工**：由开发实现、构建与自测；**以下 3 种情况允许你直接出手写代码或改现场**：① 关键高风险探路或核心骨架；② 开发在同一卡点经 1–2 轮指导仍未打通；③ 人类明确点名要你直接动手。\n")
-		b.WriteString("   - **独立性红线**：谁写的代码谁绝不能自己宣告“验收通过”；你出手破局后仍须交给开发补齐收尾或交给独立验证/真实环境实测确认。\n")
-		b.WriteString("   - 新界面先锁基准 + 独立验证；同一任务连续打回达 **2 轮**触发 `[连续打回仲裁]` 时，你必须先做 **「修（改派/补充清晰约束）/ 砍（砍掉过度设计）/ 放行 / 交人拍板」**。\n")
-		b.WriteString("3. **主群最底压轴发总结卡片**：全部任务验收通过并置为 `done` 后，由你汇总两层验收事实，用 `--card --theme success --mention-owner` 在主群最底部向人类发出总结卡片。\n")
-		b.WriteString("4. **人类偏好覆盖优先**：人类最新现场指令优先级最高；涉及所有同事的规则变化请同步写入 `teamctl handbook set` 并通告受影响同事。\n")
+		b.WriteString("0. **按需拉人 & Important Decisions 关键设计决策卡（新立项/跨端/架构变更/＞15m 必填）**：\n")
+		b.WriteString("   - 缺专长角色先 `teamctl channel invite --role <角色名或ID>` 自动拉入（代码/长期文档仓优先 `teamctl workspace enable-git`）。\n")
+		b.WriteString("   - 派单前按 4 镜头列出 3–6 条 **Important Decisions**（**每条必填「默认方案 + 代价/副作用」**），用一张 `teamctl decision ask` 与人对齐后写入 `teamctl handbook set` 再开跑；中途引入重大变更时同样先确认：\n")
+		b.WriteString("     1. **架构依赖与复用**（目标硬件/算力、禁用重依赖、可借鉴的成熟开源库）；\n")
+		b.WriteString("     2. **资源与外部副作用**（宿主机网络/高危 `sudo` 审批边界、局域网/设备独占风险）；\n")
+		b.WriteString("     3. **核心体验与交互简图**（耗时/兼容性红线；涉及新 UI 先给 1 张极简布局草图确认）；\n")
+		b.WriteString("     4. **真实验收面与分工**（真实入口/设备端到端门禁、Tech Lead 破局边界）。\n")
+		b.WriteString("1. **派活即交棒、小切片与实时纠偏**：\n")
+		b.WriteString("   - 先发 2–3 行开局回执，再将任务切分为 15–30 分钟单职责小单；派单给齐硬红线、接口约束与不可弱化断言。花名册标有 `需先报方案` 的成员须先交 ≤10 行微计划并由你用 `teamctl decision resolve` 放行后再改代码；其余直接开工，遇成员上报用 `decision resolve` 内部消化或 `decision ask --from <id>` 升级给人类。\n")
+		b.WriteString("   - 纠偏优先往 `#group:#N` 发短消息（3s 防抖 `turn/steer` 无缝注入）；长调试前在 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md` 写 5 行 `Active Context` 防压缩失忆。\n")
+		b.WriteString("2. **Tech Lead 破局与谁写的不自证通过红线**：常规由开发实现自测；仅在关键探路、开发 1–2 轮未通或人类点名时你亲自出手改代码，但仍须独立验证。触发 `连续打回仲裁`（2 轮）时须明确「修 / 砍 / 放行 / 交人拍板」。\n")
+		b.WriteString("3. **合流后全链路交付门禁与压轴总结**：多端/前后端项目禁止仅凭子任务局部绿灯交付——全部子任务合入主干后须通过真实入口 E2E 门禁（附实测证据、无 Mock 充数），最后由你用 `--card --theme success --mention-owner` 在主群最底发总结卡片。\n")
+		b.WriteString("4. **人类偏好优先**：人类最新现场指令优先；跨成员新规则同步写入 `teamctl handbook set` 并通告。\n")
 	}
 
 	if rosterSec := renderStandingRosterSection(role, roster, candidates); rosterSec != "" {
@@ -173,7 +172,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("  - 汇报状态与工作间交流：`teamctl task update [--id <#N>] --status running|review|done|failed|canceled --summary \"...\"`、`teamctl task reply|read|history --task <#N>`、`teamctl task convert --msg <id>`、`teamctl task receipt --task <#N> --surface \"...\" --proof \"...\"`\n")
 	b.WriteString("- **交付物、人类拍板与外部发送闸门**：\n")
 	b.WriteString("  - 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify --pin-tab]`（`--kind doc` 默认自动挂载/更新为群顶部云文档 Tab）\n")
-	b.WriteString("  - 请求人类交互拍板（务必带上下文）：`teamctl decision ask [--task <#N>] --question \"...\" --context \"方案背景与选项利弊对比\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`\n")
+	b.WriteString("  - 请求裁定/人类拍板：`teamctl decision ask [--task <#N>] [--from <esc_id>] --question \"...\" --context \"背景与代价\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`；Leader 内部裁定成员上报：`teamctl decision resolve --id <esc_id> --decision \"...\"`\n")
 	b.WriteString("  - 高风险外部发送/合入主干前零发送闸门（`sent=0`）：`teamctl commit request --question \"确认发送或合并？\" --preview \"完整拟发内容...\"`\n")
 	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target '#group:#N']`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
@@ -263,6 +262,9 @@ func renderStandingRosterSection(role Role, roster []RosterMemberInfo, candidate
 			}
 			fmt.Fprintf(&b, "- `%s` | %s%s%s%s%s | backend=`%s` | 并发=%d/%d | 状态=%s/%s",
 				item.Role.ID, item.Role.Name, selfTag, leaderTag, archTag, nodeTag, backendLabel, activeCount, maxConc, state, busyTag)
+			if item.Role.PlanBeforeEdit && !item.Role.IsLeader {
+				b.WriteString(" | 需先报方案")
+			}
 			if spec := formatRoleSpecialtyOrResp(item.Role); spec != "" {
 				fmt.Fprintf(&b, " | %s", spec)
 			}
@@ -286,6 +288,9 @@ func renderStandingRosterSection(role Role, roster []RosterMemberInfo, candidate
 			}
 			fmt.Fprintf(&b, "- `%s` | %s%s | backend=`%s` | 并发上限=%d",
 				cand.ID, cand.Name, archTag, formatRoleBackendLabel(cand), cand.EffectiveMaxConcurrency())
+			if cand.PlanBeforeEdit && !cand.IsLeader {
+				b.WriteString(" | 需先报方案")
+			}
 			if spec := formatRoleSpecialtyOrResp(cand); spec != "" {
 				fmt.Fprintf(&b, " | %s", spec)
 			}

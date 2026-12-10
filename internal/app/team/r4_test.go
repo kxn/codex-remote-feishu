@@ -93,8 +93,10 @@ func TestArtifactDeliveryCardAndReviewCallback(t *testing.T) {
 		return false
 	})
 
-	// Explicit decision ask --kind artifact_review still supports card button callbacks for backwards compatibility.
-	expCode, expResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", tok, map[string]any{
+	// Explicit decision ask --kind artifact_review (issued by Leader) still supports card button callbacks for backwards compatibility.
+	leadRun, _ := store.CreateRun(ctx, AgentRun{ProjectID: proj.ID, RoleID: lead.ID})
+	leadTok := coord.tokens.Issue(RunAuth{RunID: leadRun.ID, ProjectID: proj.ID, RoleID: lead.ID})
+	expCode, expResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", leadTok, map[string]any{
 		"kind":     "artifact_review",
 		"question": "交付物验收：OAuth2 接入方案 (v1)",
 	})
@@ -106,7 +108,7 @@ func TestArtifactDeliveryCardAndReviewCallback(t *testing.T) {
 	ingress := NewGroupIngress(coord)
 	res := ingress.HandleGroupAction(ctx, control.Action{
 		Kind:        control.ActionTeamDecision,
-		GatewayID:   "gw-eng",
+		GatewayID:   "gw-lead",
 		ChatID:      proj.ChatID,
 		ActorUserID: "ou_human",
 		TeamDecision: &control.ActionTeamDecisionResponse{
@@ -506,12 +508,12 @@ func TestExternalCommitCardZeroSendGate(t *testing.T) {
 	if _, err := coord.DispatchOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	rt.mu.Lock()
-	tok := rt.launches[0].ToolToken
-	rt.mu.Unlock()
+	leadRun, _ := store.CreateRun(ctx, AgentRun{ProjectID: proj.ID, RoleID: lead.ID})
+	leadTok := coord.tokens.Issue(RunAuth{RunID: leadRun.ID, ProjectID: proj.ID, RoleID: lead.ID})
+	_ = rt.launches[0].ToolToken
 
 	var outBuf, errBuf bytes.Buffer
-	cliEnv := []string{"TEAMCTL_URL=" + srv.URL, "TEAMCTL_TOKEN=" + tok}
+	cliEnv := []string{"TEAMCTL_URL=" + srv.URL, "TEAMCTL_TOKEN=" + leadTok}
 	if err := RunCLIWithIO(ctx, []string{
 		"commit", "request",
 		"--task", task.ID,

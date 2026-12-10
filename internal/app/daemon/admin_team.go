@@ -43,6 +43,7 @@ type adminTeamRoleWriteRequest struct {
 	Archetype              string `json:"archetype"`
 	IsLeader               bool   `json:"isLeader"`
 	ReviewerIsolation      bool   `json:"reviewerIsolation"`
+	PlanBeforeEdit         bool   `json:"planBeforeEdit"`
 	Specialties            string `json:"specialties"`
 	MaxConcurrency         int    `json:"maxConcurrency"`
 	Responsibilities       string `json:"responsibilities"`
@@ -359,6 +360,7 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 		Archetype:         archetype,
 		IsLeader:          req.IsLeader,
 		ReviewerIsolation: req.ReviewerIsolation,
+		PlanBeforeEdit:    req.PlanBeforeEdit,
 		Specialties:       strings.TrimSpace(req.Specialties),
 		MaxConcurrency:    team.NormalizeMaxConcurrency(req.MaxConcurrency),
 		Responsibilities:  responsibilities,

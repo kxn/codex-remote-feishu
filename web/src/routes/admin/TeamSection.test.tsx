@@ -111,6 +111,7 @@ describe("TeamSection", () => {
       archetype: "",
       isLeader: false,
       reviewerIsolation: false,
+      planBeforeEdit: false,
       specialties: "",
       maxConcurrency: 1,
       responsibilities: "负责后端 API 与数据库迁移",
@@ -191,6 +192,7 @@ describe("TeamSection", () => {
       archetype: "",
       isLeader: true,
       reviewerIsolation: false,
+      planBeforeEdit: false,
       specialties: "",
       maxConcurrency: 1,
       responsibilities: "负责端到端回归测试",
@@ -597,6 +599,10 @@ describe("TeamSection", () => {
     expect(screen.getByLabelText("私聊固定为角色模式")).not.toBeChecked();
     await user.click(screen.getByLabelText("私聊固定为角色模式"));
     expect(screen.getByLabelText("私聊固定为角色模式")).toBeChecked();
+    const planBeforeEditCheckbox = screen.getByLabelText("改代码前先报方案（供负责人核对）");
+    expect(planBeforeEditCheckbox).not.toBeChecked();
+    await user.click(planBeforeEditCheckbox);
+    expect(planBeforeEditCheckbox).toBeChecked();
     await user.click(screen.getByRole("button", { name: /高级：系统提示词与专属技能\/工具/ }));
     await user.type(screen.getByLabelText("角色系统提示词（可选）"), "只读验证优先。");
     await user.click(screen.getByRole("button", { name: "创建角色" }));
@@ -607,6 +613,7 @@ describe("TeamSection", () => {
     );
     expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({
       directChatEnabled: true,
+      planBeforeEdit: true,
       systemPrompt: "只读验证优先。",
     });
   });

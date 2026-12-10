@@ -18,17 +18,17 @@ func cancelPendingTaskDecisionsTx(ctx context.Context, tx *sql.Tx, taskID, reaso
 	rows, err := queryListTx(ctx, tx, scanDecisionRow, `
 		SELECT `+decisionSelectColumns+`
 		FROM human_decisions
-		WHERE task_id = ? AND status = ? AND decision_kind != 'artifact_review'
+		WHERE task_id = ? AND status IN (?, ?) AND decision_kind != 'artifact_review'
 		ORDER BY rowid ASC
-	`, taskID, string(DecisionPending))
+	`, taskID, string(DecisionPending), string(DecisionPendingLeader))
 	if err != nil || len(rows) == 0 {
 		return rows, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE human_decisions
 		SET status = ?, decision = ?, decided_by = ?, decided_at = ?
-		WHERE task_id = ? AND status = ? AND decision_kind != 'artifact_review'
-	`, string(DecisionCanceled), reason, decidedBy, formatTime(now), taskID, string(DecisionPending)); err != nil {
+		WHERE task_id = ? AND status IN (?, ?) AND decision_kind != 'artifact_review'
+	`, string(DecisionCanceled), reason, decidedBy, formatTime(now), taskID, string(DecisionPending), string(DecisionPendingLeader)); err != nil {
 		return nil, err
 	}
 	for i := range rows {
@@ -111,6 +111,9 @@ func enqueueCanceledDecisionCardPatches(ctx context.Context, store *Store, outbo
 		return
 	}
 	for _, oldDec := range canceled {
+		if strings.TrimSpace(oldDec.CardMsgID) == "" {
+			continue
+		}
 		enqueueResolvedDecisionCardPatch(ctx, store, outbox, projectChatID, fallbackGatewayID, oldDec)
 	}
 }

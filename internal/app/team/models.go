@@ -141,10 +141,13 @@ const (
 type DecisionStatus string
 
 const (
-	DecisionPending  DecisionStatus = "pending"
-	DecisionDecided  DecisionStatus = "decided"
-	DecisionCanceled DecisionStatus = "canceled"
+	DecisionPending       DecisionStatus = "pending"
+	DecisionPendingLeader DecisionStatus = "pending_leader"
+	DecisionDecided       DecisionStatus = "decided"
+	DecisionCanceled      DecisionStatus = "canceled"
 )
+
+const MaxDecisionEscalationHops = 2
 
 type OutboxStatus string
 
@@ -184,6 +187,7 @@ type Role struct {
 	Archetype         string    `json:"archetype,omitempty"`
 	IsLeader          bool      `json:"isLeader"`
 	ReviewerIsolation bool      `json:"reviewerIsolation,omitempty"`
+	PlanBeforeEdit    bool      `json:"planBeforeEdit,omitempty"`
 	Specialties       string    `json:"specialties,omitempty"`
 	MaxConcurrency    int       `json:"maxConcurrency,omitempty"`
 	Responsibilities  string    `json:"responsibilities"`
@@ -440,6 +444,9 @@ type HumanDecision struct {
 	CardMsgID         string         `json:"cardMsgId,omitempty"`
 	TargetUserOpenID  string         `json:"targetUserOpenId,omitempty"`
 	Status            DecisionStatus `json:"status"`
+	ParentDecisionID  string         `json:"parentDecisionId,omitempty"`
+	EscalationHop     int            `json:"escalationHop,omitempty"`
+	HandlerRoleID     string         `json:"handlerRoleId,omitempty"`
 	Decision          string         `json:"decision,omitempty"`
 	DecidedBy         string         `json:"decidedBy,omitempty"`
 	DecidedAt         time.Time      `json:"decidedAt,omitempty"`

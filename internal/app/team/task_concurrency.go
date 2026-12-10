@@ -183,6 +183,20 @@ func isReviewRejection(caller Role, prev Task, toRoleID string) bool {
 	return prev.Status == TaskReview
 }
 
+// canCallerAssignTask prevents non-leader, non-reviewer workers from bypassing the Leader
+// to directly reassign tasks to other worker/QA teammates.
+func canCallerAssignTask(caller callerContext, targetRoleID string) bool {
+	leaderID := strings.TrimSpace(caller.Project.LeaderRoleID)
+	if caller.Role.IsLeader || leaderID == "" || caller.Role.ID == leaderID {
+		return true
+	}
+	if caller.Role.ReviewerIsolation || strings.EqualFold(strings.TrimSpace(caller.Role.Archetype), "verify-gate") {
+		return true
+	}
+	target := strings.TrimSpace(targetRoleID)
+	return target == leaderID || target == caller.Role.ID
+}
+
 func executeTaskAssignWithArbitration(
 	ctx context.Context,
 	coord *Coordinator,

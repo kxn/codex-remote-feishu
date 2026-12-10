@@ -16,6 +16,7 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 	}{
 		{col: "archetype", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "reviewer_isolation", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "plan_before_edit", def: "INTEGER NOT NULL DEFAULT 0"},
 		{col: "specialties", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "max_concurrency", def: "INTEGER NOT NULL DEFAULT 1"},
 		{col: "system_prompt", def: "TEXT NOT NULL DEFAULT ''"},
@@ -54,6 +55,9 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "decision_kind", def: "TEXT NOT NULL DEFAULT 'decision'"},
 		{col: "context", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "target_user_open_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "parent_decision_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "escalation_hop", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "handler_role_id", def: "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, m := range decisionMigrations {
 		if err := ensureColumnTx(ctx, tx, "human_decisions", m.col, m.def); err != nil {

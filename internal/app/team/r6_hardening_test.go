@@ -117,11 +117,13 @@ func TestShortTaskRefSupportedAcrossCommandsAndTools(t *testing.T) {
 		t.Fatalf("artifact publish --task #1 failed to bind task ID: arts=%+v err=%v", arts, err)
 	}
 
-	decOut := runTeamCLITest(t, srv.URL, tok, "decision", "ask", "--task", "#1", "--question", "Ship now?", "--option", "Yes", "--option", "No")
+	leadRun, _ := store.CreateRun(ctx, AgentRun{ProjectID: proj.ID, RoleID: lead.ID})
+	leadTok := coord.tokens.Issue(RunAuth{RunID: leadRun.ID, ProjectID: proj.ID, RoleID: lead.ID})
+	decOut := runTeamCLITest(t, srv.URL, leadTok, "decision", "ask", "--task", "#1", "--question", "Ship now?", "--option", "Yes", "--option", "No")
 	if !strings.Contains(decOut, `"ok":true`) {
 		t.Fatalf("decision ask --task #1 failed: %s", decOut)
 	}
-	commitOut := runTeamCLITest(t, srv.URL, tok, "commit", "request", "--task", "#1", "--question", "Push tag?", "--preview", "git push origin v1")
+	commitOut := runTeamCLITest(t, srv.URL, leadTok, "commit", "request", "--task", "#1", "--question", "Push tag?", "--preview", "git push origin v1")
 	if !strings.Contains(commitOut, `"ok":true`) {
 		t.Fatalf("commit request --task #1 failed: %s", commitOut)
 	}
@@ -366,7 +368,7 @@ func TestDeliveryCardSingleAcceptButtonAndReplyFeedback(t *testing.T) {
 	// Full reply-to-card flow resolves pending artifact_review decision with user's exact feedback.
 	store := openTestStore(t)
 	ctx := context.Background()
-	proj, _, eng := seedTestProject(t, store)
+	proj, lead, eng := seedTestProject(t, store)
 	gw := &fakeMultiBotFeishuGateway{}
 	outbox := NewOutboxWorker(store, NewFeishuOutboxSender(gw), OutboxConfig{
 		PollInterval: 10 * time.Millisecond,
@@ -395,8 +397,10 @@ func TestDeliveryCardSingleAcceptButtonAndReplyFeedback(t *testing.T) {
 		t.Fatalf("expected zero pending decisions from artifact publish, got %+v", pending)
 	}
 
-	// Explicit decision ask --kind artifact_review still supports reply-to-card feedback resolution.
-	decOut := runTeamCLITest(t, srv.URL, tok, "decision", "ask", "--kind", "artifact_review", "--question", "交付物验收：Spec (v1)")
+	// Explicit decision ask --kind artifact_review (issued by Leader) still supports reply-to-card feedback resolution.
+	leadRun, _ := store.CreateRun(ctx, AgentRun{ProjectID: proj.ID, RoleID: lead.ID})
+	leadTok := coord.tokens.Issue(RunAuth{RunID: leadRun.ID, ProjectID: proj.ID, RoleID: lead.ID})
+	decOut := runTeamCLITest(t, srv.URL, leadTok, "decision", "ask", "--kind", "artifact_review", "--question", "交付物验收：Spec (v1)")
 	var decResp struct {
 		Decision struct {
 			ID string `json:"id"`
@@ -413,7 +417,7 @@ func TestDeliveryCardSingleAcceptButtonAndReplyFeedback(t *testing.T) {
 
 	NewGroupIngress(coord).HandleGroupAction(ctx, control.Action{
 		Kind:            control.ActionTextMessage,
-		GatewayID:       eng.GatewayID,
+		GatewayID:       lead.GatewayID,
 		ChatID:          proj.ChatID,
 		ActorUserID:     "ou_reviewer",
 		MessageID:       "om_feedback_1",

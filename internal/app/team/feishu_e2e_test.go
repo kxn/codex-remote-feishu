@@ -448,17 +448,37 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 		return false
 	})
 
-	// 5. Ask human decision -> card delivered + card_msg_id saved -> click button returns sealed card & wakes role.
-	decCode, decResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", beV2Launch.ToolToken, map[string]any{
+	// 5. Worker decision ask -> escalates to Leader (pending_leader) -> Leader escalates --from to Human -> Human click syncs Leader + closes escalation -> Leader notifies backend.
+	escCode, escResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", beV2Launch.ToolToken, map[string]any{
 		"task_id":  beTaskID,
 		"question": "Token 存储用 Redis 还是 SQLite?",
 		"options":  []string{"Redis", "SQLite"},
 	})
+	if escCode != http.StatusOK || escResp["escalated"] != true {
+		t.Fatalf("worker decision ask status=%d resp=%v", escCode, escResp)
+	}
+	escID := escResp["decision"].(map[string]any)["id"].(string)
+	if err := coord.HandleCarrierTurnCompleted(ctx, beV2Launch.RunID, "sess-be-1", RunDone, "waiting_escalation"); err != nil {
+		t.Fatal(err)
+	}
+
+	leadEscLaunch := runtime.waitLaunch(t, "leader", 0)
+	if !strings.Contains(leadEscLaunch.Prompt, escID) {
+		t.Fatalf("expected leader prompt to contain escalation %s, got %s", escID, leadEscLaunch.Prompt)
+	}
+	decCode, decResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", leadEscLaunch.ToolToken, map[string]any{
+		"from_decision_id": escID,
+		"question":         "Token 存储用 Redis 还是 SQLite?",
+		"options":          []string{"Redis", "SQLite"},
+	})
 	if decCode != http.StatusOK {
-		t.Fatalf("decision ask status=%d resp=%v", decCode, decResp)
+		t.Fatalf("leader escalated decision ask status=%d resp=%v", decCode, decResp)
 	}
 	decMap := decResp["decision"].(map[string]any)
 	decID := decMap["id"].(string)
+	if err := coord.HandleCarrierTurnCompleted(ctx, leadEscLaunch.RunID, "sess-lead-1", RunDone, "waiting_human"); err != nil {
+		t.Fatal(err)
+	}
 
 	var cardMsgID string
 	waitForCondition(t, 2*time.Second, "decision card sent and card_msg_id persisted", func() bool {
@@ -470,15 +490,10 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 		return true
 	})
 
-	// Complete backend v2 turn so backend becomes idle to receive decision wakeup.
-	if err := coord.HandleCarrierTurnCompleted(ctx, beV2Launch.RunID, "sess-be-1", RunDone, "waiting_decision"); err != nil {
-		t.Fatal(err)
-	}
-
 	// Human clicks decision button -> synchronous sealed card returned; 2nd click is idempotent.
 	res1 := ingress.HandleGroupAction(ctx, control.Action{
 		Kind:        control.ActionTeamDecision,
-		GatewayID:   "gw-backend",
+		GatewayID:   "gw-lead",
 		ChatID:      "oc_journey",
 		ActorUserID: "ou_user_1",
 		MessageID:   cardMsgID,
@@ -492,7 +507,7 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 	}
 	res2 := ingress.HandleGroupAction(ctx, control.Action{
 		Kind:        control.ActionTeamDecision,
-		GatewayID:   "gw-backend",
+		GatewayID:   "gw-lead",
 		ChatID:      "oc_journey",
 		ActorUserID: "ou_user_1",
 		MessageID:   cardMsgID,
@@ -505,7 +520,25 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 		t.Fatalf("expected idempotent sealed card keeping SQLite choice, got %+v", res2)
 	}
 
-	beV3Launch := runtime.waitLaunch(t, "backend", 2)
+	parentAfter, err := store.GetDecision(ctx, escID)
+	if err != nil || parentAfter.Status != DecisionDecided || parentAfter.Decision != "SQLite" {
+		t.Fatalf("expected parent escalation closed with SQLite, got %+v err=%v", parentAfter, err)
+	}
+
+	leadResumed := runtime.waitLaunch(t, "leader", 0)
+	if !strings.Contains(leadResumed.Prompt, "SQLite") {
+		t.Fatalf("expected leader wakeup to contain decision SQLite, got %s", leadResumed.Prompt)
+	}
+	sendCode, sendResp := postToolJSON(t, srv.URL+"/api/team/v1/msg/send", leadResumed.ToolToken, map[string]any{
+		"to":   "role:backend",
+		"text": "人类已拍板使用 SQLite，请继续完成并发布设计文档。",
+	})
+	if sendCode != http.StatusOK {
+		t.Fatalf("leader forward decision failed: %d %v", sendCode, sendResp)
+	}
+	_ = coord.HandleCarrierTurnCompleted(ctx, leadResumed.RunID, "sess-lead-1", RunDone, "completed")
+
+	beV3Launch := runtime.waitLaunch(t, "backend", 0)
 	if !strings.Contains(beV3Launch.Prompt, "SQLite") {
 		t.Fatalf("expected resumed prompt to contain decision SQLite, got %s", beV3Launch.Prompt)
 	}

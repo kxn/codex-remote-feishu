@@ -478,17 +478,34 @@ func (s *Store) CreateDecision(ctx context.Context, dec HumanDecision, outboxIte
 	}
 	dec.Context = strings.TrimSpace(dec.Context)
 	dec.TargetUserOpenID = strings.TrimSpace(dec.TargetUserOpenID)
+	dec.ParentDecisionID = strings.TrimSpace(dec.ParentDecisionID)
+	dec.HandlerRoleID = strings.TrimSpace(dec.HandlerRoleID)
 	dec.Status = DecisionPending
 	now := s.nowUTC()
 	var out HumanDecision
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if dec.ParentDecisionID != "" {
+			parent, pErr := queryOneTx(ctx, tx, scanDecisionRow, `
+				SELECT `+decisionSelectColumns+`
+				FROM human_decisions WHERE id = ?
+			`, dec.ParentDecisionID)
+			if pErr != nil {
+				return pErr
+			}
+			if parent.ProjectID != dec.ProjectID || parent.Status != DecisionPendingLeader || parent.EscalationHop >= MaxDecisionEscalationHops {
+				return ErrInvalidArgument
+			}
+			dec.EscalationHop = parent.EscalationHop + 1
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO human_decisions (
 				id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json,
-				card_msg_id, target_user_open_id, status, decision, decided_by, decided_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
+				card_msg_id, target_user_open_id, status, parent_decision_id, escalation_hop, handler_role_id,
+				decision, decided_by, decided_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '')
 		`, dec.ID, dec.ProjectID, dec.TaskID, dec.RequestedByRoleID, dec.DecisionKind, dec.Context, dec.Question,
-			dec.OptionsJSON, dec.CardMsgID, dec.TargetUserOpenID, string(dec.Status)); err != nil {
+			dec.OptionsJSON, dec.CardMsgID, dec.TargetUserOpenID, string(dec.Status),
+			dec.ParentDecisionID, dec.EscalationHop, dec.HandlerRoleID); err != nil {
 			return err
 		}
 		if dec.TaskID != "" {
@@ -542,13 +559,33 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 			} else {
 				if taskRow.Status == TaskWaitingHuman {
 					if _, err := tx.ExecContext(ctx, `
-						UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ?
+						UPDATE tasks SET status = ?, blocked_reason = CASE WHEN blocked_reason = 'waiting_leader_decision' THEN '' ELSE blocked_reason END, updated_at = ?
+						WHERE id = ? AND status = ?
 					`, string(TaskPending), formatTime(now), d.TaskID, string(TaskWaitingHuman)); err != nil {
 						return err
 					}
 				}
 				if strings.TrimSpace(taskRow.OwnerRoleID) != strings.TrimSpace(d.RequestedByRoleID) {
 					inboxTaskID = ""
+				}
+			}
+		}
+		if strings.TrimSpace(d.ParentDecisionID) != "" {
+			if parent, pErr := queryOneTx(ctx, tx, scanDecisionRow, `
+				SELECT `+decisionSelectColumns+` FROM human_decisions WHERE id = ?
+			`, strings.TrimSpace(d.ParentDecisionID)); pErr == nil && parent.Status == DecisionPendingLeader {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE human_decisions SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE id = ?
+				`, string(DecisionDecided), d.Decision, d.DecidedBy, formatTime(now), parent.ID); err != nil {
+					return err
+				}
+				if parent.TaskID != "" && parent.TaskID != d.TaskID {
+					if _, err := tx.ExecContext(ctx, `
+						UPDATE tasks SET status = ?, blocked_reason = CASE WHEN blocked_reason = 'waiting_leader_decision' THEN '' ELSE blocked_reason END, updated_at = ?
+						WHERE id = ? AND status = ?
+					`, string(TaskPending), formatTime(now), parent.TaskID, string(TaskWaitingHuman)); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -559,6 +596,33 @@ func (s *Store) ResolveDecision(ctx context.Context, decisionID, decisionText, d
 			TargetRoleID: d.RequestedByRoleID,
 			FromActor:    d.DecidedBy,
 			Content:      fmt.Sprintf("[人类决策已确认] 问题：%s\n决定：%s", d.Question, d.Decision),
+		}, now); err != nil {
+			return err
+		}
+		if proj, pErr := getProjectTx(ctx, tx, d.ProjectID); pErr == nil {
+			leaderID := strings.TrimSpace(proj.LeaderRoleID)
+			if leaderID != "" && leaderID != strings.TrimSpace(d.RequestedByRoleID) {
+				if _, _, err := insertInboxTx(ctx, tx, InboxMessage{
+					DedupKey:     "decision_resolved:leader:" + d.ID,
+					ProjectID:    d.ProjectID,
+					TaskID:       "",
+					TargetRoleID: leaderID,
+					FromActor:    d.DecidedBy,
+					Content:      fmt.Sprintf("[人类决策同步] 问题：%s\n决定：%s", d.Question, d.Decision),
+				}, now); err != nil {
+					return err
+				}
+			}
+		}
+		if _, _, err := appendMessageTx(ctx, tx, TeamMessage{
+			ProjectID:  d.ProjectID,
+			Target:     "#group",
+			TaskID:     d.TaskID,
+			SenderType: "system",
+			SenderID:   "system:decision",
+			SenderName: "系统",
+			Kind:       "system",
+			Body:       fmt.Sprintf("[人类决策已拍板] 问题：%s → 决定：%s", d.Question, d.Decision),
 		}, now); err != nil {
 			return err
 		}

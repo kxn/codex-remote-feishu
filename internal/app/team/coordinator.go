@@ -99,20 +99,21 @@ type Coordinator struct {
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
-	mu                  sync.Mutex
-	activeRuns          map[string]*activeRunHandle
-	projectMus          map[string]*sync.Mutex
-	controlEpoch        map[string]uint64
-	wg                  sync.WaitGroup
-	wakeCh              chan struct{}
-	lastStallCheck      time.Time
-	stallSeq            int64
-	workspaceNoticeAt   map[string]time.Time
-	exchangeBackend     ExchangeBackend
-	nodeOnlineFn        func(string) bool
-	remoteProviderFn    func(string) NodeProvider
-	workspaceBinderFn   WorkspaceBinder
-	workspaceGitEnabler WorkspaceGitEnabler
+	mu                     sync.Mutex
+	activeRuns             map[string]*activeRunHandle
+	projectMus             map[string]*sync.Mutex
+	controlEpoch           map[string]uint64
+	wg                     sync.WaitGroup
+	wakeCh                 chan struct{}
+	lastStallCheck         time.Time
+	stallSeq               int64
+	workspaceNoticeAt      map[string]time.Time
+	escalationBlockNotices map[string]time.Time
+	exchangeBackend        ExchangeBackend
+	nodeOnlineFn           func(string) bool
+	remoteProviderFn       func(string) NodeProvider
+	workspaceBinderFn      WorkspaceBinder
+	workspaceGitEnabler    WorkspaceGitEnabler
 }
 
 func NewCoordinator(

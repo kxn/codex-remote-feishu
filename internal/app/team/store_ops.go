@@ -39,16 +39,17 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roles (
-				id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency,
+				id, name, archetype, is_leader, reviewer_isolation, plan_before_edit, specialties, max_concurrency,
 				responsibilities, system_prompt, direct_chat_enabled, backend, model_profile,
 				node_id, model_source, local_profile_name, hub_provider_id, binding_generation,
 				gateway_id, bot_app_id, bot_open_id, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name = excluded.name,
 				archetype = excluded.archetype,
 				is_leader = excluded.is_leader,
 				reviewer_isolation = excluded.reviewer_isolation,
+				plan_before_edit = excluded.plan_before_edit,
 				specialties = excluded.specialties,
 				max_concurrency = excluded.max_concurrency,
 				responsibilities = excluded.responsibilities,
@@ -65,7 +66,7 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 				bot_app_id = CASE WHEN excluded.bot_app_id != '' THEN excluded.bot_app_id ELSE roles.bot_app_id END,
 				bot_open_id = CASE WHEN excluded.bot_open_id != '' THEN excluded.bot_open_id ELSE roles.bot_open_id END,
 				updated_at = excluded.updated_at
-		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation),
+		`, role.ID, role.Name, role.Archetype, boolToInt(role.IsLeader), boolToInt(role.ReviewerIsolation), boolToInt(role.PlanBeforeEdit),
 			role.Specialties, role.MaxConcurrency, role.Responsibilities, role.SystemPrompt, boolToInt(role.DirectChatEnabled),
 			role.Backend, role.ModelProfile,
 			role.NodeID, role.ModelSource, role.LocalProfileName, role.HubProviderID, role.BindingGeneration,

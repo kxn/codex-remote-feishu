@@ -67,6 +67,7 @@ type RoleDraft = {
   archetype: string;
   isLeader: boolean;
   reviewerIsolation: boolean;
+  planBeforeEdit: boolean;
   specialties: string;
   maxConcurrency: number;
   responsibilities: string;
@@ -120,6 +121,7 @@ export function TeamSection(props: TeamSectionProps) {
     archetype: "",
     isLeader: false,
     reviewerIsolation: false,
+    planBeforeEdit: false,
     specialties: "",
     maxConcurrency: 1,
     responsibilities: "",
@@ -139,6 +141,7 @@ export function TeamSection(props: TeamSectionProps) {
     archetype: role.archetype ?? "",
     isLeader: Boolean(role.isLeader),
     reviewerIsolation: Boolean(role.reviewerIsolation),
+    planBeforeEdit: Boolean(role.planBeforeEdit),
     specialties: role.specialties ?? "",
     maxConcurrency: Math.min(6, Math.max(1, role.maxConcurrency ?? 1)),
     responsibilities: role.responsibilities ?? "",
@@ -317,6 +320,7 @@ export function TeamSection(props: TeamSectionProps) {
       archetype: draft.archetype.trim(),
       isLeader: draft.isLeader,
       reviewerIsolation: draft.reviewerIsolation,
+      planBeforeEdit: draft.planBeforeEdit,
       specialties: draft.specialties.trim(),
       maxConcurrency: Math.min(6, Math.max(1, Math.trunc(Number(draft.maxConcurrency) || 1))),
       responsibilities: draft.responsibilities.trim(),
@@ -594,6 +598,7 @@ export function TeamSection(props: TeamSectionProps) {
                           name: current.name.trim() ? current.name : preset.defaultName,
                           isLeader: preset.defaultLeader,
                           reviewerIsolation: preset.reviewerIsolation,
+                          planBeforeEdit: preset.defaultLeader ? false : current.planBeforeEdit,
                           directChatEnabled: true,
                           responsibilities: preset.responsibilities,
                         }));
@@ -686,6 +691,20 @@ export function TeamSection(props: TeamSectionProps) {
 
                   <label className="checkbox-line form-grid-span-2">
                     <input
+                      checked={draft.planBeforeEdit}
+                      type="checkbox"
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, planBeforeEdit: event.target.checked }))
+                      }
+                    />
+                    <span>改代码前先报方案（供负责人核对）</span>
+                  </label>
+                  <small className="field-hint form-grid-span-2">
+                    开启后，该成员动写代码前须先在任务工作间提交不超过 10 行的简要方案，获负责人确认后再动手。
+                  </small>
+
+                  <label className="checkbox-line form-grid-span-2">
+                    <input
                       checked={draft.directChatEnabled}
                       type="checkbox"
                       onChange={(event) =>
@@ -756,6 +775,8 @@ export function TeamSection(props: TeamSectionProps) {
             getItemSummary={(role) =>
               `${findBotDisplayName(role.gatewayId)} · ${backendDisplayLabel(role.backend)}${
                 role.directChatEnabled ? " · 角色模式" : ""
+              }${
+                role.planBeforeEdit ? " · 先报方案" : ""
               }${
                 role.specialties?.trim() ? ` · ${role.specialties.trim()}` : ""
               }`

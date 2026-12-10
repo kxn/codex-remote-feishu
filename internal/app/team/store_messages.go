@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const messageSelectColumns = `seq, id, short_id, project_id, target, sender_type, sender_id, sender_name, kind, body, feishu_msg_id, source_msg_id, task_id, attachments_json, created_at`
@@ -497,6 +498,18 @@ func (s *Store) FindTaskByWorkroomCardMsgID(ctx context.Context, projectID, card
 }
 
 func (s *Store) AppendMessage(ctx context.Context, m TeamMessage) (TeamMessage, bool, error) {
+	var out TeamMessage
+	var inserted bool
+	now := s.nowUTC()
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var txErr error
+		out, inserted, txErr = appendMessageTx(ctx, tx, m, now)
+		return txErr
+	})
+	return out, inserted, err
+}
+
+func appendMessageTx(ctx context.Context, tx *sql.Tx, m TeamMessage, now time.Time) (TeamMessage, bool, error) {
 	m.ProjectID = strings.TrimSpace(m.ProjectID)
 	m.Target = strings.TrimSpace(m.Target)
 	m.SenderType = strings.TrimSpace(m.SenderType)
@@ -519,53 +532,43 @@ func (s *Store) AppendMessage(ctx context.Context, m TeamMessage) (TeamMessage, 
 		m.AttachmentsJSON = "[]"
 	}
 	if m.CreatedAt.IsZero() {
-		m.CreatedAt = s.nowUTC()
+		m.CreatedAt = now
 	}
-	var out TeamMessage
-	var inserted bool
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		if m.FeishuMsgID != "" {
-			row := tx.QueryRowContext(ctx, `
-				SELECT `+messageSelectColumns+`
-				FROM messages WHERE project_id = ? AND feishu_msg_id = ?
-				LIMIT 1
-			`, m.ProjectID, m.FeishuMsgID)
-			existing, scanErr := scanMessageRow(row)
-			if scanErr == nil {
-				out = existing
-				inserted = false
-				return nil
-			}
-			if !errors.Is(scanErr, sql.ErrNoRows) {
-				return scanErr
-			}
+	if m.FeishuMsgID != "" {
+		row := tx.QueryRowContext(ctx, `
+			SELECT `+messageSelectColumns+`
+			FROM messages WHERE project_id = ? AND feishu_msg_id = ?
+			LIMIT 1
+		`, m.ProjectID, m.FeishuMsgID)
+		existing, scanErr := scanMessageRow(row)
+		if scanErr == nil {
+			return existing, false, nil
 		}
-		res, err := tx.ExecContext(ctx, `
-			INSERT INTO messages (
-				id, short_id, project_id, target, sender_type, sender_id, sender_name,
-				kind, body, feishu_msg_id, source_msg_id, task_id, attachments_json, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, m.ID, m.ShortID, m.ProjectID, m.Target, m.SenderType, m.SenderID, m.SenderName,
-			m.Kind, m.Body, m.FeishuMsgID, m.SourceMsgID, m.TaskID, m.AttachmentsJSON, formatTime(m.CreatedAt))
-		if err != nil {
-			return err
+		if !errors.Is(scanErr, sql.ErrNoRows) {
+			return TeamMessage{}, false, scanErr
 		}
-		seq, err := res.LastInsertId()
-		if err != nil {
-			return err
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (
+			id, short_id, project_id, target, sender_type, sender_id, sender_name,
+			kind, body, feishu_msg_id, source_msg_id, task_id, attachments_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, m.ID, m.ShortID, m.ProjectID, m.Target, m.SenderType, m.SenderID, m.SenderName,
+		m.Kind, m.Body, m.FeishuMsgID, m.SourceMsgID, m.TaskID, m.AttachmentsJSON, formatTime(m.CreatedAt))
+	if err != nil {
+		return TeamMessage{}, false, err
+	}
+	seq, err := res.LastInsertId()
+	if err != nil {
+		return TeamMessage{}, false, err
+	}
+	m.Seq = seq
+	if m.SenderType == "agent" && m.SenderID != "" {
+		if err := advanceReadCursorTx(ctx, tx, m.ProjectID, m.SenderID, m.Target, m.Seq, m.ShortID, formatTime(m.CreatedAt)); err != nil {
+			return TeamMessage{}, false, err
 		}
-		m.Seq = seq
-		out = m
-		inserted = true
-
-		if m.SenderType == "agent" && m.SenderID != "" {
-			if err := advanceReadCursorTx(ctx, tx, m.ProjectID, m.SenderID, m.Target, m.Seq, m.ShortID, formatTime(m.CreatedAt)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return out, inserted, err
+	}
+	return m, true, nil
 }
 
 func (s *Store) UpdateMessageFeishuID(ctx context.Context, msgID, feishuMsgID string) error {

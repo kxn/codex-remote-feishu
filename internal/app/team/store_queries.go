@@ -9,20 +9,20 @@ import (
 )
 
 const (
-	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, specialties, max_concurrency, responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, node_id, model_source, local_profile_name, hub_provider_id, binding_generation, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
+	roleSelectColumns     = `id, name, archetype, is_leader, reviewer_isolation, plan_before_edit, specialties, max_concurrency, responsibilities, system_prompt, direct_chat_enabled, backend, model_profile, node_id, model_source, local_profile_name, hub_provider_id, binding_generation, gateway_id, bot_app_id, bot_open_id, created_at, updated_at`
 	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, primary_workspace_node_id, git_relay_bare_dir, seed_object_id, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, handbook_revision, handbook_content, handbook_hash, handbook_synced_at, status, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, session_node_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
-	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, decision, decided_by, decided_at`
+	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, parent_decision_id, escalation_hop, handler_role_id, decision, decided_by, decided_at`
 	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assigned_node_id, blocked_reason, artifact_refs_json, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`
 	agentRunSelectColumns = `id, project_id, role_id, task_id, node_id, carrier_instance_id, native_session_id, native_turn_id, worktree_path, spec_version, status, exit_reason, started_at, ended_at`
 )
 
 func scanRoleRow(r rowScanner) (Role, error) {
 	var role Role
-	var isLeader, isolation, directChat int
+	var isLeader, isolation, planBeforeEdit, directChat int
 	var createdAt, updatedAt string
 	err := r.Scan(
-		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation,
+		&role.ID, &role.Name, &role.Archetype, &isLeader, &isolation, &planBeforeEdit,
 		&role.Specialties, &role.MaxConcurrency, &role.Responsibilities, &role.SystemPrompt, &directChat, &role.Backend,
 		&role.ModelProfile, &role.NodeID, &role.ModelSource, &role.LocalProfileName, &role.HubProviderID, &role.BindingGeneration,
 		&role.GatewayID, &role.BotAppID, &role.BotOpenID,
@@ -33,6 +33,7 @@ func scanRoleRow(r rowScanner) (Role, error) {
 	}
 	role.IsLeader = isLeader != 0
 	role.ReviewerIsolation = isolation != 0
+	role.PlanBeforeEdit = planBeforeEdit != 0
 	role.DirectChatEnabled = directChat != 0
 	role.MaxConcurrency = NormalizeMaxConcurrency(role.MaxConcurrency)
 	role.NodeID = NormalizeNodeID(role.NodeID)
@@ -68,7 +69,9 @@ func scanDecisionRow(r rowScanner) (HumanDecision, error) {
 	var status, decidedAt string
 	err := r.Scan(
 		&d.ID, &d.ProjectID, &d.TaskID, &d.RequestedByRoleID, &d.DecisionKind, &d.Context, &d.Question,
-		&d.OptionsJSON, &d.CardMsgID, &d.TargetUserOpenID, &status, &d.Decision, &d.DecidedBy, &decidedAt,
+		&d.OptionsJSON, &d.CardMsgID, &d.TargetUserOpenID, &status,
+		&d.ParentDecisionID, &d.EscalationHop, &d.HandlerRoleID,
+		&d.Decision, &d.DecidedBy, &decidedAt,
 	)
 	if err != nil {
 		return HumanDecision{}, err
@@ -265,6 +268,15 @@ func (s *Store) ListPendingDecisions(ctx context.Context, projectID string) ([]H
 		WHERE project_id = ? AND status = ?
 		ORDER BY rowid ASC
 	`, strings.TrimSpace(projectID), string(DecisionPending))
+}
+
+func (s *Store) ListPendingLeaderDecisions(ctx context.Context, projectID string) ([]HumanDecision, error) {
+	return queryList(ctx, s, scanDecisionRow, `
+		SELECT `+decisionSelectColumns+`
+		FROM human_decisions
+		WHERE project_id = ? AND status = ?
+		ORDER BY rowid ASC
+	`, strings.TrimSpace(projectID), string(DecisionPendingLeader))
 }
 
 func (s *Store) FindPendingDecisionByCardMsgID(ctx context.Context, projectID, cardMsgID string) (HumanDecision, error) {

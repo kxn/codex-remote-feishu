@@ -511,7 +511,7 @@ func TestTrack5AndTrack6PromptsAndLiveActivityStatusCard(t *testing.T) {
 
 	leadPrompt := BuildStandingPrompt(proj, lead, roster, "/tmp/lead")
 	for _, want := range []string{
-		"四维完备性自检",
+		"Important Decisions",
 		"teamctl workspace enable-git",
 		"谁写的不自证通过",
 		"内部自检",

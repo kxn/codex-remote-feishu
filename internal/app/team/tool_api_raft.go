@@ -818,6 +818,10 @@ func handleTaskAssign(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		writeTaskMutationErr(w, err)
 		return
 	}
+	if !canCallerAssignTask(caller, req.ToRoleID) {
+		writeJSONError(w, http.StatusForbidden, "forbidden", "普通成员不可绕过负责人直接转派给其他同事，请先执行 teamctl task update --status review 回报负责人，由负责人核对后统一转派。")
+		return
+	}
 	workroomTarget := fmt.Sprintf("#group:#%d", existing.TaskNumber)
 	if enforceWriteHold(r.Context(), w, coord, caller, "task_assign", workroomTarget, true, req, minBaseline) {
 		return

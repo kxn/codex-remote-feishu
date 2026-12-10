@@ -461,6 +461,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 	c.refreshActiveProjectStatusCards()
 	c.checkLiveStalledRuns(ctx, now)
 	c.checkIdleMemoryCleanup(ctx, now)
+	c.checkStaleLeaderEscalations(ctx, now)
 
 	actions := c.guards.EvaluateStalledTask(ctx, c.store, now)
 	for _, act := range actions {

@@ -134,6 +134,7 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 	rec = doAdminTeamRequest(app, http.MethodPut, "/api/admin/team/roles/"+createdRole.Role.ID, `{
 		"name": "总架构师",
 		"isLeader": true,
+		"planBeforeEdit": true,
 		"specialties": "系统架构设计与跨模块分支合流",
 		"maxConcurrency": 9,
 		"responsibilities": "负责架构与代码审核",
@@ -147,6 +148,7 @@ func TestAdminTeamRolesAndProjectsLifecycle(t *testing.T) {
 	var updatedRole adminTeamRoleResponse
 	_ = json.NewDecoder(rec.Body).Decode(&updatedRole)
 	if updatedRole.Role.Name != "总架构师" || updatedRole.Role.Backend != "claude" ||
+		!updatedRole.Role.PlanBeforeEdit ||
 		updatedRole.Role.Specialties != "系统架构设计与跨模块分支合流" ||
 		updatedRole.Role.MaxConcurrency != team.MaxRoleConcurrencyLimit {
 		t.Fatalf("unexpected updated role: %+v", updatedRole.Role)

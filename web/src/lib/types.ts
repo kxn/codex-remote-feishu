@@ -1011,6 +1011,7 @@ export interface TeamRoleSummary {
   archetype?: string;
   isLeader: boolean;
   reviewerIsolation?: boolean;
+  planBeforeEdit?: boolean;
   specialties?: string;
   maxConcurrency?: number;
   responsibilities: string;

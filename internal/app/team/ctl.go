@@ -128,6 +128,8 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 		return runArtifactPublish(ctx, rest, baseURL, token, stdout, stderr)
 	case group == "decision" && action == "ask":
 		return runDecisionAsk(ctx, rest, baseURL, token, "", stdin, stdout, stderr)
+	case group == "decision" && action == "resolve":
+		return runDecisionResolve(ctx, rest, baseURL, token, stdout, stderr)
 	case group == "commit" && action == "request":
 		return runDecisionAsk(ctx, rest, baseURL, token, "external_commit", stdin, stdout, stderr)
 	case group == "memory" && action == "put":
@@ -303,6 +305,7 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 	fs.SetOutput(stderr)
 	bindCommonFlags(fs, &baseURL, &token)
 	taskID := fs.String("task", "", "Task ID")
+	fromDecisionID := fs.String("from", "", "Parent escalation decision ID (Leader only)")
 	kind := fs.String("kind", forcedKind, "Decision kind: decision | external_commit | artifact_review")
 	preview := fs.String("preview", "", "Exact preview payload (sent=0 before approval)")
 	previewFile := fs.String("preview-file", "", "Read preview payload from file")
@@ -339,12 +342,28 @@ func runDecisionAsk(ctx context.Context, args []string, baseURL, token, forcedKi
 		contextText = strings.TrimSpace(string(data))
 	}
 	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/decision/ask", map[string]any{
-		"task_id":       *taskID,
-		"decision_kind": resolvedKind,
-		"context":       contextText,
-		"preview":       previewText,
-		"question":      *question,
-		"options":       []string(options),
+		"task_id":          *taskID,
+		"from_decision_id": strings.TrimSpace(*fromDecisionID),
+		"decision_kind":    resolvedKind,
+		"context":          contextText,
+		"preview":          previewText,
+		"question":         *question,
+		"options":          []string(options),
+	}, stdout)
+}
+
+func runDecisionResolve(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("teamctl decision resolve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	bindCommonFlags(fs, &baseURL, &token)
+	id := fs.String("id", "", "Escalation decision ID")
+	decision := fs.String("decision", "", "Leader decision text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return callToolJSON(ctx, http.MethodPost, baseURL, token, "/api/team/v1/decision/resolve", map[string]any{
+		"decision_id": strings.TrimSpace(*id),
+		"decision":    strings.TrimSpace(*decision),
 	}, stdout)
 }
 
@@ -548,7 +567,8 @@ func teamctlUsage() string {
 ` + raftTeamctlUsageLines() + `
   teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--reason <why>] [--parent <task_id>] [--thread-root <msg_id>]
   teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify] [--pin-tab]
-  teamctl decision ask [--task <id>] [--kind decision|external_commit] [--context <text>|--context-file <path>] [--preview <text>|--preview-file <path>] --question <text> [--option <choice>...]
+  teamctl decision ask [--task <id>] [--from <esc_id>] [--kind decision|external_commit] [--context <text>|--context-file <path>] [--preview <text>|--preview-file <path>] --question <text> [--option <choice>...]
+  teamctl decision resolve --id <esc_id> --decision <text>
   teamctl commit request [--task <id>] --question <text> --preview <text> [--preview-file <path>] [--option <choice>...]
   teamctl memory put --scope project|role|global [--scope-id <id>] --key <key> --content <text> [--source-msg <id>]
   teamctl memory get [--scope ...] [--scope-id ...] [--key ...]
