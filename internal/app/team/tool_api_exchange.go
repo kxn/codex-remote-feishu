@@ -69,6 +69,12 @@ type ExchangeBackend interface {
 	Stats(ctx context.Context) (*ExchangeStatsView, error)
 }
 
+// LocalPathExchangeBackend is optionally implemented when the CAS store resides
+// on the local Hub filesystem so same-node callers can copy or read without HTTP transfer.
+type LocalPathExchangeBackend interface {
+	ResolveLocalPath(ctx context.Context, objectID string) (string, *ExchangeObjectView, error)
+}
+
 func (c *Coordinator) SetExchangeBackend(b ExchangeBackend) {
 	if c == nil {
 		return
@@ -135,6 +141,45 @@ func registerExchangeToolRoutes(mux *http.ServeMux, withCaller func(func(http.Re
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "object": view})
+	}))
+
+	mux.HandleFunc("GET /api/team/v1/exchange/resolve/{id}", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {
+		backend := coord.getExchangeBackend()
+		if backend == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "exchange_unavailable", "exchange storage is not enabled")
+			return
+		}
+		lpBackend, ok := backend.(LocalPathExchangeBackend)
+		if !ok {
+			rc, view, err := backend.OpenStream(r.Context(), r.PathValue("id"))
+			if err != nil {
+				if errors.Is(err, ErrExchangeNotFound) {
+					writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
+					return
+				}
+				writeJSONError(w, http.StatusInternalServerError, "exchange_resolve_failed", err.Error())
+				return
+			}
+			_ = rc.Close()
+			writeJSONOK(w, map[string]any{"ok": true, "object": view, "localPath": ""})
+			return
+		}
+		localPath, view, err := lpBackend.ResolveLocalPath(r.Context(), r.PathValue("id"))
+		if err != nil {
+			if errors.Is(err, ErrExchangeNotFound) {
+				writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
+				return
+			}
+			writeJSONError(w, http.StatusInternalServerError, "exchange_resolve_failed", err.Error())
+			return
+		}
+		headerNode := strings.TrimSpace(r.Header.Get("X-Node-ID"))
+		sameNode := NormalizeNodeID(caller.Role.NodeID) == LocalNodeID &&
+			(headerNode == "" || NormalizeNodeID(headerNode) == LocalNodeID)
+		if !sameNode {
+			localPath = ""
+		}
+		writeJSONOK(w, map[string]any{"ok": true, "object": view, "localPath": localPath})
 	}))
 
 	mux.HandleFunc("GET /api/team/v1/exchange/get/{id}", withCaller(func(w http.ResponseWriter, r *http.Request, caller callerContext) {

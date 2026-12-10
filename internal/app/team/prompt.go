@@ -95,7 +95,7 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 	} else if seedID := strings.TrimSpace(project.SeedObjectID); seedID != "" {
 		b.WriteString("- 跨机同步规则: 当前为**非 Git 资料快照模式（未启用 Git 中继，切勿依赖 `teamctl git push/sync`）**。各节点启动时各自物化独立副本，本地修改不会自动同步到其他节点或源目录；跨机交接任何代码、文件或报告**必须**先执行 `teamctl exchange put <path>` 并把 `exchange://obj_...` 写入交接回复，接收方用 `teamctl exchange get <uri> --out .` 拉取。若源目录有外部更新需全队同步，请提示人类重新执行 `/workspace` 刷新快照。\n")
 	} else if NormalizeNodeID(role.NodeID) != LocalNodeID || NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID {
-		b.WriteString("- 跨机同步规则: 当前为**默认项目隔离目录（未绑定外部 Git/资料源，未启用 Git 中继）**。各节点各自维护独立目录，本地文件不会自动同步到其他节点；跨机交接代码/产物一律使用 `teamctl exchange put/get` 传递 `exchange://obj_...`。如需多机 Git 分支协作，可提示人类执行 `/workspace <git仓库路径>` 绑定仓库。\n")
+		b.WriteString("- 跨机同步规则: 当前为**默认项目隔离目录（未绑定外部 Git/资料源，未启用 Git 中继）**。各节点各自维护独立目录，本地文件不会自动同步到其他节点；跨机交接代码/产物一律使用 `teamctl exchange put/get` 传递 `exchange://obj_...`。如需启用多机 Git 分支协作，Leader 可运行 `teamctl workspace enable-git` 或请人类执行 `/workspace <git仓库路径>`。\n")
 	}
 
 	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {

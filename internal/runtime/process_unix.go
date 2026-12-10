@@ -119,6 +119,13 @@ func terminateProcess(pid int, grace time.Duration) error {
 	if grace <= 0 {
 		grace = 5 * time.Second
 	}
+	initialPGID, pgidErr := syscall.Getpgid(pid)
+	ownGroup := pgidErr == nil && initialPGID == pid && initialPGID > 1 && initialPGID != syscall.Getpgrp()
+	defer func() {
+		if ownGroup {
+			cleanupUnixProcessGroup(initialPGID)
+		}
+	}()
 	if reaped, err := reapExitedChild(pid); err != nil {
 		return err
 	} else if reaped {
@@ -168,6 +175,24 @@ func terminateProcess(pid int, grace time.Duration) error {
 		return nil
 	}
 	return fmt.Errorf("process %d still alive after SIGKILL timeout", pid)
+}
+
+func cleanupUnixProcessGroup(pgid int) {
+	if pgid <= 1 || pgid == syscall.Getpgrp() {
+		return
+	}
+	if err := syscall.Kill(-pgid, 0); err != nil {
+		return
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	deadline := time.Now().Add(400 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(-pgid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 func reapExitedChild(pid int) (bool, error) {

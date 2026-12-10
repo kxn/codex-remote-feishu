@@ -113,6 +113,9 @@ func RunCLIWithIO(ctx context.Context, args []string, env []string, stdin io.Rea
 	if handled, err := dispatchHandbookCLI(ctx, group, action, rest, baseURL, token, stdin, stdout, stderr); handled {
 		return err
 	}
+	if handled, err := dispatchWorkspaceCLI(ctx, group, action, rest, baseURL, token, stdout, stderr); handled {
+		return err
+	}
 
 	switch {
 	case group == "msg" && action == "send":
@@ -551,6 +554,7 @@ func teamctlUsage() string {
   teamctl memory get [--scope ...] [--scope-id ...] [--key ...]
   teamctl memory revoke [--id <mem_id>] [--scope ...] [--scope-id ...] [--key ...]
   teamctl exchange put|get|ls|rm|pin|stats ...
+  teamctl workspace enable-git [--path <dir>]
   teamctl git sync [--repo <path>]
   teamctl git push [--branch <name>] [--repo <path>]
   teamctl handbook get|presets|set ...

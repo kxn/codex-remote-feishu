@@ -243,6 +243,30 @@ func (s *LocalCASStore) ExtendExpiryAtLeast(ctx context.Context, objectID string
 	return s.db.ExtendExchangeExpiry(ctx, id, minExpiresAt)
 }
 
+// ResolveLocalPath validates that the object exists and is unexpired and
+// returns its local CAS blob path on the Hub filesystem for read-only/local-copy use.
+func (s *LocalCASStore) ResolveLocalPath(ctx context.Context, objectID string) (string, *StoredObjectMeta, error) {
+	meta, err := s.Head(ctx, objectID)
+	if err != nil {
+		return "", nil, err
+	}
+	path, err := s.blobPath(meta.StorageKey)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil, ErrNotFound
+		}
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, ErrNotFound
+	}
+	return path, meta, nil
+}
+
 func (s *LocalCASStore) Open(ctx context.Context, objectID string) (io.ReadCloser, *StoredObjectMeta, error) {
 	meta, err := s.Head(ctx, objectID)
 	if err != nil {

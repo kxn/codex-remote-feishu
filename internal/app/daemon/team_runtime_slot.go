@@ -40,6 +40,7 @@ type teamCarrierSlot struct {
 	idle                     bool
 	finished                 bool
 	stopping                 bool
+	compacting               bool
 	awaitingPrompt           bool
 	relayBacked              bool
 	remoteBacked             bool

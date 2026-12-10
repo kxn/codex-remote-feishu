@@ -28,7 +28,7 @@ func resolveInboxTaskBinding(ctx context.Context, store *Store, projectID, targe
 	if projectID != "" && t.ProjectID != projectID {
 		return ""
 	}
-	if IsTerminalTaskStatus(t.Status) || t.Status == TaskWaitingHuman {
+	if IsTerminalTaskStatus(t.Status) || t.Status == TaskWaitingHuman || t.Status == TaskFailed {
 		return ""
 	}
 	if targetRoleID == "" || strings.TrimSpace(t.OwnerRoleID) != targetRoleID {

@@ -55,6 +55,17 @@ func (a exchangeStoreAdapter) OpenStream(ctx context.Context, objectID string) (
 	return rc, toExchangeObjectView(stored), nil
 }
 
+func (a exchangeStoreAdapter) ResolveLocalPath(ctx context.Context, objectID string) (string, *team.ExchangeObjectView, error) {
+	p, stored, err := a.store.ResolveLocalPath(ctx, objectID)
+	if err != nil {
+		if errors.Is(err, exchange.ErrNotFound) {
+			return "", nil, team.ErrExchangeNotFound
+		}
+		return "", nil, err
+	}
+	return p, toExchangeObjectView(stored), nil
+}
+
 func (a exchangeStoreAdapter) DeleteObject(ctx context.Context, objectID string) error {
 	if err := a.store.Delete(ctx, objectID); err != nil {
 		if errors.Is(err, exchange.ErrNotFound) {

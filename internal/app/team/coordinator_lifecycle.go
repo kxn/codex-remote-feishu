@@ -198,7 +198,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	if recoveryErr != nil {
 		log.Printf("team interrupted-turn recovery unavailable: run=%s err=%v", run.ID, recoveryErr)
 	}
-	sessionID := opts.SessionID
+	sessionID := firstNonEmpty(opts.SessionID, run.NativeSessionID)
 	if recoveryErr == nil && recovery.matched {
 		reason = recovery.reason
 		requeueInbox = recovery.requeue
@@ -207,8 +207,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		if recovery.requeue {
 			skipCrashBreaker = true // Only bypass breaker while per-inbox retry budget remains.
 		}
-		sessionID = firstNonEmpty(sessionID, run.NativeSessionID)
 	}
+
+	c.cancelPendingSteerOnFinish(ctx, run, handle)
 
 	// 1. Revoke bearer token + compare-and-remove token file.
 	c.tokens.RevokeByRun(run.ID, firstNonEmpty(reason, "run_finished"))
@@ -217,8 +218,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	// 2. Clear pending typing/pickup reactions.
 	c.sendIntents.ClearTyping(ctx, run.ID)
 
-	// 3. Preserve completed or explicitly resumable native sessions through the
-	// same ownership fences before FinishRun / inbox settlement.
+	// 3. Preserve completed or interrupted native sessions through the
+	// same ownership fences before FinishRun / inbox settlement so timeouts,
+	// stalls, and mid-turn exits never lose resumable session context.
 	if status == RunDone {
 		if handle != nil {
 			_ = c.store.RecordCompletedRunSession(ctx, run, string(handle.backend), taskIsolated, sessionID, now, handle.workspaceIdentity)
@@ -226,7 +228,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		if c.liveStall != nil {
 			c.liveStall.RecordProgress(run.ProjectID, run.RoleID)
 		}
-	} else if recoveryErr == nil && recovery.matched && handle != nil {
+	} else if strings.TrimSpace(sessionID) != "" && handle != nil {
 		_ = c.store.RecordInterruptedRunSession(ctx, run, string(handle.backend), taskIsolated, sessionID, now, handle.workspaceIdentity)
 	}
 

@@ -184,13 +184,18 @@ func (c *Coordinator) TrySteerActiveRole(ctx context.Context, projectID, roleID,
 	if c == nil || c.runtime == nil || strings.TrimSpace(content) == "" {
 		return false
 	}
-	ctrl, ok := c.runtime.(BusySteerController)
-	if !ok {
-		return false
-	}
-	steered, err := ctrl.SteerActiveTurn(ctx, projectID, roleID, content)
+	steered, err := c.dispatchSteerNow(ctx, projectID, roleID, "", content)
 	if err != nil || !steered {
 		return false
+	}
+	now := c.cfg.Now().UTC()
+	if handle := c.findActiveHandleForSteer(projectID, roleID, ""); handle != nil {
+		c.mu.Lock()
+		if !handle.finalized {
+			handle.lastEventAt = now
+			handle.stalledWarn = false
+		}
+		c.mu.Unlock()
 	}
 	if c.liveStall != nil {
 		c.liveStall.RecordProgress(projectID, roleID)

@@ -84,6 +84,26 @@ func (s *Store) MarkRunRunning(ctx context.Context, runID, sessionID, turnID str
 	})
 }
 
+// UpdateRunRuntimeBinding persists discovered native thread/turn IDs while a run
+// is starting or actively running so interruptions never lose session state.
+func (s *Store) UpdateRunRuntimeBinding(ctx context.Context, runID, sessionID, turnID string) error {
+	runID = strings.TrimSpace(runID)
+	sessionID = strings.TrimSpace(sessionID)
+	turnID = strings.TrimSpace(turnID)
+	if runID == "" || (sessionID == "" && turnID == "") {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE agent_runs
+			SET native_session_id = CASE WHEN ? != '' THEN ? ELSE native_session_id END,
+			    native_turn_id = CASE WHEN ? != '' THEN ? ELSE native_turn_id END
+			WHERE id = ? AND status IN ('starting', 'running')
+		`, sessionID, sessionID, turnID, turnID, runID)
+		return err
+	})
+}
+
 func (s *Store) UpdateRunWorktree(ctx context.Context, runID, worktreePath string) error {
 	runID = strings.TrimSpace(runID)
 	worktreePath = strings.TrimSpace(worktreePath)

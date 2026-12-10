@@ -29,6 +29,14 @@ type activeRunHandle struct {
 	lastEventAt           time.Time
 	openTools             map[string]struct{}
 	phase                 string
+	compacting            bool
+	recentActions         []string
+	lastSteerSentAt       time.Time
+	steerConsumedAt       time.Time
+	pendingSteerTarget    string
+	pendingSteerText      string
+	steerRetryCount       int
+	stalledWarn           bool
 	recovering            bool
 	stopped               bool
 	finalized             bool

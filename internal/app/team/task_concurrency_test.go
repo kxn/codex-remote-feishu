@@ -287,8 +287,8 @@ func TestReviewRejectionEscalationAndLeaderArbitrationReset(t *testing.T) {
 	devTok := issueTok(eng, "r-dev-1")
 	qaTok := issueTok(qa, "r-qa-1")
 
-	// Simulate 3 rejection rounds by QA -> rounds 1 & 2 go back to eng, round 3 escalates to Leader!
-	for round := 1; round <= 3; round++ {
+	// Simulate 2 rejection rounds by QA -> round 1 goes back to eng, round 2 escalates to Leader!
+	for round := 1; round <= 2; round++ {
 		cUpd, _ := postToolJSON(t, srv.URL+"/api/team/v1/task/update", devTok, map[string]any{
 			"task_id": task.ID, "status": "review", "result_summary": "提测",
 		})
@@ -315,13 +315,13 @@ func TestReviewRejectionEscalationAndLeaderArbitrationReset(t *testing.T) {
 		if curTask.RejectCount != round {
 			t.Fatalf("round %d expected RejectCount=%d, got %d", round, round, curTask.RejectCount)
 		}
-		if round < 3 {
+		if round < 2 {
 			if curTask.OwnerRoleID != eng.ID || rAss["escalatedToLeader"] == true {
 				t.Fatalf("round %d should return to dev without escalation, got owner=%s resp=%+v", round, curTask.OwnerRoleID, rAss)
 			}
 		} else {
 			if curTask.OwnerRoleID != lead.ID || rAss["escalatedToLeader"] != true {
-				t.Fatalf("round 3 must escalate to leader %s, got owner=%s resp=%+v", lead.ID, curTask.OwnerRoleID, rAss)
+				t.Fatalf("round 2 must escalate to leader %s, got owner=%s resp=%+v", lead.ID, curTask.OwnerRoleID, rAss)
 			}
 		}
 	}
@@ -331,7 +331,7 @@ func TestReviewRejectionEscalationAndLeaderArbitrationReset(t *testing.T) {
 	if err := store.DB().QueryRow(`SELECT content FROM inbox_messages WHERE target_role_id = ? ORDER BY created_at DESC LIMIT 1`, lead.ID).Scan(&arbContent); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(arbContent, "[连续打回仲裁 #1") || !strings.Contains(arbContent, "累计第 3 轮打回") {
+	if !strings.Contains(arbContent, "[连续打回仲裁 #1") || !strings.Contains(arbContent, "累计第 2 轮打回") {
 		t.Fatalf("expected leader arbitration inbox content, got:\n%s", arbContent)
 	}
 

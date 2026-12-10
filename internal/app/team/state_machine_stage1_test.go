@@ -137,7 +137,12 @@ func TestStage1_TerminalParentTaskDoesNotSwallowClosureOrPoisonPendingCount(t *t
 		_ = store.MarkInboxDone(ctx, claimed.ID)
 	}
 
-	// QA completes #2 while parent #1 is failed and t2's owner is QA != leader.
+	// Transition failed #1 to canceled (true terminal) before completing #2.
+	if _, err := store.UpdateTaskStatus(ctx, t1.ID, TaskCanceled, "superseded by #2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// QA completes #2 while parent #1 is terminal (canceled) and t2's owner is QA != leader.
 	qaRun, err := store.CreateRun(ctx, AgentRun{ProjectID: proj.ID, RoleID: qa.ID, TaskID: createResp.Task.ID, SpecVersion: createResp.Task.SpecVersion})
 	if err != nil {
 		t.Fatal(err)

@@ -239,6 +239,7 @@ func (a *App) attachNodeHubToTeamRuntime(tr *TeamRuntime) {
 			return nodehub.NewRemoteNodeProvider(nodeID, nh.Registry(), nh.BaseURL())
 		})
 		tr.Coordinator.SetWorkspaceBinder(a.bindProjectWorkspace)
+		tr.Coordinator.SetWorkspaceGitEnabler(a.enableProjectGitWorkspace)
 	}
 }
 

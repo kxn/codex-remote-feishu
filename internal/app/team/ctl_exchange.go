@@ -294,6 +294,7 @@ func runExchangeGet(ctx context.Context, args []string, baseURL, token string, s
 	bindCommonFlags(fs, &baseURL, &token)
 	outPath := fs.String("out", "", "Output file or directory path")
 	idFlag := fs.String("id", "", "Object ID or exchange:// URI")
+	pathOnly := fs.Bool("path-only", false, "Return local CAS file path directly on same-node calls without copying")
 	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
 	}
@@ -303,13 +304,51 @@ func runExchangeGet(ctx context.Context, args []string, baseURL, token string, s
 	}
 	id := parseExchangeIDArg(rawID)
 	if id == "" {
-		return fmt.Errorf("usage: teamctl exchange get <exchange://obj_...|obj_...> [--out <path>]")
+		return fmt.Errorf("usage: teamctl exchange get <exchange://obj_...|obj_...> [--out <path>] [--path-only]")
 	}
 
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" || strings.TrimSpace(token) == "" {
 		return fmt.Errorf("TEAMCTL_URL and TEAMCTL_TOKEN are required")
 	}
+
+	if !isRemoteTeamctlContext(ctx) {
+		if resolved, ok := tryResolveExchangeLocalPath(ctx, baseURL, token, id); ok {
+			if *pathOnly {
+				resJSON, _ := json.Marshal(map[string]any{
+					"ok":        true,
+					"id":        id,
+					"path":      resolved.localPath,
+					"transport": "local_direct",
+					"readOnly":  true,
+					"sizeBytes": resolved.sizeBytes,
+				})
+				_, _ = fmt.Fprintln(stdout, string(resJSON))
+				return nil
+			}
+			target := resolveExchangeOutputTarget(strings.TrimSpace(*outPath), id)
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			n, copyErr := copyLocalRegularFileNoHardlink(resolved.localPath, target)
+			if copyErr == nil {
+				resJSON, _ := json.Marshal(map[string]any{
+					"ok":        true,
+					"id":        id,
+					"path":      target,
+					"transport": "local_copy",
+					"sizeBytes": n,
+				})
+				_, _ = fmt.Fprintln(stdout, string(resJSON))
+				return nil
+			}
+		} else if *pathOnly {
+			return fmt.Errorf("local CAS path unavailable on this node; omit --path-only to download via HTTP")
+		}
+	} else if *pathOnly {
+		return fmt.Errorf("--path-only is only available when running on the Hub node")
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/team/v1/exchange/get/"+url.PathEscape(id), nil)
 	if err != nil {
 		return err
@@ -329,13 +368,7 @@ func runExchangeGet(ctx context.Context, args []string, baseURL, token string, s
 		return fmt.Errorf("team tool API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBytes)))
 	}
 
-	target := strings.TrimSpace(*outPath)
-	if target == "" {
-		target = id
-	}
-	if info, sErr := os.Stat(target); sErr == nil && info.IsDir() {
-		target = filepath.Join(target, id)
-	}
+	target := resolveExchangeOutputTarget(strings.TrimSpace(*outPath), id)
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
@@ -351,9 +384,85 @@ func runExchangeGet(ctx context.Context, args []string, baseURL, token string, s
 	if closeErr != nil {
 		return closeErr
 	}
-	resJSON, _ := json.Marshal(map[string]any{"ok": true, "id": id, "path": target, "sizeBytes": n})
+	resJSON, _ := json.Marshal(map[string]any{"ok": true, "id": id, "path": target, "transport": "http_stream", "sizeBytes": n})
 	_, _ = fmt.Fprintln(stdout, string(resJSON))
 	return nil
+}
+
+type resolvedExchangeLocal struct {
+	localPath string
+	sizeBytes int64
+}
+
+func resolveExchangeOutputTarget(outPath, id string) string {
+	target := strings.TrimSpace(outPath)
+	if target == "" {
+		target = id
+	}
+	if info, sErr := os.Stat(target); sErr == nil && info.IsDir() {
+		target = filepath.Join(target, id)
+	}
+	return target
+}
+
+func tryResolveExchangeLocalPath(ctx context.Context, baseURL, token, id string) (resolvedExchangeLocal, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/team/v1/exchange/resolve/"+url.PathEscape(id), nil)
+	if err != nil {
+		return resolvedExchangeLocal{}, false
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+	applyTeamctlNodeHeaders(ctx, req)
+	client, cleanup := newExchangeHTTPClient()
+	defer cleanup()
+	resp, err := client.Do(req)
+	if err != nil {
+		return resolvedExchangeLocal{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resolvedExchangeLocal{}, false
+	}
+	var body struct {
+		OK        bool                `json:"ok"`
+		LocalPath string              `json:"localPath"`
+		Object    *ExchangeObjectView `json:"object"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 128*1024)).Decode(&body); err != nil {
+		return resolvedExchangeLocal{}, false
+	}
+	localPath := strings.TrimSpace(body.LocalPath)
+	if !body.OK || localPath == "" {
+		return resolvedExchangeLocal{}, false
+	}
+	info, err := os.Stat(localPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return resolvedExchangeLocal{}, false
+	}
+	if body.Object != nil && info.Size() != body.Object.SizeBytes {
+		return resolvedExchangeLocal{}, false
+	}
+	return resolvedExchangeLocal{localPath: localPath, sizeBytes: info.Size()}, true
+}
+
+func copyLocalRegularFileNoHardlink(srcPath, dstPath string) (int64, error) {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return 0, err
+	}
+	defer src.Close()
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		return 0, err
+	}
+	n, cpErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	if cpErr != nil {
+		return n, cpErr
+	}
+	if closeErr != nil {
+		return n, closeErr
+	}
+	return n, nil
 }
 
 func runExchangeList(ctx context.Context, args []string, baseURL, token string, stdout, stderr io.Writer) error {

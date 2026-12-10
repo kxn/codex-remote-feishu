@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const defaultRejectionArbitrationThreshold = 3
+const defaultRejectionArbitrationThreshold = 2
 
 func isTaskIsolatedRun(role Role, taskPtr *Task) bool {
 	return role.EffectiveMaxConcurrency() > 1 && taskPtr != nil && strings.TrimSpace(taskPtr.ID) != ""
@@ -260,7 +260,8 @@ func formatConcurrentMemberStatusLines(
 			run := runs[0]
 			phase := firstNonEmptyTrimmed(run.Phase, "处理中")
 			elapsed := formatCompactDuration(now.Sub(run.StartedAt))
-			memberLines = append(memberLines, fmt.Sprintf("- **%s**：%s（%s）", roleLabel, phase, elapsed))
+			badges := formatActiveRunObservationBadges(now, run)
+			memberLines = append(memberLines, fmt.Sprintf("- **%s**：%s（%s）%s", roleLabel, phase, elapsed, badges))
 			if len(busyHeaderParts) < 2 {
 				busyHeaderParts = append(busyHeaderParts, fmt.Sprintf("%s(%s/%s)", compactLine(roleLabel, 10), compactLine(phase, 8), elapsed))
 			}
@@ -271,10 +272,11 @@ func formatConcurrentMemberStatusLines(
 		for _, run := range runs {
 			phase := firstNonEmptyTrimmed(run.Phase, "处理中")
 			elapsed := formatCompactDuration(now.Sub(run.StartedAt))
+			badges := formatActiveRunObservationBadges(now, run)
 			if num := taskNumbers[run.TaskID]; num > 0 {
-				slotSummaries = append(slotSummaries, fmt.Sprintf("#%d %s(%s)", num, compactLine(phase, 8), elapsed))
+				slotSummaries = append(slotSummaries, fmt.Sprintf("#%d %s(%s)%s", num, compactLine(phase, 8), elapsed, badges))
 			} else {
-				slotSummaries = append(slotSummaries, fmt.Sprintf("%s(%s)", compactLine(phase, 10), elapsed))
+				slotSummaries = append(slotSummaries, fmt.Sprintf("%s(%s)%s", compactLine(phase, 10), elapsed, badges))
 			}
 		}
 		memberLines = append(memberLines, fmt.Sprintf("- **%s (%d/%d)**：%s", roleLabel, len(runs), maxConc, strings.Join(slotSummaries, " · ")))

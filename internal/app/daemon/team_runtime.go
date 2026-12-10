@@ -422,8 +422,10 @@ func (r *TeamCarrierRuntime) Interrupt(ctx context.Context, instanceID, sessionI
 		if strings.TrimSpace(sessionID) == "" {
 			sessionID = slot.sessionID
 		}
-		if strings.TrimSpace(turnID) == "" {
+		if strings.TrimSpace(slot.turnID) != "" {
 			turnID = slot.turnID
+		} else if strings.HasPrefix(strings.TrimSpace(turnID), "tcmd_") {
+			turnID = ""
 		}
 	}
 	r.mu.Unlock()
@@ -540,11 +542,16 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 
 		case agentproto.EventThreadDiscovered, agentproto.EventThreadFocused:
 			if tid := strings.TrimSpace(ev.ThreadID); tid != "" {
+				var runID string
 				r.mu.Lock()
 				if slot := r.lookupSlotLocked(instanceID); slot != nil && r.sameConnLocked(slot, meta.ConnectionID) {
 					slot.sessionID = tid
+					runID = slot.runID
 				}
 				r.mu.Unlock()
+				if coord != nil && runID != "" {
+					coord.RecordRunBinding(ctx, runID, tid, "")
+				}
 			}
 
 		case agentproto.EventTurnStarted:
@@ -562,6 +569,9 @@ func (r *TeamCarrierRuntime) OnCarrierEvents(ctx context.Context, meta relayws.C
 			}
 			runID, sessionID, turnID := slot.runID, slot.sessionID, slot.turnID
 			r.mu.Unlock()
+			if coord != nil && runID != "" {
+				coord.RecordRunBinding(ctx, runID, sessionID, turnID)
+			}
 			if coord != nil && coord.Store() != nil && runID != "" {
 				_ = coord.Store().MarkRunRunning(ctx, runID, sessionID, turnID)
 			}

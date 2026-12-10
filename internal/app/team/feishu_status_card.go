@@ -44,11 +44,16 @@ type StatusCardConfig struct {
 
 // ActiveRunSnapshot represents the coarse runtime phase of an active carrier run.
 type ActiveRunSnapshot struct {
-	RunID     string
-	RoleID    string
-	TaskID    string
-	Phase     string
-	StartedAt time.Time
+	RunID         string
+	RoleID        string
+	TaskID        string
+	Phase         string
+	RecentActions []string
+	Compacting    bool
+	SteerPending  bool
+	StallWarning  bool
+	SilentFor     time.Duration
+	StartedAt     time.Time
 }
 
 // ProjectStatusSnapshot bundles all read-model state needed to render the
@@ -388,10 +393,12 @@ func (c *Coordinator) RecordRunPhase(runID, phase string) {
 	c.mu.Lock()
 	if handle := c.activeRuns[runID]; handle != nil {
 		handle.lastEventAt = now
+		handle.stalledWarn = false
 		if handle.phase != phase {
 			handle.phase = phase
 			changed = true
 		}
+		handle.recentActions = appendCompactRecentAction(handle.recentActions, phase)
 		projectID = handle.run.ProjectID
 		roleID = handle.run.RoleID
 	}
@@ -412,6 +419,7 @@ func (c *Coordinator) SnapshotActiveRuns(projectID string) []ActiveRunSnapshot {
 	projectID = strings.TrimSpace(projectID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.cfg.Now().UTC()
 	var out []ActiveRunSnapshot
 	for _, h := range c.activeRuns {
 		if h == nil || (projectID != "" && h.run.ProjectID != projectID) {
@@ -421,12 +429,26 @@ func (c *Coordinator) SnapshotActiveRuns(projectID string) []ActiveRunSnapshot {
 		if phase == "" {
 			phase = "处理中"
 		}
+		var recentCopy []string
+		if len(h.recentActions) > 0 {
+			recentCopy = append([]string(nil), h.recentActions...)
+		}
+		var silentFor time.Duration
+		if !h.lastEventAt.IsZero() && now.After(h.lastEventAt) {
+			silentFor = now.Sub(h.lastEventAt)
+		}
+		steerPending := !h.lastSteerSentAt.IsZero() && h.steerConsumedAt.Before(h.lastSteerSentAt)
 		out = append(out, ActiveRunSnapshot{
-			RunID:     h.run.ID,
-			RoleID:    h.run.RoleID,
-			TaskID:    h.run.TaskID,
-			Phase:     phase,
-			StartedAt: h.startedAt,
+			RunID:         h.run.ID,
+			RoleID:        h.run.RoleID,
+			TaskID:        h.run.TaskID,
+			Phase:         phase,
+			RecentActions: recentCopy,
+			Compacting:    h.compacting,
+			SteerPending:  steerPending,
+			StallWarning:  h.stalledWarn,
+			SilentFor:     silentFor,
+			StartedAt:     h.startedAt,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -672,6 +694,9 @@ func BuildProjectStatusCardOperation(snap ProjectStatusSnapshot, asUpdate bool) 
 		busySummary = fmt.Sprintf("%d/%d 成员工作中 (%d 个并发槽位)", len(busyRoleSet), len(activeMembers), busySlotCount)
 	}
 	subtitle := fmt.Sprintf("%s · %s · %d 个未完成任务", stateLabel, busySummary, len(openTasks))
+	if len(blockingDecisions) == 0 && snap.Project.Status != ProjectPaused && len(busyHeaderParts) > 0 {
+		subtitle, theme = decorateStatusCardStallIndicator(subtitle, theme, snap.ActiveRuns)
+	}
 
 	var bodySections []string
 	if len(memberLines) > 0 {

@@ -67,31 +67,42 @@ func TestArtifactDeliveryCardAndReviewCallback(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("artifact publish status=%d resp=%v", code, resp)
 	}
-	decisionID, _ := resp["decisionId"].(string)
-	if decisionID == "" {
-		t.Fatalf("expected non-empty decisionId on notified artifact card, got %v", resp)
+	if decisionID, _ := resp["decisionId"].(string); decisionID != "" {
+		t.Fatalf("artifact publish --notify must NOT auto-create artifact_review HumanDecision, got %q", decisionID)
 	}
 
-	// Task must stay running (review card is non-blocking).
+	// Task must stay running and zero pending HumanDecision should be created.
 	curTask, err := store.GetTask(ctx, task.ID)
 	if err != nil || curTask.Status != TaskRunning {
 		t.Fatalf("artifact card must not block task, got status=%s err=%v", curTask.Status, err)
 	}
+	if pending, _ := store.ListPendingDecisions(ctx, proj.ID); len(pending) != 0 {
+		t.Fatalf("expected zero pending decisions after artifact publish, got %+v", pending)
+	}
 
-	waitForCondition(t, 2*time.Second, "artifact review card delivered", func() bool {
+	waitForCondition(t, 2*time.Second, "read-only artifact notification card delivered", func() bool {
 		for _, op := range gw.snapshotOps() {
 			if op.Kind == feishu.OperationSendCard &&
 				strings.Contains(op.CardTitle, "OAuth2 接入方案") &&
 				strings.Contains(op.CardTitle, "(v1)") &&
 				strings.Contains(op.CardBody, "https://example.feishu.cn/docx/dox_123") &&
-				len(op.CardElements) > 0 {
+				len(op.CardElements) == 0 {
 				return true
 			}
 		}
 		return false
 	})
 
-	// Click "验收通过" on the artifact card.
+	// Explicit decision ask --kind artifact_review still supports card button callbacks for backwards compatibility.
+	expCode, expResp := postToolJSON(t, srv.URL+"/api/team/v1/decision/ask", tok, map[string]any{
+		"kind":     "artifact_review",
+		"question": "交付物验收：OAuth2 接入方案 (v1)",
+	})
+	if expCode != http.StatusOK {
+		t.Fatalf("explicit artifact_review decision ask failed: %d %+v", expCode, expResp)
+	}
+	expDec := expResp["decision"].(map[string]any)
+	decisionID, _ := expDec["id"].(string)
 	ingress := NewGroupIngress(coord)
 	res := ingress.HandleGroupAction(ctx, control.Action{
 		Kind:        control.ActionTeamDecision,

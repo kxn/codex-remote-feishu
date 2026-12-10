@@ -408,7 +408,7 @@ func (s *Store) assignTaskWithOptionsAndCanceledDecisions(
 		if prevOwner != toRoleID {
 			t.NativeSessionID = ""
 		}
-		if t.Status == TaskWaitingHuman {
+		if t.Status == TaskWaitingHuman || t.Status == TaskFailed {
 			t.Status = TaskPending
 		}
 		t.Revision++

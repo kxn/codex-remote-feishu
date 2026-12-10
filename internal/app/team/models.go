@@ -50,7 +50,7 @@ const (
 
 func IsTerminalTaskStatus(status TaskStatus) bool {
 	switch status {
-	case TaskDone, TaskCanceled, TaskFailed:
+	case TaskDone, TaskCanceled:
 		return true
 	default:
 		return false

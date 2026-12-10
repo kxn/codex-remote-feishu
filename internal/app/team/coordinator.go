@@ -54,27 +54,31 @@ type CarrierRuntime interface {
 }
 
 type CoordinatorConfig struct {
-	StateDir           string
-	ToolBaseURL        string
-	TeamctlPath        string
-	StopTimeout        time.Duration
-	RunTimeout         time.Duration
-	PollInterval       time.Duration
-	Now                func() time.Time
-	DocDeliverer       DocDeliverer
-	ReactionClient     ReactionClient
-	StatusCardClient   FeishuOutboxClient
-	SurfaceClient      ProjectChatSurfaceClient
-	AnnouncementClient ProjectAnnouncementClient
-	MemberInviter      ChatMemberInviter
-	StatusCard         StatusCardConfig
-	SideAskExecutor    SideAskExecutor
-	RecyclePolicy      SessionRecyclePolicy
-	Guards             GuardConfig
-	LiveStall          LiveStallConfig
-	Cleaner            MemoryCleanerConfig
-	CrashBreaker       CrashBreakerConfig
-	IdleGapBriefing    time.Duration
+	StateDir            string
+	ToolBaseURL         string
+	TeamctlPath         string
+	StopTimeout         time.Duration
+	RunTimeout          time.Duration
+	StallTimeout        time.Duration
+	StallPollInterval   time.Duration
+	SteerConsumeTimeout time.Duration
+	SteerDebounceWindow time.Duration
+	PollInterval        time.Duration
+	Now                 func() time.Time
+	DocDeliverer        DocDeliverer
+	ReactionClient      ReactionClient
+	StatusCardClient    FeishuOutboxClient
+	SurfaceClient       ProjectChatSurfaceClient
+	AnnouncementClient  ProjectAnnouncementClient
+	MemberInviter       ChatMemberInviter
+	StatusCard          StatusCardConfig
+	SideAskExecutor     SideAskExecutor
+	RecyclePolicy       SessionRecyclePolicy
+	Guards              GuardConfig
+	LiveStall           LiveStallConfig
+	Cleaner             MemoryCleanerConfig
+	CrashBreaker        CrashBreakerConfig
+	IdleGapBriefing     time.Duration
 }
 
 type Coordinator struct {
@@ -91,22 +95,24 @@ type Coordinator struct {
 	sendIntents  *SendIntentTracker
 	statusCard   *statusCardController
 	handbook     *handbookController
+	steerSched   *steerScheduler
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
-	mu                sync.Mutex
-	activeRuns        map[string]*activeRunHandle
-	projectMus        map[string]*sync.Mutex
-	controlEpoch      map[string]uint64
-	wg                sync.WaitGroup
-	wakeCh            chan struct{}
-	lastStallCheck    time.Time
-	stallSeq          int64
-	workspaceNoticeAt map[string]time.Time
-	exchangeBackend   ExchangeBackend
-	nodeOnlineFn      func(string) bool
-	remoteProviderFn  func(string) NodeProvider
-	workspaceBinderFn WorkspaceBinder
+	mu                  sync.Mutex
+	activeRuns          map[string]*activeRunHandle
+	projectMus          map[string]*sync.Mutex
+	controlEpoch        map[string]uint64
+	wg                  sync.WaitGroup
+	wakeCh              chan struct{}
+	lastStallCheck      time.Time
+	stallSeq            int64
+	workspaceNoticeAt   map[string]time.Time
+	exchangeBackend     ExchangeBackend
+	nodeOnlineFn        func(string) bool
+	remoteProviderFn    func(string) NodeProvider
+	workspaceBinderFn   WorkspaceBinder
+	workspaceGitEnabler WorkspaceGitEnabler
 }
 
 func NewCoordinator(
@@ -123,8 +129,20 @@ func NewCoordinator(
 	if cfg.StopTimeout <= 0 {
 		cfg.StopTimeout = 5 * time.Second
 	}
-	if cfg.RunTimeout <= 0 {
-		cfg.RunTimeout = 30 * time.Minute
+	if cfg.RunTimeout < 0 {
+		cfg.RunTimeout = 0
+	}
+	if cfg.StallTimeout <= 0 {
+		cfg.StallTimeout = defaultRunStallTimeout
+	}
+	if cfg.StallPollInterval <= 0 {
+		cfg.StallPollInterval = defaultStallPollInterval
+	}
+	if cfg.SteerConsumeTimeout <= 0 {
+		cfg.SteerConsumeTimeout = defaultSteerConsumeTimeout
+	}
+	if cfg.SteerDebounceWindow <= 0 {
+		cfg.SteerDebounceWindow = defaultSteerDebounceWindow
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 250 * time.Millisecond
@@ -167,6 +185,7 @@ func NewCoordinator(
 		wakeCh:       make(chan struct{}, 1),
 	}
 	coord.statusCard = newStatusCardController(coord, cfg.StatusCardClient, cfg.SurfaceClient, cfg.StatusCard)
+	coord.steerSched = newSteerScheduler(coord, cfg.SteerDebounceWindow)
 	return coord
 }
 
@@ -677,7 +696,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())
 		return err
 	}
-	go c.watchRunTimeout(runCtx, handle)
+	go c.watchRunProgress(runCtx, handle)
 	return nil
 }
 
@@ -686,24 +705,6 @@ func firstNonEmptyRunStatus(cur, fallback RunStatus) RunStatus {
 		return cur
 	}
 	return fallback
-}
-
-func (c *Coordinator) watchRunTimeout(runCtx context.Context, handle *activeRunHandle) {
-	timer := time.NewTimer(c.cfg.RunTimeout)
-	defer timer.Stop()
-	select {
-	case <-runCtx.Done():
-		return
-	case <-timer.C:
-		c.mu.Lock()
-		alreadyStopped := handle == nil || handle.stopped || handle.finalized
-		c.mu.Unlock()
-		if alreadyStopped {
-			return
-		}
-		c.stopRun(context.Background(), handle.run, RunFailed, "run_timeout", false)
-		c.handleRunTimeoutRecovery(context.Background(), handle.run)
-	}
 }
 
 func (c *Coordinator) HandleCarrierDisconnect(ctx context.Context, instanceID string) error {

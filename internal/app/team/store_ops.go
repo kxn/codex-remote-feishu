@@ -514,14 +514,17 @@ func (s *Store) updateTaskStatusWithCanceledDecisions(ctx context.Context, taskI
 			return fmt.Errorf("%w: cannot transition terminal task #%d from %s to %s", ErrConflict, t.TaskNumber, t.Status, status)
 		}
 		now := s.nowUTC()
+		if t.Status == TaskReview && (status == TaskRunning || status == TaskPending) {
+			t.RejectCount++
+		}
 		t.Status = status
 		if strings.TrimSpace(summary) != "" {
 			t.ResultSummary = strings.TrimSpace(summary)
 		}
 		t.UpdatedAt = now
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks SET status = ?, result_summary = ?, updated_at = ? WHERE id = ?
-		`, string(t.Status), t.ResultSummary, formatTime(now), t.ID); err != nil {
+			UPDATE tasks SET status = ?, result_summary = ?, reject_count = ?, updated_at = ? WHERE id = ?
+		`, string(t.Status), t.ResultSummary, t.RejectCount, formatTime(now), t.ID); err != nil {
 			return err
 		}
 		if status != TaskWaitingHuman {

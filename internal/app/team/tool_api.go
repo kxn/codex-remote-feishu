@@ -78,6 +78,7 @@ func NewToolHandler(coord *Coordinator) http.Handler {
 	registerWaveCToolRoutes(mux, withCaller, coord)
 	registerExchangeToolRoutes(mux, withCaller, coord)
 	registerHandbookToolRoutes(mux, withCaller, coord)
+	registerWorkspaceGitRoutes(mux, withCaller, coord)
 	return mux
 }
 
@@ -133,7 +134,8 @@ func classifyToolHeldWritePath(path string) bool {
 		"/api/team/v1/task/assign":
 		return true
 	default:
-		return false
+		return strings.HasPrefix(path, "/api/team/v1/exchange/get/") ||
+			strings.HasPrefix(path, "/api/team/v1/exchange/resolve/")
 	}
 }
 
@@ -162,7 +164,8 @@ func classifyToolReadPath(path string) bool {
 		"/api/team/v1/git/info":
 		return true
 	default:
-		return false
+		return strings.HasPrefix(path, "/api/team/v1/exchange/get/") ||
+			strings.HasPrefix(path, "/api/team/v1/exchange/resolve/")
 	}
 }
 
@@ -574,7 +577,7 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	var outboxID, decisionID string
+	var outboxID string
 	taskNumber := resolveTaskNumber(r.Context(), coord, art.TaskID)
 	ownerOpenID := ""
 	if caller.Role.IsLeader {
@@ -587,12 +590,8 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		}
 	}
 	if req.Notify && !caller.Auth.IsTemporaryHelper && strings.TrimSpace(caller.Role.GatewayID) != "" {
-		decID := NewID("dec")
-		reviewOpts, _ := json.Marshal([]string{"验收通过"})
-		question := fmt.Sprintf("交付物验收：%s (v%d)", art.Title, art.Version)
 		payloadJSON := marshalOutboxCardPayload(outboxCardPayload{
 			ArtifactID:    art.ID,
-			DecisionID:    decID,
 			ArtifactKind:  string(art.Kind),
 			Title:         art.Title,
 			Version:       art.Version,
@@ -605,28 +604,17 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 			TaskNumber:    taskNumber,
 			MentionOpenID: ownerOpenID,
 		})
-		// Leave TaskID empty on the review decision so posting an artifact card never blocks the task as waiting_human.
-		dec, dErr := coord.store.CreateDecision(r.Context(), HumanDecision{
-			ID:                decID,
-			ProjectID:         caller.Project.ID,
-			RequestedByRoleID: caller.Role.ID,
-			DecisionKind:      "artifact_review",
-			Question:          question,
-			OptionsJSON:       string(reviewOpts),
-			TargetUserOpenID:  ownerOpenID,
-		}, OutboxItem{
+		if outItem, oErr := coord.store.EnqueueOutbox(r.Context(), OutboxItem{
 			GatewayID:   caller.Role.GatewayID,
 			ChatID:      caller.Project.ChatID,
 			ThreadID:    notifyThreadID,
 			MsgKind:     OutboxKindCard,
 			PayloadJSON: payloadJSON,
-		})
-		if dErr == nil {
-			decisionID = dec.ID
+		}); oErr == nil {
+			outboxID = outItem.ID
 			if coord.outbox != nil {
 				coord.outbox.Wake()
 			}
-			coord.NotifyStatusCard(caller.Project.ID, true)
 		}
 	}
 	var tabPinned *bool
@@ -635,9 +623,6 @@ func handleArtifactPublish(w http.ResponseWriter, r *http.Request, coord *Coordi
 		tabPinned = &pinned
 	}
 	resp := map[string]any{"ok": true, "artifact": art, "outboxId": outboxID}
-	if decisionID != "" {
-		resp["decisionId"] = decisionID
-	}
 	if tabPinned != nil {
 		resp["tabPinned"] = *tabPinned
 	}

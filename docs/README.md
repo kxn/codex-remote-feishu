@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-09`
-> Summary: 同步全 headless 术语基线、执行节点跨机单聊与偏好解析、卡片目录及 Hub/Edge Node Protocol v2/OTA 合同文档。
+> Updated: `2026-12-10`
+> Summary: 新增飞书 AI 团队协作抽象重构方案与 Raft 全套原则对标审计草案索引。
 
 ## 1. 适用范围
 
@@ -181,6 +181,7 @@
 
 ### 6.3 `inprogress`
 
+- [team-collaboration-redesign-and-raft-audit.md](./inprogress/team-collaboration-redesign-and-raft-audit.md) — 飞书 AI 团队协作抽象重构（六条收敛轨道）与 Raft 全套原则对标审计方案。
 - [clean-private-and-teams-design.md](./inprogress/clean-private-and-teams-design.md) — 单聊直连基线与 Raft 风格 10 表群团队极简架构设计及四阶段实施路线。
 - [feishu-mobile-team-visibility-design.md](./inprogress/feishu-mobile-team-visibility-design.md) — 飞书手机端 AI 团队可见性与默认协作升级设计（接单即亮 reaction、群置顶实时状态总控卡、决策卡自包含与 `@人`、文档挂 Tab 与协调者默认 SOP）。
 - [raft-aligned-feishu-team-design.md](./inprogress/raft-aligned-feishu-team-design.md) — 飞书 AI 团队协作内核向 Raft.Build 对齐的 15 项机制依赖、三后端能力对比、飞书映射与 R1–R4 路线图。

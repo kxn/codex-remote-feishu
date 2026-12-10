@@ -14,6 +14,7 @@ import (
 
 var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
 var _ team.BusySteerController = (*TeamCarrierRuntime)(nil)
+var _ team.TaskAwareSteerController = (*TeamCarrierRuntime)(nil)
 
 const maxAssistantTextBufferBytes = 4096
 
@@ -367,11 +368,18 @@ func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint
 	slot := r.lookupSlotLocked(instanceID)
 	var runID string
 	var dmSink roleDMRunSink
+	compactingItem := isCompactionItemKind(ev.ItemKind)
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
 		dmSink = slot.dmSink
+		if compactingItem {
+			slot.compacting = true
+		}
 	}
 	r.mu.Unlock()
+	if compactingItem && coord != nil && runID != "" {
+		coord.RecordRunCompacting(runID, true)
+	}
 	if phase := classifyTeamRunPhase(ev); phase != "" {
 		if dmSink != nil {
 			dmSink.OnPhase(phase)
@@ -380,6 +388,7 @@ func (r *TeamCarrierRuntime) observeItemStarted(ctx context.Context, connID uint
 		}
 	}
 	if coord != nil && runID != "" {
+		r.recordCompactActivity(coord, runID, ev)
 		if ev.ItemID != "" || ev.ItemKind != "" {
 			coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, isTrackableToolItemKind(ev.ItemKind), false)
 		}
@@ -477,18 +486,27 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
 	var runID, projID, roleID string
+	compactingItem := isCompactionItemKind(ev.ItemKind)
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
 		projID = slot.projectID
 		roleID = slot.roleID
+		if compactingItem {
+			slot.compacting = false
+		}
 	}
 	r.mu.Unlock()
 	if coord != nil && runID != "" {
 		coord.RecordRunEvent(runID, ev.ItemID, ev.ItemKind, false, isTrackableToolItemKind(ev.ItemKind))
 	}
-	if isCompactionItemKind(ev.ItemKind) {
-		if coord != nil && coord.Ledger() != nil && projID != "" && roleID != "" {
-			coord.Ledger().ResetSession(projID, roleID)
+	if compactingItem {
+		if coord != nil {
+			if runID != "" {
+				coord.RecordRunCompacting(runID, false)
+			}
+			if coord.Ledger() != nil && projID != "" && roleID != "" {
+				coord.Ledger().ResetSession(projID, roleID)
+			}
 		}
 		return
 	}
@@ -561,18 +579,27 @@ func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string,
 	}
 }
 
-func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, projectID, roleID, prompt string) (bool, error) {
+func (r *TeamCarrierRuntime) SteerActiveTurn(ctx context.Context, projectID, roleID, prompt string) (bool, error) {
+	return r.SteerActiveTurnForTask(ctx, projectID, roleID, "", prompt)
+}
+
+func (r *TeamCarrierRuntime) SteerActiveTurnForTask(_ context.Context, projectID, roleID, taskID, prompt string) (bool, error) {
 	if r == nil || r.app == nil || strings.TrimSpace(prompt) == "" {
 		return false, nil
 	}
+	taskID = strings.TrimSpace(taskID)
 	r.mu.Lock()
 	var targetWSID, sessionID, turnID string
+	var compacting bool
 	var matchedCount int
 	for _, slot := range r.slots {
 		if slot == nil || slot.finished || slot.stopping || slot.idle {
 			continue
 		}
 		if slot.projectID != projectID || slot.roleID != roleID {
+			continue
+		}
+		if taskID != "" && strings.TrimSpace(slot.taskID) != taskID {
 			continue
 		}
 		if !team.SupportsLiveTurnSteer(slot.backend) {
@@ -591,10 +618,14 @@ func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, projectID, roleI
 		}
 		sessionID = slot.sessionID
 		turnID = slot.turnID
+		compacting = slot.compacting
 	}
 	r.mu.Unlock()
 	if matchedCount != 1 {
 		return false, nil
+	}
+	if compacting {
+		return false, team.ErrCarrierCompacting
 	}
 	cmd := agentproto.Command{
 		CommandID: team.NewID("tsteer"),

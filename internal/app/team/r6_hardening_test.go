@@ -385,16 +385,31 @@ func TestDeliveryCardSingleAcceptButtonAndReplyFeedback(t *testing.T) {
 	tok := rt.launches[0].ToolToken
 	out := runTeamCLITest(t, srv.URL, tok, "artifact", "publish", "--task", "#1", "--kind", "report", "--title", "Spec", "--summary", "v1", "--notify")
 	var pubResp struct {
+		OutboxID   string `json:"outboxId"`
 		DecisionID string `json:"decisionId"`
 	}
-	if err := json.Unmarshal([]byte(out), &pubResp); err != nil || pubResp.DecisionID == "" {
-		t.Fatalf("unexpected publish response: %s", out)
+	if err := json.Unmarshal([]byte(out), &pubResp); err != nil || pubResp.OutboxID == "" || pubResp.DecisionID != "" {
+		t.Fatalf("expected notification outbox without auto decisionId, got: %s", out)
+	}
+	if pending, _ := store.ListPendingDecisions(ctx, proj.ID); len(pending) != 0 {
+		t.Fatalf("expected zero pending decisions from artifact publish, got %+v", pending)
+	}
+
+	// Explicit decision ask --kind artifact_review still supports reply-to-card feedback resolution.
+	decOut := runTeamCLITest(t, srv.URL, tok, "decision", "ask", "--kind", "artifact_review", "--question", "交付物验收：Spec (v1)")
+	var decResp struct {
+		Decision struct {
+			ID string `json:"id"`
+		} `json:"decision"`
+	}
+	if err := json.Unmarshal([]byte(decOut), &decResp); err != nil || decResp.Decision.ID == "" {
+		t.Fatalf("unexpected explicit decision ask response: %s", decOut)
 	}
 	waitForCondition(t, 2*time.Second, "decision card_msg_id stored", func() bool {
-		dec, err := store.GetDecision(ctx, pubResp.DecisionID)
+		dec, err := store.GetDecision(ctx, decResp.Decision.ID)
 		return err == nil && dec.CardMsgID != ""
 	})
-	dec, _ := store.GetDecision(ctx, pubResp.DecisionID)
+	dec, _ := store.GetDecision(ctx, decResp.Decision.ID)
 
 	NewGroupIngress(coord).HandleGroupAction(ctx, control.Action{
 		Kind:            control.ActionTextMessage,
@@ -405,7 +420,7 @@ func TestDeliveryCardSingleAcceptButtonAndReplyFeedback(t *testing.T) {
 		Text:            "把超时阈值改成 10 秒并补单测",
 		TargetMessageID: dec.CardMsgID,
 	})
-	resolved, err := store.GetDecision(ctx, pubResp.DecisionID)
+	resolved, err := store.GetDecision(ctx, decResp.Decision.ID)
 	if err != nil || resolved.Status != DecisionDecided || resolved.Decision != "把超时阈值改成 10 秒并补单测" {
 		t.Fatalf("expected reply-to-card to resolve decision with feedback, got %+v err=%v (task=%s)", resolved, err, task.ID)
 	}

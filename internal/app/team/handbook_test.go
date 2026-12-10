@@ -302,15 +302,15 @@ func TestGroupOnboardingAsksUserWhenAnnouncementEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cnt := store.CountPendingInboxForRole(ctx, proj.ID, lead.ID); cnt != 0 {
+		t.Fatalf("expected 0 onboarding inbox items on empty announcement, got %d", cnt)
+	}
 	inboxMsg, err := store.ClaimNextInbox(ctx, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inboxMsg == nil || inboxMsg.ProjectID != proj.ID || inboxMsg.FromActor != "system:handbook-onboarding" || !strings.Contains(inboxMsg.Content, "teamctl decision ask") {
-		t.Fatalf("expected handbook onboarding inbox item for leader, got %+v", inboxMsg)
-	}
-	if err := store.MarkInboxDone(ctx, inboxMsg.ID); err != nil {
-		t.Fatal(err)
+	if inboxMsg != nil {
+		t.Fatalf("expected no static onboarding quiz inbox item for empty announcement, got %+v", inboxMsg)
 	}
 
 	// Second new group WITH existing announcement loads it directly without onboarding prompt.

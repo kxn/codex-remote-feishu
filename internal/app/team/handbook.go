@@ -382,26 +382,7 @@ func (g *GroupIngress) initProjectHandbookOnboarding(ctx context.Context, projec
 			fmt.Sprintf("📋 已加载群公告作为本项目共享手册（rev %d），全队将按该规范执行。", synced.HandbookRevision))
 		return
 	}
-	if strings.TrimSpace(leader.ID) == "" {
-		return
-	}
-	prompt := fmt.Sprintf(
-		"当前飞书群（项目 `%s`）刚刚初始化，群公告「项目手册」尚为空。\n"+
-			"请用中文向人类打个招呼，并调用 `teamctl decision ask` 发起一次简短的开局协作确认，询问人类希望本项目采用哪种协作方式：\n"+
-			"- 选项1：`精管互动模式`（关键方案与阶段产出先与人对齐，指定成员可直接互动）\n"+
-			"- 选项2：`标准研发闭环`（Leader 先发短计划，工作间内开发+独立验收，关键决策发卡，终局汇总）\n"+
-			"- 选项3：`只看最终结果`（减少过程打扰，自主完成实现与验收后直接交付最终结果）\n"+
-			"同时提示人类：也可以直接在卡片「补充意见」框或群里自由描述开发原则及跨机公共知识（如代码是 Git 中继还是非 Git `exchange://` 交接、可用服务器内网地址、构建测试命令等），我们边聊边定制。\n"+
-			"人类回复后，你通过 `teamctl handbook set` 将商定的原则与公共知识写入群公告。",
-		project.Name,
-	)
-	if _, inserted, err := g.store.EnqueueInbox(ctx, InboxMessage{
-		DedupKey:     "handbook-onboarding:" + project.ID,
-		ProjectID:    project.ID,
-		TargetRoleID: leader.ID,
-		FromActor:    "system:handbook-onboarding",
-		Content:      prompt,
-	}); err == nil && inserted {
-		g.coord.Wake()
-	}
+	// Empty announcement no longer pushes a static 3-preset quiz; the Leader runs
+	// the 4-dimension kickoff readiness check and writes agreed rules on the first real task.
+	_ = leader
 }

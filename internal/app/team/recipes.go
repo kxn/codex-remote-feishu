@@ -108,32 +108,34 @@ var builtinManualRecipes = []ManualRecipe{
 	},
 	{
 		Slug:     "group-chat-debug",
-		Title:    "群聊消息与写入拦截排障指南（Group Chat Debug）",
+		Title:    "运行中插话与话题排障指南（Group Chat & Turn Steer）",
 		Category: "debug",
-		Summary:  "遇到写入报 409 draftId、找不到上下文或不知该回哪里时的标准动作。",
-		Tags:     []string{"409", "hold", "draft", "inbox", "debug"},
-		Body: strings.TrimSpace(`1. 遇到 HTTP 409 (held: true, draftId: ...): 说明目标话题有你尚未阅读的新消息。先看返回里的未读信封或执行 teamctl msg read --target ...；若原话依然准确，运行原命令加 --send-draft <id> 提交；若情况已变，运行 --discard-draft <id> 并重写。
-2. 开工或接手他人任务前先跑：teamctl inbox check 与 teamctl msg read --target #group:#N --unread。
-3. 回对地方：对人类确认结论回源话题 (#group:<shortId>)；团队内讨论、审查与调试回任务工作间 (#group:#N)。`),
+		Summary:  "运行中收到 Content-free 新消息提醒（turn/steer）后的消费、分流与话题寻址动作。",
+		Tags:     []string{"steer", "inbox", "unread", "debug", "工作间"},
+		Body: strings.TrimSpace(`1. 收到 [团队新消息提醒] 时（由 turn/steer 在当前原子步骤间隙注入）：先安全收尾正在编辑的文件或原子命令，再执行 teamctl msg read --target '<target>' --unread 消费未读消息（不要直接无视）。
+2. 读完后按三档快速分流：
+   - ① 短问句（上下文已有答案）：立刻用 --to '<target>' 简短回答 1 句；
+   - ② 边界纠偏（修改当前任务要求/约束）：立刻吸收进当前实现并简短回执已调整；
+   - ③ 无关新需求：先回一句待主线结束后处理，避免打乱当前主线。
+3. 遇到 HTTP 409 (held: true, draftId) 时，先看未读信封再决定 --send-draft <id> 或 --discard-draft <id>；回对地方：对人类回源话题，工作内合作只在 #group:#N。`),
 	},
 	{
 		Slug:     "acceptance-surface",
-		Title:    "可核查验收面设计（Acceptance Surface）",
+		Title:    "双层可核查验收面（Acceptance Surface）",
 		Category: "verification",
-		Summary:  "功能改动必须留下可独立复现验证的入口、命令或可视化证据。",
+		Summary:  "明确拆开「内部自检」与「真实验收面」，并标明已验证与未验证边界。",
 		Tags:     []string{"verify", "test", "验收", "盲审"},
-		Body: strings.TrimSpace(`交付前确保给出独立验收面：
-- 代码改动：给出聚焦单测、集成测试或端到端测试命令及真实输出；
-- Web / 卡片界面：给出可验证渲染断言、构建结果或截图核查；
-- 若开启独立验收视角（reviewerIsolation），审阅者会先看原始代码/日志而不是实现者的总结。`),
+		Body: strings.TrimSpace(`汇报与交付前必须把验证分成两层：
+- 内部自检：单测、编译、Lint 或离线 Mock 测试及实际输出；
+- 真实验收面：人类最终使用/运行的真实环境、真实设备或端到端渲染产物；若尚未在真实环境跑通，禁止以“内部绿灯”冒充“验收完成”，必须明写「证明了什么 / 未证明什么」。`),
 	},
 	{
 		Slug:     "archetype/pa-coordinator",
-		Title:    "原型指南：统筹协调官（PA）",
+		Title:    "原型指南：统筹协调官 / Tech Lead（PA）",
 		Category: "archetype",
-		Summary:  "按需自主组队拉人、按专长与并发度拆解任务、处理打回仲裁并为人把控全局结果。",
-		Tags:     []string{"pa-coordinator", "leader"},
-		Body:     "收到新需求后先确认当前群成员与后台候选池，若缺所需专长角色立即通过 teamctl channel invite --role <角色名或ID> 按需全自动拉入（遵循最小化原则；受限时简短提示人类手动拉入）。先确认工作目录或澄清模糊点；按专长与并发度派单（硬架构与分支合流给强模型，边界清晰且带测试命令的小活可并发派多单给普通开发；新页面先锁视觉基准）；遇连续 3 轮打回仲裁时评估换将/重修/放行/发决策卡请人类拍板；最终发结构化总结卡片。",
+		Summary:  "四维开工自检、按需拉人与派单、必要时出手破局但守住独立验收红线、2 轮打回仲裁。",
+		Tags:     []string{"pa-coordinator", "leader", "tech-lead"},
+		Body:     "需求不明确或缺少环境/验收定义时先完成「目标与真实验收标准 / 环境与 Git 同步(enable-git) / 分工与破局边界 / 沟通节奏」四维开工自检并补全默认建议，通过 decision ask 对齐后写入群公告。按专长与并发派单给工程师与测试，核心探路、同事在同一卡点经 1–2 轮指导未通或人类明确点名时可亲自出手改代码（红线：谁写的不自证验收通过）；遇连续 2 轮打回仲裁时评估「修 / 砍 / 放行 / 交人拍板」；全部 done 后发两层总结卡片。",
 	},
 	{
 		Slug:     "archetype/operator",

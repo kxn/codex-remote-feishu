@@ -364,25 +364,23 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 	mentioned := MentionedRoleIDs(msg.Body, roles)
 	notifySet := map[string]bool{}
 	for _, rid := range mentioned {
-		notifySet[rid] = true
+		if rid != "" {
+			notifySet[rid] = true
+		}
 	}
+	var taskOwnerID string
+	var taskNumber int
 	if ref.Kind == TargetWorkroom && ref.TaskID != "" {
-		if t, err := coord.store.GetTask(ctx, ref.TaskID); err == nil && strings.TrimSpace(t.OwnerRoleID) != "" {
-			notifySet[strings.TrimSpace(t.OwnerRoleID)] = true
-		}
-		if followers, err := coord.store.ListTargetFollowers(ctx, project.ID, ref.Canonical); err == nil {
-			for _, rid := range followers {
-				notifySet[rid] = true
-			}
-		}
-	} else if ref.Kind == TargetThread {
-		if followers, err := coord.store.ListTargetFollowers(ctx, project.ID, ref.Canonical); err == nil {
-			for _, rid := range followers {
-				notifySet[rid] = true
+		if t, err := coord.store.GetTask(ctx, ref.TaskID); err == nil {
+			taskOwnerID = strings.TrimSpace(t.OwnerRoleID)
+			taskNumber = t.TaskNumber
+			if len(notifySet) == 0 && taskOwnerID != "" {
+				notifySet[taskOwnerID] = true
 			}
 		}
 	}
 	woke := false
+	senderLabel := firstNonEmptyTrimmed(sender.Name, sender.ID)
 	for rid := range notifySet {
 		if rid == "" || rid == sender.ID {
 			continue
@@ -391,7 +389,20 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 		if err != nil || mem.Status != MemberActive {
 			continue
 		}
-		inboxTaskID := resolveInboxTaskBinding(ctx, coord.store, project.ID, rid, ref.TaskID)
+		inboxTaskID := ""
+		content := FormatMessageEnvelope(msg)
+		if ref.Kind == TargetWorkroom && ref.TaskID != "" {
+			if rid == taskOwnerID {
+				inboxTaskID = ref.TaskID
+			} else if taskNumber > 0 {
+				content = fmt.Sprintf("[任务工作间 #%d 协查通知（非当前负责人，请先只读查看并答复，勿直接抢占任务代码）]\n%s", taskNumber, content)
+			}
+		} else {
+			inboxTaskID = resolveInboxTaskBinding(ctx, coord.store, project.ID, rid, ref.TaskID)
+		}
+		if coord.ScheduleAgentSteer(ctx, project.ID, rid, inboxTaskID, ref.Canonical, senderLabel) {
+			continue
+		}
 		_, inserted, _ := coord.store.EnqueueInbox(ctx, InboxMessage{
 			DedupKey:     fmt.Sprintf("msg:%s:%s", msg.ID, rid),
 			ProjectID:    project.ID,
@@ -399,7 +410,7 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 			TargetRoleID: rid,
 			FromActor:    "role:" + sender.ID,
 			SourceMsgID:  msg.ShortID,
-			Content:      FormatMessageEnvelope(msg),
+			Content:      content,
 		})
 		if inserted {
 			woke = true
@@ -431,6 +442,7 @@ func handleInboxCheck(w http.ResponseWriter, r *http.Request, coord *Coordinator
 			return
 		}
 	}
+	coord.RecordSteerConsumed(caller.Project.ID, caller.Role.ID, caller.Auth.TaskID, "")
 	writeJSONOK(w, map[string]any{
 		"ok":      true,
 		"view":    view,
@@ -482,6 +494,7 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 		coord.ledger.RecordSeen(caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq)
 		_ = coord.store.AdvanceReadCursor(r.Context(), caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq, last.ShortID)
 	}
+	coord.RecordSteerConsumed(caller.Project.ID, caller.Role.ID, caller.Auth.TaskID, ref.Canonical)
 	envelopes := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		envelopes = append(envelopes, FormatMessageEnvelope(m))
