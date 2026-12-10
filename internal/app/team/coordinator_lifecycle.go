@@ -246,6 +246,9 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		// Still clear in-memory handles cleanly on DB error.
 		_ = dbErr
 	}
+	if handle != nil && !handle.taskIsolated && handle.teamHomeDir != "" && handle.standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
+		CommitStandingPromptDigest(handle.teamHomeDir, sessionID, handle.standingDigest, now)
+	}
 
 	// 6. Remove active handle, unblock stop waiters, and drop warm slot if requested.
 	c.removeActiveRun(run.ID)

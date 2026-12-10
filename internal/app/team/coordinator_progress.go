@@ -31,11 +31,13 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 	}
 	now := c.cfg.Now().UTC()
 	var (
-		run          AgentRun
-		backend      string
-		taskIsolated bool
-		wsIdentity   string
-		saveSession  bool
+		run            AgentRun
+		backend        string
+		taskIsolated   bool
+		wsIdentity     string
+		teamHomeDir    string
+		standingDigest StandingPromptDigest
+		saveSession    bool
 	)
 	c.mu.Lock()
 	handle := c.activeRuns[runID]
@@ -53,6 +55,8 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 		backend = string(handle.backend)
 		taskIsolated = handle.taskIsolated
 		wsIdentity = handle.workspaceIdentity
+		teamHomeDir = handle.teamHomeDir
+		standingDigest = handle.standingDigest
 	}
 	c.mu.Unlock()
 	if handle == nil {
@@ -63,6 +67,9 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 		if saveSession {
 			_ = c.store.RecordInterruptedRunSession(ctx, run, backend, taskIsolated, sessionID, now, wsIdentity)
 		}
+	}
+	if saveSession && !taskIsolated && teamHomeDir != "" && standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
+		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, now)
 	}
 }
 

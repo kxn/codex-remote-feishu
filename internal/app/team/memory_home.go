@@ -171,7 +171,13 @@ func ReadStartupMemoryIndex(homeDir string) string {
 	}
 	shownLines, shownBytes, _ := measureMemoryStats(body)
 	var b strings.Builder
-	fmt.Fprintf(&b, "<memory-index home=%q>\n", homeDir)
+	sizeKB := float64(totalBytes) / 1024.0
+	if truncated {
+		shownKB := float64(shownBytes) / 1024.0
+		fmt.Fprintf(&b, "<memory-index home=%q size=\"%.1f KB\" shown=\"first %.1f KB\" note=\"read MEMORY.md for the rest\">\n", homeDir, sizeKB, shownKB)
+	} else {
+		fmt.Fprintf(&b, "<memory-index home=%q size=\"%.1f KB\" complete=\"true\" note=\"no need to re-read MEMORY.md unless you change it\">\n", homeDir, sizeKB)
+	}
 	if body != "" {
 		b.WriteString(body)
 		b.WriteByte('\n')

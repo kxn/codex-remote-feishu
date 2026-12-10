@@ -14,6 +14,7 @@ type activeRunHandle struct {
 	inboxID               string
 	token                 string
 	teamHomeDir           string
+	standingDigest        StandingPromptDigest
 	tokenFilePath         string
 	taskIsolated          bool
 	mainWorkspaceRoot     string

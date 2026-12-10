@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -271,5 +272,89 @@ func TestTrySteerActiveRoleForTaskRespectsCompactionAndTaskTarget(t *testing.T) 
 	coord.mu.Unlock()
 	if !marked {
 		t.Fatal("expected handle.compacting to be marked true on ErrCarrierCompacting")
+	}
+}
+
+func TestAllRolesStandingPromptIncludesCompactionSafetyAndMemoryBoundary(t *testing.T) {
+	store := openTestStore(t)
+	proj, lead, eng := seedTestProject(t, store)
+	qa := Role{ID: "qa", Name: "测试", Backend: "codex", Archetype: "verify-gate", ReviewerIsolation: true}
+	roster := []RosterMemberInfo{
+		{Role: lead, MemberStatus: MemberActive},
+		{Role: eng, MemberStatus: MemberActive},
+		{Role: qa, MemberStatus: MemberActive},
+	}
+
+	for _, r := range []Role{eng, qa} {
+		sp := BuildStandingPromptWithRoleKit(proj, r, roster, nil, t.TempDir(), "")
+		for _, want := range []string{"Compaction safety & 记忆落盘边界", "Active Context", "严禁写入外层角色级 `MEMORY.md`"} {
+			if !strings.Contains(sp, want) {
+				t.Fatalf("expected non-leader role %s standing prompt to include %q", r.ID, want)
+			}
+		}
+	}
+}
+
+func TestStartupMemoryIndexAttributesCompleteAndShown(t *testing.T) {
+	smallDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(smallDir, "MEMORY.md"), []byte("# Memory\n- item 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	small := ReadStartupMemoryIndex(smallDir)
+	if !strings.Contains(small, `complete="true"`) || !strings.Contains(small, `note="no need to re-read MEMORY.md unless you change it"`) {
+		t.Fatalf("expected complete=\"true\" and no-reread note for small MEMORY.md, got:\n%s", small)
+	}
+
+	bigDir := t.TempDir()
+	var lines []string
+	for i := 1; i <= 215; i++ {
+		lines = append(lines, fmt.Sprintf("- entry %d", i))
+	}
+	if err := os.WriteFile(filepath.Join(bigDir, "MEMORY.md"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	big := ReadStartupMemoryIndex(bigDir)
+	if !strings.Contains(big, `shown="first `) || !strings.Contains(big, `note="read MEMORY.md for the rest"`) || !strings.Contains(big, "[memory-index truncated:") {
+		t.Fatalf("expected truncated shown attributes and factual footer, got:\n%s", big)
+	}
+}
+
+func TestStandingLedgerUpdatesSessionIDOnBinding(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	proj, _, eng := seedTestProject(t, store)
+	stateDir := t.TempDir()
+	rt := &trackTaskAwareSteerMock{}
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(stateDir), NewTokenRegistry(), rt, CoordinatorConfig{
+		StateDir: stateDir,
+	})
+
+	if _, _, err := store.EnqueueInbox(ctx, InboxMessage{
+		DedupKey:     "ledger:bind:1",
+		ProjectID:    proj.ID,
+		TargetRoleID: eng.ID,
+		Content:      "fresh launch",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.DispatchOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	homeDir := ProjectRoleHomeDir(stateDir, proj.ID, eng.ID)
+	ledgerPath := filepath.Join(homeDir, standingPromptLedgerFile)
+
+	runID := rt.launches[0].RunID
+	coord.RecordRunBinding(ctx, runID, "sess-bound-real-1", "turn-1")
+
+	raw, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatalf("expected ledger written after RecordRunBinding: %v", err)
+	}
+	var rec standingPromptRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatalf("unmarshal ledger: %v", err)
+	}
+	if rec.SessionID != "sess-bound-real-1" || rec.PromptHash == "" || rec.CoreHash == "" {
+		t.Fatalf("expected populated sessionId and hashes, got %+v", rec)
 	}
 }

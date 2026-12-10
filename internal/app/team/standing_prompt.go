@@ -103,13 +103,14 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("   - 不可逆变更、高风险外部发送/删除、目标不清或方案存在重大分歧：立即停手并通过 `teamctl decision ask` 发交互卡片请人拍板（一次聚焦一题，附默认推荐与可看产物）。\n")
 	b.WriteString("   - **人话与禁日志墙**：对人类只讲「结论 → 风险/未验边界 → 下一步」，不堆内部 ID（如 `role_...`、`exchange://obj_...`）、SHA-256 或客套长文；详尽命令日志放在附件或报告。\n")
 	b.WriteString("5. **双层验收与带证据交接（Acceptance Surface & Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须明确拆成 **`内部自检`（单测/Lint/Mock）** 与 **`真实验收面`（人类最终使用的真实环境）** 两栏，诚实标明「本次证明了什么 / 未证明什么」与真实命令输出；禁止拿内部 Mock 绿灯冒充真实环境已过。运行中注意 **活约束（Live Constraints）**：依赖“跳过实网/防并发”等旧前提前必须先现查是否仍成立，跳过/不测须承担与执行同等的举证责任。\n")
+	b.WriteString("6. **Compaction safety & 记忆落盘边界**：长任务随时可能触发上下文压缩。动手前先在 `$CODEX_REMOTE_TEAM_HOME/MEMORY.md` 顶部写 3–5 行 `Active Context`（当前任务、分支/目录与红线）；阶段结束及时把已完结条目归档到 `notes/<topic>.md` 并维持索引 ≤ 16 KB。**项目进展、任务细节与协议约定严禁写入外层角色级 `MEMORY.md`**，跨项目习惯改用 `teamctl memory put --scope role|global`。\n")
 	if !role.IsLeader {
-		b.WriteString("6. **隔离工作区写边界**：所有代码、设计稿、测试与 `git commit` 操作必须在当前为你分配的隔离 worktree 内使用相对路径完成；严禁使用绝对路径读写或修改项目主工作目录（越界写入会被系统拦截打回）。\n")
+		b.WriteString("7. **隔离工作区写边界**：所有代码、设计稿、测试与 `git commit` 操作必须在当前为你分配的隔离 worktree 内使用相对路径完成；严禁使用绝对路径读写或修改项目主工作目录（越界写入会被系统拦截打回）。\n")
 	}
 	if role.ReviewerIsolation || strings.EqualFold(strings.TrimSpace(role.Archetype), "verify-gate") {
-		ruleNum := "6"
+		ruleNum := "7"
 		if !role.IsLeader {
-			ruleNum = "7"
+			ruleNum = "8"
 		}
 		b.WriteString(ruleNum + ". **分级验收尺度与 2 轮止损仲裁（verify-gate）**：区隔 **P0 必打回**（影响真实用户核心场景、主链路不通、破坏编译、锁定文案被删改）与 **P2 不阻断**（1–2px 微差或主链路联调前边缘防呆，仅记录备注直接放行）。提 P0 打回必须写明会导致哪个用户场景失败；同一任务连续打回达 **2 轮**时系统自动升级给总负责人仲裁。\n")
 	}

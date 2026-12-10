@@ -562,6 +562,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		inboxID:               msg.ID,
 		token:                 token,
 		teamHomeDir:           teamHomeDir,
+		standingDigest:        standingDigest,
 		tokenFilePath:         tokenFilePath,
 		taskIsolated:          execCtx.taskIsolated,
 		mainWorkspaceRoot:     strings.TrimSpace(project.WorkspaceRoot),
