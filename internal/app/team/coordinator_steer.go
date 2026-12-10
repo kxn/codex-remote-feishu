@@ -303,6 +303,61 @@ func (c *Coordinator) dispatchSteerNow(ctx context.Context, projectID, roleID, t
 	return false, nil
 }
 
+// TrySteerActiveRoleForTask steers a live non-compacting active run for the
+// target role/task. Returns false cleanly during compaction or unsupported backends
+// so callers fall back to durable inbox queuing without race/collision.
+func (c *Coordinator) TrySteerActiveRoleForTask(ctx context.Context, projectID, roleID, taskID, content string) bool {
+	if c == nil || c.runtime == nil || strings.TrimSpace(content) == "" {
+		return false
+	}
+	projectID = strings.TrimSpace(projectID)
+	roleID = strings.TrimSpace(roleID)
+	taskID = strings.TrimSpace(taskID)
+	if projectID == "" || roleID == "" {
+		return false
+	}
+	handle := c.findActiveHandleForSteer(projectID, roleID, taskID)
+	if handle != nil {
+		if handle.backend != "" && !SupportsLiveTurnSteer(handle.backend) {
+			return false
+		}
+		c.mu.Lock()
+		compacting := handle.compacting
+		c.mu.Unlock()
+		if compacting {
+			return false
+		}
+	}
+	steered, err := c.dispatchSteerNow(ctx, projectID, roleID, taskID, content)
+	if errors.Is(err, ErrCarrierCompacting) {
+		if handle != nil {
+			c.mu.Lock()
+			handle.compacting = true
+			c.mu.Unlock()
+		}
+		return false
+	}
+	if err != nil || !steered {
+		return false
+	}
+	now := c.cfg.Now().UTC()
+	if handle == nil {
+		handle = c.findActiveHandleForSteer(projectID, roleID, taskID)
+	}
+	if handle != nil {
+		c.mu.Lock()
+		if !handle.finalized {
+			handle.lastEventAt = now
+			handle.stalledWarn = false
+		}
+		c.mu.Unlock()
+	}
+	if c.liveStall != nil {
+		c.liveStall.RecordProgress(projectID, roleID)
+	}
+	return true
+}
+
 // RecordRunCompacting tracks active compaction state so mid-turn steers wait
 // cleanly for compaction to finish and stall watch does not fire mid-compaction.
 func (c *Coordinator) RecordRunCompacting(runID string, compacting bool) {

@@ -719,7 +719,7 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 					break
 				}
 			}
-			if hasActive && g.coord.TrySteerActiveRole(ctx, project.ID, targetRoleID, inboxContent) {
+			if hasActive && g.coord.TrySteerActiveRoleForTask(ctx, project.ID, targetRoleID, taskID, inboxContent) {
 				if savedMsg.ID != "" && savedMsg.Seq > 0 {
 					if g.coord.Ledger() != nil {
 						g.coord.Ledger().RecordSeen(project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq)

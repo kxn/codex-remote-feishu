@@ -181,26 +181,7 @@ func (c *Coordinator) RecordRunEvent(runID, itemID, itemKind string, started, co
 }
 
 func (c *Coordinator) TrySteerActiveRole(ctx context.Context, projectID, roleID, content string) bool {
-	if c == nil || c.runtime == nil || strings.TrimSpace(content) == "" {
-		return false
-	}
-	steered, err := c.dispatchSteerNow(ctx, projectID, roleID, "", content)
-	if err != nil || !steered {
-		return false
-	}
-	now := c.cfg.Now().UTC()
-	if handle := c.findActiveHandleForSteer(projectID, roleID, ""); handle != nil {
-		c.mu.Lock()
-		if !handle.finalized {
-			handle.lastEventAt = now
-			handle.stalledWarn = false
-		}
-		c.mu.Unlock()
-	}
-	if c.liveStall != nil {
-		c.liveStall.RecordProgress(projectID, roleID)
-	}
-	return true
+	return c.TrySteerActiveRoleForTask(ctx, projectID, roleID, "", content)
 }
 
 func (c *Coordinator) NotifySendIntent(ctx context.Context, runID, preview string) {

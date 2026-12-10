@@ -454,11 +454,12 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	if syncedProj, _, syncErr := c.SyncProjectHandbook(ctx, project.ID, false); syncErr == nil && syncedProj.ID != "" {
 		project = syncedProj
 	}
-	standingPrompt, stableHash := BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, roleHomeDir)
+	standingDigest := BuildStandingPromptDigest(project, role, roster, candidates, teamHomeDir, roleHomeDir)
+	standingPrompt := standingDigest.FullPrompt
 	var standingRefreshPrompt string
 	if !execCtx.taskIsolated && teamHomeDir != "" && !isFreshSession {
-		if ShouldRefreshStandingPrompt(teamHomeDir, sessionID, stableHash) {
-			standingRefreshPrompt = standingPrompt
+		if delta, changed := ComputeStandingRefreshDelta(teamHomeDir, sessionID, standingDigest); changed {
+			standingRefreshPrompt = delta
 		}
 	}
 	var startupMemory string
@@ -493,6 +494,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		StandingPrompt:          standingPrompt,
 		StandingRefreshPrompt:   standingRefreshPrompt,
 		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
+		IsResumedSession:        !isFreshSession,
 		Roster:                  roster,
 		TeamHomeDir:             teamHomeDir,
 		StartupMemory:           startupMemory,
@@ -690,7 +692,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	handle.lastEventAt = c.cfg.Now().UTC()
 	c.mu.Unlock()
 	if !execCtx.taskIsolated && teamHomeDir != "" {
-		CommitStandingPromptHash(teamHomeDir, sessionID, stableHash, c.cfg.Now().UTC())
+		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, c.cfg.Now().UTC())
 	}
 	if err := c.store.MarkRunRunning(ctx, run.ID, sessionID, turnID); err != nil {
 		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())

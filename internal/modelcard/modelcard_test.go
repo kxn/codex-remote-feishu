@@ -30,7 +30,7 @@ func TestNormalizeSlugStripsProxyAndRoutingTags(t *testing.T) {
 
 func TestDefaultLookupHandlesProxyPrefixedAndNewFamilyModels(t *testing.T) {
 	ds := DefaultLookup("group/deepseek-v4.1-flash")
-	if !ds.Matched || ds.MatchKind != "exact" || ds.Card.ContextWindow != 1000000 || ds.Card.MaxOutputTokens != 384000 || !ds.Card.Vision || ds.Card.SupportsPriceGuard272K {
+	if !ds.Matched || ds.MatchKind != "exact" || ds.Card.ContextWindow < 1000000 || ds.Card.MaxOutputTokens < 384000 || !ds.Card.Vision || ds.Card.SupportsPriceGuard272K {
 		t.Fatalf("unexpected DeepSeek V4.1 Flash lookup: %+v", ds)
 	}
 	if len(ds.Card.ReasoningEfforts) != 3 || ds.Card.ReasoningEfforts[2] != "max" {

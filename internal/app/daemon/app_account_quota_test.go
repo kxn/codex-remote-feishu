@@ -256,15 +256,15 @@ func TestDaemonStatusShowsOfficialCodexAndClaudePassiveQuotaAndInlineMenuReplace
 }
 
 func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
 	gateway := newLifecycleGateway()
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{
 		PID:       43,
-		StartedAt: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC),
+		StartedAt: now,
 	})
 	ctx := context.Background()
 
 	var clockMu sync.Mutex
-	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
 	getNow := func() time.Time {
 		clockMu.Lock()
 		defer clockMu.Unlock()
