@@ -563,6 +563,9 @@ func (t *Translator) observeTextChunk(sessionID string, update map[string]any, k
 	}
 	if strings.TrimSpace(text) != "" {
 		turn.HasObservableOutput = true
+		if kind == "reasoning_summary" {
+			turn.HasReasoningOutput = true
+		}
 	}
 	messageID := xutil.FirstNonEmpty(xutil.LookupStringFromAny(update["messageId"]), "message")
 	key := sessionID + "\x00" + kind + "\x00" + messageID
@@ -622,6 +625,7 @@ func (t *Translator) observeToolCall(sessionID string, update map[string]any) []
 	if toolID == "" {
 		return nil
 	}
+	turn.HasToolActivity = true
 	kind := toolItemKind(update)
 	key := sessionID + "\x00tool\x00" + toolID
 	if _, exists := t.messageItems[key]; exists {
@@ -654,6 +658,7 @@ func (t *Translator) observeToolCallUpdate(sessionID string, update map[string]a
 	if toolID == "" {
 		return nil
 	}
+	turn.HasToolActivity = true
 	key := sessionID + "\x00tool\x00" + toolID
 	item := t.messageItems[key]
 	if item == nil {

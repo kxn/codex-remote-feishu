@@ -158,6 +158,8 @@ type turnState struct {
 	StartedAt             time.Time
 	Completed             bool
 	HasObservableOutput   bool
+	HasReasoningOutput    bool
+	HasToolActivity       bool
 	Traffic               agentproto.TrafficClass
 	PendingPromptRequests map[string]bool
 	SteerPromptRequests   map[string]bool
