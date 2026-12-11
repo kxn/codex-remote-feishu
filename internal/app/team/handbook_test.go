@@ -88,8 +88,11 @@ func TestHandbookSyncNoticeStandingPromptAndHashRefresh(t *testing.T) {
 	rt.mu.Lock()
 	launch1 := rt.launches[0]
 	rt.mu.Unlock()
-	if !strings.Contains(launch1.StandingPrompt, "## 1.8 本项目共享手册") || !strings.Contains(launch1.StandingPrompt, "只看最终结果") {
-		t.Fatalf("expected handbook in standing prompt, got:\n%s", launch1.StandingPrompt)
+	if !strings.Contains(launch1.Prompt, "## 1.8 本项目共享手册") || !strings.Contains(launch1.Prompt, "只看最终结果") {
+		t.Fatalf("expected handbook in fresh prompt, got:\n%s", launch1.Prompt)
+	}
+	if strings.Contains(launch1.StandingPrompt, "## 1.8 本项目共享手册") {
+		t.Fatalf("expected static StandingPrompt to exclude volatile handbook, got:\n%s", launch1.StandingPrompt)
 	}
 	if err := coord.HandleCarrierTurnCompleted(ctx, launch1.RunID, "sess-hb-1", RunDone, "done"); err != nil {
 		t.Fatal(err)
@@ -151,8 +154,11 @@ func TestHandbookSyncNoticeStandingPromptAndHashRefresh(t *testing.T) {
 	rt.mu.Lock()
 	launch3 := rt.launches[2]
 	rt.mu.Unlock()
-	if !strings.Contains(launch3.StandingPrompt, "精管互动模式") {
-		t.Fatalf("expected updated handbook rev 2 in standing prompt, got:\n%s", launch3.StandingPrompt)
+	if !strings.Contains(launch3.Prompt, "精管互动模式") {
+		t.Fatalf("expected updated handbook rev 2 in prompt, got:\n%s", launch3.Prompt)
+	}
+	if strings.Contains(launch3.StandingPrompt, "精管互动模式") || launch2.StandingPrompt != launch1.StandingPrompt {
+		t.Fatalf("expected StandingPrompt prefix to exclude handbook and stay identical across turns")
 	}
 	msgs, _ = store.ListMessages(ctx, ListMessagesQuery{ProjectID: proj.ID, Target: "#group", Limit: 20})
 	foundRev2Notice := false

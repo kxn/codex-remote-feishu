@@ -456,12 +456,16 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		project = syncedProj
 	}
 	standingDigest := BuildStandingPromptDigest(project, role, roster, candidates, teamHomeDir, roleHomeDir)
-	standingPrompt := standingDigest.FullPrompt
+	standingPrompt := standingDigest.CorePrompt
 	var standingRefreshPrompt string
-	if !execCtx.taskIsolated && teamHomeDir != "" && !isFreshSession {
+	if teamHomeDir != "" && !isFreshSession && strings.TrimSpace(sessionID) != "" {
 		if delta, changed := ComputeStandingRefreshDelta(teamHomeDir, sessionID, standingDigest); changed {
 			standingRefreshPrompt = delta
 		}
+	}
+	var startupDynamicSections string
+	if isFreshSession {
+		startupDynamicSections = standingDigest.DynamicSections()
 	}
 	var startupMemory string
 	if isFreshSession {
@@ -494,6 +498,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	prompt, err := BuildRunPromptWithOptions(ctx, c.store, project, role, taskPtr, msg, RunPromptOptions{
 		StandingPrompt:          standingPrompt,
 		StandingRefreshPrompt:   standingRefreshPrompt,
+		StartupDynamicSections:  startupDynamicSections,
 		IncludeStandingInPrompt: backend == agentproto.BackendOpenCode && isFreshSession,
 		IsResumedSession:        !isFreshSession,
 		Roster:                  roster,
@@ -693,7 +698,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	handle.run.Status = RunRunning
 	handle.lastEventAt = c.cfg.Now().UTC()
 	c.mu.Unlock()
-	if !execCtx.taskIsolated && teamHomeDir != "" {
+	if teamHomeDir != "" && strings.TrimSpace(sessionID) != "" {
 		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, c.cfg.Now().UTC())
 	}
 	if err := c.store.MarkRunRunning(ctx, run.ID, sessionID, turnID); err != nil {

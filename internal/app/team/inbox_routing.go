@@ -56,6 +56,27 @@ func resolveOptionalParentTaskID(ctx context.Context, store *Store, projectID, r
 	return t.ID
 }
 
+// resolveOptionalBaseRef normalizes an optional worktree base ref; if rawBase starts with `#`,
+// it resolves that referenced task's git branch inside projectID.
+func resolveOptionalBaseRef(ctx context.Context, store *Store, projectID, rawBase string) (string, error) {
+	trimmed := strings.TrimSpace(rawBase)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "#") {
+		return trimmed, nil
+	}
+	if store == nil {
+		return "", ErrInvalidArgument
+	}
+	t, err := store.GetTaskByRef(ctx, strings.TrimSpace(projectID), trimmed)
+	if err != nil {
+		return "", err
+	}
+	branch := strings.TrimSpace(t.GitBranch)
+	if branch == "" {
+		return "", ErrInvalidArgument
+	}
+	return branch, nil
+}
+
 func enrollProjectMemberIfMissing(ctx context.Context, store *Store, projectID, gatewayID string) {
 	if store == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(gatewayID) == "" {
 		return

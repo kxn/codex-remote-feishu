@@ -137,6 +137,12 @@ func TestSoloLeaderCandidatePoolVisibilityAndPrompt(t *testing.T) {
 	for _, want := range []string{
 		"## 2.6 协调者默认研发工作流",
 		"teamctl channel invite",
+	} {
+		if !strings.Contains(launch.StandingPrompt, want) {
+			t.Fatalf("expected standing prompt to contain %q, got:\n%s", want, launch.StandingPrompt)
+		}
+	}
+	for _, want := range []string{
 		"后台可按需拉入的候选队员",
 		feDev.Name,
 		feDev.Specialties,
@@ -145,8 +151,8 @@ func TestSoloLeaderCandidatePoolVisibilityAndPrompt(t *testing.T) {
 		unbound.Name,
 		"[未绑定飞书机器人，需人类先在后台绑定]",
 	} {
-		if !strings.Contains(launch.StandingPrompt, want) {
-			t.Fatalf("expected standing prompt to contain %q, got:\n%s", want, launch.StandingPrompt)
+		if !strings.Contains(launch.Prompt, want) {
+			t.Fatalf("expected fresh prompt to contain candidate roster %q, got:\n%s", want, launch.Prompt)
 		}
 	}
 
@@ -471,6 +477,7 @@ func TestCrossGroupTeamHomeConcurrencyAndTwoTierMemoryIsolation(t *testing.T) {
 	}
 
 	// Verify independent .standing-prompt.json files under Project A and Project B team-home directories.
+	coord.RecordRunBinding(ctx, launchA.RunID, "sess-a-1", "turn-a-1")
 	if _, err := os.Stat(filepath.Join(launchA.TeamHomeDir, standingPromptLedgerFile)); err != nil {
 		t.Fatalf("expected independent standing prompt ledger for project A: %v", err)
 	}

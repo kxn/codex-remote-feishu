@@ -68,7 +68,7 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 			_ = c.store.RecordInterruptedRunSession(ctx, run, backend, taskIsolated, sessionID, now, wsIdentity)
 		}
 	}
-	if saveSession && !taskIsolated && teamHomeDir != "" && standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
+	if saveSession && teamHomeDir != "" && standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
 		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, now)
 	}
 }

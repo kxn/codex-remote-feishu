@@ -439,6 +439,7 @@ func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task
 			AssigneeReason:   strings.TrimSpace(req.AssigneeReason),
 			SourceMsgID:      strings.TrimSpace(req.SourceMsgID),
 			ThreadRootMsgID:  strings.TrimSpace(req.ThreadRootMsgID),
+			BaseRef:          strings.TrimSpace(req.BaseRef),
 			SpecVersion:      1,
 			Revision:         1,
 			Status:           TaskPending,
@@ -450,12 +451,12 @@ func (s *Store) DelegateTask(ctx context.Context, req DelegateTaskRequest) (Task
 				id, task_number, project_id, parent_task_id, title, description, owner_role_id,
 				assigned_node_id, blocked_reason, artifact_refs_json,
 				assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id,
-				spec_version, revision, status, result_summary, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', ?, ?, ?, '', ?, ?, ?, '', ?, ?)
+				base_ref, spec_version, revision, status, result_summary, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', ?, ?, ?, '', ?, ?, ?, ?, '', ?, ?)
 		`, task.ID, task.TaskNumber, task.ProjectID, task.ParentTaskID, task.Title, task.Description, task.OwnerRoleID,
 			task.AssignedNodeID,
 			task.AssigneeReason, task.SourceMsgID, task.ThreadRootMsgID,
-			task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
+			task.BaseRef, task.SpecVersion, task.Revision, string(task.Status), formatTime(now), formatTime(now)); err != nil {
 			return err
 		}
 		dedup := strings.TrimSpace(req.DedupKey)

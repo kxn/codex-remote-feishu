@@ -246,7 +246,7 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 		// Still clear in-memory handles cleanly on DB error.
 		_ = dbErr
 	}
-	if handle != nil && !handle.taskIsolated && handle.teamHomeDir != "" && handle.standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
+	if handle != nil && handle.teamHomeDir != "" && handle.standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
 		CommitStandingPromptDigest(handle.teamHomeDir, sessionID, handle.standingDigest, now)
 	}
 

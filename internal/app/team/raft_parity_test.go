@@ -629,7 +629,7 @@ func TestR5IdleMemoryCleanerAndFactualIndexFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := ReadStartupMemoryIndex(homeDir)
-	if !strings.Contains(idx, "[memory-index truncated: total_lines=215") || !strings.Contains(idx, "shown_lines=120") {
+	if !strings.Contains(idx, "[memory-index truncated: total_lines=215") || !strings.Contains(idx, "shown_lines=150") {
 		t.Fatalf("expected factual memory-index footer, got:\n%s", idx)
 	}
 	if strings.Contains(idx, "请将长细节") {

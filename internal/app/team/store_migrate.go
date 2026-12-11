@@ -98,6 +98,7 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		{col: "revision", def: "INTEGER NOT NULL DEFAULT 1"},
 		{col: "worktree_path", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "git_branch", def: "TEXT NOT NULL DEFAULT ''"},
+		{col: "base_ref", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "native_session_id", def: "TEXT NOT NULL DEFAULT ''"},
 		{col: "reject_count", def: "INTEGER NOT NULL DEFAULT 0"},
 		{col: "assigned_node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},

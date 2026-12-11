@@ -13,7 +13,7 @@ const (
 	projectSelectColumns  = `id, name, chat_id, leader_role_id, workspace_root, repo_origin, primary_workspace_node_id, git_relay_bare_dir, seed_object_id, participation_mode, doc_home_token, wiki_space_id, status_card_msg_id, status_card_created_at, doc_tab_id, owner_open_id, handbook_revision, handbook_content, handbook_hash, handbook_synced_at, status, created_at, updated_at`
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, session_node_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, parent_decision_id, escalation_hop, handler_role_id, decision, decided_by, decided_at`
-	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assigned_node_id, blocked_reason, artifact_refs_json, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`
+	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assigned_node_id, blocked_reason, artifact_refs_json, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, base_ref, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`
 	agentRunSelectColumns = `id, project_id, role_id, task_id, node_id, carrier_instance_id, native_session_id, native_turn_id, worktree_path, spec_version, status, exit_reason, input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, context_tokens, context_window, started_at, ended_at`
 )
 
@@ -91,7 +91,7 @@ func scanTaskRow(r rowScanner) (Task, error) {
 		&t.ID, &t.TaskNumber, &t.ProjectID, &t.ParentTaskID, &t.Title, &t.Description, &t.OwnerRoleID,
 		&t.AssignedNodeID, &t.BlockedReason, &t.ArtifactRefsJSON,
 		&t.AssigneeReason, &t.SourceMsgID, &t.ThreadRootMsgID, &t.WorkroomCardMsgID,
-		&t.WorktreePath, &t.GitBranch, &t.NativeSessionID, &t.RejectCount,
+		&t.WorktreePath, &t.GitBranch, &t.BaseRef, &t.NativeSessionID, &t.RejectCount,
 		&t.SpecVersion, &t.Revision,
 		&status, &t.ResultSummary, &createdAt, &updatedAt,
 	)

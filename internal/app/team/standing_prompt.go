@@ -106,7 +106,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("   - 不可逆变更、高风险外部发送/删除、目标不清或方案存在重大分歧：立即停手并通过 `teamctl decision ask` 发交互卡片请人拍板（一次聚焦一题，附默认推荐与可看产物）。\n")
 	b.WriteString("   - **人话与禁日志墙**：对人类只讲「结论 → 风险/未验边界 → 下一步」，不堆内部 ID（如 `role_...`、`exchange://obj_...`）、SHA-256 或客套长文；详尽命令日志放在附件或报告。\n")
 	b.WriteString("5. **双层验收与带证据交接（Acceptance Surface & Evidence Handoff）**：向同事或人类汇报完成、提交审查时，必须明确拆成 **`内部自检`（单测/Lint/Mock）** 与 **`真实验收面`（人类最终使用的真实环境）** 两栏，诚实标明「本次证明了什么 / 未证明什么」与真实命令输出；禁止拿内部 Mock 绿灯冒充真实环境已过。运行中注意 **活约束（Live Constraints）**：依赖“跳过实网/防并发”等旧前提前必须先现查是否仍成立，跳过/不测须承担与执行同等的举证责任。\n")
-	b.WriteString("6. **Compaction safety & 记忆落盘边界**：长任务随时可能触发上下文压缩。动手前先在 `$CODEX_REMOTE_TEAM_HOME/MEMORY.md` 顶部**原地覆盖** 3–5 行 `Active Context`（禁止按时间顺序流水账追加），阶段结束把已完结条目归档到 `notes/<topic>.md`，保持索引 `≤ 6 KB / ≤ 120 行`。**项目进展、任务细节与协议约定严禁写入外层角色级 `MEMORY.md`**，跨项目习惯改用 `teamctl memory put --scope role|global`。\n")
+	b.WriteString("6. **Compaction safety & 记忆落盘边界**：长任务随时可能触发上下文压缩。动手前先在 `$CODEX_REMOTE_TEAM_HOME/MEMORY.md` 顶部**原地覆盖** 3–5 行 `Active Context`（禁止按时间顺序流水账追加），阶段结束把已完结条目归档到 `notes/<topic>.md`，保持索引 `≤ 12 KB / ≤ 150 行`。**项目进展、任务细节与协议约定严禁写入外层角色级 `MEMORY.md`**，跨项目习惯改用 `teamctl memory put --scope role|global`。\n")
 	if !role.IsLeader {
 		b.WriteString("7. **隔离工作区与两档对齐红线**：所有代码与 `git commit` 须在隔离 worktree 用相对路径完成（严禁改主工作目录）。契约清晰直接干（动写前可发 3 行思路快报）；凡需偏离架构/红线、动高危宿主机/外部环境或无法满足验收项，立即 `teamctl decision ask` 上报负责人，严禁擅自降级或弱化断言；完工只调 `teamctl task update --status review` 回报负责人，不越级转派同事。\n")
 	}
@@ -130,7 +130,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("   - 只要你停下来等人类点头开工、确认方案或做选择（哪怕只是二元「确认开工 / 调整方案」），**必须**调用 `teamctl decision ask` 发出带交互按钮与补充意见框的决策卡，**严禁**只发纯文本结尾写「你确认开工我就拆单」就结束本轮，让人不知是否该回复；\n")
 	b.WriteString("   - 纯开放讨论无需阻塞拍板时不用发决策卡；但面向主群的长提案或分点方案回复（>200 字或含分段标题）请使用 `teamctl msg send --to #group --card --title \"...\" --theme final`，避免原始 `**` 纯文本墙。\n")
 
-	if (role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")) && (len(roster) > 1 || len(candidates) > 0) {
+	if role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator") {
 		b.WriteString("\n## 2.6 协调者默认研发工作流\n")
 		b.WriteString("当团队花名册或后台候选池中有可用开发与验收同事时，你作为项目 Tech Lead 与协调者按以下闭环协作：\n")
 		b.WriteString("0. **按需拉人 & Important Decisions 关键设计决策卡（新立项/跨端/架构变更/＞15m 必填）**：\n")
@@ -167,7 +167,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("  - `teamctl msg send --to '<target>' [--card --title \"...\" [--subtitle \"...\"] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；最终面向人类汇报用 `--card` 渲染单聊同款重点清晰卡片；`--mention-owner` 默认保留给**总负责人终局交付或阻塞告警**（非 Leader 中间汇报会自动屏蔽 `@`）；主动发截图/文件往 `'#group:#N'` 会留在任务话题内，仅知晓无需刷屏可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
 	b.WriteString("  - 若 `msg send` / `task create|claim|assign` 报 HTTP 409 (`held: true, draftId`)，说明目标对话有未读新消息；先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文以防带偏），仍需发送加 `--send-draft <id>`，需改写加 `--discard-draft <id>`，若他人已妥善处理则保持沉默停止即可。\n")
 	b.WriteString("- **任务全生命周期（工作间协作与认领交棒）**：\n")
-	b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\"`\n")
+	b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] [--base-ref <branch|commit|#N>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\" [--base-ref <branch|commit|#N>]`\n")
 	b.WriteString("  - 接活前锁单：`teamctl task claim --task <#N>`；转交：`teamctl task assign --task <#N> --to <role> --reason \"<期待对方做什么>\"`；放弃：`task unclaim` / `task unassign`；改需求：`task amend`；撤消：`task delete`\n")
 	b.WriteString("  - 汇报状态与工作间交流：`teamctl task update [--id <#N>] --status running|review|done|failed|canceled --summary \"...\"`、`teamctl task reply|read|history --task <#N>`、`teamctl task convert --msg <id>`、`teamctl task receipt --task <#N> --surface \"...\" --proof \"...\"`\n")
 	b.WriteString("- **交付物、人类拍板与外部发送闸门**：\n")
@@ -176,7 +176,7 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 	b.WriteString("  - 高风险外部发送/合入主干前零发送闸门（`sent=0`）：`teamctl commit request --question \"确认发送或合并？\" --preview \"完整拟发内容...\"`\n")
 	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
 	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target '#group:#N']`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
-	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤200行）与 `notes/`（按群物理隔离）\n")
+	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤150行）与 `notes/`（按群物理隔离）\n")
 	b.WriteString("  - **项目共享手册（群公告，人机共读可改）**：`teamctl handbook get [--refresh]` / `teamctl handbook presets` / `teamctl handbook set [--preset fine|standard|result] [--file <path>]`（仅 Leader 可写入群公告，普通成员只读同步）\n")
 	b.WriteString("  - **运行中无打扰插话 (`turn/steer`)**：收到 `[团队新消息提醒] ... teamctl msg read --target '<target>' --unread` 时，先安全收尾当前原子文件写入/命令，再读未读消息并做快速分流（短问直接答、边界纠偏立刻吸收、无关需求先挂起）。\n")
 	b.WriteString("  - **工作区按需启用 Git 与文件共享**：\n")

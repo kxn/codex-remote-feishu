@@ -20,6 +20,7 @@ const (
 type RunPromptOptions struct {
 	StandingPrompt          string
 	StandingRefreshPrompt   string
+	StartupDynamicSections  string
 	IncludeStandingInPrompt bool
 	IsResumedSession        bool
 	Roster                  []RosterMemberInfo
@@ -127,7 +128,13 @@ func BuildRunPromptWithOptions(ctx context.Context, store *Store, project Projec
 		b.WriteString("- 跨机同步规则: 当前为**默认项目隔离目录（未绑定外部 Git/资料源，未启用 Git 中继）**。各节点各自维护独立目录，本地文件不会自动同步到其他节点；跨机交接代码/产物一律使用 `teamctl exchange put/get` 传递 `exchange://obj_...`。如需启用多机 Git 分支协作，Leader 可运行 `teamctl workspace enable-git` 或请人类执行 `/workspace <git仓库路径>`。\n")
 	}
 
-	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt {
+	if dyn := strings.TrimSpace(opts.StartupDynamicSections); dyn != "" {
+		b.WriteByte('\n')
+		b.WriteString(dyn)
+		b.WriteByte('\n')
+	}
+
+	if len(opts.Roster) > 0 && !opts.IncludeStandingInPrompt && strings.TrimSpace(opts.StartupDynamicSections) == "" {
 		fmt.Fprintf(&b, "\n## 同项目活跃成员\n")
 		for _, member := range opts.Roster {
 			if member.MemberStatus == MemberRemoved {

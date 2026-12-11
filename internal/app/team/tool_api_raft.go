@@ -632,6 +632,7 @@ type taskCreatePayload struct {
 	ToRoleID        string `json:"to_role_id"`
 	Reason          string `json:"reason"`
 	ParentTaskID    string `json:"parent_task_id"`
+	BaseRef         string `json:"base_ref"`
 	SourceMsgID     string `json:"source_msg_id"`
 	ThreadRootMsgID string `json:"thread_root_msg_id"`
 	SendDraft       string `json:"send_draft"`
@@ -667,10 +668,16 @@ func handleTaskCreate(w http.ResponseWriter, r *http.Request, coord *Coordinator
 		}
 	}
 
+	baseRef, bErr := resolveOptionalBaseRef(r.Context(), coord.store, caller.Project.ID, req.BaseRef)
+	if bErr != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_base_ref", bErr.Error())
+		return
+	}
 	parentTaskID := resolveOptionalParentTaskID(r.Context(), coord.store, caller.Project.ID, req.ParentTaskID)
 	task, inbox, err := coord.store.CreateTask(r.Context(), CreateTaskRequest{
 		ProjectID:       caller.Project.ID,
 		ParentTaskID:    parentTaskID,
+		BaseRef:         baseRef,
 		Title:           req.Title,
 		Description:     req.Description,
 		OwnerRoleID:     req.ToRoleID,

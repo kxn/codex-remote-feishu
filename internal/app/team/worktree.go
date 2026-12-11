@@ -99,14 +99,15 @@ func sameGitRepo(ctx context.Context, wtDir, rootDir string) bool {
 	return wtCommon != "" && rootCommon != "" && wtCommon == rootCommon
 }
 
-func (m *WorkspaceManager) ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, kindLabel string) (string, error) {
+func (m *WorkspaceManager) ensureIsolatedGitWorktree(ctx context.Context, root, dest, branch, baseRef, kindLabel string) (string, error) {
 	original := dest
 	if isGitWorkTree(ctx, dest) && !sameGitRepo(ctx, dest, root) {
 		dest = workspaceForSource(dest, gitCommonDir(ctx, root))
 	}
+	resolvedBase := resolveTaskBaseRef(ctx, root, false, baseRef)
 	unlock := m.lockDest(dest)
 	defer unlock()
-	active, _, err := gitworkspace.TeamSourceWorktree(ctx, root, dest, branch, "")
+	active, _, err := gitworkspace.TeamSourceWorktree(ctx, root, dest, branch, resolvedBase)
 	if err != nil {
 		return "", fmt.Errorf("create/update %s worktree: %w", kindLabel, err)
 	}
@@ -134,7 +135,7 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 		if bareDir := strings.TrimSpace(project.GitRelayBareDir); bareDir != "" {
 			dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 			branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-			return m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, "member")
+			return m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, "", "member")
 		}
 		dir := filepath.Join(m.stateDir, "team-workspaces", projToken, roleToken)
 		if err := m.materializeSeedWorkspace(ctx, project, dir); err != nil {
@@ -163,7 +164,7 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, roleToken)
 	branch := fmt.Sprintf("team/%s/%s", projToken, roleToken)
-	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "member")
+	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "", "member")
 	if err != nil {
 		return "", err
 	}
@@ -173,15 +174,16 @@ func (m *WorkspaceManager) EnsureMemberWorkspace(ctx context.Context, project Pr
 	return wt, nil
 }
 
-func (m *WorkspaceManager) ensureIsolatedGitWorktreeFromBare(ctx context.Context, bareDir, dest, branch, kindLabel string) (string, error) {
+func (m *WorkspaceManager) ensureIsolatedGitWorktreeFromBare(ctx context.Context, bareDir, dest, branch, baseRef, kindLabel string) (string, error) {
 	cleanBare := canonicalWorkspacePath(bareDir)
 	original := dest
 	if isGitWorkTree(ctx, dest) && gitCommonDir(ctx, dest) != cleanBare {
 		dest = workspaceForSource(dest, cleanBare)
 	}
+	resolvedBase := resolveTaskBaseRef(ctx, cleanBare, true, baseRef)
 	unlock := m.lockDest(dest)
 	defer unlock()
-	active, _, err := gitworkspace.TeamSourceWorktree(ctx, cleanBare, dest, branch, "")
+	active, _, err := gitworkspace.TeamSourceWorktree(ctx, cleanBare, dest, branch, resolvedBase)
 	if err != nil {
 		return "", fmt.Errorf("create/update %s worktree from relay: %w", kindLabel, err)
 	}
@@ -222,7 +224,7 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	if NormalizeNodeID(project.PrimaryWorkspaceNodeID) != LocalNodeID || (strings.TrimSpace(project.SeedObjectID) != "" && strings.TrimSpace(project.GitRelayBareDir) == "") {
 		if bareDir := strings.TrimSpace(project.GitRelayBareDir); bareDir != "" {
 			dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
-			wt, err := m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, "task")
+			wt, err := m.ensureIsolatedGitWorktreeFromBare(ctx, bareDir, dest, branch, task.BaseRef, "task")
 			if err != nil {
 				return "", "", err
 			}
@@ -254,14 +256,14 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 	}
 	syncErr := m.syncLocalRepoFromGitRelay(ctx, project, cleanRoot)
 	if existingWT := strings.TrimSpace(task.WorktreePath); existingWT != "" && isGitWorkTree(ctx, existingWT) && sameGitRepo(ctx, existingWT, cleanRoot) {
-		wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, existingWT, branch, "task")
+		wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, existingWT, branch, task.BaseRef, "task")
 		if err == nil {
 			err = recordWorkspaceFetch(ctx, cleanRoot, wt, syncErr)
 		}
 		return wt, branch, err
 	}
 	dest := filepath.Join(m.stateDir, "team-worktrees", projToken, taskToken)
-	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, "task")
+	wt, err := m.ensureIsolatedGitWorktree(ctx, cleanRoot, dest, branch, task.BaseRef, "task")
 	if err != nil {
 		return "", "", err
 	}
@@ -269,6 +271,32 @@ func (m *WorkspaceManager) EnsureTaskWorkspace(ctx context.Context, project Proj
 		return "", "", err
 	}
 	return wt, branch, nil
+}
+
+func resolveTaskBaseRef(ctx context.Context, repo string, bare bool, rawBase string) string {
+	trimmed := strings.TrimSpace(rawBase)
+	if trimmed == "" {
+		return ""
+	}
+	logical := gitworkspace.TeamLogicalBranch(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(trimmed, "origin/"), "refs/heads/"), "refs/team/"))
+	var candidates []string
+	if bare {
+		candidates = []string{trimmed, "refs/team/" + logical, "refs/heads/" + logical}
+	} else {
+		candidates = []string{trimmed, "refs/heads/" + logical, "refs/remotes/origin/" + logical, "refs/team/" + logical}
+	}
+	for _, cand := range candidates {
+		var err error
+		if bare {
+			_, _, err = runGitBare(ctx, repo, "rev-parse", "--verify", cand+"^{commit}")
+		} else {
+			_, _, err = runGit(ctx, repo, "rev-parse", "--verify", cand+"^{commit}")
+		}
+		if err == nil {
+			return cand
+		}
+	}
+	return trimmed
 }
 
 func recordWorkspaceFetch(ctx context.Context, repo, workDir string, fetchErr error) error {

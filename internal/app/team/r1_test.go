@@ -436,8 +436,11 @@ func TestStandingPromptRosterAndOpenCodeFallback(t *testing.T) {
 	launchFresh := rt.launches[0]
 	rt.mu.Unlock()
 
-	if !strings.Contains(launchFresh.StandingPrompt, lead.ID) || !strings.Contains(launchFresh.StandingPrompt, "严禁让子代理直接调用 `teamctl msg send`") {
-		t.Fatalf("standing prompt missing roster or boundary rule: %s", launchFresh.StandingPrompt)
+	if !strings.Contains(launchFresh.StandingPrompt, "严禁让子代理直接调用 `teamctl msg send`") {
+		t.Fatalf("standing prompt missing boundary rule: %s", launchFresh.StandingPrompt)
+	}
+	if !strings.Contains(launchFresh.Prompt, lead.ID) {
+		t.Fatalf("fresh prompt missing roster: %s", launchFresh.Prompt)
 	}
 	if !strings.Contains(launchFresh.Prompt, "<standing-instructions>") {
 		t.Fatalf("expected OpenCode fresh session prompt to embed <standing-instructions>: %s", launchFresh.Prompt)

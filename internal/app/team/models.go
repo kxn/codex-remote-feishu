@@ -268,6 +268,7 @@ type Task struct {
 	WorkroomCardMsgID string     `json:"workroomCardMsgId,omitempty"`
 	WorktreePath      string     `json:"worktreePath,omitempty"`
 	GitBranch         string     `json:"gitBranch,omitempty"`
+	BaseRef           string     `json:"baseRef,omitempty"`
 	NativeSessionID   string     `json:"nativeSessionId,omitempty"`
 	RejectCount       int        `json:"rejectCount,omitempty"`
 	SpecVersion       int        `json:"specVersion"`
@@ -487,6 +488,7 @@ type OutboxItem struct {
 type DelegateTaskRequest struct {
 	ProjectID       string `json:"projectId"`
 	ParentTaskID    string `json:"parentTaskId,omitempty"`
+	BaseRef         string `json:"baseRef,omitempty"`
 	Title           string `json:"title"`
 	Description     string `json:"description"`
 	OwnerRoleID     string `json:"ownerRoleId"`
@@ -500,6 +502,7 @@ type DelegateTaskRequest struct {
 type CreateTaskRequest struct {
 	ProjectID       string `json:"projectId"`
 	ParentTaskID    string `json:"parentTaskId,omitempty"`
+	BaseRef         string `json:"baseRef,omitempty"`
 	Title           string `json:"title"`
 	Description     string `json:"description"`
 	OwnerRoleID     string `json:"ownerRoleId,omitempty"`

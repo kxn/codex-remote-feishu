@@ -87,3 +87,38 @@ func TestWorkspaceManagerGitWorktreeIsolationAndReuse(t *testing.T) {
 		t.Fatalf("main repo must remain intact: %v", err)
 	}
 }
+
+func TestTaskWorktreeRespectsExplicitBaseRef(t *testing.T) {
+	ctx := context.Background()
+	repo := initTempGitRepo(t)
+	stateDir := t.TempDir()
+	mgr := NewWorkspaceManager(stateDir)
+	proj := Project{ID: "proj_base", Name: "BaseProj", WorkspaceRoot: repo}
+
+	// Simulate task #1 producing a feature commit on its branch (not yet merged into master).
+	t1 := Task{ID: "task_1", TaskNumber: 1, ProjectID: proj.ID, GitBranch: "team/proj_base/task-1"}
+	wt1, _, err := mgr.EnsureTaskWorkspace(ctx, proj, t1)
+	if err != nil {
+		t.Fatalf("EnsureTaskWorkspace task1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wt1, "feature.txt"), []byte("from-task-1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := runGit(ctx, wt1, "add", "feature.txt"); err != nil {
+		t.Fatalf("git add: %s (%v)", stderr, err)
+	}
+	if _, stderr, err := runGit(ctx, wt1, "commit", "-m", "feat: task 1 change"); err != nil {
+		t.Fatalf("git commit: %s (%v)", stderr, err)
+	}
+
+	// Follow-up task #2 with BaseRef referencing task #1's branch must inherit feature.txt.
+	t2 := Task{ID: "task_2", TaskNumber: 2, ProjectID: proj.ID, BaseRef: t1.GitBranch}
+	wt2, _, err := mgr.EnsureTaskWorkspace(ctx, proj, t2)
+	if err != nil {
+		t.Fatalf("EnsureTaskWorkspace task2 with BaseRef: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(wt2, "feature.txt"))
+	if err != nil || string(got) != "from-task-1\n" {
+		t.Fatalf("expected task2 worktree to start from task1 branch, got %q err=%v", string(got), err)
+	}
+}

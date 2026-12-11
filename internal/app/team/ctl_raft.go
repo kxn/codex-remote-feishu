@@ -239,6 +239,7 @@ func runTaskCreate(ctx context.Context, args []string, baseURL, token string, st
 	assigneeAlias := fs.String("assignee", "", "Alias for --to")
 	reason := fs.String("reason", "", "Reason for assignment")
 	parent := fs.String("parent", "", "Parent task ID")
+	baseRef := fs.String("base-ref", "", "Base git branch, commit, or #N task branch")
 	source := fs.String("source", "", "Source Feishu/short message ID")
 	threadRoot := fs.String("thread-root", "", "Feishu thread root message ID")
 	sendDraft := fs.String("send-draft", "", "Commit held draft ID")
@@ -256,6 +257,7 @@ func runTaskCreate(ctx context.Context, args []string, baseURL, token string, st
 		"to_role_id":         owner,
 		"reason":             *reason,
 		"parent_task_id":     *parent,
+		"base_ref":           *baseRef,
 		"source_msg_id":      *source,
 		"thread_root_msg_id": *threadRoot,
 		"send_draft":         *sendDraft,

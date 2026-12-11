@@ -268,6 +268,7 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		Description     string `json:"description"`
 		AssigneeReason  string `json:"assignee_reason"`
 		ParentTaskID    string `json:"parent_task_id"`
+		BaseRef         string `json:"base_ref"`
 		ThreadRootMsgID string `json:"thread_root_msg_id"`
 		SourceMsgID     string `json:"source_msg_id"`
 	}
@@ -275,10 +276,16 @@ func handleDelegate(w http.ResponseWriter, r *http.Request, coord *Coordinator, 
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	baseRef, bErr := resolveOptionalBaseRef(r.Context(), coord.store, caller.Project.ID, req.BaseRef)
+	if bErr != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_base_ref", bErr.Error())
+		return
+	}
 	parentTaskID := resolveOptionalParentTaskID(r.Context(), coord.store, caller.Project.ID, req.ParentTaskID)
 	task, inbox, err := coord.store.DelegateTask(r.Context(), DelegateTaskRequest{
 		ProjectID:       caller.Project.ID,
 		ParentTaskID:    parentTaskID,
+		BaseRef:         baseRef,
 		Title:           req.Title,
 		Description:     req.Description,
 		OwnerRoleID:     req.ToRoleID,

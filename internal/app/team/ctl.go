@@ -212,6 +212,7 @@ func runDelegate(ctx context.Context, args []string, baseURL, token string, stdo
 	desc := fs.String("desc", "", "Task description")
 	reason := fs.String("reason", "", "Reason for delegating")
 	parent := fs.String("parent", "", "Parent task ID")
+	baseRef := fs.String("base-ref", "", "Base git branch, commit, or #N task branch")
 	threadRoot := fs.String("thread-root", "", "Feishu thread root message ID")
 	source := fs.String("source", "", "Source message ID")
 	if err := fs.Parse(args); err != nil {
@@ -223,6 +224,7 @@ func runDelegate(ctx context.Context, args []string, baseURL, token string, stdo
 		"description":        *desc,
 		"assignee_reason":    *reason,
 		"parent_task_id":     *parent,
+		"base_ref":           *baseRef,
 		"thread_root_msg_id": *threadRoot,
 		"source_msg_id":      *source,
 	}, stdout)
@@ -565,7 +567,7 @@ func lookupTeamCTLEnv(env []string, key string) string {
 func teamctlUsage() string {
 	return `Usage:
 ` + raftTeamctlUsageLines() + `
-  teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--reason <why>] [--parent <task_id>] [--thread-root <msg_id>]
+  teamctl delegate --to <role_id> --title <title> [--desc <desc>] [--reason <why>] [--parent <task_id>] [--base-ref <branch|commit|#N>] [--thread-root <msg_id>]
   teamctl artifact publish --kind report|doc|file|patch --title <title> [--summary <text>] [--path <path>] [--url-ref <url>] [--doc-token <tok>] [--task <id>] [--notify] [--pin-tab]
   teamctl decision ask [--task <id>] [--from <esc_id>] [--kind decision|external_commit] [--context <text>|--context-file <path>] [--preview <text>|--preview-file <path>] --question <text> [--option <choice>...]
   teamctl decision resolve --id <esc_id> --decision <text>

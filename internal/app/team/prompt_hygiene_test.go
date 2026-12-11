@@ -179,6 +179,30 @@ func TestStandingPromptPrecedenceSubagentAndDeltaRefresh(t *testing.T) {
 	if !strings.Contains(deltaCore, "## 4. `teamctl`") || !strings.Contains(deltaCore, "新的核心职责边界") {
 		t.Fatalf("expected full standing prompt on core change, got:\n%s", deltaCore)
 	}
+
+	// Concurrent taskIsolated sessions sharing one teamHomeDir must track delta refreshes independently per sessionID.
+	sharedHome := t.TempDir()
+	CommitStandingPromptDigest(sharedHome, "sess-task-a", d1, now)
+	CommitStandingPromptDigest(sharedHome, "sess-task-b", d1, now)
+
+	// Task A receives handbook update -> unchanged on next turn -> Task B still receives its own delta once.
+	deltaA1, chA1 := ComputeStandingRefreshDelta(sharedHome, "sess-task-a", d3)
+	if !chA1 || !strings.Contains(deltaA1, "补充：验收前先跑 git sync") {
+		t.Fatalf("expected task A session to receive handbook delta, got changed=%v %q", chA1, deltaA1)
+	}
+	CommitStandingPromptDigest(sharedHome, "sess-task-a", d3, now.Add(time.Minute))
+	if _, chA2 := ComputeStandingRefreshDelta(sharedHome, "sess-task-a", d3); chA2 {
+		t.Fatal("expected 0-byte delta on unchanged resumed turn for task A")
+	}
+
+	deltaB1, chB1 := ComputeStandingRefreshDelta(sharedHome, "sess-task-b", d3)
+	if !chB1 || !strings.Contains(deltaB1, "补充：验收前先跑 git sync") {
+		t.Fatalf("expected task B session to still receive its own handbook delta, got changed=%v %q", chB1, deltaB1)
+	}
+	CommitStandingPromptDigest(sharedHome, "sess-task-b", d3, now.Add(2*time.Minute))
+	if d3.CorePrompt == "" || strings.Contains(d3.CorePrompt, "补充：验收前先跑 git sync") {
+		t.Fatalf("expected CorePrompt to stay static without handbook, got:\n%s", d3.CorePrompt)
+	}
 }
 
 func TestPromptMemorySectionDedupsAndCaps(t *testing.T) {

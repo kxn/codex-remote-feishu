@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const standingPromptLedgerFile = ".standing-prompt.json"
+
+var standingLedgerMu sync.Mutex
 
 type standingPromptRecord struct {
 	SessionID    string `json:"sessionId"`
@@ -21,9 +25,21 @@ type standingPromptRecord struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
-// StandingPromptDigest holds the full standing prompt and partitioned section
-// hashes so resumed sessions can emit compact handbook/roster delta updates.
+type standingPromptLedger struct {
+	SessionID    string                          `json:"sessionId,omitempty"`
+	PromptHash   string                          `json:"promptHash,omitempty"`
+	CoreHash     string                          `json:"coreHash,omitempty"`
+	HandbookHash string                          `json:"handbookHash,omitempty"`
+	RosterHash   string                          `json:"rosterHash,omitempty"`
+	UpdatedAt    string                          `json:"updatedAt,omitempty"`
+	Sessions     map[string]standingPromptRecord `json:"sessions,omitempty"`
+}
+
+// StandingPromptDigest holds the static core prompt, full standing prompt, and
+// partitioned section hashes so top-level system prefixes stay static while
+// dynamic handbook/roster sections travel in fresh/delta user prompts.
 type StandingPromptDigest struct {
+	CorePrompt      string
 	FullPrompt      string
 	FullHash        string
 	CoreHash        string
@@ -31,6 +47,18 @@ type StandingPromptDigest struct {
 	RosterHash      string
 	HandbookSection string
 	RosterSection   string
+}
+
+// DynamicSections returns the non-empty dynamic project sections (handbook + roster).
+func (d StandingPromptDigest) DynamicSections() string {
+	var parts []string
+	if hb := strings.TrimSpace(d.HandbookSection); hb != "" {
+		parts = append(parts, hb)
+	}
+	if rs := strings.TrimSpace(d.RosterSection); rs != "" {
+		parts = append(parts, rs)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func hashStandingText(text string) string {
@@ -61,6 +89,7 @@ func BuildStandingPromptDigest(project Project, role Role, roster []RosterMember
 	corePrompt := BuildStandingPromptWithRoleKit(coreProj, role, nil, nil, teamHomeDir, roleHomeDir)
 
 	return StandingPromptDigest{
+		CorePrompt:      corePrompt,
 		FullPrompt:      fullPrompt,
 		FullHash:        hashStandingText(fullPrompt),
 		CoreHash:        hashStandingText(corePrompt),
@@ -90,6 +119,34 @@ func BuildStableStandingPromptForRoleKit(project Project, role Role, roster []Ro
 	return digest.FullPrompt, digest.FullHash
 }
 
+func loadStandingRecordForSession(teamHomeDir, sessionID string) (standingPromptRecord, bool) {
+	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return standingPromptRecord{}, false
+	}
+	var ledger standingPromptLedger
+	if json.Unmarshal(raw, &ledger) != nil {
+		return standingPromptRecord{}, false
+	}
+	if ledger.Sessions != nil {
+		if rec, ok := ledger.Sessions[sessionID]; ok && rec.PromptHash != "" {
+			return rec, true
+		}
+	}
+	if ledger.PromptHash != "" && (ledger.SessionID == "" || ledger.SessionID == sessionID) {
+		return standingPromptRecord{
+			SessionID:    ledger.SessionID,
+			PromptHash:   ledger.PromptHash,
+			CoreHash:     ledger.CoreHash,
+			HandbookHash: ledger.HandbookHash,
+			RosterHash:   ledger.RosterHash,
+			UpdatedAt:    ledger.UpdatedAt,
+		}, true
+	}
+	return standingPromptRecord{}, false
+}
+
 // ComputeStandingRefreshDelta returns only the changed handbook/roster sections
 // when core instructions are unchanged, falling back to FullPrompt otherwise.
 func ComputeStandingRefreshDelta(teamHomeDir, sessionID string, digest StandingPromptDigest) (string, bool) {
@@ -98,12 +155,10 @@ func ComputeStandingRefreshDelta(teamHomeDir, sessionID string, digest StandingP
 	if teamHomeDir == "" || sessionID == "" || strings.TrimSpace(digest.FullHash) == "" {
 		return "", false
 	}
-	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
-	var prev standingPromptRecord
-	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &prev)
-	}
-	if prev.PromptHash == "" || (prev.SessionID != "" && prev.SessionID != sessionID) {
+	standingLedgerMu.Lock()
+	prev, ok := loadStandingRecordForSession(teamHomeDir, sessionID)
+	standingLedgerMu.Unlock()
+	if !ok || prev.PromptHash == "" {
 		return "", false
 	}
 	if prev.PromptHash == digest.FullHash {
@@ -137,12 +192,10 @@ func ShouldRefreshStandingPrompt(teamHomeDir, sessionID, currentHash string) boo
 	if teamHomeDir == "" || sessionID == "" || currentHash == "" {
 		return false
 	}
-	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
-	var prev standingPromptRecord
-	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &prev)
-	}
-	if prev.PromptHash == "" || (prev.SessionID != "" && prev.SessionID != sessionID) {
+	standingLedgerMu.Lock()
+	prev, ok := loadStandingRecordForSession(teamHomeDir, sessionID)
+	standingLedgerMu.Unlock()
+	if !ok || prev.PromptHash == "" {
 		return false
 	}
 	return prev.PromptHash != currentHash
@@ -169,18 +222,65 @@ func CommitStandingPromptHash(teamHomeDir, sessionID, currentHash string, now ti
 
 func commitStandingRecord(teamHomeDir string, rec standingPromptRecord, now time.Time) {
 	teamHomeDir = strings.TrimSpace(teamHomeDir)
-	if teamHomeDir == "" || rec.PromptHash == "" {
+	rec.SessionID = strings.TrimSpace(rec.SessionID)
+	if teamHomeDir == "" || rec.PromptHash == "" || rec.SessionID == "" {
 		return
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	rec.UpdatedAt = formatTime(now.UTC())
+
+	standingLedgerMu.Lock()
+	defer standingLedgerMu.Unlock()
+
 	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
+	var ledger standingPromptLedger
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &ledger)
+	}
+	if ledger.Sessions == nil {
+		ledger.Sessions = map[string]standingPromptRecord{}
+	}
+	if ledger.SessionID != "" && ledger.PromptHash != "" {
+		if _, exists := ledger.Sessions[ledger.SessionID]; !exists {
+			ledger.Sessions[ledger.SessionID] = standingPromptRecord{
+				SessionID:    ledger.SessionID,
+				PromptHash:   ledger.PromptHash,
+				CoreHash:     ledger.CoreHash,
+				HandbookHash: ledger.HandbookHash,
+				RosterHash:   ledger.RosterHash,
+				UpdatedAt:    ledger.UpdatedAt,
+			}
+		}
+	}
+	ledger.Sessions[rec.SessionID] = rec
+	if len(ledger.Sessions) > 64 {
+		type kv struct {
+			id string
+			ts string
+		}
+		items := make([]kv, 0, len(ledger.Sessions))
+		for k, v := range ledger.Sessions {
+			items = append(items, kv{id: k, ts: v.UpdatedAt})
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].ts < items[j].ts })
+		for _, item := range items[:len(items)-64] {
+			delete(ledger.Sessions, item.id)
+		}
+	}
+	// Keep legacy top-level fields synced to the latest record for compatibility.
+	ledger.SessionID = rec.SessionID
+	ledger.PromptHash = rec.PromptHash
+	ledger.CoreHash = rec.CoreHash
+	ledger.HandbookHash = rec.HandbookHash
+	ledger.RosterHash = rec.RosterHash
+	ledger.UpdatedAt = rec.UpdatedAt
+
 	if err := os.MkdirAll(teamHomeDir, 0o755); err != nil {
 		return
 	}
-	payload, err := json.Marshal(rec)
+	payload, err := json.Marshal(ledger)
 	if err != nil {
 		return
 	}
