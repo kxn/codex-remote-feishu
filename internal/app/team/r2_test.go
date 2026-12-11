@@ -152,6 +152,13 @@ func TestRaftFreshnessHoldDraftAttachAndReviewerIsolation(t *testing.T) {
 	if !strings.Contains(readOut, "优先修复登录超时") {
 		t.Fatalf("msg read --unread missed message: %s", readOut)
 	}
+	if strings.Contains(readOut, `"messages":`) {
+		t.Fatalf("expected compact msg read default to omit duplicate messages array, got: %s", readOut)
+	}
+	fullReadOut := runCLIOK(t, srv.URL, engTok, "msg", "read", "--target", "#group", "--full")
+	if !strings.Contains(fullReadOut, `"messages":`) || !strings.Contains(fullReadOut, `"envelopes":`) {
+		t.Fatalf("expected --full msg read to include both messages and envelopes, got: %s", fullReadOut)
+	}
 	membersOut := runCLIOK(t, srv.URL, engTok, "channel", "members")
 	if !strings.Contains(membersOut, qa.ID) {
 		t.Fatalf("channel members missing qa: %s", membersOut)

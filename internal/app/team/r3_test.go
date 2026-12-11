@@ -69,7 +69,7 @@ func TestMemoryHomeStartupInjectionAndPromptCacheRule(t *testing.T) {
 	if !strings.Contains(first.Prompt, "<memory-index") {
 		t.Fatalf("expected <memory-index> on fresh turn, got: %s", first.Prompt)
 	}
-	if !strings.Contains(first.Prompt, "[memory-index truncated:") || !strings.Contains(first.Prompt, "shown_lines=200") {
+	if !strings.Contains(first.Prompt, "[memory-index truncated:") || !strings.Contains(first.Prompt, "shown_lines=120") {
 		t.Fatalf("expected memory index clamp notice in prompt: %s", first.Prompt)
 	}
 	if !strings.Contains(first.Prompt, "sql.md") || !strings.Contains(first.Prompt, "<wake-briefing") {

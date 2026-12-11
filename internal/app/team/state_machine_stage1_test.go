@@ -377,4 +377,50 @@ func TestStage1_ArtifactReviewDoesNotLockStatusCardAndTailQueriesWork(t *testing
 	if !looksLikeWaitingForHumanConfirmation("我整理了下面几个问题：\n## 需要你拍板的 3 件事\n1. A\n2. B") {
 		t.Fatal("expected confirmation detector to match 需要你拍板的")
 	}
+	if looksLikeWaitingForHumanConfirmation("全部 4 项子任务已通过独立代码审查与实网/真机验收，现正式交付。如需微调请回复。") {
+		t.Fatal("expected delivery report with soft cue not to trigger confirmCardHint")
+	}
+	if !looksLikeWaitingForHumanConfirmation("已完成初步压测，现正式交付前请确认是否直接上线？") {
+		t.Fatal("expected trailing question mark with soft cue to still trigger confirmCardHint")
+	}
+
+	g.StartRun(RunTelemetry{
+		RunID: "run_confirm_mutated", ProjectID: proj.ID, RoleID: leader.ID, TriggerKind: "human", ReplyTarget: "#group", SourceMsgID: "m3",
+	})
+	g.RecordToolActivity("run_confirm_mutated", true, true)
+	g.RecordConfirmationHint("run_confirm_mutated")
+	out3 := g.FinishRun("run_confirm_mutated", RunDone, time.Now().UTC())
+	if out3.NeedConfirmCardNudge {
+		t.Fatal("expected TaskMutations > 0 to suppress NeedConfirmCardNudge")
+	}
+
+	// Step 6 regression: task status/updated_at change must NOT wipe StallLastAt cooldown.
+	stallTask, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID: proj.ID, Title: "Cooldown guard task", OwnerRoleID: leader.ID, FromActor: "user:ou_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stallTask, err = store.UpdateTaskStatus(ctx, stallTask.ID, TaskRunning, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stallCfg := DefaultGuardConfig()
+	stallCfg.StallThreshold = 10 * time.Minute
+	sg := NewGuardTracker(stallCfg)
+	t0 := stallTask.UpdatedAt.Add(15 * time.Minute)
+	if acts := sg.EvaluateStalledTask(ctx, store, t0); len(acts) != 1 {
+		t.Fatalf("expected 1 stall wake at t0, got %+v", acts)
+	}
+	if _, err := store.UpdateTaskStatus(ctx, stallTask.ID, TaskReview, "ready for review"); err != nil {
+		t.Fatal(err)
+	}
+	if acts := sg.EvaluateStalledTask(ctx, store, t0.Add(2*time.Minute)); len(acts) != 0 {
+		t.Fatalf("expected StallLastAt cooldown to block duplicate wake 2m after stamp change, got %+v", acts)
+	}
+	// After updating task.UpdatedAt and waiting past StallThreshold, wake may fire again.
+	stalledAgain := t0.Add(20 * time.Minute)
+	if acts := sg.EvaluateStalledTask(ctx, store, stalledAgain); len(acts) != 1 {
+		t.Fatalf("expected stall wake allowed after cooldown elapsed, got %+v", acts)
+	}
 }

@@ -57,4 +57,6 @@ type teamCarrierSlot struct {
 	remoteWorkspaceNotice    string
 	promptCommandID          string
 	assistantBuf             strings.Builder
+	lastSessionTotal         agentproto.TokenUsageBreakdown
+	runUsageBaseline         agentproto.TokenUsageBreakdown
 }

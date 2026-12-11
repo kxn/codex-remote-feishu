@@ -274,7 +274,7 @@ func TestRunSupersededAllowsReadOnlyAndDiscardDraftAcrossKinds(t *testing.T) {
 
 	// Read-only msg/read must remain allowed (200 OK) even after task became terminal.
 	readOut := runCLIOK(t, srv.URL, engTok, "msg", "read", "--target", "#group", "--limit", "5")
-	if !strings.Contains(readOut, `"messages"`) {
+	if !strings.Contains(readOut, `"envelopes"`) || !strings.Contains(readOut, "unseen note") {
 		t.Fatalf("expected 200 OK msg read after task terminal, got %s", readOut)
 	}
 

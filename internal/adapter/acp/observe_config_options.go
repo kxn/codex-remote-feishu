@@ -144,11 +144,28 @@ func (t *Translator) updateUsage(sessionID string, last agentproto.TokenUsageBre
 		usage = &agentproto.ThreadTokenUsage{}
 	}
 	usage.Last = last
-	usage.Total.InputTokens += last.InputTokens
-	usage.Total.CachedInputTokens += last.CachedInputTokens
-	usage.Total.OutputTokens += last.OutputTokens
-	usage.Total.ReasoningOutputTokens += last.ReasoningOutputTokens
-	usage.Total.TotalTokens += last.TotalTokens
+	return t.appendTotalUsage(sessionID, usage, last)
+}
+
+// updatePromptTurnUsage merges session/prompt response usage into thread totals while
+// preserving Antigravity's latest per-call context window occupancy from usage_update.
+func (t *Translator) updatePromptTurnUsage(sessionID string, turnUsage agentproto.TokenUsageBreakdown) agentproto.Event {
+	usage := t.threadUsage[sessionID]
+	if usage == nil {
+		usage = &agentproto.ThreadTokenUsage{}
+	}
+	if !t.isAntigravity() || usage.Last.TotalTokens <= 0 {
+		usage.Last = turnUsage
+	}
+	return t.appendTotalUsage(sessionID, usage, turnUsage)
+}
+
+func (t *Translator) appendTotalUsage(sessionID string, usage *agentproto.ThreadTokenUsage, delta agentproto.TokenUsageBreakdown) agentproto.Event {
+	usage.Total.InputTokens += delta.InputTokens
+	usage.Total.CachedInputTokens += delta.CachedInputTokens
+	usage.Total.OutputTokens += delta.OutputTokens
+	usage.Total.ReasoningOutputTokens += delta.ReasoningOutputTokens
+	usage.Total.TotalTokens += delta.TotalTokens
 	t.threadUsage[sessionID] = usage
 	return agentproto.Event{
 		Kind:       agentproto.EventThreadTokenUsageUpdated,

@@ -110,8 +110,22 @@ func (s *Store) runMigrations(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 
-	if err := ensureColumnTx(ctx, tx, "agent_runs", "node_id", "TEXT NOT NULL DEFAULT 'node:local'"); err != nil {
-		return err
+	runMigrations := []struct {
+		col string
+		def string
+	}{
+		{col: "node_id", def: "TEXT NOT NULL DEFAULT 'node:local'"},
+		{col: "input_tokens", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "cached_input_tokens", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "output_tokens", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "reasoning_output_tokens", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "context_tokens", def: "INTEGER NOT NULL DEFAULT 0"},
+		{col: "context_window", def: "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, m := range runMigrations {
+		if err := ensureColumnTx(ctx, tx, "agent_runs", m.col, m.def); err != nil {
+			return err
+		}
 	}
 	exchangeMigrations := []struct {
 		col string

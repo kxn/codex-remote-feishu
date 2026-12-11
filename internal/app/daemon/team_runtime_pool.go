@@ -157,6 +157,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.dmSink = sink
 		slot.turnID = ""
 		slot.assistantBuf.Reset()
+		slot.runUsageBaseline = slot.lastSessionTotal
 		r.slots[req.InstanceID] = slot
 		if r.carrierSlots == nil {
 			r.carrierSlots = map[string]*teamCarrierSlot{}
@@ -551,31 +552,57 @@ func recordGroupAssistantCompletion(coord *team.Coordinator, runID, text string)
 	}
 }
 
+func nonNegativeDelta(cur, base int) int {
+	if cur <= base {
+		return 0
+	}
+	return cur - base
+}
+
 func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
-	if ev.TokenUsage == nil || ev.TokenUsage.ModelContextWindow == nil || *ev.TokenUsage.ModelContextWindow <= 0 {
+	if ev.TokenUsage == nil || coord == nil {
 		return
 	}
-	used := ev.TokenUsage.Last.TotalTokens
-	if used <= 0 {
-		used = ev.TokenUsage.Last.InputTokens + ev.TokenUsage.Last.OutputTokens
+	contextUsed := ev.TokenUsage.Last.TotalTokens
+	if contextUsed <= 0 {
+		contextUsed = ev.TokenUsage.Last.InputTokens + ev.TokenUsage.Last.OutputTokens
 	}
-	if used <= 0 {
-		used = ev.TokenUsage.Total.TotalTokens
+	contextWindow := 0
+	if ev.TokenUsage.ModelContextWindow != nil && *ev.TokenUsage.ModelContextWindow > 0 {
+		contextWindow = *ev.TokenUsage.ModelContextWindow
 	}
-	if used <= 0 {
-		return
-	}
-	pct := (used * 100) / *ev.TokenUsage.ModelContextWindow
+	tot := ev.TokenUsage.Total
 
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
-	var projID, roleID string
+	var projID, roleID, runID string
+	var runUsage team.RunTokenUsage
 	if slot != nil && r.sameConnLocked(slot, connID) {
-		projID, roleID = slot.projectID, slot.roleID
+		projID, roleID, runID = slot.projectID, slot.roleID, slot.runID
+		if tot.InputTokens < slot.lastSessionTotal.InputTokens ||
+			tot.OutputTokens < slot.lastSessionTotal.OutputTokens ||
+			tot.TotalTokens < slot.lastSessionTotal.TotalTokens {
+			slot.runUsageBaseline = agentproto.TokenUsageBreakdown{}
+		}
+		if tot.InputTokens > 0 || tot.CachedInputTokens > 0 || tot.OutputTokens > 0 || tot.ReasoningOutputTokens > 0 || tot.TotalTokens > 0 {
+			slot.lastSessionTotal = tot
+		}
+		runUsage = team.RunTokenUsage{
+			InputTokens:           nonNegativeDelta(tot.InputTokens, slot.runUsageBaseline.InputTokens),
+			CachedInputTokens:     nonNegativeDelta(tot.CachedInputTokens, slot.runUsageBaseline.CachedInputTokens),
+			OutputTokens:          nonNegativeDelta(tot.OutputTokens, slot.runUsageBaseline.OutputTokens),
+			ReasoningOutputTokens: nonNegativeDelta(tot.ReasoningOutputTokens, slot.runUsageBaseline.ReasoningOutputTokens),
+			ContextTokens:         contextUsed,
+			ContextWindow:         contextWindow,
+		}
 	}
 	r.mu.Unlock()
-	if coord != nil && projID != "" && roleID != "" {
-		coord.RecordContextUsage(projID, roleID, used, pct)
+	if projID != "" && roleID != "" && contextWindow > 0 && contextUsed > 0 {
+		pct := (contextUsed * 100) / contextWindow
+		coord.RecordContextUsage(projID, roleID, contextUsed, pct)
+	}
+	if runID != "" {
+		coord.RecordRunTokenUsage(context.Background(), runID, runUsage)
 	}
 }
 

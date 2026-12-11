@@ -881,3 +881,68 @@ func TestAntigravityTranslatorClearsEffortAndSkipsInitialEffortWhenModelOmitsTho
 		t.Fatalf("expected EventSystemError top-level CommandID and ThreadID matching Problem, got %#v", ev)
 	}
 }
+
+func TestAntigravityPromptUsagePreservesContextOccupancyFromUsageUpdate(t *testing.T) {
+	tr := initAntigravityTranslator(t, TranslatorOptions{})
+	newRes, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-new",
+		Kind:      agentproto.CommandPromptSend,
+		Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "go"}}},
+	})
+	if err != nil {
+		t.Fatalf("TranslateCommand: %v", err)
+	}
+	newReq := decodeJSONFrame(t, newRes.OutboundToChild[0])
+	readyRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      newReq["id"],
+		"result":  antigravityRealSessionNewPayload(),
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(session/new): %v", err)
+	}
+	promptReq := decodeJSONFrame(t, readyRes.OutboundToChild[0])
+
+	if _, err := tr.ObserveServer(mustLine(t, sessionUpdate("agy-ses-1", map[string]any{
+		"sessionUpdate": "usage_update",
+		"used":          180000,
+		"size":          1048576,
+	}))); err != nil {
+		t.Fatalf("ObserveServer(usage_update): %v", err)
+	}
+
+	doneRes, err := tr.ObserveServer(mustLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      promptReq["id"],
+		"result": map[string]any{
+			"stopReason": "end_turn",
+			"usage": map[string]any{
+				"inputTokens":      9600000,
+				"cachedReadTokens": 9200000,
+				"outputTokens":     80000,
+				"thoughtTokens":    20000,
+				"totalTokens":      9680000,
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("ObserveServer(prompt done): %v", err)
+	}
+	var usageEv *agentproto.ThreadTokenUsage
+	for _, item := range doneRes.Events {
+		if item.Kind == agentproto.EventThreadTokenUsageUpdated && item.TokenUsage != nil {
+			usageEv = item.TokenUsage
+		}
+	}
+	if usageEv == nil || usageEv.ModelContextWindow == nil || *usageEv.ModelContextWindow != 1048576 {
+		t.Fatalf("missing context window on usage event: %#v", usageEv)
+	}
+	if usageEv.Last.TotalTokens != 180000 {
+		t.Fatalf("Last.TotalTokens = %d, want preserved 180000 from usage_update", usageEv.Last.TotalTokens)
+	}
+	if usageEv.Total.TotalTokens != 9680000 || usageEv.Total.InputTokens != 9600000 ||
+		usageEv.Total.CachedInputTokens != 9200000 || usageEv.Total.OutputTokens != 80000 ||
+		usageEv.Total.ReasoningOutputTokens != 20000 {
+		t.Fatalf("unexpected cumulative Total usage: %#v", usageEv.Total)
+	}
+}

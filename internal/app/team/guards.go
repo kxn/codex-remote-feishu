@@ -438,7 +438,7 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 			out.FallbackRelayText = rt.LastAssistantText
 		}
 	}
-	if status == RunDone && rt.ConfirmHintPending && !rt.DecisionAsked {
+	if status == RunDone && rt.ConfirmHintPending && !rt.DecisionAsked && rt.TaskMutations == 0 {
 		triggerKey := firstNonEmpty(rt.MsgKey, rt.SourceMsgID)
 		if triggerKey == "" {
 			triggerKey = rt.RunID
@@ -452,6 +452,54 @@ func (g *GuardTracker) FinishRun(runID string, status RunStatus, now time.Time) 
 		}
 	}
 	return out
+}
+
+func looksLikeWaitingForHumanConfirmation(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	strongCues := []string{
+		"确认开工", "是否开工", "等你确认", "等你拍板", "需要你拍板", "需要你确认",
+		"需要你决定", "请拍板", "请你拍板", "可以开工吗", "告诉我选",
+		"选哪个", "选哪条", "选哪种", "哪种方案",
+	}
+	for _, cue := range strongCues {
+		if strings.Contains(trimmed, cue) {
+			return true
+		}
+	}
+	softCues := []string{
+		"请确认", "请你确认", "你确认", "请回复", "你回复这",
+		"是否认可", "确认一下", "同意吗", "你决定",
+	}
+	matchedSoft := false
+	for _, cue := range softCues {
+		if strings.Contains(trimmed, cue) {
+			matchedSoft = true
+			break
+		}
+	}
+	if !matchedSoft {
+		return false
+	}
+	deliveryMarkers := []string{"现正式交付", "已完成", "已止血", "已上线", "达标", "无需回复", "先按默认"}
+	isDeliveryReport := false
+	for _, marker := range deliveryMarkers {
+		if strings.Contains(trimmed, marker) {
+			isDeliveryReport = true
+			break
+		}
+	}
+	if !isDeliveryReport {
+		return true
+	}
+	runes := []rune(trimmed)
+	if len(runes) > 200 {
+		runes = runes[len(runes)-200:]
+	}
+	tail := string(runes)
+	return strings.Contains(tail, "?") || strings.Contains(tail, "？")
 }
 
 func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, now time.Time) []struct {
@@ -545,7 +593,6 @@ func (g *GuardTracker) EvaluateStalledTask(ctx context.Context, store *Store, no
 			if st.StallTaskStamp[t.ID] != stamp {
 				st.StallTaskStamp[t.ID] = stamp
 				delete(st.StallRestarts, t.ID)
-				delete(st.StallLastAt, t.ID)
 			}
 			if lastAt, ok := st.StallLastAt[t.ID]; ok && now.UTC().Sub(lastAt) < g.cfg.StallThreshold {
 				g.mu.Unlock()

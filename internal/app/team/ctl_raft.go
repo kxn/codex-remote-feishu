@@ -72,8 +72,9 @@ func runMsgRead(ctx context.Context, args []string, baseURL, token, forcedTask s
 	taskRef := fs.String("task", forcedTask, "Task number or ID")
 	unread := fs.Bool("unread", false, "Only show unread messages")
 	around := fs.String("around", "", "Short message ID to center window around")
-	limit := fs.Int("limit", 50, "Max messages")
+	limit := fs.Int("limit", 20, "Max messages")
 	allKinds := fs.Bool("all", true, "Include system messages")
+	full := fs.Bool("full", false, "Include full raw message objects in addition to envelopes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -90,6 +91,9 @@ func runMsgRead(ctx context.Context, args []string, baseURL, token, forcedTask s
 		q.Set("around", strings.TrimSpace(*around))
 	}
 	q.Set("limit", strconv.Itoa(*limit))
+	if !*full {
+		q.Set("compact", "1")
+	}
 	if *allKinds {
 		q.Set("include_system", "1")
 	} else {
@@ -110,6 +114,7 @@ func runMsgSearch(ctx context.Context, args []string, baseURL, token string, std
 	qAlias := fs.String("q", "", "Search keywords")
 	target := fs.String("target", "", "Optional target scope")
 	limit := fs.Int("limit", 20, "Max results")
+	full := fs.Bool("full", false, "Include full raw message objects in addition to envelopes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -126,6 +131,9 @@ func runMsgSearch(ctx context.Context, args []string, baseURL, token string, std
 		q.Set("target", strings.TrimSpace(*target))
 	}
 	q.Set("limit", strconv.Itoa(*limit))
+	if !*full {
+		q.Set("compact", "1")
+	}
 	return callToolJSON(ctx, http.MethodGet, baseURL, token, "/api/team/v1/msg/search?"+q.Encode(), nil, stdout)
 }
 

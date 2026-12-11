@@ -489,3 +489,85 @@ func TestTeamRoleBotOpenIDBackfillOnFactsRefresh(t *testing.T) {
 		t.Fatalf("expected role bot identity backfilled on facts refresh, got %+v", role)
 	}
 }
+
+func TestObserveTokenUsageBaselineSubtractionAndContextPctIsolation(t *testing.T) {
+	stateDir := evalSymlinkForTest(t, t.TempDir())
+	gw := &teamTestGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	tr, err := app.EnableTeamRuntime(TeamRuntimeOptions{
+		StateDir:     stateDir,
+		PollInterval: 5 * time.Millisecond,
+		StopTimeout:  30 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("EnableTeamRuntime: %v", err)
+	}
+	defer app.closeTeamRuntime()
+
+	ctx := context.Background()
+	_, _ = tr.Store.UpsertRole(ctx, team.Role{ID: "lead", Name: "负责人", IsLeader: true, Backend: "antigravity", GatewayID: "gw-l"})
+	proj, _ := tr.Store.CreateProject(ctx, team.Project{Name: "UsageProj", ChatID: "oc_u1", LeaderRoleID: "lead"})
+	run1, _ := tr.Store.CreateRun(ctx, team.AgentRun{ProjectID: proj.ID, RoleID: "lead", Status: team.RunRunning})
+	run2, _ := tr.Store.CreateRun(ctx, team.AgentRun{ProjectID: proj.ID, RoleID: "lead", Status: team.RunRunning})
+
+	rt := tr.Carrier
+	window := 1048576
+	slot := &teamCarrierSlot{
+		runID:      run1.ID,
+		projectID:  proj.ID,
+		roleID:     "lead",
+		instanceID: "inst-1",
+		connID:     7,
+	}
+	rt.mu.Lock()
+	rt.slots["inst-1"] = slot
+	rt.mu.Unlock()
+
+	// Run 1 accumulates 1M inputTokens across multiple calls, while actual context occupancy is 120k (11%).
+	rt.observeTokenUsage(7, "inst-1", tr.Coordinator, agentproto.Event{
+		Kind: agentproto.EventThreadTokenUsageUpdated,
+		TokenUsage: &agentproto.ThreadTokenUsage{
+			ModelContextWindow: &window,
+			Last:               agentproto.TokenUsageBreakdown{TotalTokens: 120000},
+			Total:              agentproto.TokenUsageBreakdown{InputTokens: 1000000, CachedInputTokens: 900000, OutputTokens: 12000, ReasoningOutputTokens: 3000, TotalTokens: 1012000},
+		},
+	})
+	if pct := tr.Coordinator.Guards().ContextUtilization(proj.ID, "lead"); pct != 11 {
+		t.Fatalf("ContextUtilization = %d, want 11 (must not use cumulative Total)", pct)
+	}
+	got1, _ := tr.Store.GetRun(ctx, run1.ID)
+	if got1.InputTokens != 1000000 || got1.CachedInputTokens != 900000 || got1.OutputTokens != 12000 || got1.ContextTokens != 120000 {
+		t.Fatalf("unexpected run1 usage: %+v", got1)
+	}
+
+	// Simulate warm slot reuse for run 2: baseline snapshots lastSessionTotal, so run 2 only records delta!
+	rt.mu.Lock()
+	slot.runID = run2.ID
+	slot.runUsageBaseline = slot.lastSessionTotal
+	rt.mu.Unlock()
+	rt.observeTokenUsage(7, "inst-1", tr.Coordinator, agentproto.Event{
+		Kind: agentproto.EventThreadTokenUsageUpdated,
+		TokenUsage: &agentproto.ThreadTokenUsage{
+			ModelContextWindow: &window,
+			Last:               agentproto.TokenUsageBreakdown{TotalTokens: 160000},
+			Total:              agentproto.TokenUsageBreakdown{InputTokens: 1450000, CachedInputTokens: 1320000, OutputTokens: 18000, ReasoningOutputTokens: 4500, TotalTokens: 1468000},
+		},
+	})
+	got2, _ := tr.Store.GetRun(ctx, run2.ID)
+	if got2.InputTokens != 450000 || got2.CachedInputTokens != 420000 || got2.OutputTokens != 6000 || got2.ReasoningOutputTokens != 1500 || got2.ContextTokens != 160000 {
+		t.Fatalf("unexpected run2 delta usage: %+v", got2)
+	}
+
+	// Cumulative Total alone with Last.TotalTokens == 0 must NOT inflate ContextUtilization to >= 80%.
+	rt.observeTokenUsage(7, "inst-1", tr.Coordinator, agentproto.Event{
+		Kind: agentproto.EventThreadTokenUsageUpdated,
+		TokenUsage: &agentproto.ThreadTokenUsage{
+			ModelContextWindow: &window,
+			Last:               agentproto.TokenUsageBreakdown{},
+			Total:              agentproto.TokenUsageBreakdown{TotalTokens: 9680000},
+		},
+	})
+	if pct := tr.Coordinator.Guards().ContextUtilization(proj.ID, "lead"); pct != 15 {
+		t.Fatalf("cumulative-only event polluted ContextUtilization to %d, want 15", pct)
+	}
+}

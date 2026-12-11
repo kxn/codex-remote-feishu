@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	MaxMemoryIndexLines = 200
-	MaxMemoryIndexBytes = 16 * 1024
+	MaxMemoryIndexLines = 120
+	MaxMemoryIndexBytes = 6 * 1024
 )
 
 // RoleHomeDir computes the base persistent per-role directory under `<stateDir>/team-homes/<role>`
@@ -59,7 +59,7 @@ func EnsureRoleHome(stateDir, roleID string) (string, error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	return initTeamHomeDir(RoleHomeDir(base, roleID), "# MEMORY.md（持久记忆索引，保持 ≤ 200 行）\n\n<!-- 将重要约定、踩坑结论与长期上下文索引记录于此；细节拆入 notes/<topic>.md -->\n")
+	return initTeamHomeDir(RoleHomeDir(base, roleID), "# MEMORY.md（持久记忆索引，保持 ≤ 120 行）\n\n<!-- 将重要约定、踩坑结论与长期上下文索引记录于此；细节拆入 notes/<topic>.md -->\n")
 }
 
 // EnsureProjectRoleHome prepares a project-isolated TEAM_HOME directory under
@@ -75,7 +75,7 @@ func EnsureProjectRoleHome(stateDir, projectID, roleID string) (string, error) {
 
 // EnsureProjectMemoryHome initializes project notes without assuming the host's state layout.
 func EnsureProjectMemoryHome(homeDir string) (string, error) {
-	return initTeamHomeDir(homeDir, "# MEMORY.md（本项目专属持久笔记索引，保持 ≤ 200 行）\n\n<!-- 仅记录当前项目的上下文索引、踩坑与约定；跨项目通用偏好请用 teamctl memory put --scope role|global -->\n")
+	return initTeamHomeDir(homeDir, "# MEMORY.md（本项目专属持久笔记索引，保持 ≤ 120 行）\n\n<!-- 仅记录当前项目的上下文索引、踩坑与约定；跨项目通用偏好请用 teamctl memory put --scope role|global -->\n")
 }
 
 // WriteRoleTokenFile updates the dynamic run bearer token file inside TEAM_HOME

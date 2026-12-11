@@ -320,45 +320,6 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 	writeJSONOK(w, resp)
 }
 
-func looksLikeWaitingForHumanConfirmation(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return false
-	}
-	cues := []string{
-		"确认开工",
-		"你确认",
-		"请确认",
-		"是否开工",
-		"等你确认",
-		"等你拍板",
-		"需要你拍板",
-		"需要你确认",
-		"需要你决定",
-		"请拍板",
-		"请你拍板",
-		"请你确认",
-		"你回复这",
-		"请回复",
-		"是否认可",
-		"选哪个",
-		"选哪条",
-		"选哪种",
-		"哪种方案",
-		"确认一下",
-		"同意吗",
-		"可以开工吗",
-		"你决定",
-		"告诉我选",
-	}
-	for _, cue := range cues {
-		if strings.Contains(trimmed, cue) {
-			return true
-		}
-	}
-	return false
-}
-
 func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, project Project, sender Role, ref TargetRef, msg TeamMessage) {
 	roles, _ := coord.store.ListRoles(ctx)
 	mentioned := MentionedRoleIDs(msg.Body, roles)
@@ -499,13 +460,16 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 	for _, m := range msgs {
 		envelopes = append(envelopes, FormatMessageEnvelope(m))
 	}
-	writeJSONOK(w, map[string]any{
+	resp := map[string]any{
 		"ok":        true,
 		"target":    ref.Canonical,
 		"count":     len(msgs),
-		"messages":  msgs,
 		"envelopes": envelopes,
-	})
+	}
+	if q.Get("compact") != "1" {
+		resp["messages"] = msgs
+	}
+	writeJSONOK(w, resp)
 }
 
 func handleMsgSearch(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {
@@ -534,13 +498,16 @@ func handleMsgSearch(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 	for _, m := range msgs {
 		envelopes = append(envelopes, FormatMessageEnvelope(m))
 	}
-	writeJSONOK(w, map[string]any{
+	resp := map[string]any{
 		"ok":        true,
 		"query":     queryText,
 		"count":     len(msgs),
-		"messages":  msgs,
 		"envelopes": envelopes,
-	})
+	}
+	if q.Get("compact") != "1" {
+		resp["messages"] = msgs
+	}
+	writeJSONOK(w, resp)
 }
 
 func handleChannelMembers(w http.ResponseWriter, r *http.Request, coord *Coordinator, caller callerContext) {

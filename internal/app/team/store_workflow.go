@@ -175,7 +175,10 @@ func scanAgentRun(r rowScanner) (AgentRun, error) {
 	err := r.Scan(
 		&run.ID, &run.ProjectID, &run.RoleID, &run.TaskID, &run.NodeID, &run.CarrierInstanceID,
 		&run.NativeSessionID, &run.NativeTurnID, &run.WorktreePath, &run.SpecVersion,
-		&status, &run.ExitReason, &startedAt, &endedAt,
+		&status, &run.ExitReason,
+		&run.InputTokens, &run.CachedInputTokens, &run.OutputTokens,
+		&run.ReasoningOutputTokens, &run.ContextTokens, &run.ContextWindow,
+		&startedAt, &endedAt,
 	)
 	if err != nil {
 		return AgentRun{}, err

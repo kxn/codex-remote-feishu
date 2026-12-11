@@ -21,7 +21,7 @@ func (t *Translator) observePromptResponse(pending pendingRPC, payload map[strin
 		delete(turn.PendingPromptRequests, pending.RequestID)
 	}
 	if usage, ok := promptUsage(payload["usage"]); ok {
-		result.Events = append(result.Events, t.updateUsage(turn.ThreadID, usage))
+		result.Events = append(result.Events, t.updatePromptTurnUsage(turn.ThreadID, usage))
 	}
 	if len(turn.PendingPromptRequests) > 0 {
 		return result

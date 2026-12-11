@@ -332,21 +332,36 @@ type InboxMessage struct {
 	ClaimedAt       time.Time   `json:"claimedAt,omitempty"`
 }
 
+type RunTokenUsage struct {
+	InputTokens           int `json:"inputTokens,omitempty"`
+	CachedInputTokens     int `json:"cachedInputTokens,omitempty"`
+	OutputTokens          int `json:"outputTokens,omitempty"`
+	ReasoningOutputTokens int `json:"reasoningOutputTokens,omitempty"`
+	ContextTokens         int `json:"contextTokens,omitempty"`
+	ContextWindow         int `json:"contextWindow,omitempty"`
+}
+
 type AgentRun struct {
-	ID                string    `json:"id"`
-	ProjectID         string    `json:"projectId"`
-	RoleID            string    `json:"roleId"`
-	TaskID            string    `json:"taskId,omitempty"`
-	NodeID            string    `json:"nodeId,omitempty"`
-	CarrierInstanceID string    `json:"carrierInstanceId,omitempty"`
-	NativeSessionID   string    `json:"nativeSessionId,omitempty"`
-	NativeTurnID      string    `json:"nativeTurnId,omitempty"`
-	WorktreePath      string    `json:"worktreePath,omitempty"`
-	SpecVersion       int       `json:"specVersion"`
-	Status            RunStatus `json:"status"`
-	ExitReason        string    `json:"exitReason,omitempty"`
-	StartedAt         time.Time `json:"startedAt"`
-	EndedAt           time.Time `json:"endedAt,omitempty"`
+	ID                    string    `json:"id"`
+	ProjectID             string    `json:"projectId"`
+	RoleID                string    `json:"roleId"`
+	TaskID                string    `json:"taskId,omitempty"`
+	NodeID                string    `json:"nodeId,omitempty"`
+	CarrierInstanceID     string    `json:"carrierInstanceId,omitempty"`
+	NativeSessionID       string    `json:"nativeSessionId,omitempty"`
+	NativeTurnID          string    `json:"nativeTurnId,omitempty"`
+	WorktreePath          string    `json:"worktreePath,omitempty"`
+	SpecVersion           int       `json:"specVersion"`
+	Status                RunStatus `json:"status"`
+	ExitReason            string    `json:"exitReason,omitempty"`
+	InputTokens           int       `json:"inputTokens,omitempty"`
+	CachedInputTokens     int       `json:"cachedInputTokens,omitempty"`
+	OutputTokens          int       `json:"outputTokens,omitempty"`
+	ReasoningOutputTokens int       `json:"reasoningOutputTokens,omitempty"`
+	ContextTokens         int       `json:"contextTokens,omitempty"`
+	ContextWindow         int       `json:"contextWindow,omitempty"`
+	StartedAt             time.Time `json:"startedAt"`
+	EndedAt               time.Time `json:"endedAt,omitempty"`
 }
 
 type NodeRecord struct {

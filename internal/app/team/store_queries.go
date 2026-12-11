@@ -14,7 +14,7 @@ const (
 	memberSelectColumns   = `project_id, role_id, worktree_path, native_session_id, session_node_id, status, joined_at, session_turn_count, session_started_at, last_active_at`
 	decisionSelectColumns = `id, project_id, task_id, requested_by_role_id, decision_kind, context, question, options_json, card_msg_id, target_user_open_id, status, parent_decision_id, escalation_hop, handler_role_id, decision, decided_by, decided_at`
 	taskSelectColumns     = `id, task_number, project_id, parent_task_id, title, description, owner_role_id, assigned_node_id, blocked_reason, artifact_refs_json, assignee_reason, source_msg_id, thread_root_msg_id, workroom_card_msg_id, worktree_path, git_branch, native_session_id, reject_count, spec_version, revision, status, result_summary, created_at, updated_at`
-	agentRunSelectColumns = `id, project_id, role_id, task_id, node_id, carrier_instance_id, native_session_id, native_turn_id, worktree_path, spec_version, status, exit_reason, started_at, ended_at`
+	agentRunSelectColumns = `id, project_id, role_id, task_id, node_id, carrier_instance_id, native_session_id, native_turn_id, worktree_path, spec_version, status, exit_reason, input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, context_tokens, context_window, started_at, ended_at`
 )
 
 func scanRoleRow(r rowScanner) (Role, error) {
