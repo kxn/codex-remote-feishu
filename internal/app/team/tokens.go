@@ -102,3 +102,23 @@ func (r *TokenRegistry) RevokeByRun(runID, reason string) {
 		}
 	}
 }
+
+// UpdateSpecVersionByRun advances auth.SpecVersion for active tokens of runID
+// when a task spec amendment is delivered live via turn/steer without restart.
+func (r *TokenRegistry) UpdateSpecVersionByRun(runID string, specVersion int) {
+	if r == nil || specVersion <= 0 {
+		return
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for tok, auth := range r.tokens {
+		if auth.RunID == runID && !auth.Revoked && auth.SpecVersion < specVersion {
+			auth.SpecVersion = specVersion
+			r.tokens[tok] = auth
+		}
+	}
+}

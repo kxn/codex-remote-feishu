@@ -539,7 +539,7 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 	case "update":
 		fields := strings.Fields(arg)
 		if len(fields) < 2 {
-			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "用法：`/update <#N 或 task_id> <新的需求说明>`")
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "用法：`/update <#N 或 task_id> [--restart] <新的需求说明>`")
 			return
 		}
 		targetTask, tErr := g.store.GetTaskByRef(ctx, project.ID, fields[0])
@@ -547,19 +547,33 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("未找到任务 `%s`：%v", fields[0], tErr))
 			return
 		}
-		newDesc := strings.TrimSpace(arg[len(fields[0]):])
+		rest := strings.TrimSpace(arg[len(fields[0]):])
+		restart := false
+		if strings.HasPrefix(rest, "--restart ") || rest == "--restart" {
+			restart = true
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, "--restart"))
+		}
+		if rest == "" {
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, "用法：`/update <#N 或 task_id> [--restart] <新的需求说明>`")
+			return
+		}
 		updated, err := g.coord.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
 			TaskID:      targetTask.ID,
-			Description: newDesc,
+			Description: rest,
 			FromActor:   userActorLabel(action.ActorUserID),
 			SourceMsgID: action.MessageID,
+			Restart:     restart,
 		})
 		if err != nil {
 			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("更新任务 #%d 失败：%v", targetTask.TaskNumber, err))
 			return
 		}
 		enqueueTaskAnchorSync(ctx, g.coord, replyGW, project, updated)
-		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 #%d 至 v%d，旧执行已中止并将重新派发。", updated.TaskNumber, updated.SpecVersion))
+		if restart {
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 #%d 至 v%d，旧执行已中止并将重新派发。", updated.TaskNumber, updated.SpecVersion))
+		} else {
+			g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, fmt.Sprintf("已更新任务 #%d 至 v%d，已通过在线提醒通知执行者吸收新要求。", updated.TaskNumber, updated.SpecVersion))
+		}
 
 	case "tasks":
 		tasks, _ := g.store.ListTasks(ctx, project.ID)

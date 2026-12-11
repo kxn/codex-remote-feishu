@@ -134,22 +134,48 @@ func TestUpdateTaskSpecIncrementsVersionAndCancelsStaleInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.ClaimTask(ctx, proj.ID, task.ID, eng.ID); err != nil {
+		t.Fatal(err)
+	}
 
-	updated, activeRuns, err := store.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
-		TaskID: task.ID, Description: "CSV only for now", FromActor: "user",
+	// Default non-restart amendment preserves task status/active run and bumps spec_version.
+	amended, activeRuns, err := store.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
+		TaskID: task.ID, Description: "CSV + TSV", FromActor: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.SpecVersion != 2 || updated.Status != TaskPending {
+	if amended.SpecVersion != 2 || amended.Status != TaskRunning {
+		t.Fatalf("amended task = %+v", amended)
+	}
+	if len(activeRuns) != 1 || activeRuns[0].ID != run.ID {
+		t.Fatalf("activeRuns = %+v, want [%s]", activeRuns, run.ID)
+	}
+	updatedRun, err := store.GetRun(ctx, run.ID)
+	if err != nil || updatedRun.SpecVersion != 2 {
+		t.Fatalf("expected active run spec_version bumped to 2, got %+v err=%v", updatedRun, err)
+	}
+	oldMsg, err := store.GetInboxMessage(ctx, inboxV1.ID)
+	if err != nil || oldMsg.Status == InboxCanceled {
+		t.Fatalf("non-restart spec update should not cancel inbox, got %+v err=%v", oldMsg, err)
+	}
+
+	// Explicit Restart: true resets status to TaskPending and cancels pending inbox.
+	updated, activeRuns, err := store.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
+		TaskID: task.ID, Description: "CSV only for now", FromActor: "user", Restart: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SpecVersion != 3 || updated.Status != TaskPending {
 		t.Fatalf("updated task = %+v", updated)
 	}
 	if len(activeRuns) != 1 || activeRuns[0].ID != run.ID {
 		t.Fatalf("activeRuns = %+v, want [%s]", activeRuns, run.ID)
 	}
-	oldMsg, err := store.GetInboxMessage(ctx, inboxV1.ID)
+	oldMsg, err = store.GetInboxMessage(ctx, inboxV1.ID)
 	if err != nil || oldMsg.Status != InboxCanceled {
-		t.Fatalf("old inbox should be canceled, got %+v err=%v", oldMsg, err)
+		t.Fatalf("old inbox should be canceled on restart, got %+v err=%v", oldMsg, err)
 	}
 }
 

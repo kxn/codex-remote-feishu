@@ -355,6 +355,23 @@ func (s *Store) UpdateTaskWorkspace(ctx context.Context, taskID, worktreePath, g
 	})
 }
 
+func (s *Store) ClearTaskWorktreePath(ctx context.Context, taskID string) error {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return ErrInvalidArgument
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path = '' WHERE id = ?`, taskID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 func (s *Store) UpdateTaskSession(ctx context.Context, taskID, sessionID string) error {
 	return s.UpdateTaskSessionOnNode(ctx, taskID, sessionID, "")
 }
@@ -371,6 +388,20 @@ func (s *Store) UpdateTaskSessionOnNode(ctx context.Context, taskID, sessionID, 
 	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		return updateTaskSessionTx(ctx, tx, taskID, sessionID, normNode)
+	})
+}
+
+func (s *Store) ClearTaskSession(ctx context.Context, taskID string) error {
+	if s == nil {
+		return nil
+	}
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return nil
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE tasks SET native_session_id = '' WHERE id = ?`, taskID)
+		return err
 	})
 }
 

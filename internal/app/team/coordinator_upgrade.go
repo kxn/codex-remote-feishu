@@ -34,8 +34,9 @@ func (c *Coordinator) deferPreparedLaunch(ctx context.Context, handle *activeRun
 	if handle == nil {
 		return
 	}
-	c.stopPreparedCarrier(ctx, handle.run, pid, time.Second)
-	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
+	run := c.snapshotHandleRun(handle)
+	c.stopPreparedCarrier(ctx, run, pid, time.Second)
+	c.finalizeActiveRun(ctx, run, handle, runFinalizeOptions{
 		Status:           RunCanceled,
 		Reason:           reason,
 		RequeueInbox:     true,

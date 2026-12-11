@@ -73,6 +73,7 @@ func runMsgRead(ctx context.Context, args []string, baseURL, token, forcedTask s
 	unread := fs.Bool("unread", false, "Only show unread messages")
 	around := fs.String("around", "", "Short message ID to center window around")
 	limit := fs.Int("limit", 20, "Max messages")
+	maxBytes := fs.Int("max-bytes", DefaultMsgReadMaxBytes, "Max total envelope bytes (0 disables truncation)")
 	allKinds := fs.Bool("all", true, "Include system messages")
 	full := fs.Bool("full", false, "Include full raw message objects in addition to envelopes")
 	if err := fs.Parse(args); err != nil {
@@ -91,8 +92,13 @@ func runMsgRead(ctx context.Context, args []string, baseURL, token, forcedTask s
 		q.Set("around", strings.TrimSpace(*around))
 	}
 	q.Set("limit", strconv.Itoa(*limit))
-	if !*full {
+	if *full {
+		q.Set("max_bytes", "0")
+	} else {
 		q.Set("compact", "1")
+		if *maxBytes >= 0 {
+			q.Set("max_bytes", strconv.Itoa(*maxBytes))
+		}
 	}
 	if *allKinds {
 		q.Set("include_system", "1")
@@ -328,6 +334,7 @@ func runTaskAmend(ctx context.Context, args []string, baseURL, token string, std
 	idAlias := fs.String("id", "", "Task ID")
 	title := fs.String("title", "", "New task title")
 	desc := fs.String("desc", "", "Updated task specification")
+	restart := fs.Bool("restart", false, "Force-stop active runs and restart from pending instead of live steer")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -335,6 +342,7 @@ func runTaskAmend(ctx context.Context, args []string, baseURL, token string, std
 		"task":        firstNonEmptyTrimmed(*taskRef, *idAlias),
 		"title":       *title,
 		"description": *desc,
+		"restart":     *restart,
 	}, stdout)
 }
 

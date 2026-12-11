@@ -37,13 +37,14 @@ func (p daemonTeamCardPreviewer) RewriteFinalBlock(ctx context.Context, req prev
 }
 
 type TeamRuntimeOptions struct {
-	StateDir     string
-	DBPath       string
-	ToolBaseURL  string
-	TeamctlPath  string
-	PollInterval time.Duration
-	StopTimeout  time.Duration
-	RunTimeout   time.Duration
+	StateDir      string
+	DBPath        string
+	ToolBaseURL   string
+	TeamctlPath   string
+	PollInterval  time.Duration
+	StopTimeout   time.Duration
+	RunTimeout    time.Duration
+	RecyclePolicy team.SessionRecyclePolicy
 }
 
 type TeamRuntime struct {
@@ -145,6 +146,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 		AnnouncementClient: announcementClient,
 		MemberInviter:      memberInviter,
 		SideAskExecutor:    sideAskExec,
+		RecyclePolicy:      opts.RecyclePolicy,
 	})
 	exchCfg := config.DefaultNodeHubSettings().Exchange
 	if loaded, cfgErr := a.loadAdminConfig(); cfgErr == nil {

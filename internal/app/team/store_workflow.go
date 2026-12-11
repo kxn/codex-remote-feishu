@@ -219,24 +219,8 @@ func (s *Store) updateTaskSpecWithDecisions(ctx context.Context, req UpdateTaskS
 		t.Description = req.Description
 		t.SpecVersion++
 		t.Revision++
-		t.Status = TaskPending
 		t.UpdatedAt = now
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks
-			SET title = ?, description = ?, spec_version = ?, revision = ?, status = ?, updated_at = ?
-			WHERE id = ?
-		`, t.Title, t.Description, t.SpecVersion, t.Revision, string(t.Status), formatTime(now), t.ID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE inbox_messages SET status = ? WHERE task_id = ? AND status = ?
-		`, string(InboxCanceled), t.ID, string(InboxPending)); err != nil {
-			return err
-		}
-		canceledDecisions, err = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务需求已更新至 v%d，原决策已取消", t.SpecVersion), "system:canceled", now)
-		if err != nil {
-			return err
-		}
+
 		rows, err := tx.QueryContext(ctx, `
 			SELECT `+agentRunSelectColumns+`
 			FROM agent_runs
@@ -258,7 +242,36 @@ func (s *Store) updateTaskSpecWithDecisions(ctx context.Context, req UpdateTaskS
 			return err
 		}
 		rows.Close()
-		if strings.TrimSpace(t.OwnerRoleID) != "" {
+
+		if req.Restart || t.Status == "" {
+			t.Status = TaskPending
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tasks
+			SET title = ?, description = ?, spec_version = ?, revision = ?, status = ?, updated_at = ?
+			WHERE id = ?
+		`, t.Title, t.Description, t.SpecVersion, t.Revision, string(t.Status), formatTime(now), t.ID); err != nil {
+			return err
+		}
+		if req.Restart {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE inbox_messages SET status = ? WHERE task_id = ? AND status = ?
+			`, string(InboxCanceled), t.ID, string(InboxPending)); err != nil {
+				return err
+			}
+		} else if len(activeRuns) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE agent_runs SET spec_version = ?
+				WHERE task_id = ? AND status IN ('starting', 'running', 'stopping')
+			`, t.SpecVersion, t.ID); err != nil {
+				return err
+			}
+		}
+		canceledDecisions, err = cancelPendingTaskDecisionsTx(ctx, tx, t.ID, fmt.Sprintf("任务需求已更新至 v%d，原决策已取消", t.SpecVersion), "system:canceled", now)
+		if err != nil {
+			return err
+		}
+		if (req.Restart || len(activeRuns) == 0) && strings.TrimSpace(t.OwnerRoleID) != "" {
 			content := fmt.Sprintf("[要求更新 v%d] %s\n\n%s", t.SpecVersion, t.Title, t.Description)
 			if _, _, err := insertInboxTx(ctx, tx, InboxMessage{
 				DedupKey:     fmt.Sprintf("spec:%s:v%d", t.ID, t.SpecVersion),

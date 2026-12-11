@@ -41,6 +41,7 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 	)
 	c.mu.Lock()
 	handle := c.activeRuns[runID]
+	var boundTurn bool
 	if handle != nil && !handle.finalized {
 		handle.lastEventAt = now
 		handle.stalledWarn = false
@@ -50,6 +51,10 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 		}
 		if turnID != "" && !strings.HasPrefix(turnID, "tcmd_") {
 			handle.run.NativeTurnID = turnID
+			if handle.run.Status == RunStarting {
+				handle.run.Status = RunRunning
+			}
+			boundTurn = true
 		}
 		run = handle.run
 		backend = string(handle.backend)
@@ -70,6 +75,9 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 	}
 	if saveSession && teamHomeDir != "" && standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
 		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, now)
+	}
+	if boundTurn && c.steerSched != nil {
+		c.steerSched.flushHeldForStartup(run.ProjectID, run.RoleID, run.TaskID)
 	}
 }
 
@@ -124,6 +132,7 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 		lastEventAt     time.Time
 		compacting      bool
 		stalledWarn     bool
+		openToolsCount  int
 		lastSteerSentAt time.Time
 		steerConsumedAt time.Time
 		pendingSteerTxt string
@@ -143,6 +152,7 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 	lastEventAt = handle.lastEventAt
 	compacting = handle.compacting
 	stalledWarn = handle.stalledWarn
+	openToolsCount = len(handle.openTools)
 	lastSteerSentAt = handle.lastSteerSentAt
 	steerConsumedAt = handle.steerConsumedAt
 	pendingSteerTxt = handle.pendingSteerText
@@ -159,11 +169,11 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 		return false
 	}
 
-	if c.cfg.StallTimeout > 0 && !lastEventAt.IsZero() {
+	if c.cfg.StallTimeout > 0 && openToolsCount == 0 && !lastEventAt.IsZero() {
 		silentFor := now.Sub(lastEventAt)
 		if silentFor >= c.cfg.StallTimeout {
 			c.stopRun(context.Background(), runCopy, RunFailed, "run_stalled", false)
-			c.handleRunStallRecovery(context.Background(), runCopy, fmt.Sprintf("超过 %s 无任何新进展事件，疑似进程卡死或挂起", formatCompactDuration(c.cfg.StallTimeout)))
+			c.handleRunStallRecovery(context.Background(), runCopy, fmt.Sprintf("超过 %s 无任何新进展事件且无活跃工具运行，疑似进程卡死或挂起", formatCompactDuration(c.cfg.StallTimeout)))
 			return true
 		}
 		if silentFor >= c.cfg.StallTimeout/2 && !stalledWarn {
@@ -176,21 +186,16 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 		}
 	}
 
-	if c.cfg.SteerConsumeTimeout > 0 && !lastSteerSentAt.IsZero() && steerConsumedAt.Before(lastSteerSentAt) {
-		if now.Sub(lastSteerSentAt) >= c.cfg.SteerConsumeTimeout {
-			if steerRetryCount == 0 && strings.TrimSpace(pendingSteerTxt) != "" {
-				c.mu.Lock()
-				if handle != nil && !handle.stopped && !handle.finalized && handle.steerRetryCount == 0 {
-					handle.steerRetryCount = 1
-					handle.lastSteerSentAt = now
-				}
-				c.mu.Unlock()
-				_, _ = c.dispatchSteerNow(context.Background(), projectID, roleID, taskID, pendingSteerTxt)
-				return false
+	if c.cfg.SteerConsumeTimeout > 0 && openToolsCount == 0 && !lastSteerSentAt.IsZero() && steerConsumedAt.Before(lastSteerSentAt) {
+		if now.Sub(lastSteerSentAt) >= c.cfg.SteerConsumeTimeout && steerRetryCount == 0 && strings.TrimSpace(pendingSteerTxt) != "" {
+			c.mu.Lock()
+			if handle != nil && !handle.stopped && !handle.finalized && handle.steerRetryCount == 0 {
+				handle.steerRetryCount = 1
+				handle.lastSteerSentAt = now
 			}
-			c.stopRun(context.Background(), runCopy, RunFailed, "run_stalled_unconsumed_steer", false)
-			c.handleRunStallRecovery(context.Background(), runCopy, fmt.Sprintf("已两次注入新消息提醒但超过 %s 未读取消费，疑似卡死", formatCompactDuration(c.cfg.SteerConsumeTimeout)))
-			return true
+			c.mu.Unlock()
+			_, _ = c.dispatchSteerNow(context.Background(), projectID, roleID, taskID, pendingSteerTxt)
+			c.NotifyStatusCard(projectID, false)
 		}
 	}
 	return false

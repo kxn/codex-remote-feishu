@@ -79,11 +79,12 @@ func (c *Coordinator) deferLaunchForOfflineNode(ctx context.Context, handle *act
 	if handle == nil {
 		return
 	}
-	c.stopPreparedCarrier(ctx, handle.run, pid, 0)
-	if strings.TrimSpace(handle.run.TaskID) != "" && c.store != nil {
-		_ = c.store.UpdateTaskWaitingNode(ctx, handle.run.TaskID, nodeID, "node_offline:"+NormalizeNodeID(nodeID))
+	run := c.snapshotHandleRun(handle)
+	c.stopPreparedCarrier(ctx, run, pid, 0)
+	if strings.TrimSpace(run.TaskID) != "" && c.store != nil {
+		_ = c.store.UpdateTaskWaitingNode(ctx, run.TaskID, nodeID, "node_offline:"+NormalizeNodeID(nodeID))
 	}
-	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
+	c.finalizeActiveRun(ctx, run, handle, runFinalizeOptions{
 		Status:           RunCanceled,
 		Reason:           "waiting_node:" + NormalizeNodeID(nodeID),
 		RequeueInbox:     true,

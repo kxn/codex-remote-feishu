@@ -59,13 +59,32 @@ func ledgerRoleKey(projectID, roleID string) string {
 	return strings.TrimSpace(projectID) + "|" + strings.TrimSpace(roleID)
 }
 
+func ledgerScopeKey(projectID, roleID, taskID string) string {
+	base := ledgerRoleKey(projectID, roleID)
+	if tid := strings.TrimSpace(taskID); tid != "" {
+		return base + "|" + tid
+	}
+	return base
+}
+
+func callerLedgerScopeTaskID(caller callerContext) string {
+	if caller.Role.EffectiveMaxConcurrency() > 1 && strings.TrimSpace(caller.Auth.TaskID) != "" {
+		return strings.TrimSpace(caller.Auth.TaskID)
+	}
+	return ""
+}
+
 func (l *VisibleDeliveryLedger) GetSeen(projectID, roleID, target string) int64 {
+	return l.GetSeenForScope(projectID, roleID, "", target)
+}
+
+func (l *VisibleDeliveryLedger) GetSeenForScope(projectID, roleID, taskID, target string) int64 {
 	if l == nil {
 		return 0
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	targets := l.seen[ledgerRoleKey(projectID, roleID)]
+	targets := l.seen[ledgerScopeKey(projectID, roleID, taskID)]
 	if targets == nil {
 		return 0
 	}
@@ -73,10 +92,14 @@ func (l *VisibleDeliveryLedger) GetSeen(projectID, roleID, target string) int64 
 }
 
 func (l *VisibleDeliveryLedger) RecordSeen(projectID, roleID, target string, maxSeq int64) {
+	l.RecordSeenForScope(projectID, roleID, "", target, maxSeq)
+}
+
+func (l *VisibleDeliveryLedger) RecordSeenForScope(projectID, roleID, taskID, target string, maxSeq int64) {
 	if l == nil || maxSeq <= 0 {
 		return
 	}
-	roleKey := ledgerRoleKey(projectID, roleID)
+	roleKey := ledgerScopeKey(projectID, roleID, taskID)
 	target = strings.TrimSpace(target)
 	if roleKey == "|" || target == "" {
 		return
@@ -94,10 +117,14 @@ func (l *VisibleDeliveryLedger) RecordSeen(projectID, roleID, target string, max
 }
 
 func (l *VisibleDeliveryLedger) ResetSession(projectID, roleID string) {
+	l.ResetSessionForScope(projectID, roleID, "")
+}
+
+func (l *VisibleDeliveryLedger) ResetSessionForScope(projectID, roleID, taskID string) {
 	if l == nil {
 		return
 	}
-	roleKey := ledgerRoleKey(projectID, roleID)
+	roleKey := ledgerScopeKey(projectID, roleID, taskID)
 	l.mu.Lock()
 	delete(l.seen, roleKey)
 	if l.sessionFresh == nil {
@@ -108,10 +135,14 @@ func (l *VisibleDeliveryLedger) ResetSession(projectID, roleID string) {
 }
 
 func (l *VisibleDeliveryLedger) IsSessionFresh(projectID, roleID string) bool {
+	return l.IsSessionFreshForScope(projectID, roleID, "")
+}
+
+func (l *VisibleDeliveryLedger) IsSessionFreshForScope(projectID, roleID, taskID string) bool {
 	if l == nil {
 		return false
 	}
-	roleKey := ledgerRoleKey(projectID, roleID)
+	roleKey := ledgerScopeKey(projectID, roleID, taskID)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.sessionFresh[roleKey]
@@ -170,19 +201,23 @@ func (l *VisibleDeliveryLedger) PopDraftOfKind(draftID, projectID, roleID, expec
 }
 
 func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliveryLedger, projectID, roleID, target string, chatOnly bool, minBaselineSeq int64) ([]TeamMessage, int64, error) {
+	return listUnseenForRoleInScope(ctx, store, ledger, projectID, roleID, "", target, chatOnly, minBaselineSeq)
+}
+
+func listUnseenForRoleInScope(ctx context.Context, store *Store, ledger *VisibleDeliveryLedger, projectID, roleID, scopeTaskID, target string, chatOnly bool, minBaselineSeq int64) ([]TeamMessage, int64, error) {
 	if store == nil || strings.TrimSpace(target) == "" {
 		return nil, 0, nil
 	}
 	var baseline int64
-	if ledger != nil && ledger.IsSessionFresh(projectID, roleID) {
-		baseline = ledger.GetSeen(projectID, roleID, target)
+	if ledger != nil && ledger.IsSessionFreshForScope(projectID, roleID, scopeTaskID) {
+		baseline = ledger.GetSeenForScope(projectID, roleID, scopeTaskID, target)
 	} else {
 		cursor, err := store.GetReadCursor(ctx, projectID, roleID, target)
 		if err != nil {
 			return nil, 0, err
 		}
 		baseline = cursor.LastReadSeq
-		if seen := ledger.GetSeen(projectID, roleID, target); seen > baseline {
+		if seen := ledger.GetSeenForScope(projectID, roleID, scopeTaskID, target); seen > baseline {
 			baseline = seen
 		}
 	}
@@ -228,7 +263,8 @@ func checkWriteHold(
 	payloadJSON string,
 	minBaselineSeq int64,
 ) (*FreshnessResult, error) {
-	unseen, maxSeq, err := listUnseenForRole(ctx, store, ledger, caller.Project.ID, caller.Role.ID, target, chatOnly, minBaselineSeq)
+	scopeTaskID := callerLedgerScopeTaskID(caller)
+	unseen, maxSeq, err := listUnseenForRoleInScope(ctx, store, ledger, caller.Project.ID, caller.Role.ID, scopeTaskID, target, chatOnly, minBaselineSeq)
 	if err != nil || len(unseen) == 0 {
 		return nil, err
 	}
@@ -250,7 +286,7 @@ func checkWriteHold(
 	}
 	if caller.Role.ReviewerIsolation {
 		res.Hint = "目标话题有未读新消息，因开启独立验收隔离视角已隐藏正文；如确认继续发送请附带 --send-draft " + draft.ID + " 或先 --discard-draft。"
-		ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+		ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, scopeTaskID, target, maxSeq)
 		_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 		return res, nil
 	}
@@ -259,7 +295,7 @@ func checkWriteHold(
 	for _, m := range unseen {
 		res.UnseenEnvelopes = append(res.UnseenEnvelopes, FormatMessageEnvelope(m))
 	}
-	ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+	ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, scopeTaskID, target, maxSeq)
 	_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 	return res, nil
 }
@@ -272,7 +308,8 @@ func collectAttachUnseen(
 	target string,
 	chatOnly bool,
 ) *FreshnessResult {
-	unseen, maxSeq, err := listUnseenForRole(ctx, store, ledger, caller.Project.ID, caller.Role.ID, target, chatOnly, 0)
+	scopeTaskID := callerLedgerScopeTaskID(caller)
+	unseen, maxSeq, err := listUnseenForRoleInScope(ctx, store, ledger, caller.Project.ID, caller.Role.ID, scopeTaskID, target, chatOnly, 0)
 	if err != nil || len(unseen) == 0 {
 		return nil
 	}
@@ -283,7 +320,7 @@ func collectAttachUnseen(
 	}
 	if caller.Role.ReviewerIsolation {
 		res.Hint = "目标话题有未读讨论（独立验收视角已省略正文）。"
-		ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+		ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, scopeTaskID, target, maxSeq)
 		_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 		return res
 	}
@@ -291,7 +328,7 @@ func collectAttachUnseen(
 	for _, m := range unseen {
 		res.UnseenEnvelopes = append(res.UnseenEnvelopes, FormatMessageEnvelope(m))
 	}
-	ledger.RecordSeen(caller.Project.ID, caller.Role.ID, target, maxSeq)
+	ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, scopeTaskID, target, maxSeq)
 	_ = store.AdvanceReadCursor(ctx, caller.Project.ID, caller.Role.ID, target, maxSeq, unseen[len(unseen)-1].ShortID)
 	return res
 }

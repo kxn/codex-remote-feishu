@@ -193,7 +193,7 @@ func handleMsgSendUnified(w http.ResponseWriter, r *http.Request, coord *Coordin
 		writeJSONError(w, http.StatusInternalServerError, "message_save_failed", appendErr.Error())
 		return
 	}
-	coord.ledger.RecordSeen(caller.Project.ID, caller.Role.ID, ref.Canonical, savedMsg.Seq)
+	coord.ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, callerLedgerScopeTaskID(caller), ref.Canonical, savedMsg.Seq)
 
 	threadID := ""
 	switch ref.Kind {
@@ -450,21 +450,32 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 		writeJSONError(w, http.StatusInternalServerError, "msg_read_failed", err.Error())
 		return
 	}
-	if len(msgs) > 0 && aroundSeq == 0 {
-		last := msgs[len(msgs)-1]
-		coord.ledger.RecordSeen(caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq)
+	maxBytes := 0
+	if rawMax := strings.TrimSpace(q.Get("max_bytes")); rawMax != "" {
+		if parsed, pErr := strconv.Atoi(rawMax); pErr == nil && parsed > 0 {
+			maxBytes = parsed
+		}
+	} else if q.Get("compact") == "1" && aroundSeq == 0 {
+		maxBytes = DefaultMsgReadMaxBytes
+	}
+	envelopes, truncated, omittedCount := applyMsgReadEnvelopeBudget(msgs, maxBytes)
+	if len(envelopes) > 0 && aroundSeq == 0 {
+		last := msgs[len(envelopes)-1]
+		coord.ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, callerLedgerScopeTaskID(caller), ref.Canonical, last.Seq)
 		_ = coord.store.AdvanceReadCursor(r.Context(), caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq, last.ShortID)
 	}
 	coord.RecordSteerConsumed(caller.Project.ID, caller.Role.ID, caller.Auth.TaskID, ref.Canonical)
-	envelopes := make([]string, 0, len(msgs))
-	for _, m := range msgs {
-		envelopes = append(envelopes, FormatMessageEnvelope(m))
-	}
 	resp := map[string]any{
 		"ok":        true,
 		"target":    ref.Canonical,
-		"count":     len(msgs),
+		"count":     len(envelopes),
 		"envelopes": envelopes,
+	}
+	if truncated {
+		resp["truncated"] = true
+		if omittedCount > 0 {
+			resp["omittedCount"] = omittedCount
+		}
 	}
 	if q.Get("compact") != "1" {
 		resp["messages"] = msgs
@@ -832,6 +843,7 @@ func handleTaskAmend(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		Task        string `json:"task"`
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Restart     bool   `json:"restart"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -854,6 +866,7 @@ func handleTaskAmend(w http.ResponseWriter, r *http.Request, coord *Coordinator,
 		Title:       req.Title,
 		Description: desc,
 		FromActor:   "role:" + caller.Role.ID,
+		Restart:     req.Restart,
 	})
 	if err != nil {
 		writeTaskMutationErr(w, err)

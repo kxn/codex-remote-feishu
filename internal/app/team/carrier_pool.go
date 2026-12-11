@@ -18,13 +18,20 @@ type SessionRecyclePolicy struct {
 	ColdMinTokens int
 }
 
+// DefaultSessionRecyclePolicy aligns with Raft RFC 070: only recycle at wake
+// when prompt cache has expired (idle >= 60m) AND retained context is large
+// (>= 128k). Hot sessions stay alive and rely on mid-turn compaction.
 func DefaultSessionRecyclePolicy() SessionRecyclePolicy {
 	return SessionRecyclePolicy{
-		MaxTurns:      25,
-		MaxContextPct: 80,
 		ColdCacheGap:  60 * time.Minute,
-		ColdMinTokens: 64_000,
+		ColdMinTokens: 128_000,
 	}
+}
+
+// WarmTaskCarrierController is optionally implemented alongside WarmCarrierController
+// to evict a single task-isolated warm slot without touching sibling tasks.
+type WarmTaskCarrierController interface {
+	ReleaseWarmTask(projectID, roleID, taskID string)
 }
 
 // WarmCarrierController is optionally implemented by CarrierRuntime to tear down

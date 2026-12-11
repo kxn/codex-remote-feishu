@@ -19,6 +19,7 @@ type pendingSteerItem struct {
 	target            string
 	senders           []string
 	heldForCompaction bool
+	heldForStartup    bool
 	timer             *time.Timer
 }
 
@@ -94,7 +95,14 @@ func (c *Coordinator) ScheduleAgentSteer(ctx context.Context, projectID, roleID,
 		if c.steerSched == nil {
 			return c.dispatchContentFreeSteerItem(ctx, projectID, roleID, taskID, target, []string{senderName})
 		}
+		c.mu.Lock()
+		handleStarting := !handle.stopped && !handle.finalized && handle.run.Status == RunStarting && strings.TrimSpace(handle.run.NativeTurnID) == ""
+		c.mu.Unlock()
 		key := steerScheduleKey(projectID, roleID, taskID, target)
+		if handleStarting {
+			c.steerSched.enqueueStartup(key, projectID, roleID, taskID, target, senderName)
+			return true
+		}
 		if c.steerSched.debounce == 0 {
 			return c.dispatchContentFreeSteerItem(ctx, projectID, roleID, taskID, target, []string{senderName})
 		}
@@ -190,7 +198,7 @@ func (s *steerScheduler) enqueue(key, projectID, roleID, taskID, target, senderN
 	defer s.mu.Unlock()
 	if existing := s.pending[key]; existing != nil {
 		existing.senders = appendUniqueSteerSender(existing.senders, senderName)
-		if existing.heldForCompaction {
+		if existing.heldForCompaction || existing.heldForStartup {
 			return
 		}
 		if existing.timer != nil {
@@ -212,6 +220,29 @@ func (s *steerScheduler) enqueue(key, projectID, roleID, taskID, target, senderN
 	s.pending[key] = item
 }
 
+func (s *steerScheduler) enqueueStartup(key, projectID, roleID, taskID, target, senderName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing := s.pending[key]; existing != nil {
+		existing.senders = appendUniqueSteerSender(existing.senders, senderName)
+		existing.heldForStartup = true
+		if existing.timer != nil {
+			existing.timer.Stop()
+			existing.timer = nil
+		}
+		return
+	}
+	s.pending[key] = &pendingSteerItem{
+		key:            key,
+		projectID:      projectID,
+		roleID:         roleID,
+		taskID:         taskID,
+		target:         target,
+		senders:        appendUniqueSteerSender(nil, senderName),
+		heldForStartup: true,
+	}
+}
+
 func (s *steerScheduler) flushKey(key string) {
 	s.mu.Lock()
 	item := s.pending[key]
@@ -227,9 +258,15 @@ func (s *steerScheduler) flushKey(key string) {
 	if handle != nil {
 		s.coord.mu.Lock()
 		compacting := handle.compacting
+		starting := handle.run.Status == RunStarting && strings.TrimSpace(handle.run.NativeTurnID) == ""
 		s.coord.mu.Unlock()
-		if compacting {
-			item.heldForCompaction = true
+		if compacting || starting {
+			if compacting {
+				item.heldForCompaction = true
+			}
+			if starting {
+				item.heldForStartup = true
+			}
 			s.mu.Unlock()
 			return
 		}
@@ -389,6 +426,17 @@ func (c *Coordinator) RecordRunCompacting(runID string, compacting bool) {
 }
 
 func (s *steerScheduler) flushHeldForRun(projectID, roleID, taskID string) {
+	s.flushHeldMatching(projectID, roleID, taskID, false)
+}
+
+func (s *steerScheduler) flushHeldForStartup(projectID, roleID, taskID string) {
+	s.flushHeldMatching(projectID, roleID, taskID, true)
+}
+
+func (s *steerScheduler) flushHeldMatching(projectID, roleID, taskID string, startupOnly bool) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	var keys []string
 	for k, item := range s.pending {
@@ -398,7 +446,13 @@ func (s *steerScheduler) flushHeldForRun(projectID, roleID, taskID string) {
 		if taskID != "" && item.taskID != "" && item.taskID != taskID {
 			continue
 		}
-		if item.heldForCompaction {
+		if startupOnly {
+			if item.heldForStartup {
+				item.heldForStartup = false
+				keys = append(keys, k)
+			}
+		} else if item.heldForCompaction {
+			item.heldForCompaction = false
 			keys = append(keys, k)
 		}
 	}
@@ -474,6 +528,83 @@ func (c *Coordinator) cancelPendingSteerOnFinish(ctx context.Context, run AgentR
 		if unconsumedTarget != "" {
 			c.enqueueFallbackSteerInbox(ctx, run.ProjectID, run.RoleID, run.TaskID, unconsumedTarget, []string{"团队成员"})
 		}
+	}
+}
+
+func (c *Coordinator) resolveSpecActorLabel(ctx context.Context, fromActor string) string {
+	actor := strings.TrimSpace(fromActor)
+	switch {
+	case strings.HasPrefix(actor, "role:"):
+		rid := strings.TrimSpace(strings.TrimPrefix(actor, "role:"))
+		if c != nil && c.store != nil && rid != "" {
+			if role, err := c.store.GetRole(ctx, rid); err == nil && strings.TrimSpace(role.Name) != "" {
+				return strings.TrimSpace(role.Name)
+			}
+		}
+		if rid != "" {
+			return rid
+		}
+	case strings.HasPrefix(actor, "user:") || actor == "user":
+		return "人类"
+	}
+	return "系统"
+}
+
+// deliverSpecUpdateToActiveRuns aligns UpdateTaskSpec with Raft `task amend`:
+// default to appending the amendment to the task workroom, updating active token/run
+// SpecVersion, and notifying running workers via live turn/steer (or inbox fallback
+// when the backend does not support mid-turn steer) instead of killing active runs.
+func (c *Coordinator) deliverSpecUpdateToActiveRuns(ctx context.Context, updated Task, activeRuns []AgentRun, fromActor, sourceMsgID string) {
+	if c == nil || c.store == nil || len(activeRuns) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	senderLabel := c.resolveSpecActorLabel(ctx, fromActor)
+	content := fmt.Sprintf("[要求更新 v%d] %s\n\n%s", updated.SpecVersion, updated.Title, updated.Description)
+	workroomTarget := ""
+	if updated.TaskNumber > 0 {
+		workroomTarget = fmt.Sprintf("#group:#%d", updated.TaskNumber)
+		_, _, _ = c.store.AppendMessage(ctx, TeamMessage{
+			ProjectID:   updated.ProjectID,
+			Target:      workroomTarget,
+			SenderType:  "system",
+			SenderID:    firstNonEmptyTrimmed(fromActor, "system:spec"),
+			SenderName:  senderLabel,
+			Kind:        "system",
+			Body:        content,
+			SourceMsgID: strings.TrimSpace(sourceMsgID),
+			TaskID:      updated.ID,
+		})
+	}
+	seenRoles := map[string]bool{}
+	for _, run := range activeRuns {
+		if c.tokens != nil {
+			c.tokens.UpdateSpecVersionByRun(run.ID, updated.SpecVersion)
+		}
+		c.mu.Lock()
+		if h := c.activeRuns[run.ID]; h != nil && !h.finalized {
+			h.run.SpecVersion = updated.SpecVersion
+		}
+		c.mu.Unlock()
+		if run.RoleID == "" || seenRoles[run.RoleID] {
+			continue
+		}
+		seenRoles[run.RoleID] = true
+		steerTarget := firstNonEmptyTrimmed(workroomTarget, "#group")
+		if c.ScheduleAgentSteer(ctx, updated.ProjectID, run.RoleID, updated.ID, steerTarget, senderLabel) {
+			continue
+		}
+		_, _, _ = c.store.EnqueueInbox(ctx, InboxMessage{
+			DedupKey:     fmt.Sprintf("spec:%s:v%d:%s", updated.ID, updated.SpecVersion, run.RoleID),
+			ProjectID:    updated.ProjectID,
+			TaskID:       updated.ID,
+			TargetRoleID: run.RoleID,
+			FromActor:    firstNonEmptyTrimmed(fromActor, "system:spec"),
+			SourceMsgID:  strings.TrimSpace(sourceMsgID),
+			Content:      content,
+		})
 	}
 }
 

@@ -154,46 +154,60 @@ func BuildStandingPromptWithRoleKit(project Project, role Role, roster []RosterM
 		b.WriteByte('\n')
 	}
 
+	isLeaderLike := role.IsLeader || strings.EqualFold(strings.TrimSpace(role.Archetype), "pa-coordinator")
+
 	b.WriteString("\n## 4. `teamctl` 协作工具与新鲜度规则速查\n")
 	b.WriteString("- `teamctl` 已注入当前 shell `PATH`（并自动携带 `TEAMCTL_URL` 与令牌）。长正文/代码块优先使用 stdin heredoc：\n")
 	b.WriteString("  ```sh\n  teamctl msg send --to '#group' <<'EOF'\n  你的消息正文\n  EOF\n  ```\n")
 	b.WriteString("- **统一寻址目标（`--to` / `--target`，以 `#` 开头时务必用单引号包住 `'#group'`/`'#group:#1'`，防 bash/PowerShell 当作注释截断）**：`#group`（项目主群）、`#group:<shortId>`（人类需求源话题，直接复用收到信封的 `target=`）、`#group:#<N>`（任务 #N 内部工作间）、`dm:<role_id>`（同事私信）。\n")
-	if role.IsLeader {
+	if isLeaderLike {
 		b.WriteString("- **主动观测与按需组队**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl channel invite --role <名称或ID> [--role ...]`（仅 Leader 可全自动拉人入群）、`teamctl thread|task follow|unfollow`。\n")
 	} else {
 		b.WriteString("- **主动观测与注意力**：`teamctl inbox check [--view mentions]`、`teamctl msg read --target <target> [--unread|--around <id>] [--limit N]`、`teamctl msg search --query \"<词>\" [--target ...]`、`teamctl channel members`、`teamctl thread|task follow|unfollow`。\n")
 	}
 	b.WriteString("- **发言、媒体发送、草稿拦截（`409 held`）与表情回应**：\n")
-	b.WriteString("  - `teamctl msg send --to '<target>' [--card --title \"...\" [--subtitle \"...\"] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；最终面向人类汇报用 `--card` 渲染单聊同款重点清晰卡片；`--mention-owner` 默认保留给**总负责人终局交付或阻塞告警**（非 Leader 中间汇报会自动屏蔽 `@`）；主动发截图/文件往 `'#group:#N'` 会留在任务话题内，仅知晓无需刷屏可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
-	b.WriteString("  - 若 `msg send` / `task create|claim|assign` 报 HTTP 409 (`held: true, draftId`)，说明目标对话有未读新消息；先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文以防带偏），仍需发送加 `--send-draft <id>`，需改写加 `--discard-draft <id>`，若他人已妥善处理则保持沉默停止即可。\n")
-	b.WriteString("- **任务全生命周期（工作间协作与认领交棒）**：\n")
-	b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] [--base-ref <branch|commit|#N>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\" [--base-ref <branch|commit|#N>]`\n")
-	b.WriteString("  - 接活前锁单：`teamctl task claim --task <#N>`；转交：`teamctl task assign --task <#N> --to <role> --reason \"<期待对方做什么>\"`；放弃：`task unclaim` / `task unassign`；改需求：`task amend`；撤消：`task delete`\n")
-	b.WriteString("  - 汇报状态与工作间交流：`teamctl task update [--id <#N>] --status running|review|done|failed|canceled --summary \"...\"`、`teamctl task reply|read|history --task <#N>`、`teamctl task convert --msg <id>`、`teamctl task receipt --task <#N> --surface \"...\" --proof \"...\"`\n")
-	b.WriteString("- **交付物、人类拍板与外部发送闸门**：\n")
-	b.WriteString("  - 发布交付物或云文档：`teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify --pin-tab]`（`--kind doc` 默认自动挂载/更新为群顶部云文档 Tab）\n")
-	b.WriteString("  - 请求裁定/人类拍板：`teamctl decision ask [--task <#N>] [--from <esc_id>] --question \"...\" --context \"背景与代价\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`；Leader 内部裁定成员上报：`teamctl decision resolve --id <esc_id> --decision \"...\"`\n")
-	b.WriteString("  - 高风险外部发送/合入主干前零发送闸门（`sent=0`）：`teamctl commit request --question \"确认发送或合并？\" --preview \"完整拟发内容...\"`\n")
-	b.WriteString("- **自建定时唤醒、双层记忆与实战手册**：\n")
-	b.WriteString("  - 定时复查/跟进：`teamctl reminder schedule --in 20m --message \"检查 CI 与评审进度\" [--repeat 6h] [--target '#group:#N']`（支持 `list` / `snooze` / `update` / `cancel` / `log`）\n")
-	b.WriteString("  - 分层记忆：`teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`——**跨项目通用偏好/规范**写入 `--scope role|global`，**当前项目约定**写入 `--scope project`；项目专属自由笔记与过程索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤150行）与 `notes/`（按群物理隔离）\n")
-	b.WriteString("  - **项目共享手册（群公告，人机共读可改）**：`teamctl handbook get [--refresh]` / `teamctl handbook presets` / `teamctl handbook set [--preset fine|standard|result] [--file <path>]`（仅 Leader 可写入群公告，普通成员只读同步）\n")
-	b.WriteString("  - **运行中无打扰插话 (`turn/steer`)**：收到 `[团队新消息提醒] ... teamctl msg read --target '<target>' --unread` 时，先安全收尾当前原子文件写入/命令，再读未读消息并做快速分流（短问直接答、边界纠偏立刻吸收、无关需求先挂起）。\n")
-	b.WriteString("  - **工作区按需启用 Git 与文件共享**：\n")
-	if role.IsLeader {
-		b.WriteString("    - 协调者可执行 `teamctl workspace enable-git [--path <dir>]` 将研发或长期文档目录升级为 Git 仓库 + 跨机 Git 中继，使成员统一通过分支同步；\n")
+	b.WriteString("  - `teamctl msg send --to '<target>' [--card --title \"...\" [--subtitle \"...\"] [--theme final|success|progress|error]] [--mention-owner] [--image <path>] [--file <path>] [--send-draft <id>|--discard-draft <id>]`；最终面向人类汇报用 `--card`；发截图/文件往 `'#group:#N'`，仅知晓无需刷屏可贴表情：`teamctl msg react --msg <id|shortId> --emoji LOOKS|THUMBSUP|DONE [--remove]`。\n")
+	b.WriteString("  - 若返回 HTTP 409 (`held: true, draftId`)，先读返回的未读信封（`reviewerIsolation` 开启时隐藏正文），仍发加 `--send-draft <id>`，改写加 `--discard-draft <id>`。\n")
+	b.WriteString("- **任务生命周期（认领、交棒与工作间汇报）**：\n")
+	if isLeaderLike {
+		b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task create [--source <msgId>] [--base-ref <branch|commit|#N>] --title \"...\" [--desc \"...\"] [--assignee <role>]`、`teamctl delegate --to <role_id> --title \"...\" --desc \"...\" [--base-ref <branch|commit|#N>]`\n")
+		b.WriteString("  - `task claim|unclaim --task <#N>`、`task assign --task <#N> --to <role> --reason \"...\"`、`task unassign`、`task amend [--restart]`、`task delete`、`task convert --msg <id>`\n")
+	} else {
+		b.WriteString("  - `teamctl task list [--status ...|--mine]`、`teamctl task view --task <#N>`、`teamctl task claim --task <#N>`、`teamctl task assign --task <#N> --to <role> --reason \"...\"`、`task unclaim`\n")
 	}
-	b.WriteString("    - 二进制、APK、截图、抓包与报告统一走 `teamctl exchange put <path>` / `teamctl exchange get <uri> --out <dir>`（同节点自动本地快取，无需模型区分本机跨机），旧中间包用 `teamctl exchange rm` 及时清理。\n")
-	b.WriteString("  - **跨机文件与 Git 协作铁律 (`cross-node-handoff`)**：\n")
-	b.WriteString("    1. **严禁跨机器贴绝对路径**：队友可能运行在其他操作系统或节点（Linux / Windows），**严禁**要求跨机队友访问你本机的 `/tmp/...`、`C:\\...`、`/home/...` 等绝对路径，也不得假设同一本地路径存在；任务描述与 `artifact` 只写仓库内相对路径或 `exchange://obj_...`。\n")
-	b.WriteString("    2. **Git 跨机同步与合流**：所有代码产物在当前隔离 worktree 内提交（`git commit`），通过 `teamctl git push` 推送到中继 `refs/team/<branch>`；拉取上游/同事分支务必先执行 `teamctl git sync`，再查看/合并 `origin/<branch>`（如 `origin/team/<proj>/task-1`），不得只查本地分支误判“不存在”。\n")
-	b.WriteString("    3. **文件跨机传递与 Windows UTF-8 传参铁律**：非 Git 产物、构建包、设计文档或截图统一用 `teamctl exchange put <path>` 生成 `exchange://obj_...` URI，接收方用 `teamctl exchange get exchange://obj_... --out <dir>` 下载到当前工作目录；在 Windows 上**严禁**用 PowerShell 管道向 stdin 喂中文（`$text | teamctl ...` 会被 PowerShell 转成 `???`），长中文或工作间详报务必先写成 UTF-8 文件再传 `--body-file <utf8.txt>`（`teamctl msg send` 与 `teamctl task reply` 均支持 `--body-file`）。\n")
-	b.WriteString("    4. **交接顺序与 `run_superseded` 收尾铁律**：提交审核时必须先完成 `teamctl git push`、`teamctl artifact publish` 与 `teamctl task reply` 详报，最后再执行 `teamctl task update --status review`；一旦提交 `review` 或任何 `teamctl` 返回 `HTTP 409 run_superseded`（代表任务已被主管改判或结单），立即结束本轮不再继续调用或探测。\n")
-	b.WriteString("    5. **预览链接与后台进程铁律**：跨机群聊与交付报告**严禁**贴 `http://localhost:...`、`http://127.0.0.1:...`、节点内网 IP 或 `localhost.run`/`pinggy`/`ngrok` 等隧道链接，也**严禁**用 `run_in_background` / `setsid` / `ssh -R` 遗留常驻 HTTP 服务或隧道；产物统一落盘并通过 `teamctl exchange put` / `teamctl artifact publish` / `teamctl msg send --image` 或相对 Markdown 链接交付（测试期间临时拉起端口做无头浏览器检查，务必在同一命令退出前终止清理）。\n")
-	if role.IsLeader {
-		b.WriteString("    6. **Leader 串行依赖派单铁律**：当下游任务（如集成测试/验收）明确依赖上游开发或设计产出时，**先只创建并委派上游任务**；待上游提交 `review` 且分支/产物已入中继或 `exchange://` 后，再创建或解锁下游任务（并写明上游分支 `origin/...` 与 `exchange://obj_...`），严禁把存在先后依赖的任务并发派出导致下游空转。\n")
+	b.WriteString("  - `teamctl task update [--id <#N>] --status running|review|done|failed|canceled --summary \"...\"`、`teamctl task reply|read|history --task <#N>`、`teamctl task receipt --task <#N> --surface \"...\" --proof \"...\"`\n")
+	b.WriteString("- **交付物与人类拍板**：\n")
+	b.WriteString("  - `teamctl artifact publish --kind report|doc|file|patch --title \"...\" --summary \"...\" [--path <file> --doc-token <tok> --task <#N> --notify --pin-tab]`\n")
+	if isLeaderLike {
+		b.WriteString("  - `teamctl decision ask [--task <#N>] [--from <esc_id>] --question \"...\" --context \"背景与代价\" [--context-file <path>] --option \"方案A\" --option \"方案B\"`；Leader 内部裁定：`teamctl decision resolve --id <esc_id> --decision \"...\"`；高风险外部动作零发送闸门：`teamctl commit request --question \"...\" --preview \"...\"`\n")
+	} else {
+		b.WriteString("  - 遇到范围/设计不确定需上报 Leader 拍板时：`teamctl decision ask [--task <#N>] --question \"...\" --context \"背景与选项\" --option \"方案A\" --option \"方案B\"`（先停下等复核，勿自作主张拍板）。\n")
 	}
-	b.WriteString("  - 按需查阅团队协作手册：`teamctl manual search \"关键词\"`、`teamctl manual get <slug>`（`index` / `when-to-ask-human` / `evidence-handoff` / `patrol` / `gate-chain` 等）\n")
+	b.WriteString("- **定时唤醒、双层记忆、群公告与运行中插话**：\n")
+	b.WriteString("  - `teamctl reminder schedule --in 20m --message \"...\" [--repeat 6h] [--target '#group:#N']`（`list|snooze|update|cancel|log`）\n")
+	b.WriteString("  - `teamctl memory put|get|revoke --scope global|role|project --key \"...\" [--content \"...\"]`（通用偏好写 `role|global`，当前项目写 `project`）；自由索引写 `<CODEX_REMOTE_TEAM_HOME>/MEMORY.md`（≤150行/12KB）与 `notes/`。\n")
+	if isLeaderLike {
+		b.WriteString("  - **项目共享手册（群公告）**：`teamctl handbook get [--refresh]` / `presets` / `set [--preset fine|standard|result] [--file <path>]`（仅 Leader 可改）。\n")
+	} else {
+		b.WriteString("  - **项目共享手册（群公告，只读同步）**：`teamctl handbook get [--refresh]`。\n")
+	}
+	b.WriteString("  - **运行中插话 (`turn/steer`)**：收到 `[团队新消息提醒] ... teamctl msg read --target '<target>' --unread` 时，先收尾当前原子步骤，再读未读消息并快速分流。\n")
+	b.WriteString("- **工作区与跨机协作铁律 (`cross-node-handoff`)**：\n")
+	if isLeaderLike {
+		b.WriteString("  - 研发/长期文档目录可用 `teamctl workspace enable-git [--path <dir>]` 升级为跨机 Git 中继；非 Git 大产物统一用 `teamctl exchange put <path>` / `get <uri> --out <dir>`（过期包用 `exchange rm` 清理）。\n")
+	} else {
+		b.WriteString("  - 非 Git 大产物/截图/报告统一用 `teamctl exchange put <path>` / `get <uri> --out <dir>`（同节点自动本地快取）。\n")
+		b.WriteString("  - **输出防爆纪律**：严禁把未分页的长日志、`dist/*.js`/`*.wasm.mjs`、全量 JSON/API 响应或裸 `cat`/`rg`/`curl` 大输出直接打到终端；搜索/查看必须先限行（`rg -n ... | head -n 60`、`sed -n` 分段读或重定向到 `/tmp` 后再过滤），避免无谓撑爆上下文。\n")
+	}
+	b.WriteString("  1. **严禁跨机贴绝对路径**：仅在报告/artifact 写仓库相对路径或 `exchange://obj_...`。\n")
+	b.WriteString("  2. **Git 同步**：在隔离 worktree 内提交（`git commit`）并 `teamctl git push`；拉取队友分支先 `teamctl git sync` 再读 `origin/<branch>`。\n")
+	b.WriteString("  3. **Windows UTF-8**：Windows 禁止 PowerShell 管道向 stdin 喂中文，长正文写 UTF-8 文件传 `--body-file <file>`。\n")
+	b.WriteString("  4. **交接顺序与 `run_superseded`**：提审先 `git push` -> `artifact publish` -> `task reply`，最后 `task update --status review`；遇到 `HTTP 409 run_superseded` 立即停止本轮。\n")
+	b.WriteString("  5. **禁止遗留后台进程或内网链接**：跨机交付严禁贴 `localhost`/`127.0.0.1` 或遗留后台服务。\n")
+	if isLeaderLike {
+		b.WriteString("  6. **Leader 串行依赖派单铁律**：有先后依赖的任务先派上游，待上游交 `review` 且产物入中继后再派下游（可用 `--base-ref #N` 基于上游分支派单）。\n")
+	}
+	b.WriteString("  - 按需查手册：`teamctl manual search \"关键词\"`、`teamctl manual get <slug>`（`teamctl <cmd> --help` 查全参数）。\n")
 
 	return b.String()
 }

@@ -34,6 +34,9 @@ func TestWarmCarrierReuseTokenFileAndIdleRelease(t *testing.T) {
 		StateDir:     stateDir,
 		PollInterval: 5 * time.Millisecond,
 		StopTimeout:  30 * time.Millisecond,
+		RecyclePolicy: team.SessionRecyclePolicy{
+			MaxContextPct: 80,
+		},
 	})
 	if err != nil {
 		t.Fatalf("EnableTeamRuntime: %v", err)

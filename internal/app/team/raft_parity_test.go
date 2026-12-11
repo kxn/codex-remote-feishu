@@ -166,6 +166,20 @@ func TestR5BornReadSelfSystemLinesAndCompactionBaseline(t *testing.T) {
 		t.Fatalf("expected unseen [m1, m3] skipping self system line without jumping past m1, got %+v", unseen)
 	}
 
+	// Check that resetting taskA's session never wipes taskB's seen seqs or freshness scope.
+	ledger.RecordSeenForScope(proj.ID, "eng-concurrent", "task-a", "#group:#1", 10)
+	ledger.RecordSeenForScope(proj.ID, "eng-concurrent", "task-b", "#group:#2", 20)
+	ledger.ResetSessionForScope(proj.ID, "eng-concurrent", "task-a")
+	if gotA := ledger.GetSeenForScope(proj.ID, "eng-concurrent", "task-a", "#group:#1"); gotA != 0 {
+		t.Fatalf("expected task-a reset to clear task-a seen, got %d", gotA)
+	}
+	if gotB := ledger.GetSeenForScope(proj.ID, "eng-concurrent", "task-b", "#group:#2"); gotB != 20 {
+		t.Fatalf("resetting task-a must NOT wipe sibling task-b seen, got %d", gotB)
+	}
+	if ledger.IsSessionFreshForScope(proj.ID, "eng-concurrent", "task-b") {
+		t.Fatalf("resetting task-a must NOT mark sibling task-b fresh")
+	}
+
 	// Mark read up to m3, verify empty, then ResetSession (post-compaction) restores visibility even though DB cursor = m3.Seq!
 	ledger.RecordSeen(proj.ID, leader.ID, "#group", m3.Seq)
 	_ = store.AdvanceReadCursor(ctx, proj.ID, leader.ID, "#group", m3.Seq, m3.ShortID)
@@ -326,15 +340,68 @@ func TestR5RFC070ColdCacheRecycleAndStandingPromptRefresh(t *testing.T) {
 		ProjectID:        "p1",
 		RoleID:           "eng",
 		NativeSessionID:  "sess-warm-1",
-		SessionTurnCount: 4,
+		SessionTurnCount: 40,
 		SessionStartedAt: now.Add(-2 * time.Hour),
-		LastActiveAt:     now.Add(-65 * time.Minute),
+		LastActiveAt:     now.Add(-5 * time.Minute),
 	}
-	if ok, _ := ShouldRecycleSessionWithUsage(member, 10_000, 10, now, policy); ok {
-		t.Fatalf("small 10k tokens should NOT recycle even after 65m gap")
+	if ok, reason := ShouldRecycleSessionWithUsage(member, 180_000, 90, now, policy); ok {
+		t.Fatalf("hot session (5m gap) must NOT recycle even with 40 turns / 90%% ctx, got ok=%v reason=%q", ok, reason)
 	}
-	if ok, reason := ShouldRecycleSessionWithUsage(member, 70_000, 35, now, policy); !ok || !strings.HasPrefix(reason, "cold_cache_tokens:") {
-		t.Fatalf("expected RFC070 cold_cache_tokens recycle for 65m gap & 70k tokens, got ok=%v reason=%q", ok, reason)
+	member.LastActiveAt = now.Add(-65 * time.Minute)
+	if ok, _ := ShouldRecycleSessionWithUsage(member, 70_000, 35, now, policy); ok {
+		t.Fatalf("70k tokens (<128k RFC070 threshold) should NOT recycle even after 65m gap")
+	}
+	if ok, reason := ShouldRecycleSessionWithUsage(member, 130_000, 65, now, policy); !ok || !strings.HasPrefix(reason, "cold_cache_tokens:") {
+		t.Fatalf("expected RFC070 cold_cache_tokens recycle for 65m gap & 130k tokens, got ok=%v reason=%q", ok, reason)
+	}
+
+	// Task-isolated concurrent sessions also honor RFC 070 cold-cache recycle and scoped ledger/token cleanup.
+	storeIso := openTestStore(t)
+	ctxIso := context.Background()
+	projIso, _, engIso := seedTestProject(t, storeIso)
+	if _, err := storeIso.UpsertRole(ctxIso, Role{ID: engIso.ID, Name: engIso.Name, Backend: "codex", MaxConcurrency: 2}); err != nil {
+		t.Fatal(err)
+	}
+	tIso, _, err := storeIso.DelegateTask(ctxIso, DelegateTaskRequest{
+		ProjectID: projIso.ID, Title: "ColdIsoTask", OwnerRoleID: engIso.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storeIso.UpdateTaskSession(ctxIso, tIso.ID, "sess-iso-cold"); err != nil {
+		t.Fatal(err)
+	}
+	staleNow := now
+	coordIso := NewCoordinator(storeIso, nil, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), &fakeCarrierRuntime{}, CoordinatorConfig{
+		StateDir: t.TempDir(),
+		Now:      func() time.Time { return staleNow },
+	})
+	// Force task updated_at to look >65m idle while recording 140k task-scoped context tokens.
+	if _, err := storeIso.db.ExecContext(ctxIso, `UPDATE tasks SET updated_at = ? WHERE id = ?`, formatTime(now.Add(-70*time.Minute)), tIso.ID); err != nil {
+		t.Fatal(err)
+	}
+	coordIso.RecordContextUsageForScope(projIso.ID, engIso.ID, tIso.ID, 140_000, 70)
+	tIsoRefreshed, err := storeIso.GetTask(ctxIso, tIso.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engIsoLatest, err := storeIso.GetRole(ctxIso, engIso.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memIso, err := storeIso.GetProjectMember(ctxIso, projIso.ID, engIso.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execIso, err := coordIso.prepareRunExecutionContext(ctxIso, projIso, engIsoLatest, memIso, &tIsoRefreshed, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !execIso.taskIsolated || !execIso.isFreshSession || execIso.sessionID != "" || !strings.HasPrefix(execIso.recycleReason, "cold_cache_tokens:") {
+		t.Fatalf("expected taskIsolated cold-cache recycle, got %+v", execIso)
+	}
+	if gotTok := coordIso.Guards().ContextTokensForScope(projIso.ID, engIso.ID, tIso.ID); gotTok != 0 {
+		t.Fatalf("expected recycled task context tokens reset to 0, got %d", gotTok)
 	}
 
 	// StandingPromptLedger ignores ActiveBusy flips, refreshes when roster changes on resumed session.
@@ -347,8 +414,7 @@ func TestR5RFC070ColdCacheRecycleAndStandingPromptRefresh(t *testing.T) {
 		StateDir: stateDir,
 	})
 
-	_, _, err := store.EnqueueInbox(ctx, InboxMessage{DedupKey: "sp:1", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "turn 1"})
-	if err != nil {
+	if _, _, err := store.EnqueueInbox(ctx, InboxMessage{DedupKey: "sp:1", ProjectID: proj.ID, TargetRoleID: eng.ID, Content: "turn 1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := coord.DispatchOnce(ctx); err != nil {

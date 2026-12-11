@@ -89,14 +89,36 @@ func (c *Coordinator) prepareRunExecutionContext(
 			worktreePath = member.WorktreePath
 		}
 		sessionID := ""
+		var recycled bool
+		var recycleReason string
 		if NormalizeNodeID(taskPtr.AssignedNodeID) == LocalNodeID {
 			sessionID = strings.TrimSpace(taskPtr.NativeSessionID)
+			if sessionID != "" && !taskPtr.UpdatedAt.IsZero() {
+				ctxTokens := c.guards.ContextTokensForScope(project.ID, role.ID, taskPtr.ID)
+				ctxPct := c.guards.ContextUtilizationForScope(project.ID, role.ID, taskPtr.ID)
+				probe := ProjectMember{
+					NativeSessionID: sessionID,
+					LastActiveAt:    taskPtr.UpdatedAt,
+				}
+				recycled, recycleReason = ShouldRecycleSessionWithUsage(probe, ctxTokens, ctxPct, now, c.effectiveRecyclePolicy())
+				if recycled {
+					if c.store != nil {
+						_ = c.store.ClearTaskSession(ctx, taskPtr.ID)
+					}
+					c.releaseWarmTask(project.ID, role.ID, taskPtr.ID)
+					c.ledger.ResetSessionForScope(project.ID, role.ID, taskPtr.ID)
+					c.guards.ResetContextUtilizationForScope(project.ID, role.ID, taskPtr.ID)
+					c.liveStall.RecordProgress(project.ID, role.ID)
+					sessionID = ""
+				}
+			}
 		}
 		return preparedRunExec{
 			worktreePath:   worktreePath,
 			gitBranch:      gitBranch,
 			sessionID:      sessionID,
 			isFreshSession: sessionID == "",
+			recycleReason:  recycleReason,
 			taskIsolated:   true,
 		}, nil
 	}
@@ -166,6 +188,15 @@ func (c *Coordinator) releaseRunToken(handle *activeRunHandle, projectID, roleID
 	}
 	if th := c.projectRoleTeamHomeDir(projectID, roleID); th != "" {
 		ClearRoleTokenFile(th)
+	}
+}
+
+func (c *Coordinator) releaseWarmTask(projectID, roleID, taskID string) {
+	if c == nil || c.runtime == nil {
+		return
+	}
+	if ctrl, ok := c.runtime.(WarmTaskCarrierController); ok {
+		ctrl.ReleaseWarmTask(projectID, roleID, taskID)
 	}
 }
 

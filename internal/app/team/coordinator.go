@@ -79,6 +79,8 @@ type CoordinatorConfig struct {
 	Cleaner             MemoryCleanerConfig
 	CrashBreaker        CrashBreakerConfig
 	IdleGapBriefing     time.Duration
+	WorktreeGCAge       time.Duration
+	WorktreeGCInterval  time.Duration
 }
 
 type Coordinator struct {
@@ -106,6 +108,7 @@ type Coordinator struct {
 	wg                     sync.WaitGroup
 	wakeCh                 chan struct{}
 	lastStallCheck         time.Time
+	lastWorktreeGC         time.Time
 	stallSeq               int64
 	workspaceNoticeAt      map[string]time.Time
 	escalationBlockNotices map[string]time.Time
@@ -467,11 +470,13 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	if isFreshSession {
 		startupDynamicSections = standingDigest.DynamicSections()
 	}
+	ledgerScopeTaskID := ""
+	if execCtx.taskIsolated {
+		ledgerScopeTaskID = msg.TaskID
+	}
 	var startupMemory string
 	if isFreshSession {
-		if !execCtx.taskIsolated {
-			c.ledger.ResetSession(project.ID, role.ID)
-		}
+		c.ledger.ResetSessionForScope(project.ID, role.ID, ledgerScopeTaskID)
 		var memBlocks []string
 		if roleMem := strings.TrimSpace(ReadRoleStartupMemoryIndex(localRoleHome)); roleMem != "" {
 			memBlocks = append(memBlocks, roleMem)
@@ -493,7 +498,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		wakeBriefing = BuildWakeBriefingPanel(ctx, c.store, project.ID, role.ID, reason)
 	}
 	workroomMsgs := c.collectWakeWorkroomMessages(ctx, project.ID, role, taskPtr)
-	c.recordWakeSourceSeen(ctx, project.ID, role.ID, msg, workroomMsgs)
+	c.recordWakeSourceSeen(ctx, project.ID, role.ID, ledgerScopeTaskID, msg, workroomMsgs)
 
 	prompt, err := BuildRunPromptWithOptions(ctx, c.store, project, role, taskPtr, msg, RunPromptOptions{
 		StandingPrompt:          standingPrompt,
@@ -646,13 +651,14 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	stopStatus := handle.stopFinalStatus
 	stopReason := handle.stopReason
 	stopRequeue := handle.stopRequeueInbox
+	runSnap := handle.run
 	if !stoppedAfterLaunch {
 		handle.pid = pid
 	}
 	c.mu.Unlock()
 	if stoppedAfterLaunch {
-		c.stopPreparedCarrier(context.Background(), handle.run, pid, time.Second)
-		c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
+		c.stopPreparedCarrier(context.Background(), runSnap, pid, time.Second)
+		c.finalizeActiveRun(context.Background(), runSnap, handle, runFinalizeOptions{
 			Status:           firstNonEmptyRunStatus(stopStatus, RunCanceled),
 			Reason:           firstNonEmpty(stopReason, "stopped_during_launch"),
 			RequeueInbox:     stopRequeue,
@@ -676,13 +682,16 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		}
 		c.mu.Lock()
 		wasStopped := handle.stopped || handle.finalized
+		runSnap2 := handle.run
+		stopReason2 := handle.stopReason
+		stopRequeue2 := handle.stopRequeueInbox
 		c.mu.Unlock()
 		if wasStopped {
-			c.stopPreparedCarrier(context.Background(), handle.run, pid, time.Second)
-			c.finalizeActiveRun(context.Background(), handle.run, handle, runFinalizeOptions{
+			c.stopPreparedCarrier(context.Background(), runSnap2, pid, time.Second)
+			c.finalizeActiveRun(context.Background(), runSnap2, handle, runFinalizeOptions{
 				Status:           RunCanceled,
-				Reason:           firstNonEmpty(handle.stopReason, "stopped_during_send_prompt"),
-				RequeueInbox:     handle.stopRequeueInbox,
+				Reason:           firstNonEmpty(stopReason2, "stopped_during_send_prompt"),
+				RequeueInbox:     stopRequeue2,
 				ReleaseWarm:      true,
 				ForceStopped:     true,
 				SkipCrashBreaker: true,
@@ -704,6 +713,9 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	if err := c.store.MarkRunRunning(ctx, run.ID, sessionID, turnID); err != nil {
 		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())
 		return err
+	}
+	if turnID != "" && c.steerSched != nil {
+		c.steerSched.flushHeldForStartup(project.ID, role.ID, msg.TaskID)
 	}
 	go c.watchRunProgress(runCtx, handle)
 	return nil
@@ -745,8 +757,12 @@ func (c *Coordinator) UpdateTaskSpec(ctx context.Context, req UpdateTaskSpecRequ
 			enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, proj.ChatID, "", canceledDecisions)
 		}
 	}
-	for _, run := range activeRuns {
-		c.stopRun(ctx, run, RunCanceled, "superseded_by_spec_change", false)
+	if req.Restart {
+		for _, run := range activeRuns {
+			c.stopRun(ctx, run, RunCanceled, "superseded_by_spec_change", false)
+		}
+	} else if len(activeRuns) > 0 {
+		c.deliverSpecUpdateToActiveRuns(ctx, updated, activeRuns, req.FromActor, req.SourceMsgID)
 	}
 	c.NotifyStatusCard(updated.ProjectID, true)
 	c.Wake()

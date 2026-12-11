@@ -179,6 +179,13 @@ func TestStandingPromptPrecedenceSubagentAndDeltaRefresh(t *testing.T) {
 	if !strings.Contains(deltaCore, "## 4. `teamctl`") || !strings.Contains(deltaCore, "新的核心职责边界") {
 		t.Fatalf("expected full standing prompt on core change, got:\n%s", deltaCore)
 	}
+	if strings.Contains(d1.CorePrompt, "teamctl workspace enable-git") || strings.Contains(d1.CorePrompt, "teamctl commit request") || !strings.Contains(d1.CorePrompt, "输出防爆纪律") {
+		t.Fatalf("expected non-leader CorePrompt to omit leader-only commands and include output hygiene:\n%s", d1.CorePrompt)
+	}
+	leadDigest := BuildStandingPromptDigest(proj, Role{ID: "lead", Name: "负责人", IsLeader: true, Backend: "codex"}, roster2, nil, th, "")
+	if !strings.Contains(leadDigest.CorePrompt, "teamctl workspace enable-git") {
+		t.Fatalf("expected leader CorePrompt to include enable-git:\n%s", leadDigest.CorePrompt)
+	}
 
 	// Concurrent taskIsolated sessions sharing one teamHomeDir must track delta refreshes independently per sessionID.
 	sharedHome := t.TempDir()

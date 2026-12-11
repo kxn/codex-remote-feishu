@@ -420,7 +420,7 @@ func TestEndToEndMultiBotUSJourneyWithDecisionDocsAndControls(t *testing.T) {
 		ChatID:      "oc_journey",
 		ActorUserID: "ou_user_1",
 		MessageID:   "om_upd_1",
-		Text:        "/update " + beTaskID + " 改为支持 OAuth2 登录",
+		Text:        "/update " + beTaskID + " --restart 改为支持 OAuth2 登录",
 	})
 	oldCode, _ := postToolJSON(t, srv.URL+"/api/team/v1/msg/send", beV1Launch.ToolToken, map[string]any{
 		"to":   "group",

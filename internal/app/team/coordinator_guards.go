@@ -149,6 +149,13 @@ func (c *Coordinator) RecordContextUsage(projectID, roleID string, tokens, pct i
 	c.guards.RecordContextUsage(projectID, roleID, tokens, pct)
 }
 
+func (c *Coordinator) RecordContextUsageForScope(projectID, roleID, taskID string, tokens, pct int) {
+	if c == nil || c.guards == nil {
+		return
+	}
+	c.guards.RecordContextUsageForScope(projectID, roleID, taskID, tokens, pct)
+}
+
 func (c *Coordinator) RecordContextUtilization(projectID, roleID string, pct int) {
 	c.RecordContextUsage(projectID, roleID, 0, pct)
 }
@@ -362,7 +369,11 @@ func (c *Coordinator) postGuardTeamNotice(ctx context.Context, projectID, roleID
 		TaskID:     taskID,
 	})
 	if aErr == nil && c.ledger != nil {
-		c.ledger.RecordSeen(projectID, role.ID, ref.Canonical, saved.Seq)
+		scopeTaskID := ""
+		if role.EffectiveMaxConcurrency() > 1 && strings.TrimSpace(taskID) != "" {
+			scopeTaskID = strings.TrimSpace(taskID)
+		}
+		c.ledger.RecordSeenForScope(projectID, role.ID, scopeTaskID, ref.Canonical, saved.Seq)
 	}
 	if c.outbox == nil || strings.TrimSpace(project.ChatID) == "" {
 		return
@@ -461,6 +472,7 @@ func (c *Coordinator) checkStalledWork(ctx context.Context) {
 	c.refreshActiveProjectStatusCards()
 	c.checkLiveStalledRuns(ctx, now)
 	c.checkIdleMemoryCleanup(ctx, now)
+	c.checkCompletedWorktreeGC(ctx, now)
 	c.checkStaleLeaderEscalations(ctx, now)
 
 	actions := c.guards.EvaluateStalledTask(ctx, c.store, now)

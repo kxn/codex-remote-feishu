@@ -131,7 +131,7 @@ func TestCoordinatorSpecChangeInterruptsOldRunAndRevokesToken(t *testing.T) {
 	runtime.mu.Unlock()
 
 	updated, err := coord.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
-		TaskID: task.ID, Description: "CSV only", FromActor: "user",
+		TaskID: task.ID, Description: "CSV only", FromActor: "user", Restart: true,
 	})
 	if err != nil || updated.SpecVersion != 2 {
 		t.Fatalf("UpdateTaskSpec = (%+v, %v)", updated, err)
@@ -158,6 +158,82 @@ func TestCoordinatorSpecChangeInterruptsOldRunAndRevokesToken(t *testing.T) {
 	runtime.mu.Unlock()
 	if !strings.Contains(launchV2.Prompt, "Spec v2") || !strings.Contains(launchV2.Prompt, "CSV only") {
 		t.Fatalf("v2 prompt missing updated spec: %s", launchV2.Prompt)
+	}
+}
+
+type steerableFakeCarrierRuntime struct {
+	fakeCarrierRuntime
+	steers []string
+}
+
+func (f *steerableFakeCarrierRuntime) SteerActiveTurn(_ context.Context, _, _, prompt string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steers = append(f.steers, prompt)
+	return true, nil
+}
+
+func (f *steerableFakeCarrierRuntime) SteerActiveTurnForTask(ctx context.Context, projID, roleID, _, prompt string) (bool, error) {
+	return f.SteerActiveTurn(ctx, projID, roleID, prompt)
+}
+
+func TestCoordinatorSpecChangeSteersActiveRunWithoutInterrupt(t *testing.T) {
+	store := openTestStore(t)
+	proj, _, eng := seedTestProject(t, store)
+	wsMgr := NewWorkspaceManager(t.TempDir())
+	tokens := NewTokenRegistry()
+	runtime := &steerableFakeCarrierRuntime{}
+	coord := NewCoordinator(store, nil, wsMgr, tokens, runtime, CoordinatorConfig{
+		StopTimeout:         30 * time.Millisecond,
+		SteerDebounceWindow: 5 * time.Millisecond,
+	})
+	ctx := context.Background()
+
+	task, _, err := store.DelegateTask(ctx, DelegateTaskRequest{
+		ProjectID: proj.ID, Title: "Export", Description: "CSV and Excel", OwnerRoleID: eng.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := coord.DispatchOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("dispatch v1 = (%d,%v)", n, err)
+	}
+	runtime.mu.Lock()
+	launchV1 := runtime.launches[0]
+	runtime.mu.Unlock()
+
+	updated, err := coord.UpdateTaskSpec(ctx, UpdateTaskSpecRequest{
+		TaskID: task.ID, Description: "CSV and JSON", FromActor: "user:u1",
+	})
+	if err != nil || updated.SpecVersion != 2 {
+		t.Fatalf("UpdateTaskSpec = (%+v, %v)", updated, err)
+	}
+	authV1, ok := tokens.Validate(launchV1.ToolToken)
+	if !ok || authV1.Revoked || authV1.SpecVersion != 2 {
+		t.Fatalf("active token should stay valid and advance to SpecVersion 2: %+v ok=%v", authV1, ok)
+	}
+	runV1, err := store.GetRun(ctx, launchV1.RunID)
+	if err != nil || runV1.Status != RunRunning || runV1.SpecVersion != 2 {
+		t.Fatalf("active run should stay running on v2: %+v err=%v", runV1, err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		runtime.mu.Lock()
+		nSteers := len(runtime.steers)
+		runtime.mu.Unlock()
+		if nSteers == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runtime.mu.Lock()
+	if len(runtime.interrupted) != 0 || len(runtime.stopped) != 0 || len(runtime.steers) != 1 {
+		t.Fatalf("expected live steer without interrupt/stop: interrupted=%v stopped=%v steers=%v", runtime.interrupted, runtime.stopped, runtime.steers)
+	}
+	runtime.mu.Unlock()
+	msgs, err := store.ListMessages(ctx, ListMessagesQuery{ProjectID: proj.ID, Target: "#group:#1"})
+	if err != nil || len(msgs) == 0 || !strings.Contains(msgs[len(msgs)-1].Body, "要求更新 v2") {
+		t.Fatalf("expected workroom spec update notice, got %+v err=%v", msgs, err)
 	}
 }
 

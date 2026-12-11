@@ -291,12 +291,23 @@ func (c *Coordinator) finalizeActiveRun(ctx context.Context, run AgentRun, handl
 	c.Wake()
 }
 
+func (c *Coordinator) snapshotHandleRun(handle *activeRunHandle) AgentRun {
+	if handle == nil {
+		return AgentRun{}
+	}
+	c.mu.Lock()
+	run := handle.run
+	c.mu.Unlock()
+	return run
+}
+
 func (c *Coordinator) failLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	if handle == nil {
 		return
 	}
-	c.stopPreparedCarrier(ctx, handle.run, pid, time.Second)
-	c.finalizeActiveRun(ctx, handle.run, handle, runFinalizeOptions{
+	run := c.snapshotHandleRun(handle)
+	c.stopPreparedCarrier(ctx, run, pid, time.Second)
+	c.finalizeActiveRun(ctx, run, handle, runFinalizeOptions{
 		Status:             RunFailed,
 		Reason:             reason,
 		RequeueInbox:       true,
@@ -469,19 +480,19 @@ func (c *Coordinator) collectWakeWorkroomMessages(ctx context.Context, projectID
 	return msgs
 }
 
-func (c *Coordinator) recordWakeSourceSeen(ctx context.Context, projectID, roleID string, msg InboxMessage, workroomMsgs []TeamMessage) {
+func (c *Coordinator) recordWakeSourceSeen(ctx context.Context, projectID, roleID, scopeTaskID string, msg InboxMessage, workroomMsgs []TeamMessage) {
 	if c == nil || c.store == nil || c.ledger == nil {
 		return
 	}
 	if msg.SourceMsgID != "" {
 		if m, err := c.store.GetMessageByRef(ctx, projectID, msg.SourceMsgID); err == nil {
-			c.ledger.RecordSeen(projectID, roleID, m.Target, m.Seq)
+			c.ledger.RecordSeenForScope(projectID, roleID, scopeTaskID, m.Target, m.Seq)
 			_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, m.Target, m.Seq, m.ShortID)
 		}
 	}
 	if len(workroomMsgs) > 0 {
 		last := workroomMsgs[len(workroomMsgs)-1]
-		c.ledger.RecordSeen(projectID, roleID, last.Target, last.Seq)
+		c.ledger.RecordSeenForScope(projectID, roleID, scopeTaskID, last.Target, last.Seq)
 		_ = c.store.AdvanceReadCursor(ctx, projectID, roleID, last.Target, last.Seq, last.ShortID)
 	}
 }

@@ -209,18 +209,65 @@ func TestTrack1DeliveryConsumptionWatchRetryAndStop(t *testing.T) {
 	coord.mu.Unlock()
 
 	go coord.watchRunProgress(runCtx, handle)
-	select {
-	case <-handle.doneCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected DeliveryConsumptionWatch to stop run after unconsumed steer retry")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(rt.snapshotSteers()) >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 	if steers := rt.snapshotSteers(); len(steers) != 1 || !strings.Contains(steers[0].prompt, "retry text") {
-		t.Fatalf("expected 1 automatic steer retry before stall stop, got %+v", steers)
+		t.Fatalf("expected 1 automatic steer retry without killing run, got %+v", steers)
 	}
+	// Even after another SteerConsumeTimeout window, active run must NOT be killed for unconsumed steer alone.
+	time.Sleep(120 * time.Millisecond)
 	fin, _ := store.GetRun(ctx, run.ID)
-	if fin.ExitReason != "run_stalled_unconsumed_steer" {
-		t.Fatalf("expected exit reason run_stalled_unconsumed_steer, got %+v", fin)
+	if fin.Status != RunRunning {
+		t.Fatalf("unconsumed steer alone must never kill active run (Raft DeliveryConsumptionWatch): %+v", fin)
 	}
+	cancel()
+}
+
+func TestTrack1OpenToolsProtectFromStallTimeout(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	lead, _ := store.UpsertRole(ctx, Role{ID: "leader", Name: "Leader", IsLeader: true, Backend: "codex"})
+	eng, _ := store.UpsertRole(ctx, Role{ID: "eng", Name: "Dev", Backend: "codex"})
+	proj, _ := store.CreateProject(ctx, Project{Name: "OpenToolsStall", ChatID: "oc_ots", LeaderRoleID: lead.ID})
+	_, _ = store.UpsertProjectMember(ctx, ProjectMember{ProjectID: proj.ID, RoleID: lead.ID, Status: MemberActive})
+	_, _ = store.UpsertProjectMember(ctx, ProjectMember{ProjectID: proj.ID, RoleID: eng.ID, Status: MemberActive})
+
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), &trackTaskAwareSteerMock{}, CoordinatorConfig{
+		StateDir:          t.TempDir(),
+		StopTimeout:       25 * time.Millisecond,
+		StallTimeout:      50 * time.Millisecond,
+		StallPollInterval: 10 * time.Millisecond,
+	})
+	run, _ := store.CreateRun(ctx, AgentRun{ID: "run-open-tool", ProjectID: proj.ID, RoleID: eng.ID, Status: RunRunning})
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := coord.cfg.Now().UTC().Add(-2 * time.Second)
+	handle := &activeRunHandle{
+		run:               run,
+		backend:           "codex",
+		workspaceIdentity: ProjectWorkspaceIdentity(proj),
+		startedAt:         old,
+		lastEventAt:       old,
+		openTools:         map[string]struct{}{"call_gradle": {}},
+		cancel:            cancel,
+		doneCh:            make(chan struct{}),
+	}
+	coord.mu.Lock()
+	coord.activeRuns[run.ID] = handle
+	coord.mu.Unlock()
+
+	go coord.watchRunProgress(runCtx, handle)
+	time.Sleep(110 * time.Millisecond)
+	fin, _ := store.GetRun(ctx, run.ID)
+	if fin.Status != RunRunning {
+		t.Fatalf("active run with openTools > 0 must not be killed by StallTimeout: %+v", fin)
+	}
+	cancel()
 }
 
 func TestTrack2ContentFreeAgentSteerDebounceCompactionAndZeroDrop(t *testing.T) {
@@ -307,6 +354,51 @@ func TestTrack2ContentFreeAgentSteerDebounceCompactionAndZeroDrop(t *testing.T) 
 	if cnt := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); cnt == 0 {
 		t.Fatal("expected zero-drop fallback inbox queued when run finished before debounced steer delivered")
 	}
+}
+
+func TestTrack2StartupWindowSteerBuffering(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	lead, _ := store.UpsertRole(ctx, Role{ID: "leader", Name: "统筹官", IsLeader: true, Backend: "codex"})
+	eng, _ := store.UpsertRole(ctx, Role{ID: "eng", Name: "开发", Backend: "codex"})
+	proj, _ := store.CreateProject(ctx, Project{Name: "StartupSteer", ChatID: "oc_ss", LeaderRoleID: lead.ID})
+	_, _ = store.UpsertProjectMember(ctx, ProjectMember{ProjectID: proj.ID, RoleID: lead.ID, Status: MemberActive})
+	_, _ = store.UpsertProjectMember(ctx, ProjectMember{ProjectID: proj.ID, RoleID: eng.ID, Status: MemberActive})
+	t1, _, _ := store.DelegateTask(ctx, DelegateTaskRequest{ProjectID: proj.ID, Title: "StartWindow", OwnerRoleID: eng.ID})
+
+	rt := &trackTaskAwareSteerMock{}
+	coord := NewCoordinator(store, nil, NewWorkspaceManager(t.TempDir()), NewTokenRegistry(), rt, CoordinatorConfig{
+		StateDir:            t.TempDir(),
+		SteerDebounceWindow: 0,
+	})
+
+	run1, _ := store.CreateRun(ctx, AgentRun{ID: "run-starting-1", ProjectID: proj.ID, RoleID: eng.ID, TaskID: t1.ID, SpecVersion: t1.SpecVersion, Status: RunStarting})
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := coord.cfg.Now().UTC()
+	handle := &activeRunHandle{
+		run:               run1,
+		backend:           "codex",
+		workspaceIdentity: ProjectWorkspaceIdentity(proj),
+		startedAt:         now,
+		lastEventAt:       now,
+		cancel:            cancel,
+		doneCh:            make(chan struct{}),
+	}
+	coord.mu.Lock()
+	coord.activeRuns[run1.ID] = handle
+	coord.mu.Unlock()
+
+	if !coord.ScheduleAgentSteer(ctx, proj.ID, eng.ID, t1.ID, "#group:#1", "统筹官") {
+		t.Fatal("expected ScheduleAgentSteer to buffer message while run is RunStarting")
+	}
+	if got := rt.snapshotSteers(); len(got) != 0 {
+		t.Fatalf("expected 0 immediate steers before turn starts, got %+v", got)
+	}
+	coord.RecordRunBinding(ctx, run1.ID, "sess-start", "turn-1")
+	waitForCondition(t, time.Second, "startup-buffered steer flushed once turn bound", func() bool {
+		return len(rt.snapshotSteers()) == 1
+	})
 }
 
 func TestTrack3ReopenFailedTaskAndDecoupledWorkroomWakeup(t *testing.T) {

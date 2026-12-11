@@ -66,6 +66,11 @@ func InboxMsgGuardKey(msg InboxMessage) string {
 	return strings.TrimSpace(msg.ID)
 }
 
+type scopeContextUsage struct {
+	ContextTokens int
+	ContextPct    int
+}
+
 // GuardTracker enforces Raft-style WakeLoopGuard (2 no-progress -> 60s backoff,
 // 3 -> park), stalledWithWork (bounded auto-restart max 2), and anti-silence
 // communication-gap handling.
@@ -75,6 +80,7 @@ type GuardTracker struct {
 
 	runs          map[string]*RunTelemetry
 	roles         map[string]*roleGuardState
+	taskContext   map[string]scopeContextUsage
 	decisionAsked map[string]bool
 }
 
@@ -96,6 +102,7 @@ func NewGuardTracker(cfg GuardConfig) *GuardTracker {
 		cfg:           cfg,
 		runs:          map[string]*RunTelemetry{},
 		roles:         map[string]*roleGuardState{},
+		taskContext:   map[string]scopeContextUsage{},
 		decisionAsked: map[string]bool{},
 	}
 }
@@ -309,6 +316,67 @@ func (g *GuardTracker) ResetContextUtilization(projectID, roleID string) {
 	st := g.roleStateLocked(projectID, roleID)
 	st.ContextPct = 0
 	st.ContextTokens = 0
+	g.mu.Unlock()
+}
+
+func (g *GuardTracker) RecordContextUsageForScope(projectID, roleID, taskID string, tokens, pct int) {
+	if strings.TrimSpace(taskID) == "" {
+		g.RecordContextUsage(projectID, roleID, tokens, pct)
+		return
+	}
+	if g == nil || (tokens <= 0 && pct <= 0) {
+		return
+	}
+	key := ledgerScopeKey(projectID, roleID, taskID)
+	g.mu.Lock()
+	if g.taskContext == nil {
+		g.taskContext = map[string]scopeContextUsage{}
+	}
+	cur := g.taskContext[key]
+	if tokens > 0 {
+		cur.ContextTokens = tokens
+	}
+	if pct > 0 {
+		cur.ContextPct = pct
+	}
+	g.taskContext[key] = cur
+	g.mu.Unlock()
+}
+
+func (g *GuardTracker) ContextTokensForScope(projectID, roleID, taskID string) int {
+	if strings.TrimSpace(taskID) == "" {
+		return g.ContextTokens(projectID, roleID)
+	}
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.taskContext[ledgerScopeKey(projectID, roleID, taskID)].ContextTokens
+}
+
+func (g *GuardTracker) ContextUtilizationForScope(projectID, roleID, taskID string) int {
+	if strings.TrimSpace(taskID) == "" {
+		return g.ContextUtilization(projectID, roleID)
+	}
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.taskContext[ledgerScopeKey(projectID, roleID, taskID)].ContextPct
+}
+
+func (g *GuardTracker) ResetContextUtilizationForScope(projectID, roleID, taskID string) {
+	if strings.TrimSpace(taskID) == "" {
+		g.ResetContextUtilization(projectID, roleID)
+		return
+	}
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	delete(g.taskContext, ledgerScopeKey(projectID, roleID, taskID))
 	g.mu.Unlock()
 }
 

@@ -518,6 +518,7 @@ type UpdateTaskSpecRequest struct {
 	Description string `json:"description"`
 	FromActor   string `json:"fromActor,omitempty"`
 	SourceMsgID string `json:"sourceMsgId,omitempty"`
+	Restart     bool   `json:"restart,omitempty"`
 }
 
 type RecoveryReport struct {

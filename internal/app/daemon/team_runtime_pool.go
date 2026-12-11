@@ -13,6 +13,7 @@ import (
 )
 
 var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
+var _ team.WarmTaskCarrierController = (*TeamCarrierRuntime)(nil)
 var _ team.BusySteerController = (*TeamCarrierRuntime)(nil)
 var _ team.TaskAwareSteerController = (*TeamCarrierRuntime)(nil)
 
@@ -287,6 +288,23 @@ func (r *TeamCarrierRuntime) ReleaseWarmRole(projectID, roleID string) {
 	}
 }
 
+func (r *TeamCarrierRuntime) ReleaseWarmTask(projectID, roleID, taskID string) {
+	if r == nil || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	key := warmSlotKey(projectID, roleID, taskID, true)
+	r.mu.Lock()
+	slot := r.idleSlots[key]
+	if slot == nil {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.idleSlots, key)
+	carrierID, connID, pid := r.retireSlotLocked(slot)
+	r.mu.Unlock()
+	r.cleanupFinishedCarrier(carrierID, connID, pid)
+}
+
 func (r *TeamCarrierRuntime) ReleaseAllWarm() {
 	if r == nil {
 		return
@@ -486,12 +504,15 @@ func (r *TeamCarrierRuntime) observeItemDelta(connID uint64, instanceID string, 
 func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID string, coord *team.Coordinator, ev agentproto.Event) {
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
-	var runID, projID, roleID string
+	var runID, projID, roleID, taskID string
+	var taskIsolated bool
 	compactingItem := isCompactionItemKind(ev.ItemKind)
 	if slot != nil && !slot.finished && r.sameConnLocked(slot, connID) {
 		runID = slot.runID
 		projID = slot.projectID
 		roleID = slot.roleID
+		taskID = slot.taskID
+		taskIsolated = slot.taskIsolated
 		if compactingItem {
 			slot.compacting = false
 		}
@@ -506,7 +527,11 @@ func (r *TeamCarrierRuntime) observeItemCompleted(connID uint64, instanceID stri
 				coord.RecordRunCompacting(runID, false)
 			}
 			if coord.Ledger() != nil && projID != "" && roleID != "" {
-				coord.Ledger().ResetSession(projID, roleID)
+				scopeTaskID := ""
+				if taskIsolated {
+					scopeTaskID = taskID
+				}
+				coord.Ledger().ResetSessionForScope(projID, roleID, scopeTaskID)
 			}
 		}
 		return
@@ -575,10 +600,12 @@ func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string,
 
 	r.mu.Lock()
 	slot := r.lookupSlotLocked(instanceID)
-	var projID, roleID, runID string
+	var projID, roleID, taskID, runID string
+	var taskIsolated bool
 	var runUsage team.RunTokenUsage
 	if slot != nil && r.sameConnLocked(slot, connID) {
-		projID, roleID, runID = slot.projectID, slot.roleID, slot.runID
+		projID, roleID, taskID, runID = slot.projectID, slot.roleID, slot.taskID, slot.runID
+		taskIsolated = slot.taskIsolated
 		if tot.InputTokens < slot.lastSessionTotal.InputTokens ||
 			tot.OutputTokens < slot.lastSessionTotal.OutputTokens ||
 			tot.TotalTokens < slot.lastSessionTotal.TotalTokens {
@@ -599,7 +626,11 @@ func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string,
 	r.mu.Unlock()
 	if projID != "" && roleID != "" && contextWindow > 0 && contextUsed > 0 {
 		pct := (contextUsed * 100) / contextWindow
-		coord.RecordContextUsage(projID, roleID, contextUsed, pct)
+		if taskIsolated && strings.TrimSpace(taskID) != "" {
+			coord.RecordContextUsageForScope(projID, roleID, taskID, contextUsed, pct)
+		} else {
+			coord.RecordContextUsage(projID, roleID, contextUsed, pct)
+		}
 	}
 	if runID != "" {
 		coord.RecordRunTokenUsage(context.Background(), runID, runUsage)
