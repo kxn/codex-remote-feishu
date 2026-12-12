@@ -23,6 +23,7 @@ type GroupIngress struct {
 	store             *Store
 	coord             *Coordinator
 	membershipChecker ChatMembershipChecker
+	consoleIssuer     ConsoleLinkIssuer
 	decisionReplyMu   sync.Mutex
 	resolvedReplyMsgs map[string]time.Time
 	controlDedup      map[string]time.Time
@@ -420,6 +421,8 @@ func parseGroupControlCommand(action control.Action) (string, string, bool) {
 			return "ask", arg, true
 		case "/pin-status":
 			return "pin_status", arg, true
+		case "/console":
+			return "console", arg, true
 		case "/help":
 			return "help", arg, true
 		default:
@@ -603,6 +606,9 @@ func (g *GroupIngress) handleControlCommand(ctx context.Context, action control.
 	case "pin_status":
 		g.handlePinStatusCommand(ctx, replyGW, chatID, action.MessageID, project)
 
+	case "console":
+		g.handleConsoleCommand(ctx, replyGW, chatID, action.MessageID, project)
+
 	case "help":
 		g.enqueueTextNotice(ctx, replyGW, chatID, action.MessageID, g.formatHelpText(project, leader))
 	}
@@ -654,6 +660,7 @@ func (g *GroupIngress) formatHelpText(project Project, leader Role) string {
 			"- `/update <#N|task_id> <新要求>`：调整指定任务需求并重新派发\n"+
 			"- `/pause` / `/resume`：暂停全部调度（暂存新消息）或恢复执行\n"+
 			"- `/pin-status`：重新将团队实时状态卡置顶到群顶部\n"+
+			"- `/console`：生成当前项目的只读 Web 控制台链接（支持手机 PWA 与自动保活）\n"+
 			"- `/stop [#N|task_id]`：停止并取消全部活跃任务或指定任务 `#N`\n"+
 			"提示：直接 `@%s` 或发需求消息即可驱动协作。",
 		firstNonEmptyTrimmed(project.Name, project.ID),

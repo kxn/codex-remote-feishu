@@ -426,8 +426,8 @@ func TestServiceSessionSurvivesLinkTTLAndWritesJSONAuthErrors(t *testing.T) {
 		t.Fatalf("unexpected expired link JSON: %s (%v)", rec.Body.String(), err)
 	}
 
-	// Advance past SessionTTL (30m): session expires and returns JSON 401/410 when Accept: application/json.
-	now = now.Add(20 * time.Minute)
+	// Advance past SessionTTL (30m idle) without activity: session expires and returns JSON 401/410.
+	now = now.Add(31 * time.Minute)
 	req = httptest.NewRequest(http.MethodPost, parsed.Path+"api/admin/models/discover", nil)
 	req.Header.Set("Accept", "application/json")
 	req.AddCookie(cookie)
@@ -451,5 +451,137 @@ func TestServiceSessionSurvivesLinkTTLAndWritesJSONAuthErrors(t *testing.T) {
 	}
 	if snap := service.Snapshot(); snap.GrantCount != 0 || snap.SessionCount != 0 {
 		t.Fatalf("expected session and grant both reaped, got %#v", snap)
+	}
+}
+
+func TestServiceSlidingSessionRenewalExtendsExpiryAndRefreshesCookie(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	now := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	service := NewService(Options{Now: func() time.Time { return now }})
+	issued, err := service.IssueURL(t.Context(), IssueRequest{
+		Purpose:        PurposeConsole,
+		TargetURL:      upstream.URL + "/console/",
+		TargetBasePath: "/console/",
+		LinkTTL:        10 * time.Minute,
+	}, "http://127.0.0.1:9512")
+	if err != nil {
+		t.Fatalf("IssueURL: %v", err)
+	}
+	parsed, _ := url.Parse(issued.ExternalURL)
+
+	rec := httptest.NewRecorder()
+	service.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, parsed.Path+"?"+parsed.RawQuery, nil))
+	if rec.Code != http.StatusFound || len(rec.Result().Cookies()) == 0 {
+		t.Fatalf("exchange failed: code=%d cookies=%d", rec.Code, len(rec.Result().Cookies()))
+	}
+	cookie := rec.Result().Cookies()[0]
+
+	// Slide across 5 hours by pinging every 90m (< 2h DefaultSessionTTL).
+	for i := 0; i < 4; i++ {
+		now = now.Add(90 * time.Minute)
+		req := httptest.NewRequest(http.MethodGet, parsed.Path+"api/console/keepalive", nil)
+		req.AddCookie(cookie)
+		rec = httptest.NewRecorder()
+		service.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("keepalive round %d failed: status=%d body=%s", i, rec.Code, rec.Body.String())
+		}
+		refreshed := rec.Result().Cookies()
+		if len(refreshed) == 0 {
+			t.Fatalf("expected refreshed Set-Cookie header on round %d", i)
+		}
+		cookie = refreshed[0]
+		if !cookie.Expires.Equal(now.Add(DefaultSessionTTL)) {
+			t.Fatalf("round %d cookie.Expires = %v, want %v", i, cookie.Expires, now.Add(DefaultSessionTTL))
+		}
+	}
+}
+
+func TestServiceSlidingSessionRespectsMaxLifetimeCap(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	service := NewService(Options{Now: func() time.Time { return now }})
+	issued, err := service.IssueURL(t.Context(), IssueRequest{
+		Purpose:            PurposeConsole,
+		TargetURL:          upstream.URL + "/console/",
+		TargetBasePath:     "/console/",
+		LinkTTL:            10 * time.Minute,
+		SessionTTL:         2 * time.Hour,
+		MaxSessionLifetime: 6 * time.Hour,
+	}, "http://127.0.0.1:9512")
+	if err != nil {
+		t.Fatalf("IssueURL: %v", err)
+	}
+	parsed, _ := url.Parse(issued.ExternalURL)
+
+	rec := httptest.NewRecorder()
+	service.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, parsed.Path+"?"+parsed.RawQuery, nil))
+	cookie := rec.Result().Cookies()[0]
+
+	// Keep session active past 5 hours -> cookie expiry must clamp to 6h cap.
+	for _, step := range []time.Duration{90 * time.Minute, 90 * time.Minute, 90 * time.Minute, 45 * time.Minute} {
+		now = now.Add(step)
+		req := httptest.NewRequest(http.MethodGet, parsed.Path, nil)
+		req.AddCookie(cookie)
+		rec = httptest.NewRecorder()
+		service.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 before max cap at %v, got %d", now, rec.Code)
+		}
+		if refreshed := rec.Result().Cookies(); len(refreshed) > 0 {
+			cookie = refreshed[0]
+		}
+	}
+
+	// Past 6h absolute max lifetime, even recent activity cannot extend further.
+	now = now.Add(46 * time.Minute)
+	req := httptest.NewRequest(http.MethodGet, parsed.Path+"api/console/keepalive", nil)
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 past max lifetime, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestServiceSlidingSessionExpiresWhenIdlePastSessionTTL(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	now := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	service := NewService(Options{Now: func() time.Time { return now }})
+	issued, err := service.IssueURL(t.Context(), IssueRequest{
+		Purpose:        PurposeConsole,
+		TargetURL:      upstream.URL + "/console/",
+		TargetBasePath: "/console/",
+	}, "http://127.0.0.1:9512")
+	if err != nil {
+		t.Fatalf("IssueURL: %v", err)
+	}
+	parsed, _ := url.Parse(issued.ExternalURL)
+
+	rec := httptest.NewRecorder()
+	service.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, parsed.Path+"?"+parsed.RawQuery, nil))
+	cookie := rec.Result().Cookies()[0]
+
+	now = now.Add(DefaultSessionTTL + time.Minute)
+	req := httptest.NewRequest(http.MethodGet, parsed.Path+"api/console/keepalive", nil)
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	service.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after idle timeout, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }

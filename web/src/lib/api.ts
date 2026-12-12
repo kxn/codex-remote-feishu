@@ -1,4 +1,4 @@
-import { isExternalGrantMount, relativeLocalPath } from "./paths";
+import { currentRouteIsConsole, isExternalGrantMount, relativeLocalPath } from "./paths";
 import type {
   FeishuAppSingleChatConfigResponse,
   FeishuAppSingleChatConfigWriteRequest,
@@ -82,6 +82,12 @@ export function isAuthExpiredError(error: unknown): boolean {
 export function buildAuthExpiredMessage(
   isExternal: boolean = isExternalGrantMount(),
 ): string {
+  if (currentRouteIsConsole()) {
+    if (isExternal) {
+      return "访问凭证已到期，请回到飞书项目群发送 /console 获取新的只读访问链接。";
+    }
+    return "当前控制台会话已失效，请刷新页面或重新打开控制台。";
+  }
   if (isExternal) {
     return "当前临时访问链接（Grant）已过期或失效，请在飞书重新发送 /admin 获取新的访问链接。";
   }

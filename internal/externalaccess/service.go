@@ -21,7 +21,11 @@ import (
 )
 
 const defaultCookieName = "codex_remote_external_access"
-const DefaultIdleTTL = 12 * time.Hour
+const (
+	DefaultIdleTTL            = 12 * time.Hour
+	DefaultSessionTTL         = 2 * time.Hour
+	DefaultMaxSessionLifetime = 7 * 24 * time.Hour
+)
 
 var (
 	ErrDisabled             = errors.New("external access disabled")
@@ -40,15 +44,17 @@ type Purpose string
 const (
 	PurposePreview Purpose = "preview"
 	PurposeDebug   Purpose = "debug"
+	PurposeConsole Purpose = "console"
 )
 
 type IssueRequest struct {
-	Purpose        Purpose
-	TargetURL      string
-	TargetBasePath string
-	LinkTTL        time.Duration
-	SessionTTL     time.Duration
-	AllowWebsocket bool
+	Purpose            Purpose
+	TargetURL          string
+	TargetBasePath     string
+	LinkTTL            time.Duration
+	SessionTTL         time.Duration
+	MaxSessionLifetime time.Duration
+	AllowWebsocket     bool
 }
 
 type IssuedURL struct {
@@ -78,23 +84,25 @@ type ProviderStatus struct {
 }
 
 type Options struct {
-	Now               func() time.Time
-	Provider          Provider
-	DefaultLinkTTL    time.Duration
-	DefaultSessionTTL time.Duration
-	IdleTTL           time.Duration
-	CookieName        string
+	Now                       func() time.Time
+	Provider                  Provider
+	DefaultLinkTTL            time.Duration
+	DefaultSessionTTL         time.Duration
+	DefaultMaxSessionLifetime time.Duration
+	IdleTTL                   time.Duration
+	CookieName                string
 }
 
 type Grant struct {
-	ID             string        `json:"id"`
-	Purpose        Purpose       `json:"purpose"`
-	TargetURL      string        `json:"targetURL"`
-	TargetBasePath string        `json:"targetBasePath"`
-	AllowWebsocket bool          `json:"allowWebsocket"`
-	IssuedAt       time.Time     `json:"issuedAt"`
-	ExpiresAt      time.Time     `json:"expiresAt"`
-	SessionTTL     time.Duration `json:"sessionTTL"`
+	ID                 string        `json:"id"`
+	Purpose            Purpose       `json:"purpose"`
+	TargetURL          string        `json:"targetURL"`
+	TargetBasePath     string        `json:"targetBasePath"`
+	AllowWebsocket     bool          `json:"allowWebsocket"`
+	IssuedAt           time.Time     `json:"issuedAt"`
+	ExpiresAt          time.Time     `json:"expiresAt"`
+	SessionTTL         time.Duration `json:"sessionTTL"`
+	MaxSessionLifetime time.Duration `json:"maxSessionLifetime,omitempty"`
 }
 
 type Status struct {
@@ -115,12 +123,13 @@ type Status struct {
 }
 
 type Service struct {
-	now               func() time.Time
-	provider          Provider
-	defaultLinkTTL    time.Duration
-	defaultSessionTTL time.Duration
-	idleTTL           time.Duration
-	cookieName        string
+	now                       func() time.Time
+	provider                  Provider
+	defaultLinkTTL            time.Duration
+	defaultSessionTTL         time.Duration
+	defaultMaxSessionLifetime time.Duration
+	idleTTL                   time.Duration
+	cookieName                string
 
 	mu             sync.Mutex
 	listenerURL    string
@@ -141,8 +150,10 @@ type grantRecord struct {
 }
 
 type sessionRecord struct {
-	GrantID   string
-	ExpiresAt time.Time
+	GrantID         string
+	ExpiresAt       time.Time
+	MaxExpiresAt    time.Time
+	CookieExpiresAt time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -156,7 +167,14 @@ func NewService(opts Options) *Service {
 	}
 	sessionTTL := opts.DefaultSessionTTL
 	if sessionTTL <= 0 {
-		sessionTTL = 30 * time.Minute
+		sessionTTL = DefaultSessionTTL
+	}
+	maxSessionLifetime := opts.DefaultMaxSessionLifetime
+	if maxSessionLifetime <= 0 {
+		maxSessionLifetime = DefaultMaxSessionLifetime
+	}
+	if maxSessionLifetime < sessionTTL {
+		maxSessionLifetime = sessionTTL
 	}
 	idleTTL := opts.IdleTTL
 	if idleTTL <= 0 {
@@ -167,14 +185,15 @@ func NewService(opts Options) *Service {
 		cookieName = defaultCookieName
 	}
 	return &Service{
-		now:               now,
-		provider:          opts.Provider,
-		defaultLinkTTL:    linkTTL,
-		defaultSessionTTL: sessionTTL,
-		idleTTL:           idleTTL,
-		cookieName:        cookieName,
-		grants:            map[string]*grantRecord{},
-		sessions:          map[string]*sessionRecord{},
+		now:                       now,
+		provider:                  opts.Provider,
+		defaultLinkTTL:            linkTTL,
+		defaultSessionTTL:         sessionTTL,
+		defaultMaxSessionLifetime: maxSessionLifetime,
+		idleTTL:                   idleTTL,
+		cookieName:                cookieName,
+		grants:                    map[string]*grantRecord{},
+		sessions:                  map[string]*sessionRecord{},
 	}
 }
 
@@ -202,6 +221,13 @@ func (s *Service) IssueURL(ctx context.Context, req IssueRequest, localListenerU
 	if sessionTTL <= 0 {
 		sessionTTL = s.defaultSessionTTL
 	}
+	maxSessionLifetime := req.MaxSessionLifetime
+	if maxSessionLifetime <= 0 {
+		maxSessionLifetime = s.defaultMaxSessionLifetime
+	}
+	if maxSessionLifetime < sessionTTL {
+		maxSessionLifetime = sessionTTL
+	}
 
 	baseURL, providerKind, err := s.ensurePublicBase(ctx, localListenerURL)
 	if err != nil {
@@ -211,14 +237,15 @@ func (s *Service) IssueURL(ctx context.Context, req IssueRequest, localListenerU
 	now := s.now().UTC()
 	record := &grantRecord{
 		Grant: Grant{
-			ID:             randomToken(18),
-			Purpose:        req.Purpose,
-			TargetURL:      target.String(),
-			TargetBasePath: basePath,
-			AllowWebsocket: req.AllowWebsocket,
-			IssuedAt:       now,
-			ExpiresAt:      now.Add(linkTTL),
-			SessionTTL:     sessionTTL,
+			ID:                 randomToken(18),
+			Purpose:            req.Purpose,
+			TargetURL:          target.String(),
+			TargetBasePath:     basePath,
+			AllowWebsocket:     req.AllowWebsocket,
+			IssuedAt:           now,
+			ExpiresAt:          now.Add(linkTTL),
+			SessionTTL:         sessionTTL,
+			MaxSessionLifetime: maxSessionLifetime,
 		},
 		target: target,
 	}
@@ -332,7 +359,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleExchange(w, r, grantID, token)
 		return
 	}
-	grant, err := s.authorizeRequest(r, grantID)
+	grant, refreshedSession, err := s.authorizeRequest(r, grantID)
 	if err != nil {
 		writeUnauthorized(w, r, err)
 		return
@@ -341,6 +368,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeForbidden(w, err)
 		return
+	}
+	if refreshedSession != nil {
+		s.setSessionCookie(w, r, grant.ID, *refreshedSession, now)
 	}
 	s.noteOutbound(now)
 	prefix := "/g/" + grant.ID + "/"
@@ -368,7 +398,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleExchange(w http.ResponseWriter, r *http.Request, grantID, token string) {
 	grant, session, err := s.exchange(grantID, token)
 	if err != nil {
-		if _, authErr := s.authorizeRequest(r, grantID); authErr == nil {
+		if authGrant, refreshed, authErr := s.authorizeRequest(r, grantID); authErr == nil {
+			if refreshed != nil {
+				s.setSessionCookie(w, r, authGrant.ID, *refreshed, s.now().UTC())
+			}
 			redirectURL := &url.URL{Path: r.URL.Path}
 			query := r.URL.Query()
 			query.Del("t")
@@ -379,17 +412,7 @@ func (s *Service) handleExchange(w http.ResponseWriter, r *http.Request, grantID
 		writeUnauthorized(w, r, err)
 		return
 	}
-	expiresAt := session.ExpiresAt
-	http.SetCookie(w, &http.Cookie{
-		Name:     s.cookieName,
-		Value:    session.Token,
-		Path:     "/g/" + grant.ID + "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   requestIsSecure(r),
-		Expires:  expiresAt,
-		MaxAge:   xutil.MaxInt(0, int(time.Until(expiresAt).Seconds())),
-	})
+	s.setSessionCookie(w, r, grant.ID, session, s.now().UTC())
 	redirectURL := &url.URL{Path: r.URL.Path}
 	query := r.URL.Query()
 	query.Del("t")
@@ -397,10 +420,24 @@ func (s *Service) handleExchange(w http.ResponseWriter, r *http.Request, grantID
 	http.Redirect(w, r, redirectURL.String(), http.StatusFound)
 }
 
-func (s *Service) authorizeRequest(r *http.Request, grantID string) (*grantRecord, error) {
+func (s *Service) setSessionCookie(w http.ResponseWriter, r *http.Request, grantID string, session sessionValue, now time.Time) {
+	expiresAt := session.ExpiresAt
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieName,
+		Value:    session.Token,
+		Path:     "/g/" + grantID + "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   requestIsSecure(r),
+		Expires:  expiresAt,
+		MaxAge:   xutil.MaxInt(0, int(expiresAt.Sub(now).Seconds())),
+	})
+}
+
+func (s *Service) authorizeRequest(r *http.Request, grantID string) (*grantRecord, *sessionValue, error) {
 	cookie, err := r.Cookie(s.cookieName)
 	if err != nil {
-		return nil, ErrInvalidSession
+		return nil, nil, ErrInvalidSession
 	}
 	now := s.now().UTC()
 	s.mu.Lock()
@@ -408,20 +445,37 @@ func (s *Service) authorizeRequest(r *http.Request, grantID string) (*grantRecor
 	s.reapExpiredLocked(now)
 	session := s.sessions[cookie.Value]
 	if session == nil {
-		return nil, ErrInvalidSession
+		return nil, nil, ErrInvalidSession
 	}
 	if session.GrantID != grantID {
-		return nil, ErrInvalidSession
+		return nil, nil, ErrInvalidSession
 	}
-	if !session.ExpiresAt.After(now) {
+	if !session.ExpiresAt.After(now) || (!session.MaxExpiresAt.IsZero() && !session.MaxExpiresAt.After(now)) {
 		delete(s.sessions, cookie.Value)
-		return nil, ErrSessionExpired
+		return nil, nil, ErrSessionExpired
 	}
 	grant := s.grants[grantID]
 	if grant == nil {
-		return nil, ErrGrantNotFound
+		return nil, nil, ErrGrantNotFound
 	}
-	return cloneGrant(grant), nil
+	nextExpires := now.Add(grant.SessionTTL)
+	if !session.MaxExpiresAt.IsZero() && nextExpires.After(session.MaxExpiresAt) {
+		nextExpires = session.MaxExpiresAt
+	}
+	if nextExpires.After(session.ExpiresAt) {
+		session.ExpiresAt = nextExpires
+	}
+	var refreshed *sessionValue
+	refreshStep := minDuration(5*time.Minute, maxDuration(time.Second, grant.SessionTTL/4))
+	if session.ExpiresAt.Sub(session.CookieExpiresAt) >= refreshStep ||
+		(!session.MaxExpiresAt.IsZero() && session.ExpiresAt.Equal(session.MaxExpiresAt) && session.CookieExpiresAt.Before(session.MaxExpiresAt)) {
+		session.CookieExpiresAt = session.ExpiresAt
+		refreshed = &sessionValue{
+			Token:     cookie.Value,
+			ExpiresAt: session.ExpiresAt,
+		}
+	}
+	return cloneGrant(grant), refreshed, nil
 }
 
 func (s *Service) exchange(grantID, token string) (*grantRecord, sessionValue, error) {
@@ -439,11 +493,28 @@ func (s *Service) exchange(grantID, token string) (*grantRecord, sessionValue, e
 	if subtleCompare(grant.exchangeToken, token) != 1 {
 		return nil, sessionValue{}, ErrInvalidExchange
 	}
+	maxLifetime := grant.MaxSessionLifetime
+	if maxLifetime <= 0 {
+		maxLifetime = s.defaultMaxSessionLifetime
+	}
+	if maxLifetime < grant.SessionTTL {
+		maxLifetime = grant.SessionTTL
+	}
+	expiresAt := now.Add(grant.SessionTTL)
+	maxExpiresAt := now.Add(maxLifetime)
+	if expiresAt.After(maxExpiresAt) {
+		expiresAt = maxExpiresAt
+	}
 	value := sessionValue{
 		Token:     randomToken(24),
-		ExpiresAt: now.Add(grant.SessionTTL),
+		ExpiresAt: expiresAt,
 	}
-	s.sessions[value.Token] = &sessionRecord{GrantID: grantID, ExpiresAt: value.ExpiresAt}
+	s.sessions[value.Token] = &sessionRecord{
+		GrantID:         grantID,
+		ExpiresAt:       expiresAt,
+		MaxExpiresAt:    maxExpiresAt,
+		CookieExpiresAt: expiresAt,
+	}
 	return cloneGrant(grant), value, nil
 }
 
@@ -504,7 +575,7 @@ func (s *Service) noteOutbound(now time.Time) {
 func (s *Service) reapExpiredLocked(now time.Time) {
 	activeSessionGrants := make(map[string]bool, len(s.sessions))
 	for key, value := range s.sessions {
-		if !value.ExpiresAt.After(now) {
+		if !value.ExpiresAt.After(now) || (!value.MaxExpiresAt.IsZero() && !value.MaxExpiresAt.After(now)) {
 			delete(s.sessions, key)
 			continue
 		}
@@ -795,6 +866,13 @@ func trailingSlashFor(value string) string {
 
 func maxDuration(left, right time.Duration) time.Duration {
 	if left > right {
+		return left
+	}
+	return right
+}
+
+func minDuration(left, right time.Duration) time.Duration {
+	if left < right {
 		return left
 	}
 	return right

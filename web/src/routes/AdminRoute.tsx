@@ -94,6 +94,7 @@ import {
 import { RuntimeBackendsSection } from "./admin/RuntimeBackendsSection";
 import { SingleChatDefaultsSection } from "./admin/SingleChatDefaultsSection";
 import { TeamSection } from "./admin/TeamSection";
+import { useSessionKeepalive } from "../lib/keepalive";
 import { AuthExpiredBanner, BrandLockup, Toast } from "../components/ui";
 
 type NoticeTone = "good" | "warn" | "danger";
@@ -260,6 +261,11 @@ export function AdminRoute() {
       });
     },
     resetSessionOnSuccess: true,
+  });
+
+  useSessionKeepalive({
+    endpoint: "/api/admin/keepalive",
+    enabled: !authExpired,
   });
 
   useEffect(() => {

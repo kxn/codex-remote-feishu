@@ -324,6 +324,8 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 
 	apiMux := http.NewServeMux()
 	app.registerAPIRoutes(apiMux)
+	consoleMux := http.NewServeMux()
+	app.registerConsoleRoutes(consoleMux)
 
 	app.apiServer = &http.Server{
 		Addr: apiAddr,
@@ -334,6 +336,16 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 				return
 			case strings.HasPrefix(r.URL.Path, "/admin/"):
 				app.adminPrefixMux(apiMux).ServeHTTP(w, r)
+				return
+			case r.URL.Path == "/console":
+				target := "/console/"
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+				return
+			case strings.HasPrefix(r.URL.Path, "/console/"):
+				app.consolePrefixMux(consoleMux).ServeHTTP(w, r)
 				return
 			default:
 				apiMux.ServeHTTP(w, r)

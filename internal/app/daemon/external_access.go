@@ -7,10 +7,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/netutil"
 	"github.com/kxn/codex-remote-feishu/internal/externalaccess"
@@ -442,4 +444,78 @@ func debugAdminIssueRequest(adminURL string) externalaccess.IssueRequest {
 		TargetBasePath: "/",
 		AllowWebsocket: true,
 	}
+}
+
+func consoleIssueRequest(adminURL, projectID string) externalaccess.IssueRequest {
+	base := strings.TrimRight(strings.TrimSpace(adminURL), "/")
+	target := base + "/console/"
+	if trimmed := strings.TrimSpace(projectID); trimmed != "" {
+		target += "?project=" + url.QueryEscape(trimmed)
+	}
+	return externalaccess.IssueRequest{
+		Purpose:        externalaccess.PurposeConsole,
+		TargetURL:      target,
+		TargetBasePath: "/console/",
+		AllowWebsocket: false,
+	}
+}
+
+type daemonConsoleLinkIssuer struct {
+	app *App
+}
+
+func (a *App) newTeamConsoleLinkIssuer() team.ConsoleLinkIssuer {
+	if a == nil {
+		return nil
+	}
+	return &daemonConsoleLinkIssuer{app: a}
+}
+
+func (d *daemonConsoleLinkIssuer) NeedsAsyncPrepare() bool {
+	if d == nil || d.app == nil {
+		return false
+	}
+	d.app.mu.Lock()
+	mode := d.app.externalAccessNetworkModeLocked()
+	svc := d.app.externalAccess
+	d.app.mu.Unlock()
+	if mode != "wan" || svc == nil {
+		return false
+	}
+	return !svc.Snapshot().Provider.Ready
+}
+
+func (d *daemonConsoleLinkIssuer) IssueConsoleLink(ctx context.Context, projectID string) (team.ConsoleLinkResult, error) {
+	if d == nil || d.app == nil {
+		return team.ConsoleLinkResult{}, externalaccess.ErrDisabled
+	}
+	d.app.mu.Lock()
+	mode := d.app.externalAccessNetworkModeLocked()
+	adminURL := d.app.admin.adminURL
+	localConsoleURL := strings.TrimSuffix(d.app.localAdminURLLocked(), "/admin/") + "/console/"
+	if trimmed := strings.TrimSpace(projectID); trimmed != "" {
+		localConsoleURL += "?project=" + url.QueryEscape(trimmed)
+	}
+	if mode == "local" {
+		d.app.mu.Unlock()
+		return team.ConsoleLinkResult{
+			URL:         localConsoleURL,
+			LocalOnly:   true,
+			NetworkMode: mode,
+		}, nil
+	}
+	svc, localListenerURL, err := d.app.ensureExternalAccessIssueTargetLocked()
+	d.app.mu.Unlock()
+	if err != nil {
+		return team.ConsoleLinkResult{}, err
+	}
+	issued, err := svc.IssueURL(ctx, consoleIssueRequest(adminURL, projectID), localListenerURL)
+	if err != nil {
+		return team.ConsoleLinkResult{}, err
+	}
+	return team.ConsoleLinkResult{
+		URL:         issued.ExternalURL,
+		ExpiresAt:   issued.ExpiresAt,
+		NetworkMode: mode,
+	}, nil
 }

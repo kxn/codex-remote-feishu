@@ -64,3 +64,11 @@ export function currentRouteIsSetup(pathname: string = window.location.pathname)
   const normalized = pathname.replace(/\/+$/, "");
   return normalized.endsWith("/setup");
 }
+
+export function currentRouteIsConsole(pathname: string = window.location.pathname): boolean {
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.appRoute === "console") {
+    return true;
+  }
+  const normalized = pathname.replace(/\/+$/, "");
+  return normalized.endsWith("/console");
+}

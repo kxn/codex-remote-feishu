@@ -169,6 +169,22 @@ func (s *Store) ListActiveRuns(ctx context.Context, projectID string) ([]AgentRu
 	return queryList(ctx, s, scanAgentRun, query, args...)
 }
 
+func (s *Store) ListProjectRuns(ctx context.Context, projectID string, limit int) ([]AgentRun, error) {
+	if limit <= 0 {
+		limit = 60
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	return queryList(ctx, s, scanAgentRun, `
+		SELECT `+agentRunSelectColumns+`
+		FROM agent_runs
+		WHERE project_id = ?
+		ORDER BY started_at DESC, rowid DESC
+		LIMIT ?
+	`, strings.TrimSpace(projectID), limit)
+}
+
 func scanAgentRun(r rowScanner) (AgentRun, error) {
 	var run AgentRun
 	var status, startedAt, endedAt string

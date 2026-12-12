@@ -163,6 +163,7 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	carrier.SetCoordinator(coord)
 	sideAskExec.coord = coord
 	ingress := team.NewGroupIngress(coord)
+	ingress.SetConsoleLinkIssuer(a.newTeamConsoleLinkIssuer())
 	if hasChatProvider {
 		ingress.SetMembershipChecker(feishuChatMembershipChecker{lookup: chatProvider.ProjectChatAPI})
 	}

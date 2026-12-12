@@ -270,6 +270,15 @@ func (s *Store) ListPendingDecisions(ctx context.Context, projectID string) ([]H
 	`, strings.TrimSpace(projectID), string(DecisionPending))
 }
 
+func (s *Store) ListDecisions(ctx context.Context, projectID string) ([]HumanDecision, error) {
+	return queryList(ctx, s, scanDecisionRow, `
+		SELECT `+decisionSelectColumns+`
+		FROM human_decisions
+		WHERE project_id = ?
+		ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'pending_leader' THEN 1 ELSE 2 END ASC, rowid DESC
+	`, strings.TrimSpace(projectID))
+}
+
 func (s *Store) ListPendingLeaderDecisions(ctx context.Context, projectID string) ([]HumanDecision, error) {
 	return queryList(ctx, s, scanDecisionRow, `
 		SELECT `+decisionSelectColumns+`

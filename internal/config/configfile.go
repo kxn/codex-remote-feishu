@@ -189,7 +189,7 @@ func DefaultAppConfig() AppConfig {
 			ListenPort:               9512,
 			NetworkMode:              "wan",
 			DefaultLinkTTLSeconds:    600,
-			DefaultSessionTTLSeconds: 1800,
+			DefaultSessionTTLSeconds: 7200,
 			Provider: ExternalAccessProviderSettings{
 				Kind:      "trycloudflare",
 				LazyStart: xutil.BoolPtr(true),

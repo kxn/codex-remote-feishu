@@ -212,6 +212,7 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/setup/autostart/disable", a.requireSetup(a.handleAutostartDisable))
 
 	mux.HandleFunc("GET /api/admin/bootstrap-state", a.requireAdmin(a.handleBootstrapState))
+	mux.HandleFunc("GET /api/admin/keepalive", a.requireAdmin(a.handleKeepalive))
 	mux.HandleFunc("GET /api/admin/onboarding/workflow", a.requireAdmin(a.handleOnboardingWorkflow))
 	mux.HandleFunc("GET /api/admin/desktop-session/status", a.requireAdmin(a.handleDesktopSessionStatus))
 	mux.HandleFunc("POST /api/admin/desktop-session/quit", a.requireAdmin(a.handleDesktopSessionQuit))
@@ -452,6 +453,14 @@ func (a *App) handleSetupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAdminAppShell(w)
+}
+
+func (a *App) handleKeepalive(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":  true,
+		"now": time.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 func (a *App) handleBootstrapState(w http.ResponseWriter, r *http.Request) {
