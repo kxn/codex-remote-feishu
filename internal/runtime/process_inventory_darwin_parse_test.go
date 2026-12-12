@@ -10,7 +10,11 @@ func TestSplitDarwinPSArgsHandlesSpacesAndSymlinks(t *testing.T) {
 
 	// 1. Executable path contains spaces (e.g. .app bundle).
 	appBin := `/Applications/Visual Studio Code.app/Contents/MacOS/Electron`
-	args := splitDarwinPSArgsWithStat(appBin, appBin, appBin, appBin+` --type=renderer --user-data-dir /tmp/dir`, nil)
+	pid, ppid, comm, ok := parseDarwinPSCommLine("   1234   99  " + appBin)
+	if !ok || pid != 1234 || ppid != 99 || comm != appBin {
+		t.Fatalf("invalid ps comm: %d %d %q", pid, ppid, comm)
+	}
+	args := splitDarwinPSArgs(comm, appBin, appBin, appBin+` --type=renderer --user-data-dir /tmp/dir`)
 	want := []string{appBin, `--type=renderer`, `--user-data-dir`, `/tmp/dir`}
 	if !slices.Equal(args, want) {
 		t.Fatalf("app space split = %#v, want %#v", args, want)

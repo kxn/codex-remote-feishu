@@ -812,7 +812,6 @@ func (s *Service) ApplyInstanceConnected(instanceID string) []eventcontract.Even
 			events = append(events, s.handleText(surface, replayAction)...)
 		}
 	}
-	events = append(events, s.reevaluateFollowSurfaces(instanceID)...)
 	return events
 }
 

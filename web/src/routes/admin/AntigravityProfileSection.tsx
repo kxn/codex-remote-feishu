@@ -245,7 +245,6 @@ export function AntigravityProfileSection(
     <>
       <ConfigSectionShell
         sectionTitle="Antigravity 模型配置"
-        sectionDescription="基于宿主机 agy 登录状态，为不同单聊或团队角色预设模型、思考强度与附加系统提示词"
         emptyLoadErrorTitle="当前还不能读取 Antigravity 模型配置"
         loadError={loadError}
         onReload={onReload}

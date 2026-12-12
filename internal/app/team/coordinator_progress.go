@@ -76,8 +76,8 @@ func (c *Coordinator) RecordRunBinding(ctx context.Context, runID, sessionID, tu
 	if saveSession && teamHomeDir != "" && standingDigest.FullHash != "" && strings.TrimSpace(sessionID) != "" {
 		CommitStandingPromptDigest(teamHomeDir, sessionID, standingDigest, now)
 	}
-	if boundTurn && c.steerSched != nil {
-		c.steerSched.flushHeldForStartup(run.ProjectID, run.RoleID, run.TaskID)
+	if boundTurn {
+		c.flushHeldSteers(run.ID)
 	}
 }
 
@@ -124,19 +124,13 @@ func (c *Coordinator) effectiveRunWatchInterval() time.Duration {
 func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 	now := c.cfg.Now().UTC()
 	var (
-		projectID       string
-		roleID          string
-		taskID          string
-		runCopy         AgentRun
-		startedAt       time.Time
-		lastEventAt     time.Time
-		compacting      bool
-		stalledWarn     bool
-		openToolsCount  int
-		lastSteerSentAt time.Time
-		steerConsumedAt time.Time
-		pendingSteerTxt string
-		steerRetryCount int
+		projectID      string
+		runCopy        AgentRun
+		startedAt      time.Time
+		lastEventAt    time.Time
+		compacting     bool
+		stalledWarn    bool
+		openToolsCount int
 	)
 
 	c.mu.Lock()
@@ -146,17 +140,11 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 	}
 	runCopy = handle.run
 	projectID = runCopy.ProjectID
-	roleID = runCopy.RoleID
-	taskID = runCopy.TaskID
 	startedAt = handle.startedAt
 	lastEventAt = handle.lastEventAt
 	compacting = handle.compacting
 	stalledWarn = handle.stalledWarn
 	openToolsCount = len(handle.openTools)
-	lastSteerSentAt = handle.lastSteerSentAt
-	steerConsumedAt = handle.steerConsumedAt
-	pendingSteerTxt = handle.pendingSteerText
-	steerRetryCount = handle.steerRetryCount
 	c.mu.Unlock()
 
 	if c.cfg.RunTimeout > 0 && !startedAt.IsZero() && now.Sub(startedAt) >= c.cfg.RunTimeout {
@@ -186,17 +174,8 @@ func (c *Coordinator) evaluateRunWatchTick(handle *activeRunHandle) bool {
 		}
 	}
 
-	if c.cfg.SteerConsumeTimeout > 0 && openToolsCount == 0 && !lastSteerSentAt.IsZero() && steerConsumedAt.Before(lastSteerSentAt) {
-		if now.Sub(lastSteerSentAt) >= c.cfg.SteerConsumeTimeout && steerRetryCount == 0 && strings.TrimSpace(pendingSteerTxt) != "" {
-			c.mu.Lock()
-			if handle != nil && !handle.stopped && !handle.finalized && handle.steerRetryCount == 0 {
-				handle.steerRetryCount = 1
-				handle.lastSteerSentAt = now
-			}
-			c.mu.Unlock()
-			_, _ = c.dispatchSteerNow(context.Background(), projectID, roleID, taskID, pendingSteerTxt)
-			c.NotifyStatusCard(projectID, false)
-		}
+	if c.cfg.SteerConsumeTimeout > 0 && openToolsCount == 0 {
+		c.retryPendingSteers(runCopy.ID, now)
 	}
 	return false
 }

@@ -996,7 +996,7 @@ describe("TeamSection", () => {
 
     // 3. Legacy saved role with uninstalled backend displays warning banner & disabled option
     expect(
-      screen.getByText(/当前角色配置的对话后端「Claude Code」在节点「Windows 构建机」上未安装/),
+      await screen.findByText(/当前角色配置的对话后端「Claude Code」在节点「Windows 构建机」上未安装/),
     ).toBeInTheDocument();
     const disabledClaudeOpt = screen.getByRole("option", {
       name: "Claude Code（该节点未安装）",

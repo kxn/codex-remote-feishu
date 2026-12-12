@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -19,8 +20,20 @@ var (
 
 const preRegisterWaitTimeout = 250 * time.Millisecond
 
+// CompatibilityReason is kept local to the Hub for presentation. Wire clients
+// continue receiving the existing human-readable reason and status.
+type CompatibilityReason string
+
+const (
+	ProtocolTooOld  CompatibilityReason = "protocol_too_old"
+	ProtocolDiffers CompatibilityReason = "protocol_differs"
+	VersionDiffers  CompatibilityReason = "version_differs"
+	BuildDiffers    CompatibilityReason = "build_differs"
+)
+
 // NodeCompatibilityReport describes a node's compatibility relative to the Hub.
 type NodeCompatibilityReport struct {
+	ReasonCode             CompatibilityReason          `json:"-"`
 	NodeID                 string                       `json:"node_id"`
 	Status                 team.NodeCompatibilityStatus `json:"status"`
 	MaintenanceUpgradeOnly bool                         `json:"maintenance_upgrade_only,omitempty"`
@@ -49,61 +62,6 @@ func methodRequiresCompatibility(method string) bool {
 	}
 }
 
-// EvaluateNodeCompatibility evaluates Hub-vs-Node protocol and version status.
-func EvaluateNodeCompatibility(hubVersion, hubBuildFP string, nodeProto int, nodeVersion, nodeBuildFP string) NodeCompatibilityReport {
-	hubVerTrim := strings.TrimSpace(hubVersion)
-	nodeVerTrim := strings.TrimSpace(nodeVersion)
-	hubFPTrim := strings.TrimSpace(hubBuildFP)
-	nodeFPTrim := strings.TrimSpace(nodeBuildFP)
-
-	report := NodeCompatibilityReport{
-		Status:               team.NodeCompatibilityCompatible,
-		ProtocolVersion:      nodeProto,
-		MinProtocolVersion:   MinCompatibleProtocolVersion,
-		NodeVersion:          nodeVerTrim,
-		HubVersion:           hubVerTrim,
-		NodeBuildFingerprint: nodeFPTrim,
-		HubBuildFingerprint:  hubFPTrim,
-	}
-
-	if nodeProto < MinCompatibleProtocolVersion {
-		report.Status = team.NodeCompatibilityIncompatible
-		report.MaintenanceUpgradeOnly = true
-		report.Reason = fmt.Sprintf(
-			"node protocol v%d is below minimum v%d (maintenance upgrade only)",
-			nodeProto,
-			MinCompatibleProtocolVersion,
-		)
-		return report
-	}
-
-	normHub := normalizeCompatVersion(hubVerTrim)
-	normNode := normalizeCompatVersion(nodeVerTrim)
-	if normHub != "" && normNode != normHub {
-		report.Status = team.NodeCompatibilityUpdateRecommended
-		report.Reason = fmt.Sprintf(
-			"node version %s differs from hub version %s",
-			nonEmptyVersionLabel(nodeVerTrim),
-			hubVerTrim,
-		)
-		return report
-	}
-
-	if hubFPTrim != "" && nodeFPTrim != "" && hubFPTrim != nodeFPTrim {
-		report.Status = team.NodeCompatibilityUpdateRecommended
-		report.Reason = "node build fingerprint differs from hub"
-		return report
-	}
-
-	if nodeProto != ProtocolVersion {
-		report.Status = team.NodeCompatibilityUpdateRecommended
-		report.Reason = fmt.Sprintf("node protocol v%d differs from hub protocol v%d", nodeProto, ProtocolVersion)
-		return report
-	}
-
-	return report
-}
-
 // ComputeNodeCompatibility computes a compatibility report for a stored NodeRecord.
 func ComputeNodeCompatibility(hubVersion, hubBuildFP string, node team.NodeRecord) NodeCompatibilityReport {
 	nodeID := team.NormalizeNodeID(node.ID)
@@ -117,8 +75,67 @@ func ComputeNodeCompatibility(hubVersion, hubBuildFP string, node team.NodeRecor
 			HubVersion:         strings.TrimSpace(hubVersion),
 		}
 	}
-	report := EvaluateNodeCompatibility(hubVersion, hubBuildFP, node.ProtocolVersion, node.AgentVersion, node.BuildFingerprint)
-	report.NodeID = nodeID
+	nodeProto := node.ProtocolVersion
+	if nodeProto <= 0 {
+		nodeProto = 1
+	}
+	hubVerTrim := strings.TrimSpace(hubVersion)
+	nodeVerTrim := strings.TrimSpace(node.AgentVersion)
+	hubFPTrim := strings.TrimSpace(hubBuildFP)
+	nodeFPTrim := strings.TrimSpace(node.BuildFingerprint)
+
+	report := NodeCompatibilityReport{
+		NodeID:               nodeID,
+		Status:               team.NodeCompatibilityCompatible,
+		ProtocolVersion:      nodeProto,
+		MinProtocolVersion:   MinCompatibleProtocolVersion,
+		NodeVersion:          nodeVerTrim,
+		HubVersion:           hubVerTrim,
+		NodeBuildFingerprint: nodeFPTrim,
+		HubBuildFingerprint:  hubFPTrim,
+	}
+
+	if nodeProto < MinCompatibleProtocolVersion {
+		report.Status = team.NodeCompatibilityIncompatible
+		report.ReasonCode = ProtocolTooOld
+		report.MaintenanceUpgradeOnly = true
+		report.Reason = fmt.Sprintf(
+			"node protocol v%d is below minimum v%d (maintenance upgrade only)",
+			nodeProto,
+			MinCompatibleProtocolVersion,
+		)
+		return report
+	}
+
+	normHub := normalizeCompatVersion(hubVerTrim)
+	normNode := normalizeCompatVersion(nodeVerTrim)
+	if normHub != "" && normNode != normHub {
+		report.Status = team.NodeCompatibilityUpdateRecommended
+		report.ReasonCode = VersionDiffers
+		report.Reason = fmt.Sprintf(
+			"node version %s differs from hub version %s",
+			nonEmptyVersionLabel(nodeVerTrim),
+			hubVerTrim,
+		)
+		return report
+	}
+
+	// Binaries for different targets necessarily have different fingerprints.
+	if strings.EqualFold(strings.TrimSpace(node.OS), runtime.GOOS) && strings.EqualFold(strings.TrimSpace(node.Arch), runtime.GOARCH) &&
+		hubFPTrim != "" && nodeFPTrim != "" && !strings.EqualFold(hubFPTrim, nodeFPTrim) {
+		report.Status = team.NodeCompatibilityUpdateRecommended
+		report.ReasonCode = BuildDiffers
+		report.Reason = "node build fingerprint differs from hub"
+		return report
+	}
+
+	if nodeProto != ProtocolVersion {
+		report.Status = team.NodeCompatibilityUpdateRecommended
+		report.ReasonCode = ProtocolDiffers
+		report.Reason = fmt.Sprintf("node protocol v%d differs from hub protocol v%d", nodeProto, ProtocolVersion)
+		return report
+	}
+
 	return report
 }
 
@@ -176,9 +193,7 @@ func (r *Registry) compatibilityForContext(ctx context.Context, nodeID string) N
 	r.mu.RUnlock()
 
 	if hasMeta && meta.protocolVersion > 0 {
-		report := EvaluateNodeCompatibility(hubVer, hubFP, meta.protocolVersion, meta.agentVersion, meta.buildFingerprint)
-		report.NodeID = normalized
-		return report
+		return ComputeNodeCompatibility(hubVer, hubFP, meta.nodeRecord(normalized))
 	}
 
 	if store != nil {

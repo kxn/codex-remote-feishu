@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -594,25 +593,6 @@ func discoverCodexProfilesSafe() ([]string, map[string]string) {
 	}
 	sort.Strings(names)
 	return names, models
-}
-
-func discoverJSONProfileKeysOnly(path string) []string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil || len(obj) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(obj))
-	for k := range obj {
-		if trimmed := strings.TrimSpace(k); trimmed != "" {
-			names = append(names, trimmed)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 func RunDoctor(ctx context.Context, cfg NodeConfig, agentVersion string) team.NodeDoctorReport {

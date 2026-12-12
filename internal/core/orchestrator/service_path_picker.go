@@ -565,10 +565,6 @@ func (s *Service) confirmedPathPickerSelectionForRecord(record *activePathPicker
 	return resolved.path, nil
 }
 
-func confirmedPathPickerSelection(record *activePathPickerRecord) (string, error) {
-	return (&Service{}).confirmedPathPickerSelectionForRecord(record)
-}
-
 func currentSelectedPath(record *activePathPickerRecord) string {
 	if record == nil {
 		return ""
@@ -665,11 +661,6 @@ func (s *Service) RecordPathPickerMessage(surfaceID, pickerID, messageID string)
 
 func (s *Service) canConfirmPathPickerForRecord(record *activePathPickerRecord) bool {
 	_, err := s.confirmedPathPickerSelectionForRecord(record)
-	return err == nil
-}
-
-func canConfirmPathPicker(record *activePathPickerRecord) bool {
-	_, err := confirmedPathPickerSelection(record)
 	return err == nil
 }
 

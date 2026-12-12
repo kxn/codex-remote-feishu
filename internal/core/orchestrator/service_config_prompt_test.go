@@ -1252,7 +1252,7 @@ func TestUseThreadDiscardsStagedImagesOnRouteChange(t *testing.T) {
 	}
 }
 
-func TestFollowLocalDiscardsStagedImagesOnRouteModeChange(t *testing.T) {
+func TestRetiredFollowPreservesStagedImagesAndRoute(t *testing.T) {
 	now := time.Date(2026, 4, 6, 9, 50, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -1288,7 +1288,7 @@ func TestFollowLocalDiscardsStagedImagesOnRouteModeChange(t *testing.T) {
 	}
 }
 
-func TestFollowLocalBlockedByPendingRequest(t *testing.T) {
+func TestRetiredFollowPreservesRouteDuringPendingRequest(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -1325,7 +1325,7 @@ func TestFollowLocalBlockedByPendingRequest(t *testing.T) {
 	}
 }
 
-func TestFollowLocalBlockedByRequestCapture(t *testing.T) {
+func TestRetiredFollowPreservesRouteDuringRequestCapture(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 5, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -1362,7 +1362,7 @@ func TestFollowLocalBlockedByRequestCapture(t *testing.T) {
 	}
 }
 
-func TestFollowLocalManualPickBlockedByPendingRequest(t *testing.T) {
+func TestRetiredFollowPreservesSelectionDuringPendingRequest(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 7, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -1396,7 +1396,7 @@ func TestFollowLocalManualPickBlockedByPendingRequest(t *testing.T) {
 	}
 }
 
-func TestFollowLocalManualPickBlockedByRequestCapture(t *testing.T) {
+func TestRetiredFollowPreservesSelectionDuringRequestCapture(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 8, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -1430,7 +1430,7 @@ func TestFollowLocalManualPickBlockedByRequestCapture(t *testing.T) {
 	}
 }
 
-func TestFollowLocalNormalModeShowsMigrationNotice(t *testing.T) {
+func TestRetiredFollowPreservesUnboundWorkspace(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 7, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	svc.UpsertInstance(&state.InstanceRecord{

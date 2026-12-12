@@ -15,7 +15,6 @@ func (s *Service) threadFocusEvents(instanceID, threadID string) []eventcontract
 	for _, surface := range s.findAttachedSurfaces(instanceID) {
 		events = append(events, s.maybeRequestThreadRefresh(surface, inst, threadID)...)
 	}
-	events = append(events, s.reevaluateFollowSurfaces(instanceID)...)
 	return events
 }
 

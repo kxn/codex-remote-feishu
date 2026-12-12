@@ -98,10 +98,6 @@ func (s *Service) presentThreadSelectionModeAtCursorWithAction(surface *state.Su
 	})}
 }
 
-func (s *Service) buildThreadSelectionModel(surface *state.SurfaceConsoleRecord, mode threadSelectionDisplayMode, page int) (*control.FeishuThreadSelectionView, []eventcontract.Event) {
-	return s.buildThreadSelectionModelAtCursor(surface, mode, page, 0)
-}
-
 func (s *Service) buildThreadSelectionModelAtCursor(surface *state.SurfaceConsoleRecord, mode threadSelectionDisplayMode, page, cursor int) (*control.FeishuThreadSelectionView, []eventcontract.Event) {
 	_ = cursor
 	model := &control.FeishuThreadSelectionView{}
@@ -303,15 +299,12 @@ func (s *Service) vscodeInstanceSurfaceStatus(surface *state.SurfaceConsoleRecor
 		return ""
 	}
 	if strings.TrimSpace(surface.SelectedThreadID) != "" {
-		if surface.RouteMode == state.RouteModeFollowLocal {
-			return "当前跟随中"
-		}
 		return "已接管"
 	}
 	if instanceHasObservedFocus(inst) {
-		return "当前焦点可跟随"
+		return "已检测到当前焦点"
 	}
-	return "等待 VS Code 焦点"
+	return "未选择会话"
 }
 
 func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt SurfaceResumeAttempt, allowMissingTargetFailure bool) ([]eventcontract.Event, SurfaceResumeResult) {

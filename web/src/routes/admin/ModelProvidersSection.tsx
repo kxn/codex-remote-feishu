@@ -316,7 +316,6 @@ export function ModelProvidersSection(props: ModelProvidersSectionProps) {
     <>
       <ConfigSectionShell
         sectionTitle="模型提供方"
-        sectionDescription="集中管理外部协议端点、API Key 与候选模型，供各对话后端与视觉辅助复用"
         emptyLoadErrorTitle="当前还不能读取模型提供方"
         loadError={loadError}
         onReload={onReload}

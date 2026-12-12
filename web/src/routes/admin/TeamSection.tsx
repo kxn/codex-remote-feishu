@@ -807,7 +807,6 @@ export function TeamSection(props: TeamSectionProps) {
             newItemID={newRoleItemID}
             newItemSummary="添加新的团队成员并绑定飞书机器人"
             newItemTitle="新增 AI 同事"
-            sectionDescription="配置参与飞书群协作的 AI 同事角色"
             sectionTitle="AI 同事"
             onItemSelect={handleItemSelect}
             onReload={loadOverview}

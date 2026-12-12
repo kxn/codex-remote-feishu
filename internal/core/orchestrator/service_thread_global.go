@@ -593,9 +593,6 @@ func workspaceAffinityScore(root, cwd string) int {
 }
 
 func (s *Service) resolveThreadTargetWithScope(surface *state.SurfaceConsoleRecord, threadID string, allowCrossWorkspace bool) resolvedThreadTarget {
-	if s.surfaceIsVSCode(surface) {
-		return s.resolveAttachedVSCodeThreadTarget(surface, threadID)
-	}
 	view := s.mergedThreadView(surface, threadID)
 	if view == nil {
 		return resolvedThreadTarget{
@@ -608,35 +605,6 @@ func (s *Service) resolveThreadTargetWithScope(surface *state.SurfaceConsoleReco
 		return s.threadOutsideCurrentWorkspaceTarget(surface)
 	}
 	return s.resolveThreadTargetFromView(surface, view)
-}
-
-func (s *Service) resolveAttachedVSCodeThreadTarget(surface *state.SurfaceConsoleRecord, threadID string) resolvedThreadTarget {
-	if surface == nil || strings.TrimSpace(surface.AttachedInstanceID) == "" {
-		return resolvedThreadTarget{
-			Mode:       threadAttachUnavailable,
-			NoticeCode: "not_attached_vscode",
-			NoticeText: "vscode 模式下请先 /list 选择一个 VS Code 实例，再使用 /use 或 /useall。",
-		}
-	}
-	if view := s.currentInstanceThreadView(surface, threadID); view != nil {
-		return resolvedThreadTarget{
-			Mode:     threadAttachCurrentVisible,
-			View:     view,
-			Instance: view.Inst,
-		}
-	}
-	if s.mergedThreadView(surface, threadID) != nil {
-		return resolvedThreadTarget{
-			Mode:       threadAttachUnavailable,
-			NoticeCode: "thread_outside_instance",
-			NoticeText: "vscode 模式下只能选择当前接管实例的已知会话；如需其他实例，请先 /list 切换。",
-		}
-	}
-	return resolvedThreadTarget{
-		Mode:       threadAttachUnavailable,
-		NoticeCode: "thread_not_found",
-		NoticeText: "目标会话不存在或当前实例尚未观测到它。",
-	}
 }
 
 func (s *Service) resolveThreadTargetFromView(surface *state.SurfaceConsoleRecord, view *mergedThreadView) resolvedThreadTarget {

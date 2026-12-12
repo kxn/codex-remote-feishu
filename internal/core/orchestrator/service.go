@@ -751,7 +751,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			s.touchThread(thread)
 		}
 		events := append(preface, s.pauseForLocal(instanceID)...)
-		return s.filterEventsForSurfaceVisibility(append(events, s.reevaluateFollowSurfaces(instanceID)...))
+		return s.filterEventsForSurfaceVisibility(events)
 	case agentproto.EventThreadTokenUsageUpdated:
 		return s.filterEventsForSurfaceVisibility(append(preface, s.progress.applyThreadTokenUsageUpdate(instanceID, event)...))
 	case agentproto.EventTurnModelRerouted:
@@ -811,7 +811,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			}
 			events := append(preface, s.pauseForLocal(instanceID)...)
 			events = append(events, compactEvents...)
-			return s.filterEventsForSurfaceVisibility(append(events, s.reevaluateFollowSurfaces(instanceID)...))
+			return s.filterEventsForSurfaceVisibility(events)
 		}
 		events := append(preface, compactEvents...)
 		events = append(events, s.markRemoteTurnRunning(instanceID, event)...)

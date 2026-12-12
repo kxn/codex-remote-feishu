@@ -97,15 +97,8 @@ func TeamLogicalBranch(branch string) string {
 	return branch
 }
 
-// ReconcileTeamSource archives refs from unrelated sources instead of merging
-// projects or leaving old role refs ahead of the new authoritative base.
-// Archive refs remain in refs/team/archive for existing teamctl git sync clients.
-func ReconcileTeamSource(ctx context.Context, repo, previousBase string) error {
-	unlock := LockRepository(repo)
-	defer unlock()
-	return reconcileTeamSource(ctx, repo, previousBase)
-}
-
+// reconcileTeamSource archives refs from unrelated sources without merging
+// projects. Callers must hold the repository lock.
 func reconcileTeamSource(ctx context.Context, repo, previousBase string) error {
 	base := TeamBaseCommit(ctx, repo)
 	if base == "" {

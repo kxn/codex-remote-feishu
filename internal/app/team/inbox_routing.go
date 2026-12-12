@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+// A workroom is a conversation context. Only its active owner can use
+// that task's execution slot. Other participants must get a separate wake,
+// even when they happen to have exactly one unrelated task running.
+func resolveMessageDelivery(ctx context.Context, store *Store, projectID, roleID, topicTaskID string) (taskID string, canSteer bool) {
+	taskID = resolveInboxTaskBinding(ctx, store, projectID, roleID, topicTaskID)
+	return taskID, strings.TrimSpace(topicTaskID) == "" || taskID != ""
+}
+
 // resolveInboxTaskBinding returns candidateTaskID only when the task exists in
 // projectID, is actively owned by targetRoleID, and is neither waiting_human
 // nor terminal. Otherwise it returns "" so ClaimNextInbox will not silently

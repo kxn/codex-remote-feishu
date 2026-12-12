@@ -187,10 +187,6 @@ func (c *Coordinator) RecordRunEvent(runID, itemID, itemKind string, started, co
 	}
 }
 
-func (c *Coordinator) TrySteerActiveRole(ctx context.Context, projectID, roleID, content string) bool {
-	return c.TrySteerActiveRoleForTask(ctx, projectID, roleID, "", content)
-}
-
 func (c *Coordinator) NotifySendIntent(ctx context.Context, runID, preview string) {
 	if c == nil || c.sendIntents == nil || strings.TrimSpace(runID) == "" {
 		return

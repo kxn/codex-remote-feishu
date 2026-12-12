@@ -705,6 +705,21 @@ func (s *Store) RecoverOnStartup(ctx context.Context, now time.Time) (RecoveryRe
 	nowStr := formatTime(now)
 	var rep RecoveryReport
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		// Older gateways inherited the workroom owner's task when @-mentioning
+		// a different role. Repair only verified Feishu replies before terminal
+		// task cleanup, retaining the original envelope, status and dedup key.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE inbox_messages AS im SET task_id = ''
+			WHERE im.status IN (?, ?) AND im.task_id != '' AND im.dedup_key LIKE 'feishu:%'
+			AND im.source_msg_id != '' AND EXISTS (
+				SELECT 1 FROM tasks t JOIN messages m ON m.task_id = t.id AND m.project_id = t.project_id
+				WHERE t.id = im.task_id AND t.project_id = im.project_id AND t.owner_role_id != im.target_role_id
+				AND m.sender_type = 'human' AND m.feishu_msg_id = im.source_msg_id
+			)
+		`, string(InboxPending), string(InboxClaimed)); err != nil {
+			return err
+		}
+
 		if res, err := tx.ExecContext(ctx, `
 			UPDATE tasks SET status = ?, updated_at = ?
 			WHERE status = ? AND (

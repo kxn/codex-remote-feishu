@@ -52,11 +52,11 @@ func TestPromptIsolationHidesMainRepoFromNonLeaderWorkers(t *testing.T) {
 	task := &Task{ID: "task-1", TaskNumber: 1, Title: "前端页面", Status: TaskRunning}
 	msg := InboxMessage{ID: "in-1", ProjectID: proj.ID, TargetRoleID: designer.ID, Content: "请实现 web/index.html"}
 
-	leadStanding, _ := BuildStableStandingPromptForRoleKit(proj, lead, nil, nil, "", "")
+	leadStanding := BuildStandingPromptDigest(proj, lead, nil, nil, "", "").FullPrompt
 	if !strings.Contains(leadStanding, mainRepo) {
 		t.Fatalf("expected leader standing prompt to retain main workspace root, got:\n%s", leadStanding)
 	}
-	workerStanding, _ := BuildStableStandingPromptForRoleKit(proj, designer, nil, nil, "", "")
+	workerStanding := BuildStandingPromptDigest(proj, designer, nil, nil, "", "").FullPrompt
 	if strings.Contains(workerStanding, mainRepo) {
 		t.Fatalf("expected non-leader standing prompt NOT to leak main workspace root %q, got:\n%s", mainRepo, workerStanding)
 	}

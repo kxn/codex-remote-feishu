@@ -443,10 +443,6 @@ func stripCommandPrefix(raw, cmd string, inbound ...*control.ActionInboundMeta) 
 	return ""
 }
 
-func stripLeadingMentionLabels(text string) string {
-	return stripLeadingMentionLabelsForAction(text, nil)
-}
-
 func (g *GroupIngress) claimControlCommand(chatID, msgID string) bool {
 	msgID = strings.TrimSpace(msgID)
 	if msgID == "" {
@@ -687,69 +683,43 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		return
 	}
 
-	targetRoleID, taskID, ok := g.resolveMessageTarget(ctx, project, action)
+	targetRoleID, topicTaskID, ok := g.resolveMessageTarget(ctx, project, action)
 
 	msgID := strings.TrimSpace(action.MessageID)
 	if msgID == "" {
 		msgID = NewID("inmsg")
 	}
-	savedMsg, _ := recordInboundFeishuMessage(ctx, g.store, project, action, msgID, content, attachmentsJSON, taskID)
+	savedMsg, _ := recordInboundFeishuMessage(ctx, g.store, project, action, msgID, content, attachmentsJSON, topicTaskID)
 	if !ok || strings.TrimSpace(targetRoleID) == "" {
 		return
 	}
+	// Keep the workroom in the message envelope even when the recipient is only advising.
+	taskID, canSteer := resolveMessageDelivery(ctx, g.store, project.ID, targetRoleID, topicTaskID)
 	inboxContent := content
 	if savedMsg.ID != "" {
 		inboxContent = FormatMessageEnvelope(savedMsg)
 	}
-	if project.Status == ProjectPaused {
-		dedupKey := fmt.Sprintf("feishu:%s:%s:%s", chatID, msgID, targetRoleID)
-		_, inserted, err := g.store.EnqueueInbox(ctx, InboxMessage{
-			DedupKey:        dedupKey,
-			ProjectID:       project.ID,
-			TaskID:          taskID,
-			TargetRoleID:    targetRoleID,
-			FromActor:       userActorLabel(action.ActorUserID),
-			SourceMsgID:     msgID,
-			Content:         inboxContent,
-			AttachmentsJSON: attachmentsJSON,
-		})
-		if err == nil && inserted {
-			replyGW := strings.TrimSpace(action.GatewayID)
-			if replyGW == "" {
-				replyGW = g.PrimaryGatewayForChat(chatID)
-			}
-			g.enqueueTextNotice(ctx, replyGW, chatID, msgID,
-				"⏸ 当前项目已暂停，你的消息已暂存，发送 `/resume` 后团队会立即继续处理。")
-		}
-		return
+	mentioned := action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0
+	if project.Status != ProjectPaused {
+		g.coord.ClearRolePark(project.ID, targetRoleID)
 	}
-	g.coord.ClearRolePark(project.ID, targetRoleID)
-	if action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 {
-		if cands, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
-			hasActive := false
-			for _, run := range cands {
-				if run.RoleID == targetRoleID {
-					hasActive = true
-					break
+	if project.Status != ProjectPaused && mentioned && canSteer {
+		if scope, delivered := g.coord.steerMessage(ctx, project.ID, targetRoleID, taskID, inboxContent); delivered {
+			if savedMsg.ID != "" && savedMsg.Seq > 0 {
+				if g.coord.Ledger() != nil {
+					g.coord.Ledger().RecordSeenForScope(project.ID, targetRoleID, scope, savedMsg.Target, savedMsg.Seq)
 				}
+				_ = g.store.AdvanceReadCursor(ctx, project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq, savedMsg.ID)
 			}
-			if hasActive && g.coord.TrySteerActiveRoleForTask(ctx, project.ID, targetRoleID, taskID, inboxContent) {
-				if savedMsg.ID != "" && savedMsg.Seq > 0 {
-					if g.coord.Ledger() != nil {
-						g.coord.Ledger().RecordSeen(project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq)
-					}
-					_ = g.store.AdvanceReadCursor(ctx, project.ID, targetRoleID, savedMsg.Target, savedMsg.Seq, savedMsg.ID)
+			if strings.TrimSpace(action.GatewayID) != "" {
+				roleName := targetRoleID
+				if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
+					roleName = role.Name
 				}
-				if strings.TrimSpace(action.GatewayID) != "" {
-					roleName := targetRoleID
-					if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
-						roleName = role.Name
-					}
-					g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
-						fmt.Sprintf("📨 已实时将你的补充信息并入 %s 的当前执行轮次。", roleName))
-				}
-				return
+				g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
+					fmt.Sprintf("📨 已实时将你的补充信息并入 %s 的当前执行轮次。", roleName))
 			}
+			return
 		}
 	}
 	dedupKey := fmt.Sprintf("feishu:%s:%s:%s", chatID, msgID, targetRoleID)
@@ -763,43 +733,46 @@ func (g *GroupIngress) handleGroupMessage(ctx context.Context, action control.Ac
 		Content:         inboxContent,
 		AttachmentsJSON: attachmentsJSON,
 	})
-	if err != nil {
+	if err != nil || !inserted {
 		return
 	}
-	if inserted {
-		if action.Inbound != nil && len(action.Inbound.MentionedOpenIDs) > 0 && strings.TrimSpace(action.GatewayID) != "" {
-			if runs, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
-				for _, run := range runs {
-					if run.RoleID == targetRoleID {
-						roleName := targetRoleID
-						if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
-							roleName = role.Name
-						}
-						g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
-							fmt.Sprintf("⏳ %s 正在执行当前任务，你的消息已入队，本轮完成后会立即处理（如需只读快查可用 `/ask`）。", roleName))
-						break
+	if project.Status == ProjectPaused {
+		replyGW := strings.TrimSpace(action.GatewayID)
+		if replyGW == "" {
+			replyGW = g.PrimaryGatewayForChat(chatID)
+		}
+		g.enqueueTextNotice(ctx, replyGW, chatID, msgID,
+			"⏸ 当前项目已暂停，你的消息已暂存，发送 `/resume` 后团队会立即继续处理。")
+		return
+	}
+	if mentioned && strings.TrimSpace(action.GatewayID) != "" {
+		if runs, rErr := g.store.ListActiveRuns(ctx, project.ID); rErr == nil {
+			for _, run := range runs {
+				if run.RoleID == targetRoleID {
+					roleName := targetRoleID
+					if role, roleErr := g.store.GetRole(ctx, targetRoleID); roleErr == nil && strings.TrimSpace(role.Name) != "" {
+						roleName = role.Name
 					}
+					g.enqueueTextNotice(ctx, action.GatewayID, chatID, msgID,
+						fmt.Sprintf("⏳ %s 正在执行当前任务，你的消息已入队，本轮完成后会立即处理（如需只读快查可用 `/ask`）。", roleName))
+					break
 				}
 			}
 		}
-		g.coord.Wake()
 	}
+	g.coord.Wake()
 }
 
 func (g *GroupIngress) resolveMessageTarget(ctx context.Context, project Project, action control.Action) (roleID string, taskID string, ok bool) {
 	// Check workroom anchor card or source-thread affinity first.
 	for _, msgID := range candidateReplyMessageIDs(action) {
 		if task, err := g.store.FindTaskByWorkroomCardMsgID(ctx, project.ID, msgID); err == nil {
-			if !IsTerminalTaskStatus(task.Status) && task.Status != TaskWaitingHuman {
-				taskID = task.ID
-			}
+			taskID = task.ID
 			roleID = task.OwnerRoleID
 			break
 		}
 		if task, err := g.store.FindTaskByThreadRoot(ctx, project.ID, msgID); err == nil {
-			if !IsTerminalTaskStatus(task.Status) && task.Status != TaskWaitingHuman {
-				taskID = task.ID
-			}
+			taskID = task.ID
 			roleID = task.OwnerRoleID
 			break
 		}

@@ -671,6 +671,19 @@ func TestAdminFeishuAppSingleChatConfigLocalAndRemoteLocalProfileModelCards(t *t
 		t.Fatalf("expected non-empty reasoning note for explicit desired on non-reasoning model, got %+v", resp2.Config)
 	}
 
+	// A named profile missing from the node's report must not replace the working config.
+	rec = doSingleChatSettingsMuxRequest(t, mux, http.MethodPut, "/api/admin/feishu/apps/bot-cards/single-chat-config", `{
+       "nodeId":"edge-node","backend":"deepseek","remoteModelSource":"node_local","remoteLocalProfileName":"missing"
+    }`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "node_profile_unavailable") {
+		t.Fatalf("expected unavailable profile rejection, got %d: %s", rec.Code, rec.Body.String())
+	}
+	saved := doSingleChatSettingsMuxRequest(t, mux, http.MethodGet, "/api/admin/feishu/apps/bot-cards/single-chat-config", "")
+	var snapshot adminFeishuAppSingleChatConfigResponse
+	if saved.Code != http.StatusOK || json.NewDecoder(saved.Body).Decode(&snapshot) != nil || snapshot.Config.NodeID != team.LocalNodeID || snapshot.Config.DeepSeekProfileID != "ds-non-reasoning" {
+		t.Fatalf("rejection affected existing configuration: %+v", snapshot.Config)
+	}
+
 	// 3. Switch to remote node_local profile ("fast-ds" -> deepseek-v4-flash [low, high, max]) + clear desiredReasoningEffort so global "medium" applies -> maps to "low" with note
 	rec = doSingleChatSettingsMuxRequest(t, mux, http.MethodPut, "/api/admin/feishu/apps/bot-cards/single-chat-config", `{
 		"nodeId": "edge-node",

@@ -422,17 +422,6 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 		}, now)
 	}
 	modelSource := team.NormalizeModelSource(command.RemoteModelSource)
-	if modelSource == team.ModelSourceHubDispatch && backend == agentproto.BackendAntigravity {
-		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfo{
-			Code:             "ERR_OAUTH_DISPATCH_FORBIDDEN",
-			Layer:            "daemon",
-			Stage:            "headless_start",
-			Operation:        "start_headless",
-			Message:          "Antigravity 禁止跨节点下发 Hub OAuth 凭据，仅支持节点本地账号（node_local）。",
-			SurfaceSessionID: command.SurfaceSessionID,
-			ThreadID:         command.ThreadID,
-		}, now)
-	}
 	launchAuthorization := a.captureHeadlessLaunchAuthorizationLocked(command)
 	if !a.headlessLaunchStillAuthorizedLocked(launchAuthorization) {
 		return nil
@@ -451,6 +440,19 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 		if workDir == "" {
 			workDir = strings.TrimSpace(info.DefaultWorkspaceRoot)
 		}
+	}
+
+	selection := nodeInfo.ModelSelection(modelSource, command.RemoteLocalProfileName, command.RemoteHubProviderID, daemonNodeCatalogProvider{app: a}.HubProvider)
+	if code, msg := selection.Validate(backend); code != "" {
+		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfo{
+			Code:             code,
+			Layer:            "daemon",
+			Stage:            "headless_start",
+			Operation:        "start_headless",
+			Message:          msg,
+			SurfaceSessionID: command.SurfaceSessionID,
+			ThreadID:         command.ThreadID,
+		}, now)
 	}
 
 	planModeStr := ""
@@ -480,13 +482,16 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 		WorkDir:          workDir,
 		ThreadID:         strings.TrimSpace(command.ThreadID),
 		ModelSource:      modelSource,
-		LocalProfileName: strings.TrimSpace(command.RemoteLocalProfileName),
 		AccessMode:       strings.TrimSpace(command.EffectiveAccessMode),
 		ReasoningEffort:  strings.TrimSpace(command.EffectiveReasoningEffort),
-		Model:            strings.TrimSpace(command.RemoteHubModel),
 		PlanMode:         planModeStr,
 	}
 
+	if modelSource == team.ModelSourceHubDispatch {
+		req.Model = strings.TrimSpace(command.RemoteHubModel)
+	} else {
+		req.LocalProfileName = strings.TrimSpace(command.RemoteLocalProfileName)
+	}
 	log.Printf(
 		"remote single-chat start requested: node=%s surface=%s instance=%s backend=%s thread=%s workdir=%s",
 		normNodeID,

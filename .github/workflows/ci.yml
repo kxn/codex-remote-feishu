@@ -51,6 +51,9 @@ jobs:
       - name: Check public docs for machine-local paths
         run: bash scripts/check/no-local-paths.sh
 
+      - name: Check documentation index and state machine links
+        run: python3 scripts/check/state-machine-links.py
+
       - name: Check legacy names are gone
         run: bash scripts/check/no-legacy-names.sh
 
@@ -80,6 +83,15 @@ jobs:
 
       - name: Check shim dependency cache
         run: bash scripts/check/shim-embed-cache-selftest.sh
+
+      - name: Check unused Go declarations and cross-platform reachability
+        run: |
+          export GOBIN="${RUNNER_TEMP}/go-checks"
+          export PATH="${GOBIN}:${PATH}"
+          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+          go install golang.org/x/tools/cmd/deadcode@v0.35.0
+          staticcheck -checks U1000 ./...
+          python3 scripts/check/go-reachability.py
 
       - name: Test web
         working-directory: web

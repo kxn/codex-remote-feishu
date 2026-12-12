@@ -461,7 +461,7 @@ func TestBuildThreadSelectionModelKeepsAllWorkspaceGroupsForProjection(t *testin
 		ChatID:           "chat-1",
 		ActorUserID:      "user-1",
 	})
-	model, events := svc.buildThreadSelectionModel(surface, threadSelectionDisplayAll, 1)
+	model, events := svc.buildThreadSelectionModelAtCursor(surface, threadSelectionDisplayAll, 1, 0)
 	if len(events) != 0 || model == nil {
 		t.Fatalf("expected thread selection model, got model=%#v events=%#v", model, events)
 	}
@@ -777,7 +777,7 @@ func TestLocalPlaceholderInteractionDoesNotStealSelectionFromRunningThread(t *te
 	}
 }
 
-func TestFollowLocalAutoReevaluationBlockedByPendingRequest(t *testing.T) {
+func TestObservedFocusPreservesSelectionDuringPendingRequest(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 10, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")
@@ -822,7 +822,7 @@ func TestFollowLocalAutoReevaluationBlockedByPendingRequest(t *testing.T) {
 	}
 }
 
-func TestFollowLocalAutoReevaluationBlockedByRequestCapture(t *testing.T) {
+func TestObservedFocusPreservesSelectionDuringRequestCapture(t *testing.T) {
 	now := time.Date(2026, 4, 7, 19, 15, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")

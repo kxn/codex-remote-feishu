@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,9 @@ func openTestWSRegistryPair(t *testing.T, r *Registry, nodeID string) (*websocke
 	t.Helper()
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		defer close(done)
 		conn, err := upgrader.Upgrade(w, req, nil)
 		if err != nil {
 			return
@@ -40,6 +43,9 @@ func openTestWSRegistryPair(t *testing.T, r *Registry, nodeID string) (*websocke
 		_ = client.Close()
 		cancel()
 		srv.Close()
+		// WebSockets are hijacked connections. Wait for storage cleanup before
+		// the caller closes the test database.
+		<-done
 	}
 	return client, cleanup
 }
@@ -56,27 +62,72 @@ func waitRegistryOnline(t *testing.T, r *Registry, nodeID string) {
 	t.Fatalf("node %s did not become online in time", nodeID)
 }
 
-func TestEvaluateAndComputeNodeCompatibility(t *testing.T) {
-	c1 := EvaluateNodeCompatibility("v2.1.0", "fp-a", 1, "v1.0.0", "fp-old")
-	if c1.Status != team.NodeCompatibilityIncompatible || !c1.MaintenanceUpgradeOnly {
-		t.Fatalf("v1 proto should be incompatible maintenance only, got %+v", c1)
+func TestRegisteredNodeCompatibilityMatchesStoredRecord(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		protocol          int
+		version, arch, fp string
+		want              team.NodeCompatibilityStatus
+	}{
+		{"legacy", 1, "v1.0.0", runtime.GOARCH, "fp-old", team.NodeCompatibilityIncompatible},
+		{"new protocol", ProtocolVersion + 1, "v2.1.0", runtime.GOARCH, "fp", team.NodeCompatibilityUpdateRecommended},
+		{"version mismatch", ProtocolVersion, "v2.0.5", runtime.GOARCH, "fp", team.NodeCompatibilityUpdateRecommended},
+		{"equivalent version", ProtocolVersion, "2.1.0", runtime.GOARCH, "fp", team.NodeCompatibilityCompatible},
+		{"same platform", ProtocolVersion, "v2.1.0", runtime.GOARCH, "fp-node", team.NodeCompatibilityUpdateRecommended},
+		{"other platform", ProtocolVersion, "v2.1.0", "other", "fp-node", team.NodeCompatibilityCompatible},
+		{"partial re-registration", ProtocolVersion, "", "", "", team.NodeCompatibilityCompatible},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store, err := team.OpenStore(filepath.Join(t.TempDir(), "team.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if tt.version == "" {
+				_, err = store.UpsertNode(context.Background(), team.NodeRecord{
+					ID: "edge", OS: runtime.GOOS, Arch: runtime.GOARCH, AgentVersion: "v2.1.0", ProtocolVersion: ProtocolVersion, BuildFingerprint: "fp",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			registry := NewRegistry(store)
+			registry.SetHubIdentity("v2.1.0", "fp")
+			client, cleanup := openTestWSRegistryPair(t, registry, "edge")
+			defer cleanup()
+			waitRegistryOnline(t, registry, "edge")
+			env, err := NewEnvelope(EnvelopeReq, "reg", MethodNodeRegister, "edge", RegisterPayload{OS: runtime.GOOS, Arch: tt.arch, AgentVersion: tt.version, ProtocolVersion: tt.protocol, BuildFingerprint: tt.fp}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := client.WriteJSON(env); err != nil {
+				t.Fatal(err)
+			}
+			var reply Envelope
+			if err := client.ReadJSON(&reply); err != nil {
+				t.Fatal(err)
+			}
+			var ack struct {
+				Compatibility team.NodeCompatibilityStatus `json:"compatibility"`
+			}
+			if err := json.Unmarshal(reply.Payload, &ack); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := store.GetNode(context.Background(), "edge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			current := registry.Compatibility("edge")
+			stored := ComputeNodeCompatibility("v2.1.0", "fp", rec)
+			if ack.Compatibility != tt.want || current.Status != tt.want || current != stored {
+				t.Fatalf("want %s, ack=%s live=%+v stored=%+v", tt.want, ack.Compatibility, current, stored)
+			}
+			blocked := tt.want == team.NodeCompatibilityIncompatible
+			if err := registry.CheckCompatibility("edge"); current.MaintenanceUpgradeOnly != blocked || errors.Is(err, ErrNodeIncompatible) != blocked || (!blocked && err != nil) {
+				t.Fatalf("unexpected compatibility gate: %v", err)
+			}
+		})
 	}
-
-	c2 := EvaluateNodeCompatibility("v2.1.0", "fp-a", ProtocolVersion, "v2.0.5", "fp-b")
-	if c2.Status != team.NodeCompatibilityUpdateRecommended || c2.MaintenanceUpgradeOnly {
-		t.Fatalf("version mismatch on v2 proto should be update_recommended, got %+v", c2)
-	}
-
-	c3 := EvaluateNodeCompatibility("v2.1.0", "fp-a", ProtocolVersion, "2.1.0", "fp-a")
-	if c3.Status != team.NodeCompatibilityCompatible {
-		t.Fatalf("matching version & v2 proto should be compatible, got %+v", c3)
-	}
-
-	c4 := EvaluateNodeCompatibility("dev", "fp-hub", ProtocolVersion, "dev", "fp-node")
-	if c4.Status != team.NodeCompatibilityUpdateRecommended {
-		t.Fatalf("distinct build fingerprint on dev build should recommend update, got %+v", c4)
-	}
-
 	localReport := ComputeNodeCompatibility("v2.1.0", "fp-a", team.NodeRecord{
 		ID:              team.LocalNodeID,
 		ProtocolVersion: 1,

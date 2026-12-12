@@ -605,13 +605,6 @@ func surfaceResumeRecoveryDue(recovery *surfaceResumeRecoveryState, now time.Tim
 	return recovery.NextAttemptAt.IsZero() || !now.Before(recovery.NextAttemptAt)
 }
 
-func surfaceResumeRecoveryDueForProductMode(recovery *surfaceResumeRecoveryState, now time.Time, productMode state.ProductMode) bool {
-	if !surfaceResumeRecoveryDue(recovery, now) {
-		return false
-	}
-	return state.NormalizeProductMode(state.ProductMode(recovery.Entry.ProductMode)) == state.NormalizeProductMode(productMode)
-}
-
 func (a *App) surfaceResumeRemoteNodeBlockedLocked(entry surfaceresume.Entry) bool {
 	targetNode := state.NormalizeBotNodeID(entry.NodeID)
 	if wkNode, _, ok := state.ParseRemoteWorkspaceKey(entry.ResumeWorkspaceKey); ok && a.isRemoteNodeIDValue(wkNode) {
@@ -639,18 +632,6 @@ func (a *App) hasRunnableHeadlessSurfaceRecoveryLocked(now time.Time, allowMissi
 			continue
 		}
 		return true
-	}
-	return false
-}
-
-func (a *App) hasDueHeadlessSurfaceRecoveryLocked(now time.Time) bool {
-	for _, recovery := range a.surfaceResumeRuntime.recovery {
-		if recovery == nil || !surfaceResumeRecoveryDue(recovery, now) {
-			continue
-		}
-		if state.IsHeadlessProductMode(state.ProductMode(recovery.Entry.ProductMode)) {
-			return true
-		}
 	}
 	return false
 }
@@ -728,16 +709,6 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 	return events
 }
 
-func entryPredatesDaemonStart(daemonStartedAt, updatedAt time.Time) bool {
-	if updatedAt.IsZero() {
-		return true
-	}
-	if daemonStartedAt.IsZero() {
-		return true
-	}
-	return !updatedAt.After(daemonStartedAt)
-}
-
 func (a *App) clearSurfaceResumeBackoffLocked(surfaceID string) {
 	recovery := a.surfaceResumeRuntime.recovery[strings.TrimSpace(surfaceID)]
 	if recovery == nil {
@@ -791,14 +762,7 @@ func (a *App) gateUngatedManagedHeadlessResumeOutcomeEventsLocked(events []event
 			filtered = append(filtered, event)
 			continue
 		}
-		switch strings.TrimSpace(event.Notice.Code) {
-		default:
-			if !isHeadlessRestoreFailureNoticeCode(event.Notice.Code) {
-				break
-			}
-			if a.surfaceResumeRuntime.recovery[strings.TrimSpace(event.SurfaceSessionID)] == nil {
-				break
-			}
+		if isHeadlessRestoreFailureNoticeCode(event.Notice.Code) && a.surfaceResumeRuntime.recovery[strings.TrimSpace(event.SurfaceSessionID)] != nil {
 			displayCode, emit := a.recordSurfaceResumeFailureLocked(event.SurfaceSessionID, event.Notice.Code, now)
 			if !emit {
 				continue

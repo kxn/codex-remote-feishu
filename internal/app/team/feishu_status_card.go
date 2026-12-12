@@ -437,7 +437,7 @@ func (c *Coordinator) SnapshotActiveRuns(projectID string) []ActiveRunSnapshot {
 		if !h.lastEventAt.IsZero() && now.After(h.lastEventAt) {
 			silentFor = now.Sub(h.lastEventAt)
 		}
-		steerPending := !h.lastSteerSentAt.IsZero() && h.steerConsumedAt.Before(h.lastSteerSentAt)
+		steerPending := len(h.pendingSteers) > 0
 		out = append(out, ActiveRunSnapshot{
 			RunID:         h.run.ID,
 			RoleID:        h.run.RoleID,

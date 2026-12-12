@@ -31,7 +31,6 @@ const (
 	cardActionKindPageLocalAction             = frontstagecontract.CardActionKindPageLocalAction
 	cardActionKindPageSubmit                  = frontstagecontract.CardActionKindPageSubmit
 	cardActionKindPageLocalSubmit             = frontstagecontract.CardActionKindPageLocalSubmit
-	cardActionKindSubmitRequestForm           = frontstagecontract.CardActionKindSubmitRequestForm
 	cardActionKindPathPickerEnter             = frontstagecontract.CardActionKindPathPickerEnter
 	cardActionKindPathPickerSelect            = frontstagecontract.CardActionKindPathPickerSelect
 	cardActionKindPathPickerPage              = frontstagecontract.CardActionKindPathPickerPage

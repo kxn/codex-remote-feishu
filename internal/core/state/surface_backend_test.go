@@ -10,7 +10,7 @@ func TestIsHeadlessProductMode(t *testing.T) {
 	if !IsHeadlessProductMode(ProductModeNormal) {
 		t.Fatal("expected ProductModeNormal to be treated as headless")
 	}
-	if !IsHeadlessProductMode(ProductModeVSCode) || IsVSCodeProductMode(ProductModeVSCode) {
+	if !IsHeadlessProductMode(ProductModeVSCode) || NormalizeProductMode(ProductModeVSCode) != ProductModeNormal {
 		t.Fatal("expected legacy ProductModeVSCode to normalize to headless ProductModeNormal")
 	}
 }

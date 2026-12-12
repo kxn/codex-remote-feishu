@@ -53,7 +53,6 @@ func (s *Service) resolveNextPromptSummary(inst *state.InstanceRecord, surface *
 			observedThreadPlanMode = string(state.NormalizePlanModeSetting(thread.ObservedPlanMode))
 		}
 	}
-	usesLocalRequestedOverrides := s.surfaceUsesLocalRequestedPromptOverrides(surface)
 	planModeUsesLocalRequested := surfaceUsesLocalRequestedPlanMode(settings.Contract)
 	planModeOverrideSet := settings.PlanModeOverrideSet
 	effectivePlanMode := string(state.NormalizePlanModeSetting(settings.PlanMode))
@@ -79,7 +78,6 @@ func (s *Service) resolveNextPromptSummary(inst *state.InstanceRecord, surface *
 		OverridePlanMode:               overridePlanMode,
 		PlanModeOverrideSet:            planModeOverrideSet,
 		PlanModeUsesLocalRequested:     planModeUsesLocalRequested,
-		UsesLocalRequestedOverrides:    usesLocalRequestedOverrides,
 		EffectivePlanMode:              effectivePlanMode,
 		ObservedThreadPermission:       observedThreadPermission,
 		ObservedThreadAccessMode:       observedThreadAccessMode,
@@ -161,12 +159,6 @@ func (s *Service) resolveFrozenPromptOverride(inst *state.InstanceRecord, surfac
 		}
 		return state.ModelConfigRecord{}
 	}
-	if s.surfaceUsesLocalRequestedPromptOverrides(surface) {
-		if promptOverrideIsEmpty(override) && surface != nil {
-			override = settings.PromptOverride
-		}
-		return state.NormalizePromptOverrideForBackend(backend, compactPromptOverrideForBackend(backend, override))
-	}
 	requestedOverride := compactPromptOverrideForBackend(backend, override)
 	if promptOverrideIsEmpty(requestedOverride) && surface != nil {
 		requestedOverride = compactPromptOverrideForBackend(backend, settings.PromptOverride)
@@ -183,18 +175,10 @@ func (s *Service) resolveFrozenPromptOverride(inst *state.InstanceRecord, surfac
 	})
 }
 
-func (s *Service) surfaceUsesLocalRequestedPromptOverrides(surface *state.SurfaceConsoleRecord) bool {
-	if surface == nil {
-		return false
-	}
-	return state.IsVSCodeProductMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).Contract.ProductMode)
-}
-
 func surfaceUsesLocalRequestedPlanMode(contract state.SurfaceBackendContract) bool {
 	contract = state.NormalizeSurfaceBackendContract(contract)
 	backend := agentproto.NormalizeBackend(contract.Backend)
-	return state.IsVSCodeProductMode(contract.ProductMode) ||
-		backend == agentproto.BackendOpenCode ||
+	return backend == agentproto.BackendOpenCode ||
 		backend == agentproto.BackendAntigravity
 }
 
@@ -413,20 +397,6 @@ func (s *Service) resolveBasePromptConfig(inst *state.InstanceRecord, surface *s
 		}
 		if !claudeHeadless && defaults.AccessMode != "" {
 			access = configValue{Value: defaults.AccessMode, Source: "workspace_default"}
-		}
-	}
-	cwd = state.NormalizeWorkspaceKey(cwd)
-	if cwd != "" && s.surfaceUsesLocalRequestedPromptOverrides(surface) {
-		if defaults, ok := inst.CWDDefaults[cwd]; ok {
-			if model.Value == "" && defaults.Model != "" {
-				model = configValue{Value: defaults.Model, Source: "cwd_default"}
-			}
-			if effort.Value == "" && defaults.ReasoningEffort != "" {
-				effort = configValue{Value: defaults.ReasoningEffort, Source: "cwd_default"}
-			}
-			if !claudeHeadless && access.Value == "" && defaults.AccessMode != "" {
-				access = configValue{Value: defaults.AccessMode, Source: "cwd_default"}
-			}
 		}
 	}
 	return model, effort, access

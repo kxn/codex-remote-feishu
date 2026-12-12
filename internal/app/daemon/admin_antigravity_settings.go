@@ -110,9 +110,7 @@ func (a *App) handleAntigravitySettingsPut(w http.ResponseWriter, r *http.Reques
 	}
 
 	if strings.TrimSpace(updated.BinaryPath) != prevBinary {
-		a.admin.antigravityModelsMu.Lock()
-		a.admin.antigravityModelsCache = nil
-		a.admin.antigravityModelsMu.Unlock()
+		a.antigravityModels.invalidate()
 	}
 	if strings.TrimSpace(updated.StateDBPath) != prevStateDB {
 		a.refreshAntigravityPersistedCatalog(updated.StateDBPath, log.Printf)

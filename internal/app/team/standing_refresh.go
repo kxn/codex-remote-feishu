@@ -100,25 +100,6 @@ func BuildStandingPromptDigest(project Project, role Role, roster []RosterMember
 	}
 }
 
-// BuildStableStandingPromptForHash strips volatile roster fields (`ActiveBusy`, `ActiveRunCount`)
-// so live busy/idle churn never triggers spurious standing-prompt refreshes.
-func BuildStableStandingPromptForHash(project Project, role Role, roster []RosterMemberInfo, teamHomeDir string) (stablePrompt string, hash string) {
-	return BuildStableStandingPromptForHashWithCandidates(project, role, roster, nil, teamHomeDir)
-}
-
-// BuildStableStandingPromptForHashWithCandidates computes the stable standing
-// prompt and hash while preserving uninvited candidate roles for Leaders.
-func BuildStableStandingPromptForHashWithCandidates(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir string) (stablePrompt string, hash string) {
-	return BuildStableStandingPromptForRoleKit(project, role, roster, candidates, teamHomeDir, "")
-}
-
-// BuildStableStandingPromptForRoleKit computes the stable standing prompt and
-// hash including the role's private Role Kit directory.
-func BuildStableStandingPromptForRoleKit(project Project, role Role, roster []RosterMemberInfo, candidates []Role, teamHomeDir, roleHomeDir string) (stablePrompt string, hash string) {
-	digest := BuildStandingPromptDigest(project, role, roster, candidates, teamHomeDir, roleHomeDir)
-	return digest.FullPrompt, digest.FullHash
-}
-
 func loadStandingRecordForSession(teamHomeDir, sessionID string) (standingPromptRecord, bool) {
 	path := filepath.Join(teamHomeDir, standingPromptLedgerFile)
 	raw, err := os.ReadFile(path)
@@ -181,26 +162,6 @@ func ComputeStandingRefreshDelta(teamHomeDir, sessionID string, digest StandingP
 	return digest.FullPrompt, true
 }
 
-// ShouldRefreshStandingPrompt returns true ONLY when resuming an existing session
-// whose standing-prompt hash changed since that session started or last refreshed.
-// Unlike CheckStandingPromptRefresh, it does NOT persist the new hash yet; callers
-// should invoke CommitStandingPromptHash once prompt dispatch succeeds.
-func ShouldRefreshStandingPrompt(teamHomeDir, sessionID, currentHash string) bool {
-	teamHomeDir = strings.TrimSpace(teamHomeDir)
-	sessionID = strings.TrimSpace(sessionID)
-	currentHash = strings.TrimSpace(currentHash)
-	if teamHomeDir == "" || sessionID == "" || currentHash == "" {
-		return false
-	}
-	standingLedgerMu.Lock()
-	prev, ok := loadStandingRecordForSession(teamHomeDir, sessionID)
-	standingLedgerMu.Unlock()
-	if !ok || prev.PromptHash == "" {
-		return false
-	}
-	return prev.PromptHash != currentHash
-}
-
 // CommitStandingPromptDigest persists the full and partitioned standing-prompt hashes.
 func CommitStandingPromptDigest(teamHomeDir, sessionID string, digest StandingPromptDigest, now time.Time) {
 	commitStandingRecord(teamHomeDir, standingPromptRecord{
@@ -209,14 +170,6 @@ func CommitStandingPromptDigest(teamHomeDir, sessionID string, digest StandingPr
 		CoreHash:     strings.TrimSpace(digest.CoreHash),
 		HandbookHash: strings.TrimSpace(digest.HandbookHash),
 		RosterHash:   strings.TrimSpace(digest.RosterHash),
-	}, now)
-}
-
-// CommitStandingPromptHash atomically persists the session's current standing-prompt hash.
-func CommitStandingPromptHash(teamHomeDir, sessionID, currentHash string, now time.Time) {
-	commitStandingRecord(teamHomeDir, standingPromptRecord{
-		SessionID:  strings.TrimSpace(sessionID),
-		PromptHash: strings.TrimSpace(currentHash),
 	}, now)
 }
 
@@ -299,13 +252,4 @@ func commitStandingRecord(teamHomeDir string, rec standingPromptRecord, now time
 		return
 	}
 	_ = os.Rename(tmpName, path)
-}
-
-// CheckStandingPromptRefresh records the active session's standing-prompt hash
-// atomically and returns true ONLY when resuming an existing session whose
-// standing-prompt hash changed since that session started or last refreshed.
-func CheckStandingPromptRefresh(teamHomeDir, sessionID, currentHash string, now time.Time) bool {
-	shouldRefresh := ShouldRefreshStandingPrompt(teamHomeDir, sessionID, currentHash)
-	CommitStandingPromptHash(teamHomeDir, sessionID, currentHash, now)
-	return shouldRefresh
 }

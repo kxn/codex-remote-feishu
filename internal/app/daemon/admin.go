@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
@@ -46,8 +45,6 @@ type adminRuntimeState struct {
 	setupRequired          bool
 	envOverrideActive      bool
 	envOverrideGatewayID   string
-	antigravityModelsMu    sync.Mutex
-	antigravityModelsCache *antigravityModelsCacheEntry
 	probeAntigravityModels func(context.Context, string) (antigravityModelsResponse, error)
 }
 
@@ -344,6 +341,7 @@ func (a *App) ConfigureAdmin(opts AdminRuntimeOptions) {
 	}
 
 	a.mu.Lock()
+	a.antigravityModels.invalidate()
 	a.admin = adminRuntimeState{
 		loadConfig:           loadConfig,
 		services:             opts.Services,

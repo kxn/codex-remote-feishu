@@ -159,10 +159,10 @@ type App struct {
 	recentGlobalRuntimeNotices    map[string]map[string]time.Time
 	headlessRuntime               HeadlessRuntimeConfig
 	managedHeadlessRuntime        headlessruntime.State
+	backendMaintenance            sync.WaitGroup
 	pendingThreadHistoryReads     map[string]pendingThreadHistoryRead
 	pendingMCPOAuthLogins         map[string]pendingMCPOAuthLogin
 	finalSuggestionCards          map[string]*finalSuggestionCardSnapshot
-	childRestartWaiters           map[string]*childRestartWaiter
 	gitWorkspaceImports           map[string]*cancellablePickerRuntime
 	gitWorkspaceWorktrees         map[string]*cancellablePickerRuntime
 	startHeadless                 func(relayruntime.HeadlessLaunchOptions) (int, error)
@@ -202,6 +202,7 @@ type App struct {
 
 	adminAuth                  *adminauth.Manager
 	admin                      adminRuntimeState
+	antigravityModels          antigravityModelsCache
 	modelCardMu                sync.RWMutex
 	modelCardStore             *modelcard.Store
 	modelDiscoverClient        *http.Client
@@ -261,7 +262,6 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		claudeWorkspaceProfileState: claudeWorkspaceProfileRuntimeState{},
 		surfaceResumeRuntime:        newSurfaceResumeRuntimeState(),
 		backendDriftRuntime:         newBackendDriftRuntimeState(daemonStartedAt),
-		childRestartWaiters:         map[string]*childRestartWaiter{},
 		upgradeRuntime:              upgraderuntime.NewState(),
 		feishuRuntime:               newFeishuRuntimeState(),
 		pendingThreadHistoryReads:   map[string]pendingThreadHistoryRead{},

@@ -45,16 +45,10 @@ type WarmCarrierController interface {
 // performing context compaction and should defer live turn/steer injection.
 var ErrCarrierCompacting = errors.New("carrier is compacting")
 
-// BusySteerController is optionally implemented by CarrierRuntime to inject
-// follow-up user messages mid-turn for backends that support CommandTurnSteer.
-type BusySteerController interface {
-	SteerActiveTurn(ctx context.Context, projectID, roleID, prompt string) (bool, error)
-}
-
-// TaskAwareSteerController extends BusySteerController with task-level slot
-// disambiguation and compaction checks for agent-to-agent mid-turn steering.
-type TaskAwareSteerController interface {
-	SteerActiveTurnForTask(ctx context.Context, projectID, roleID, taskID, prompt string) (bool, error)
+// RunSteerController steers only the named run, even when another run
+// takes over its task or reuses its warm carrier during a deferred send.
+type RunSteerController interface {
+	SteerActiveTurn(ctx context.Context, run AgentRun, prompt string) (bool, error)
 }
 
 func (s *Store) RecordMemberSessionTurn(ctx context.Context, projectID, roleID, sessionID string, at time.Time) error {

@@ -2,9 +2,13 @@
 
 > Type: `general`
 > Updated: `2026-12-12`
-> Summary: 移除已下线的第三方 CLI 升级命令（`/upgrade codex|claude|opencode|agy`），`/upgrade` 仅保留 `fschannel` 自升级与 release track 切换。
+> Summary: 明确节点卡与模式卡共用的切换校验、表单提交载荷以及已退役命令的拒绝行为。
 
 ## 1. 文档定位
+
+2026-12-12 补充。节点、后端、模型来源和提供商的合法性由 [NodeModelSelection](../../internal/core/orchestrator/service_node_selection.go) 判定。菜单使用可选项投影，旧卡和文本提交时再次校验，拒绝时保留当前绑定和草稿。离线节点可维护，不能直接执行。旧 `/follow`、`/mode vscode` 不展示可执行按钮，遗留操作只给出下线提示。
+
+单字段与结构化表单共用 [ActionPayloadSubmitRequestForm](../../internal/core/frontstagecontract/callback_payload.go)。两者保留 request ID、类型和修订号，只有单字段提交提供字段名。projector 继续附加 daemon 生命周期标识，gateway 负责读取答案。
 
 2026-12-09 补充（`/status` 官方套餐余量可选投影）：纯文本 `/status`（append-only）与 stamped `/menu -> /status`（`ReplaceCurrentCard`）现在都通过 daemon 统一快照补全入口填充 `Snapshot.AccountQuota`（由 `backendquota` 5 分钟 TTL 缓存驱动：Codex/Antigravity 非阻塞后台探测 + 被动事件更新，Claude 仅被动更新）。仅当当前后端与配置属于官方套餐登录且存在未过期余量数据时才在状态卡渲染 `套餐余量` 行，不支持或不可用时完全省略；callback payload 协议、owner 分类、inline replace 规则与旧卡 fencing 保持不变。
 
@@ -18,7 +22,7 @@
 
 2026-08-11 #873 补充：Codex Profile 配置卡的可见入口是 `/codexprofile`；旧 `/codexprovider` 文本命令和 `codex_provider` 菜单 action 均拒绝解析，不再作为 hidden alias。配置卡以 canonical Profile catalog 为 read model，legacy Provider catalog 不再反向合成 Profile 候选；分页 `select_static` 会放入可用与不可用 Profile，不可用项在 label 上追加“不可用”，并在 notice 区显示用户可读原因。不可用 OAuth/API Profile 可被选中提交，但 submit 阶段会同卡拒绝，不会写入 `CodexProfileID`，也不会启动或重启实例。分页按钮走 `page_local_action + cursor` 并 inline replace 当前卡，submit 成功只写 canonical `CodexProfileID`。
 
-2026-08-12 #872 补充：旧卡/旧动作拒绝提示不再维护 command 类 action-to-label 副本；能解析到 `FeishuCommandBinding` 与 `FeishuCommandDefinition` 的动作，其用户可读标题与 canonical slash 以 command catalog 为 owner；`/review uncommitted`、`/bendtomywill rollback` 等 extra action route 可在 catalog route 上声明更精确的标题。review final-card 的 `退出审阅` / `按审阅意见继续修改`、owner-flow 与 picker 内部动作等不属于 command catalog 的 callback 仍保留 UI-only local label；这些 label 只能说明本地按钮语义，不得反向扩展 command catalog 矩阵。
+2026-08-12 #872 补充：旧卡/旧动作拒绝提示不再维护 command 类 action-to-label 副本；能解析到 `FeishuCommandBinding` 与 `FeishuCommandDefinition` 的动作，其用户可读标题与 canonical slash 以 command catalog 为 owner；`/review uncommitted` 等 extra action route 可在 catalog route 上声明更精确的标题。review final-card 的 `退出审阅` / `按审阅意见继续修改`、owner-flow 与 picker 内部动作等不属于 command catalog 的 callback 仍保留 UI-only local label；这些 label 只能说明本地按钮语义，不得反向扩展 command catalog 矩阵。
 
 2026-08-13 #887 补充：review final card 现在按 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改` 提供三个显式动作。`继续追问审阅` 只开启一次性纯文字 capture，本次 callback 保持 append-only，不替换仍需继续操作的结果卡；下一条纯文字才发往 review thread。每次 review final card 真正发送后，orchestrator 会把它的 `message_id` 记录为当前 `ActionMessageID`；同一 daemon 下更早结果卡的三个动作统一返回 `review_action_card_expired`，不能继续改写当前 ReviewSession。
 
@@ -74,7 +78,7 @@ Goal 当前的回显约束：
 
 如果改动同时影响下面任一项，除了本文，还必须同步回看 [remote-surface-state-machine.md](./remote-surface-state-machine.md)：
 
-- `attach_*`、`use_thread`、`/follow`、`/new` 的 route 语义
+- `attach_*`、`use_thread`、`/new` 的 route 语义
 - request gate / request capture 对 route mutation 的冻结
 - 哪些命令在某个 surface state 下可见、可点、可执行
 - 任何会改变“用户接下来能做什么”的产品状态迁移
@@ -95,7 +99,7 @@ Goal 当前的回显约束：
     - `first_result_card`：命中同一同步条件后，从事件流里挑首张可投影卡直接作为 `ReplaceCurrentCard`；`inline_view` 严格命中失败时也允许回退到这条首结果替换
     - active picker 阻断保护：若事件流是 `path_picker_active` / `target_picker_processing` 这类阻断 notice，daemon 会保持当前卡不替换，避免把活跃 owner 子步骤误封成终态
   - 命令菜单 launcher 的 handoff 当前也统一读取 `ResolveFeishuFrontstageActionContract(action).LauncherDisposition`：`keep` 保留菜单导航/配置页，`enter_terminal` 当前用于 stamped `/help`、`/status`，其余 stamped launcher 动作默认 `enter_owner`
-  - `ResolveFeishuFrontstageActionContract(action)` 里的 `ContinuationDaemonCommand` 与 `FollowupPolicy` 现在也优先从 `FeishuCommandBinding` 读取：`/debug`、`/cron`、`/upgrade`、`/vscode-migrate` 的首结果卡续接 daemon command，以及 `/help`、`/status`、`/stop`、`/new`、`/follow`、`/detach`、`/workspace detach` 这组命令的 followup drop 策略，不再分别散落在 lifecycle switch 里
+  - `ResolveFeishuFrontstageActionContract(action)` 里的 `ContinuationDaemonCommand` 与 `FollowupPolicy` 现在也优先从 `FeishuCommandBinding` 读取：`/debug`、`/cron`、`/upgrade` 的首结果卡续接 daemon command，以及 `/help`、`/status`、`/stop`、`/new`、`/detach`、`/workspace detach` 这组命令的 followup drop 策略，不再分别散落在 lifecycle switch 里
   - 未打标的 `FeishuUIIntent` card callback 当前会在 ingress lifecycle gate 直接判成 expired old-card，不再保留“异步继续执行但不做同步 replace”的 compat 路径
   - Feishu room workspace 恢复冲突 gate 位于 lifecycle reject 之后、业务分流之前：旧 lifecycle callback 仍优先返回 `old_card`；当前 lifecycle callback 命中冲突时 append 独立 `room_workspace_recovery_conflict` notice 并返回空同步结果，不 replace 原菜单卡，也不执行 owner/product mutation
   - 旧 bare continuation / command submission anchor 当前已退出 live 路径，不再承接 stamped current-card 回调
@@ -141,7 +145,7 @@ Goal 当前的回显约束：
 | --- | --- | --- |
 | `/menu` 首页 / 分组 / 返回 | `feishu-ui-owned (launcher)` | 当前由 Feishu UI controller 处理同一张命令菜单内的层级切换；首页仅保留分组导航入口，不再额外渲染“常用操作”区块；首页 breadcrumb 固定停在 `菜单首页`，不会再从 `/menu` 命令定义继承 `系统管理` 分组 breadcrumb 或回退按钮；首页分组按钮直接显示分组名，分组页才显示显式 `返回上一层`；headless 主链下像 `工作会话` 这种“分组根入口直接 handoff 到业务页”的情况，当前也通过 group-root command 元数据统一治理，不再靠 group id 特判；菜单导航状态当前通过 owner-card runtime 的 `command_menu + role=launcher` 记录，不再依赖旧 `Surface.MenuFlow` |
 | `show_all_workspaces` / `show_recent_workspaces` | `feishu-ui-owned` | headless 主链下当前只负责重新打开 `/workspace list` 切换卡；`/list` 这类旧入口只是 alias，不再决定新的主展示结构 |
-| `show_threads` / `show_all_threads` / `show_scoped_threads` | `feishu-ui-owned` | headless 主链下当前也只负责重新打开 `/workspace list` 切换卡；`vscode` 下会刷新当前实例的结构化 thread dropdown，不再维持旧分页 prompt；两条路径当前都会默认排除 `source=review` 的 detached review thread，不把 review session 当普通候选展示 |
+| `show_threads` / `show_all_threads` / `show_scoped_threads` | `feishu-ui-owned` | 重新打开工作区会话选择器 |
 | `thread_selection_page` | `feishu-ui-owned` | VS Code 结构化 thread dropdown 的 byte-budget 翻页动作；payload 携带 `view_mode + cursor(start-index)`。命中当前 surface 时 controller 会按当前 surface 状态重建 `FeishuThreadSelectionView`，projector 再按 transport budget 切出新页并 inline replace 当前卡，不引入 owner runtime |
 | `show_workspace_threads` / `show_all_thread_workspaces` / `show_recent_thread_workspaces` | `feishu-ui-owned` | headless 主链下当前只负责用指定 workspace 重新打开 `/workspace list` 切换卡；legacy selection path 下才继续承担旧分页导航 |
 | `target_picker_select_workspace` / `target_picker_select_session` | `feishu-ui-owned` | 当前 headless 主路径实际使用的是四张独立工作会话卡：`/workspace list` 直接落 `target` 页，`/workspace new dir` / `git` / `worktree` 直接落各自业务页，因此 `target_picker_select_workspace` 是 `/workspace list` 与 `/workspace new worktree` 都会使用的主路径回调，`target_picker_select_session` 则服务 `/workspace list` 的“会话 / 操作”下拉；该下拉现在可能是 `thread:<id>`、`new_thread` 或 `worktree_create`。旧 `target_picker_select_mode` / `target_picker_select_source` 与 mode/source 中间页已经删除，不再是 callback contract。命中当前 active picker 时都只原地替换当前卡，不直接改 route；切真实 workspace、显式改选 session，或在 worktree 卡上切换基准工作区时，都会按当前卡状态重建 picker read model |
@@ -156,22 +160,20 @@ Goal 当前的回显约束：
 | `/mcpoauth <server>` / `/mcp-oauth <server>` | `daemon-command + append-only notice` | 文本命令解析成 `ActionMCPOAuthCommand`，再通过 `DaemonCommandMCPOAuthLogin` 发起 `mcpServer/oauth/login`。这条链路没有 Feishu card callback payload、没有 current-card replace、没有 request revision，也不占用 `G2 PendingRequest`；daemon 只把 command id 记为 pending OAuth flow，URL-ready 与 completed/error 都向发起 surface append 普通 notice。授权链接一次性展示完整 URL，完成/失败再发一条终态 notice；不会为了打字机效果频繁 patch 卡片 |
 | `/coworkers N` / `/coworkers status` / stamped `common_tools -> /coworkers` | `mixed (terminal command)` | 文本、slash 与菜单 exact/dynamic route 都由同一 `FeishuCommandSpec` 归一为 `ActionCoworkersCommand`。群聊内 `status` 可由任意 bot 查询，设置上限要求当前 bot 已通过 `/primary on` 成为 primary；单聊拒绝。菜单 callback 属于 `terminal_page + enter_terminal`，命中 stamped 当前菜单卡时以首个结果卡替换当前卡；纯文本 slash 保持 append-only。并发上限与 active 数量由 orchestrator 计算，设置成功后由 daemon 写入 room durable state，写失败保持旧配置并返回失败 notice |
 | bare `/compact` | `mixed` | 文本入口当前会先由 orchestrator 建立 compact owner-card flow，并 append 一张 patchable direct-command card；若入口来自 stamped `/menu current_work` 卡，则当前菜单卡会直接被绑定成 compact owner card。dispatching / running / completed / failed 都继续 patch 同一张卡。被动 compact completion 不复用这条前台 owner card；quiet 静默，normal/verbose 则继续并入共享过程卡 |
-| bare `/bendtomywill` / stamped `/menu common_tools -> /bendtomywill` | `mixed` | 文本或菜单入口当前都先走 daemon-side patch flow runtime：打开时会读取当前 attached thread 的 latest completed assistant turn 预览，并命中 refusal / placeholder 候选后生成一张 `request_user_input` 风格的多题 patch 卡。逐题回答时同一张卡会按 `request_revision` inline replace；全部题目完成后当前卡会切到 patchable progress page，随后 success / failure / rollback 结果继续 patch 同一张卡。若首卡还没有 `message_id`，runtime 会先用 `TrackingKey=flow_id` append，再在 gateway 分配 `message_id` 后回写；最近一次回滚按钮则通过 `page_action(ActionTurnPatchRollback, patch_id)` 继续收口到同一张卡。旧卡、他人点击、busy / VS Code / detached 拒绝，以及候选点不存在等路径，若入口来自 stamped 当前卡，会优先走 page-result replacement 收口，否则继续 append-only notice |
 | stamped `/menu maintenance -> /help` / `/status` | `launcher -> terminal` | 点击后 daemon 会把 handler 的首个结果卡（帮助目录或 snapshot 状态卡）直接 `ReplaceCurrentCard`，同时把 `command_menu` launcher flow 标记为 terminal/已退出。纯文本 `/help` / `/status` 仍保持 append-only。Snapshot 若表示 detached Feishu 群 surface 只有 room workspace binding、没有 attached runtime 或 pending headless，状态卡显示“群绑定目录”和“解除群绑定：/workspace detach”，不再把该目录投影成“当前目录” |
 | bare `/admin` / stamped `/menu maintenance -> /admin` | `launcher -> owner` | bare `/admin` 当前会直接打开系统管理根页；若从菜单 handoff 进入，则当前菜单卡会同位替成 `/admin` 根页，并通过 breadcrumb/related button 保留 `返回菜单`。该根页当前显式暴露 `管理页`、`网络模式` 两条入口，并只在 Linux/macOS 暴露 `自动启动`；`/admin web`、`/admin network` 与 `/admin autostart...` 的继续执行则分别进入 daemon command 路径。Windows 下 `/admin autostart` 不会在根页显示，但用户手动输入时仍会收到 unsupported/状态反馈，而不是静默吞掉 |
 | stamped `/menu 首页 -> 工作会话` 与后续 `/workspace` / `/workspace new` / `/workspace list` / `/workspace new dir` / `/workspace new git` / `/workspace new worktree` | `launcher -> owner` | `codex headless` 下从菜单首页点 `工作会话` 会先把原菜单卡替成 bare `/workspace` 父页；该父页当前直接显示 `切换 / 从目录新建 / 从 GIT URL 新建 / 从 Worktree 新建 / 解除接管`，`/workspace new` 子页也继续保留三条新建入口。workspace page owner runtime 现在会显式记录 handoff 来源卡的 `message_id` 与 `from_menu`，而 target-picker owner runtime 会继续保存一份结构化父页 back payload；因此从这些父页继续进入目录/Git/worktree 业务卡时，子卡 footer 的 `返回上一层` 会稳定回到父页或菜单，不再依赖命令字符串重放或退化到内部 no-op。该路径当前通过显式 `launcher -> owner` handoff 进入业务卡，不再依赖旧 `MenuFlow` 长驻语义。旧 alias `/list` / `/use` / `/useall` 直接输入时也会落到相同业务卡，但不再作为菜单主展示 |
-| stamped `/menu current_work|switch_target -> /stop` / `/new` / `/follow` / `/workspace detach` | `launcher -> terminal` | 点击后 daemon 会把 handler 返回的首个 notice / thread-selection 结果卡直接作为 `ReplaceCurrentCard`，并抑制重复终态 append。菜单 launcher flow 在 handoff 后立即退出，不再保留“半菜单半业务”活跃态 |
+| stamped `/menu current_work|switch_target -> /stop` / `/new` / `/workspace detach` | `launcher -> terminal` | 点击后 daemon 会把 handler 返回的首个 notice / thread-selection 结果卡直接作为 `ReplaceCurrentCard`，并抑制重复终态 append。菜单 launcher flow 在 handoff 后立即退出，不再保留“半菜单半业务”活跃态 |
 | stamped `/menu common_tools -> /review` | `launcher -> owner` | 菜单里的 `审阅代码变更` 现在与 bare `/review` 收口成同一个 review root page：点击后会先把当前菜单卡同位替成 `审阅代码变更` 根页，页内只显式分流 `Review 待提交内容` 与 `Review 指定提交` 两条已上线能力；不再保留隐藏的 `menu review -> /review uncommitted` 主语义 |
 | stamped `/menu current_work -> /steerall` | `launcher -> owner(steerall)` | 点击后会把当前菜单卡直接交给 steer-all owner flow。requested 进度态继续 patch 同一张卡；completed、no-op、failed / disconnect restore 才会把这张卡封成 sealed terminal，不再留下可重复点击的旧菜单 |
-| bare `/mode` / `/autocontinue` / `/reasoning` / `/access` / `/plan` / `/model` / `/verbose` / `/claudeprofile` / `/codexprofile` / `/antigravityprofile` | `mixed` | bare open-card 当前由 Feishu UI controller 处理；其中 `/mode` `/autocontinue` `/access` `/plan` `/verbose` 只保留固定选项。`/model` 在 Codex/VS Code 下优先按当前 Codex Profile 判定候选来源：native/OAuth、未配置模型的 API Profile、模型名看起来属于 GPT/OpenAI 系的 API Profile，以及 DeepSeek/MiMo endpoint 或 `deepseek-` / `mimo-` 模型名前缀识别出的 catalog-backed API Profile，继续使用当前 attached instance 的动态 `model/list` 缓存；配置了非 GPT/OpenAI 系模型且未识别 catalog backing 的 API Profile 视为 fixed，只展示 Profile 配置的主模型，不展示 Codex 返回的 GPT 动态列表，同时永久保留手动输入表单。DeepSeek/MiMo Profile 的动态目录由 daemon 在启动 Codex child 前写入 Remote 管理 state 目录并通过 `model_catalog_json` 注入；普通 GPT/OpenAI-like profile 不生成 generic managed catalog，继续使用 Codex 自身目录和默认模型元数据；没有可用缓存、旧 app-server 不支持、刷新失败或目录为空时，不展示静态旧模型下拉，只显示手动输入和结构化说明；fixed Profile 不展示动态目录状态。打开 `/model` 卡片会 best-effort 追加一个后台 `model.list` agent command，但当前卡不等待 RPC response，也不会广播更新历史 `/model` 卡；刷新结果默认下一次打开生效。Claude 下 `/model` hidden + reject，`/claudeprofile` 固定渲染成单下拉配置选择表单；Antigravity 下 `/antigravityprofile` 同样固定渲染成单下拉配置选择表单（`default` 与具名 `agp_*` 配置，均基于宿主机 `agy` 登录态，仍保留 `/model` 与 `/reasoning` 会话内动态覆盖）；Codex 下 `/codexprofile` 渲染为 canonical Profile catalog 下拉，legacy Provider catalog 不反向合成候选，分页只展示可用 native/API/OAuth Profile（含本机/OAuth 衍生 profile），缺 secret 或 OAuth 不可用的 Profile 以结构化只读状态显示。`/reasoning` 在 Claude 下仍按 backend 固定投影 `low / medium / high / max / clear`；Codex/VS Code 下若当前 fixed API Profile 配置了推理强度，则卡片只展示 `自动(clear)` 与该 Profile 配置值，不消费动态目录；非 fixed 场景下若当前 effective model 能命中动态目录，则卡片只展示 `自动(clear)` 加该模型声明的 `supportedReasoningEfforts`，顺序保持上游目录顺序；若模型未知、目录不可用、旧 app-server unsupported、刷新失败或目录为空，则只展示自动并在 notice 区说明无法本地校验，保留 `/reasoning <effort>` 手动路径但不把全局硬编码档位伪装成普通可选项。fixed API Profile 下手输其它模型或非 Profile 配置的推理强度会同卡拒绝；切到显式设置 `Model` 或 `ReasoningEffort` 的 Codex Profile 时会清除旧 `PromptOverride` 对应模型/推理覆盖（保留 access/plan）。非 fixed 场景下 `/model <known> <effort>` 与 `/reasoning <effort>` 的 apply 会按目录校验 tuple；切换已知模型时若原 reasoning override 不兼容，会清空并提示已回到模型默认思考强度，未知模型则保守保留用户高级输入并提示无法本地校验。参数卡当前也统一承接 `body / notice / sealed` contract：业务区保留当前值/覆盖值/模型等上下文，notice 区承接成功、错误和 reopen 提示；若 apply 来自带 `daemon_lifecycle_id` 的当前参数卡 callback，则同一张参数卡会继续被 patch 成同卡反馈/终态；当这张参数卡本身是从菜单 launcher handoff 进来的 stamped 配置页时，即使终态 sealed，显式 footer 的 `返回菜单/返回上一层` 也会继续保留；page normalize 只会关闭主交互，不会再额外清掉这类显式 related buttons。其余 direct-open 路径若没有显式 footer，sealed 后也不会自动推导默认 back。`/plan` 的 apply 会更新合法 Feishu 私聊对应 gateway/bot record 的后续 `PlanMode` 并投影到同 gateway surface，非 canonical surface 才改当前 surface；不会追溯改写当前 running turn；`/claudeprofile` 的 apply 只在 `claude` 模式下有效，idle detached 切换会清空当前 surface 的临时 plan/prompt 状态，workspace 内切换则会直接重启当前 workspace 并恢复目标 `workspace+profile` 快照；`/antigravityprofile` 与 `/opencodeprofile` 的 apply 分别只在 `antigravity` / `opencode` headless 模式下有效，idle detached 切换更新 canonical profile desired，workspace 内切换则触发 `workspace_route_restart` 重建子进程；`/codexprofile` 的 apply 只在 `codex` headless 模式下有效，idle detached 切换只改当前 surface 的 canonical `CodexProfileID`，workspace 内切换则会直接重启当前 workspace，并保留原来的 `unbound/new_thread_ready/exact-thread` continuation 意图；如果某轮 turn 结束时存在 completed plan item text（或仅兼容兜底的 `item/plan/delta` 草稿），后续 append 的“提案计划”卡则单独归到 `plan_proposal` owner family，不复用 bare `/plan` 参数卡本身；其中 stamped `/mode vscode` 若切换后立刻命中 legacy `editor_settings` 且存在可接管入口，daemon 会先同步静默自动迁到 `managed_shim`，成功后不再额外弹迁移提示卡；若仍需要可见下一步（缺 target、自动迁移失败、managed shim 修复、open prompt 或恢复提示），daemon 才会把首张可投影提示卡同位替回当前卡，并把该 surface 记录成可继续 patch 的 VS Code guidance card；后续异步 runtime 提示只要仍命中这块 card，就继续回写同一张卡；若是纯文本 slash 或其他非 card-owned 入口，则仍保持 append-only |
+| bare `/mode` / `/autocontinue` / `/reasoning` / `/access` / `/plan` / `/model` / `/verbose` / `/claudeprofile` / `/codexprofile` / `/antigravityprofile` | `mixed` | bare open-card 当前由 Feishu UI controller 处理；其中 `/mode` `/autocontinue` `/access` `/plan` `/verbose` 只保留固定选项。`/model` 在 Codex/VS Code 下优先按当前 Codex Profile 判定候选来源：native/OAuth、未配置模型的 API Profile、模型名看起来属于 GPT/OpenAI 系的 API Profile，以及 DeepSeek/MiMo endpoint 或 `deepseek-` / `mimo-` 模型名前缀识别出的 catalog-backed API Profile，继续使用当前 attached instance 的动态 `model/list` 缓存；配置了非 GPT/OpenAI 系模型且未识别 catalog backing 的 API Profile 视为 fixed，只展示 Profile 配置的主模型，不展示 Codex 返回的 GPT 动态列表，同时永久保留手动输入表单。DeepSeek/MiMo Profile 的动态目录由 daemon 在启动 Codex child 前写入 Remote 管理 state 目录并通过 `model_catalog_json` 注入；普通 GPT/OpenAI-like profile 不生成 generic managed catalog，继续使用 Codex 自身目录和默认模型元数据；没有可用缓存、旧 app-server 不支持、刷新失败或目录为空时，不展示静态旧模型下拉，只显示手动输入和结构化说明；fixed Profile 不展示动态目录状态。打开 `/model` 卡片会 best-effort 追加一个后台 `model.list` agent command，但当前卡不等待 RPC response，也不会广播更新历史 `/model` 卡；刷新结果默认下一次打开生效。Claude 下 `/model` hidden + reject，`/claudeprofile` 固定渲染成单下拉配置选择表单；Antigravity 下 `/antigravityprofile` 同样固定渲染成单下拉配置选择表单（`default` 与具名 `agp_*` 配置，均基于宿主机 `agy` 登录态，仍保留 `/model` 与 `/reasoning` 会话内动态覆盖）；Codex 下 `/codexprofile` 渲染为 canonical Profile catalog 下拉，legacy Provider catalog 不反向合成候选，分页只展示可用 native/API/OAuth Profile（含本机/OAuth 衍生 profile），缺 secret 或 OAuth 不可用的 Profile 以结构化只读状态显示。`/reasoning` 在 Claude 下仍按 backend 固定投影 `low / medium / high / max / clear`；Codex/VS Code 下若当前 fixed API Profile 配置了推理强度，则卡片只展示 `自动(clear)` 与该 Profile 配置值，不消费动态目录；非 fixed 场景下若当前 effective model 能命中动态目录，则卡片只展示 `自动(clear)` 加该模型声明的 `supportedReasoningEfforts`，顺序保持上游目录顺序；若模型未知、目录不可用、旧 app-server unsupported、刷新失败或目录为空，则只展示自动并在 notice 区说明无法本地校验，保留 `/reasoning <effort>` 手动路径但不把全局硬编码档位伪装成普通可选项。fixed API Profile 下手输其它模型或非 Profile 配置的推理强度会同卡拒绝；切到显式设置 `Model` 或 `ReasoningEffort` 的 Codex Profile 时会清除旧 `PromptOverride` 对应模型/推理覆盖（保留 access/plan）。非 fixed 场景下 `/model <known> <effort>` 与 `/reasoning <effort>` 的 apply 会按目录校验 tuple；切换已知模型时若原 reasoning override 不兼容，会清空并提示已回到模型默认思考强度，未知模型则保守保留用户高级输入并提示无法本地校验。参数卡当前也统一承接 `body / notice / sealed` contract：业务区保留当前值/覆盖值/模型等上下文，notice 区承接成功、错误和 reopen 提示；若 apply 来自带 `daemon_lifecycle_id` 的当前参数卡 callback，则同一张参数卡会继续被 patch 成同卡反馈/终态；当这张参数卡本身是从菜单 launcher handoff 进来的 stamped 配置页时，即使终态 sealed，显式 footer 的 `返回菜单/返回上一层` 也会继续保留；page normalize 只会关闭主交互，不会再额外清掉这类显式 related buttons。其余 direct-open 路径若没有显式 footer，sealed 后也不会自动推导默认 back。`/plan` 的 apply 会更新合法 Feishu 私聊对应 gateway/bot record 的后续 `PlanMode` 并投影到同 gateway surface，非 canonical surface 才改当前 surface；不会追溯改写当前 running turn；`/claudeprofile` 的 apply 只在 `claude` 模式下有效，idle detached 切换会清空当前 surface 的临时 plan/prompt 状态，workspace 内切换则会直接重启当前 workspace 并恢复目标 `workspace+profile` 快照；`/antigravityprofile` 与 `/opencodeprofile` 的 apply 分别只在 `antigravity` / `opencode` headless 模式下有效，idle detached 切换更新 canonical profile desired，workspace 内切换则触发 `workspace_route_restart` 重建子进程；`/codexprofile` 的 apply 只在 `codex` headless 模式下有效，idle detached 切换只改当前 surface 的 canonical `CodexProfileID`，workspace 内切换则会直接重启当前 workspace，并保留原来的 `unbound/new_thread_ready/exact-thread` continuation 意图；如果某轮 turn 结束时存在 completed plan item text（或仅兼容兜底的 `item/plan/delta` 草稿），后续 append 的“提案计划”卡则单独归到 `plan_proposal` owner family，不复用 bare `/plan` 参数卡本身；其中 stamped `/mode claude` 若切换后立刻命中 legacy `editor_settings` 且存在可接管入口，daemon 会先同步静默自动迁到 `managed_shim`，成功后不再额外弹迁移提示卡；若仍需要可见下一步（缺 target、自动迁移失败、managed shim 修复、open prompt 或恢复提示），daemon 才会把首张可投影提示卡同位替回当前卡，并把该 surface 记录成可继续 patch 的 VS Code guidance card；后续异步 runtime 提示只要仍命中这块 card，就继续回写同一张卡；若是纯文本 slash 或其他非 card-owned 入口，则仍保持 append-only |
 | `plan_proposal` | `mixed` | turn 完成后若本轮存在 completed plan item text（或仅兼容兜底的 `item/plan/delta` 草稿），orchestrator 会 append 一张 patchable `FeishuPageView` 提案计划卡；completed item text 优先于 delta 草稿。这张 page 当前显式设置 `SuppressDefaultRelatedButtons=true`，不会自动补默认 related back button。点击 `直接执行` / `清空上下文并执行` / `取消` 时，gateway 解析 `picker_id + option_id` 回到 `ActionPlanProposalDecision`，并继续在同一张卡上 seal 收口。该卡不是 request gate，不阻塞后续输入；一旦用户继续输入、切线程/切 route、开始新 turn 或卡片过期，也会被服务端 seal 成失效态 |
 | `autocontinue_status` | `mixed` | 上游可重试失败进入 autoContinue overlay 时，orchestrator 会 append 一张 patchable `FeishuPageView` 状态卡。该卡显式 reply 到原始用户消息，并通过 `TrackingKey=AutoContinueEpisodeID` 回写 `message_id`；只要它仍是当前 surface 尾卡，scheduled / running / failed / cancelled 会继续 patch 回同一张卡。一旦后面出现新的消息，这张卡就冻结；后续同 episode 状态改为 append 新卡。该卡只承载自动继续状态，不接管后续业务输出的 reply anchor |
 | bare `/review` / `/review commit` / `/review uncommitted` / 普通 final card review footer / review final card 三种结果动作 | `mixed` | bare `/review` 当前会先进入一张 review root page，而不是直接打开 commit picker：该页显式提供 `Review 待提交内容` 与 `Review 指定提交` 两个按钮，并都走 `page_local_action + daemon_lifecycle_id` 的当前卡 freshness 链路，不再继续依赖 catalog provenance。`Review 待提交内容` 会在当前 root card 上同位收口成 detached review owner 的 `正在进入审阅` 首卡；`Review 指定提交` 才会继续在当前 root card 上同位进入 commit picker。bare `/review commit` 仍可直接打开 commit picker；picker 继续记录当前 `instance_id + parent_thread_id + thread_cwd + recent_commits`，并要求后续 submit/cancel 命中同一 `message_id` 才继续；若中途切换到其他实例，picker submit 会直接拒绝并要求重新发送 `/review commit`。普通 final card 的 `Review 待提交内容` 与 `评审 <short-sha>` footer 仍保持 append-only。review session final card 提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`：追问动作本身 append notice 并开启一次性文字 capture，不替换结果卡；退出与应用继续复用 stamped first-result replacement。应用仅在初始结果 ready 且 review thread 无 queued / dispatching / running turn 时生效，追问结果不得覆盖初始 apply payload。三种动作除 daemon lifecycle freshness 外，还必须命中当前 ReviewSession 最新 `ActionMessageID`；旧结果卡只追加失效提示，不做产品 mutation。真正的 detached review session 启动、capture、runtime 清理和结果回带仍由 orchestrator 承接 |
 | bare `/cron` / `/upgrade` / `/debug` | `mixed` | 参数不足时当前统一打开 `FeishuPageView` 根页，不再顺手展示独立状态卡；根页现在只保留实际菜单入口，不再混入“快捷操作 / 手动输入 / 说明文案”，其中 `/debug` 根页当前只保留迁移到系统管理后的入口按钮：`打开系统管理`、`打开管理页`、`查看网络模式`；`/upgrade` 仅管理 `fschannel` 自身自升级，`/upgrade track` 子页仅保留 track 切换按钮；`/upgrade latest` 确认卡在目标 Semver 低于当前版本时渲染 `确认版本降级` 与降级警告；`/upgrade local` 异步准备事务并在重起后经 `/upgrade` 路由回传结果通知；`/upgrade dev` 与 `开发构建` 按钮在允许 dev feed 的 flavor（源码 `dev` 与 release `alpha`）下暴露，`/upgrade local` 与 `本地升级` 只在源码 `dev` flavor 下暴露。若来自带 `daemon_lifecycle_id` 的当前 page callback，且动作属于“不立即执行”的根页 / 子页 / 非法参数回显路径，daemon 会走 page result replacement，把下一张 page 继续同位替回当前卡；真正立即执行的动作（如 `/cron reload`、`/cron repair`、`/cron run <id>`、`/upgrade latest`、允许 dev feed 的 flavor 下的 `/upgrade dev`、源码 `dev` flavor 下的 `/upgrade local`）仍进入各自原有执行流。`/debug admin` 当前不再执行旧流，而是直接拒绝并提示改用 `/admin web`。文本或表单输入的非法参数当前不会外跳 notice，而是继续留在同一张 page 上显示错误并保留表单默认值 |
-| stamped `/vscode-migrate` / `vscode_migrate_owner_flow` | `mixed` | `/vscode-migrate` 当前先打开 `FeishuPageView` root page；若入口来自带 `daemon_lifecycle_id` 的当前卡 callback，daemon 会走 page-result replacement，把 root page / 校验失败页 / `仅 VS Code 模式可用` 页同位替回当前卡。真正执行迁移的按钮当前发 `vscode_migrate_owner_flow` callback，迁移结果与后续 `/list` / open VS Code / 恢复提示都会继续 patch 在同一张 guidance card 上，不再经由旧文本重解析回调或 bare continuation |
 | `request approve` / `approval_command` / `approval_file_change` / `approval_network` / `approval_can_use_tool` / `request_user_input` / `tool_callback` / `permissions_request_approval` / `mcp_server_elicitation` / `mcp_server_elicitation_approval` / `captureFeedback` / `revise` | `mixed` | 卡片按钮、表单字段、`request_control` payload、lifecycle stamp 属于 Feishu UI；request gate、反馈 capture、request family 统一的 `editing -> waiting_dispatch -> resolved/restore` 生命周期，以及由 orchestrator 单点 request presentation owner 基于 `requestType/rawType/metadata` 归一化出的 `SemanticKind + Title/Sections/Options/Questions/HintText` contract，属于产品状态机。`mcp_server_elicitation_approval` 仍沿用 `mcp_server_elicitation` request type 与 `request_respond` transport，只是卡面语义和 response `_meta.persist=session` 由 orchestrator 单点决定；`tool_callback` 当前也走同一 owner，但落成只读 fail-closed auto-dispatch；projector 当前只消费 `FeishuRequestView`，不再自己回猜 approval / permissions / MCP subtype。Codex detached Review 若冻结为 `full_access`，且 request 精确命中当前 review thread/turn 与纯权限白名单，orchestrator 会直接发送一次性/turn-scope response，正常路径不创建 `FeishuRequestView`；若 command 提交失败，同一 pending request 会恢复成普通 editing request card 并附失败 notice。`confirm`、旧/缺冻结值、身份不匹配和所有非权限交互继续走普通卡片路径 |
 | `attach_instance` / `attach_workspace` / `use_thread` | `product-owned` | 卡片只负责把选择结果送入产品层；`attach_instance` 是 VS Code instance 兼容入口，headless 收到旧卡回调会由 orchestrator 拒绝且不改变 route；是否允许接管、是否跨 workspace、接管后进入什么 route 都由 orchestrator 决定 |
-| `/follow` | `product-owned` | 是否可用、是否被冻结、跟随到哪个 thread、headless/vscode 主分叉差异都属于 core 状态机 |
+| `/follow` | `product-owned` | 已退役。旧入口不修改路由和线程归属 |
 | `/new` | `product-owned` | 是否进入 `new_thread_ready`、何时消耗第一条消息、request gate 是否阻断都属于 core 状态机 |
 
 注：
@@ -188,7 +190,7 @@ Goal 当前的回显约束：
   - projector 直接把它当作 request-card owner payload 渲染，不再依赖 `FeishuDirectRequestPrompt` 这类过渡形状，也不再额外读取 `requestKind` 回猜 subtype
 - command/config cards 当前已分为两条 read-model 边界：
   - `/menu`、bare config cards、bare `/cron` `/upgrade` `/debug` 根页当前跨边界统一携带 `control.FeishuPageView`（`UIEventFeishuPageView`）
-  - compact / steerall / sendfile terminal、plan proposal、upgrade owner-flow、vscode guidance 等活跃 owner-card 路径当前也统一携带 `control.FeishuPageView`
+  - compact / steerall / sendfile terminal、plan proposal、upgrade owner-flow 等活跃 owner-card 路径当前也统一携带 `control.FeishuPageView`
   - `control.FeishuCatalogView` 当前只保留 orchestrator 内部的 menu/config/page 语义 read model；controller/daemon 在发卡前会先统一收敛成 `FeishuPageView`，adapter 只消费 `UIEventFeishuPageView`；最终卡片都遵循 `业务区 -> notice 区 -> footer`，notice 区仅在存在内容时出现
   - `/model` 打开路径追加的 `model.list` 是后台能力刷新命令，daemon 发送时不会把它绑定成 pending remote turn，也不会触发 steer trace；translator response 只更新 instance-scoped model catalog cache
   - compact owner card 当前已完全迁到 page contract：running 态保留“当前会话”业务区，终态把结果提示放在 notice 区并标记 sealed
@@ -241,7 +243,7 @@ Goal 当前的回显约束：
 - projector、gateway、daemon owner-card producer 与 orchestrator owner-card producer 现在共用这份 schema 常量/构造 helper，不再继续各自扩一份裸字符串约定
 - `page_local_action` / `page_local_submit` 当前用于菜单内与 page-owner 内的本地导航或本地提交；gateway 解析后会把 `Action.LocalPageAction` 置为 `true`，并刻意不回填 `Action.Catalog*`。这类动作仍受当前卡 freshness / owner-flow / final-card runtime 语义约束，但不会先被 `command_entry_expired` 拦截
 - `page_action` / `page_submit` 当前除 `action_kind` 与参数字段外，还会在有来源上下文时附带 `catalog_family_id` / `catalog_variant_id` / `catalog_backend`；gateway 解析后会直接回填 `Action.Catalog*`。当前 live 命令入口要求这组 provenance 完整可用：缺失字段、legacy default variant，或当前 surface 上下文已变化的旧卡，都会在 runtime 收到 `command_entry_expired`
-- `request_respond` / `submit_request_form` 与 `upgrade_owner_flow` / `vscode_migrate_owner_flow` 当前在 gateway 解析后只写入 `Action.Request` / `Action.OwnerFlow` family；这些回调不再依赖 root `Action.Request*` 或 root `PickerID/OptionID` 兼容字段作为 live 路径输入
+- `request_respond` / `submit_request_form` 与 `upgrade_owner_flow` 当前在 gateway 解析后只写入 `Action.Request` / `Action.OwnerFlow` family；这些回调不再依赖 root `Action.Request*` 或 root `PickerID/OptionID` 兼容字段作为 live 路径输入
 - `async_user_input` 用于原生异步问题消息，复用 page card 的按钮和 `answer` 输入表单。payload 仅传 `request_id`、`request_revision`、`option_id`，gateway 写入 `Action.Request`；题目、选项文本和 instance/thread 目标以服务端草稿为准。此动作要求当前 daemon stamp；每答一题增加 revision 并按原 MessageID 更新同一卡；拒绝回答只追加提示，不覆盖问题卡，最后封卡提示“回答已进入发送队列”。草稿在 daemon 内独立保存，不建立同步 RPC、普通输入 gate 或 active owner flow；换会话、非原发起者、旧 revision、重复提交、重启后旧卡均拒绝，未知消息结构保留文本回退。
   - 原 `agentMessage.text` 作为题前说明保留；超过 1000 字符时通过普通文本 renderer 完整输出，卡中仅留带截断提示的预览。已答题目和答案只在卡面共享显示预算，发往原会话的完整题目/答案不截断。最多 16 题、每题 16 选项、全部题目/选项合计不超过 1000 字符才使用交互卡；超出时完整输出正文、题目和全部选项并提示直接回复，不发送超预算卡，也不静默删选项。
   - 正文完整列出编号选项，题目与选项之间留空行。短选择按钮可随窄屏换行，补充回答保持单行输入、铺满容器且标签在上方。选项仍按原索引提交，保留题前说明、草稿规则和卡片预算。
@@ -251,7 +253,7 @@ Goal 当前的回显约束：
 - target picker 的会话标题只在显示时限长：下拉选项和切换进度最多 80 个字符，已选会话摘要最多 1000 个字符，含“名称过长，已截断”标记。完整语义原名、选项 `value` 与真实 thread 身份保持不变；分页继续按真实发送字节预算计算，避免单个长标题挤掉普通选项或确认按钮。
 - target picker 的 Target 页在打开时冻结完整选项读模型，工作区/会话选择与翻页只做内存草稿更新并原位替换，不在 callback 中重新读取 catalog、SQLite、Git 或目录；草稿使用已规范化的选项身份、冻结的默认选择和工作区 context，不在共用 admission 或 UI 投影中再次解析 host 路径/符号链接；owner、freshness、catalog provenance 仍实时校验。最终确认在真实 host 校验边界解析 API/表单传入的路径别名（包括 Windows 8.3 与符号链接），再读取实时选项与接管条件，旧目标不可继续确认。表单页面、owner/freshness 校验、回调 schema、确认/失败结果的原卡收口规则不变。
 - 目录、会话及历史等分页下拉控件铺满所在容器。工作区与会话选择卡的会话选项显示最近活动时间。当选中项仍在当前页时，下拉控件下方显示工作区完整路径或会话名及其工作目录。超长详情标记截断，详情和布局字段与选项共用卡片发送字节预算。
-  - daemon 对 Target 页选择/翻页及其失效回调走 UI-only ingress episode：保留 lifecycle、owner、upgrade/turn-patch 门禁与 App 锁内顺序处理，返回同步 replacement；不构造无关 SurfaceSnapshot，不触发 group auto-resume，不执行全局 resume/profile/bot/room/context 持久化或 Git exclude 同步。已存在 surface 上的旧生命周期回调也不为错误提示额外执行 status/snapshot 和持久化。不增加 early ACK、后台动作队列或新的恢复生命周期。
+  - daemon 对 Target 页选择/翻页及其失效回调走 UI-only ingress episode：保留 lifecycle、owner、upgrade 门禁与 App 锁内顺序处理，返回同步 replacement；不构造无关 SurfaceSnapshot，不触发 group auto-resume，不执行全局 resume/profile/bot/room/context 持久化或 Git exclude 同步。已存在 surface 上的旧生命周期回调也不为错误提示额外执行 status/snapshot 和持久化。不增加 early ACK、后台动作队列或新的恢复生命周期。
 - 工作区/会话 picker 的 typed 导航动作优先保持自身 UI intent；随卡回传的 `catalog_family_id` 只用于来源/能力校验，不再被 workspace command binding 当作 `/list`、`/use` 或 `/useall` launcher 重放。失效 ID、过期或已结束 picker 的导航重试同样通过现有 owner/freshness 拒绝，不为拒绝结果重新解析 host 路径。
 - workspace/session family 的 selection / target picker callback 当前也会在有来源上下文时继续补写 `catalog_family_id` / `catalog_variant_id` / `catalog_backend`。这意味着 bare `/list` `/use` `/useall`、菜单按钮、selection refresh、target-picker 翻页/确认这些后续动作，都能继续把 family provenance 带回 gateway / orchestrator，而不是只剩 `ActionKind` / `field_name`。
 - adapter 内部这组 lane/read-model contract 现统一由 `internal/adapter/feishu/selectflow` 承接：`PaginatedSelectFlowDefinition` 拥有默认 `field_name`、payload value key、共享 pagination hint，以及按 flow 显式声明的 recover precedence；projector 与 gateway 通过同一份定义对齐 lane 字段、hint 和 callback recover 规则。
@@ -264,7 +266,7 @@ Goal 当前的回显约束：
 | `attach_workspace` | `workspace_key` | 接管指定工作区 |
 | `use_thread` | `thread_id`、`field_name`、`allow_cross_workspace` | 选择 thread；VS Code 结构化 thread dropdown 走 `field_name` + `form_value/option` 取值，其余按钮路径仍可直接带 `thread_id` |
 | `thread_selection_page` | `view_mode`、`cursor` | VS Code 结构化 thread dropdown 的 byte-budget 翻页回调；`view_mode` 指明当前是 recent / all / scoped_all 哪条 direct selection flow，`cursor` 是候选项 start-index。服务端只重建当前 selection view，不持久化 owner runtime；projector 若发现当前 thread 不在新页，会清空 `initial_option` |
-| `show_threads` / `show_all_threads` / `show_scoped_threads` | `view_mode`、`page` | headless 主链下重新打开 `/workspace list` 切换卡；`vscode` / legacy selection path 下仍用于在当前 same-context thread 列表里切页。当前普通线程候选会显式过滤 `source=review` 的 detached review thread |
+| `show_threads` / `show_all_threads` / `show_scoped_threads` | `view_mode`、`page` | 重新打开工作区会话选择器，选择时复核目标可接管性 |
 | `show_all_workspaces` / `show_recent_workspaces` | `page` | headless 主链下重新打开 `/workspace list` 切换卡；旧分页字段继续保留 transport 兼容 |
 | `show_all_thread_workspaces` / `show_recent_thread_workspaces` | `page` | headless 主链下重新打开 `/workspace list` 切换卡；旧分页字段继续保留 transport 兼容 |
 | `show_workspace_threads` | `workspace_key`、`page`、`return_page` | headless 主链下以指定 workspace 重新打开 `/workspace list` 切换卡，并预填当前 workspace；legacy selection path 下仍可表示进入某个 workspace 的会话详情 |
@@ -279,7 +281,7 @@ Goal 当前的回显约束：
 | `history_detail` | `picker_id`、`turn_id` 或 `field_name + selected option` | `/history` 进入某一轮详情，或在详情页前后切换；命中当前 history owner-card flow 时同样先切 loading；gateway 按 `payload value -> form_value[field_name] -> option -> options` 恢复 turn id |
 | `upgrade_owner_flow` | `picker_id`、`option_id` | `/upgrade latest` 的 daemon owner-card 显式动作；gateway 只解析 `picker_id` / `option_id`，daemon 路由到 `fschannel` self-upgrade release flow。flow 当前使用 `check` / `confirm` / `cancel`，要求命中当前 active flow id，旧卡或他人卡片不会继续改写升级状态。首卡若没有现成 `message_id`，会先以 page `TrackingKey` append，待 gateway 分配 `message_id` 后再回写到对应 owner flow，后续 checking / confirm-ready / running / restarting 一律 patch 同一张卡 |
 | `plan_proposal` | `picker_id`、`option_id` | 提案计划卡的 owner-flow callback；`option_id` 当前只用 `execute` / `execute_new` / `cancel`。gateway 只负责按当前 active proposal id 解析回 `ActionPlanProposalDecision`；真正的 `PlanMode=off`、继续派发 follow-up turn，以及 seal 当前卡，仍由 orchestrator 决定 |
-| `page_local_action` | `action_kind`、`action_arg(可选)` | 当前卡上的本地按钮动作；gateway 解析后直接写回 `Action.Kind` 并生成 canonical `Action.Text`，同时把 `Action.LocalPageAction=true`。这条 payload 用于 keep/back/root/menu 与其他 page-owner 本地导航，也用于 `/debug` `/upgrade` `/cron` 这类 direct page 的 current-card 按钮、`/bendtomywill` success card 的 rollback，以及 review final-card footer 的 `Review 待提交内容` / `评审 <short-sha>` / `继续追问审阅` / `退出审阅` / `按审阅意见继续修改`。它不带 catalog provenance，也不会先触发 `command_entry_expired`。若动作后续仍路由到 daemon command，runtime 会继续把“这次确实来自当前卡 callback”的事实传给下游 daemon command |
+| `page_local_action` | `action_kind`、`action_arg(可选)` | 当前卡上的本地按钮动作；gateway 解析后直接写回 `Action.Kind` 并生成 canonical `Action.Text`，同时把 `Action.LocalPageAction=true`。这条 payload 用于 keep/back/root/menu 与其他 page-owner 本地导航，也用于 `/debug` `/upgrade` `/cron` 这类 direct page 的 current-card 按钮，以及 review final-card footer 的 `Review 待提交内容` / `评审 <short-sha>` / `继续追问审阅` / `退出审阅` / `按审阅意见继续修改`。它不带 catalog provenance，也不会先触发 `command_entry_expired`。若动作后续仍路由到 daemon command，runtime 会继续把“这次确实来自当前卡 callback”的事实传给下游 daemon command |
 | `page_local_submit` | `action_kind`、`field_name`、`action_arg_prefix(可选)` | page 卡内的本地表单提交；gateway 继续按 `form_value[field_name]`/`option` 取参数并组装 canonical `Action.Text`，同时把 `Action.LocalPageAction=true`。这条 payload 用于仍留在当前 page/session 语义内的本地提交，不带 catalog provenance |
 | `page_action` | `action_kind`、`action_arg(可选)`、`catalog_family_id`、`catalog_variant_id`、`catalog_backend` | page 卡按钮的结构化动作；gateway 解析后直接写回 `Action.Kind`，并用 `BuildFeishuActionText` 生成 canonical `Action.Text`；命令类 live 按钮当前要求 payload 自带完整 catalog provenance，缺失字段、legacy default variant 或当前 surface 上下文变化时，runtime 会拒绝为 `command_entry_expired`。当前继续保留这条 payload 的主要是那些必须继续走 catalog freshness 的 live 命令按钮，而不再包括 review final-card footer follow-up |
 | `page_submit` | `action_kind`、`field_name`、`action_arg_prefix(可选)`、`catalog_family_id`、`catalog_variant_id`、`catalog_backend` | page 卡表单提交；gateway 从 `form_value[field_name]`/`option` 取参数，按 `action_arg_prefix + 参数` 组装后写回 `Action.Text`；命令类 live 表单当前同样要求 payload 自带完整 catalog provenance，缺失字段、legacy default variant 或当前 surface 上下文变化时，runtime 会拒绝为 `command_entry_expired`。当前仍保留这条路径的是那些确实需要继续走 catalog provenance 的 live 命令表单，而不再包括菜单内的 review commit picker |
@@ -289,8 +291,8 @@ Goal 当前的回显约束：
 | `path_picker_page` | `picker_id`、`field_name`、`cursor` | path picker dropdown 的 byte-budget 翻页回调；`field_name` 区分目录 / 文件 lane，`cursor` 是候选项 start-index，不包含固定 `.` / `..`。目录翻页只更新可见候选页；文件翻页会保留当前目录，但显式清空文件选择并禁用 confirm，避免 invisible confirm |
 | `path_picker_confirm` | `picker_id` | 用当前 active picker 的已校验结果触发 consumer handoff；若 picker 带有 `owner_flow_id` 且命中 target picker owner card，consumer 可直接回填并 patch 原 owner card；独立 `/sendfile` picker 则会在 confirm 后保留自身 lifecycle，启动前失败继续 patch 当前卡，启动成功把当前卡封成 terminal |
 | `path_picker_cancel` | `picker_id` | 结束当前 active picker，并把取消结果交给 consumer 或默认 notice；target picker 子步骤当前会直接恢复原 owner card，而不是额外发一张取消卡 |
-| `request_respond` | `request_id`、`request_type`、`request_option_id`、`request_answers`、`request_revision` | 响应 approval、`approval_command`、`approval_file_change`、`approval_network`、`request_user_input`、`permissions_request_approval`、`mcp_server_elicitation`。approval family 的按钮集合仍跟随上游 `availableDecisions` 归一化结果，包括 `cancel`；但卡面标题、正文、hint 与 MCP form/url/approval、permissions grant 等 subtype 语义，当前都由 orchestrator 先写入 `FeishuRequestView.SemanticKind/HintText` 后再渲染。顶层 `tool/requestUserInput` 与 `item/tool/requestUserInput` 继续共用 `request_user_input` 提交流程；`permissions_request_approval` 通过按钮直接携带 scope 语义；`request_user_input` 与 form 模式 `mcp_server_elicitation` 会用这条 payload 承载纵向 direct-response 按钮与恢复态 `重新提交`；url 模式 `mcp_server_elicitation` 仍直接承载 continue/decline/cancel；approval 型 `mcp_server_elicitation_approval` 通过同一 payload 承载 accept/acceptForSession/decline/cancel，其中 acceptForSession 会回写 MCP elicitation response top-level `_meta.persist=session`，不会生成 `_meta.persist=always`。对于真正的 pending request，服务端当前都会先把当前卡 inline replace 成 sealed `waiting_dispatch` 只读态，再下发真正的 request response 命令；当前 `/bendtomywill` 编辑卡也复用这条 payload family，但它不是 core `PendingRequest`：服务端会先按 `request_revision` 保存 patch 草稿、必要时 inline 刷到下一题；全部题目完成后不会下发 request response 命令，而是切到 daemon-side patch transaction progress page。`tool_callback` 当前不通过任何用户可点击的 `request_respond` 回调；卡片落地后会由服务端自动派发结构化 unsupported 响应 |
-| `request_control` | `request_id`、`request_type`、`request_control`、`question_id(可选)`、`request_revision` | 承载 request 的非回答型动作。当前 live 路径主要使用 `skip_optional`、`cancel_turn`、`cancel_request`：`skip_optional` 会把当前 optional 题标记为已跳过，并在必要时直接触发最终 dispatch；真实 pending request 上的 `cancel_turn` 会把 `request_user_input` 当前卡 seal 为终态后发 `turn.interrupt`；`cancel_request` 则用于 form 模式 `mcp_server_elicitation` 的请求级取消。当前 `/bendtomywill` 编辑卡同样复用这条 payload，但其 `cancel_turn/cancel_request` 只会把 patch 卡封成 `已取消`，不会向当前 thread 发送 interrupt |
+| `request_respond` | `request_id`、`request_type`、`request_option_id`、`request_answers`、`request_revision` | 响应 approval、`approval_command`、`approval_file_change`、`approval_network`、`request_user_input`、`permissions_request_approval`、`mcp_server_elicitation`。approval family 的按钮集合仍跟随上游 `availableDecisions` 归一化结果，包括 `cancel`；但卡面标题、正文、hint 与 MCP form/url/approval、permissions grant 等 subtype 语义，当前都由 orchestrator 先写入 `FeishuRequestView.SemanticKind/HintText` 后再渲染。顶层 `tool/requestUserInput` 与 `item/tool/requestUserInput` 继续共用 `request_user_input` 提交流程；`permissions_request_approval` 通过按钮直接携带 scope 语义；`request_user_input` 与 form 模式 `mcp_server_elicitation` 会用这条 payload 承载纵向 direct-response 按钮与恢复态 `重新提交`；url 模式 `mcp_server_elicitation` 仍直接承载 continue/decline/cancel；approval 型 `mcp_server_elicitation_approval` 通过同一 payload 承载 accept/acceptForSession/decline/cancel，其中 acceptForSession 会回写 MCP elicitation response top-level `_meta.persist=session`，不会生成 `_meta.persist=always`。对于真正的 pending request，服务端当前都会先把当前卡 inline replace 成 sealed `waiting_dispatch` 只读态，再下发真正的 request response 命令；`tool_callback` 当前不通过任何用户可点击的 `request_respond` 回调；卡片落地后会由服务端自动派发结构化 unsupported 响应 |
+| `request_control` | `request_id`、`request_type`、`request_control`、`question_id(可选)`、`request_revision` | 承载 request 的非回答型动作。当前 live 路径主要使用 `skip_optional`、`cancel_turn`、`cancel_request`：`skip_optional` 会把当前 optional 题标记为已跳过，并在必要时直接触发最终 dispatch；真实 pending request 上的 `cancel_turn` 会把 `request_user_input` 当前卡 seal 为终态后发 `turn.interrupt`；`cancel_request` 则用于 form 模式 `mcp_server_elicitation` 的请求级取消。 |
 | `submit_request_form` | `request_id`、`request_type`、`request_revision`、`field_name(可选)` | 从表单里提取 `request_answers` 后回到 request 响应路径；当前用于顶层/`item` 两种 `request_user_input`、form 模式 `mcp_server_elicitation`，以及 `plan_confirmation` 的 request-local structured permission panel。`multi_select_static` 当前会保留完整 `answers[]`，不再在 gateway helper 里压成首个值。表单只负责提交当前题或当前 panel，服务端会决定是“保存后自动跳到下一题”还是“当前题/当前 panel 答完后直接 seal + dispatch” |
 | `prompt_suggestion_submit` | `instance_id`、`thread_id`、`turn_id`、`option_id`、`field_name(可选)`、`daemon_lifecycle_id` | final reply card 底部 Next Prompt Suggestion 的交互回调：`option_id` 支持 `send`（直接发送原建议）、`edit`（原位切到多行编辑表单）、`submit_edit`（提交表单编辑内容）与 `cancel`（退出编辑回到可读预览态）；gateway 同时提取 `form_value[field_name]`（或 `input_value`）写回 `Action.Text` 并设置 `Action.PromptSuggestionInputPresent`，统一路由到 `ActionSubmitPromptSuggestion` |
 | `team_decision` | `decision_id`、`option_id`、`comment(表单可选)`、`surface_session_id` | 群协作团队决策卡 / 交付验收卡按钮回调：gateway 解析为 `ActionTeamDecision`，通过 `ActionResult.ReplaceCurrentCard` 在 `card.action.trigger` 内同步原位替换为「已确认」只读卡片 |
@@ -506,7 +508,7 @@ MCP request 卡片当前新增的可视语义：
     - action contract 提供 `DropClasses / KeepClasses`
     - daemon 统一按 `eventcontract` handoff class 过滤 followup，而不是再按 payload/kind 做散落判断
     - `control` action contract 与 `eventcontract` 当前共享同一套 handoff taxonomy，不再各自维护一套 notice/thread-selection 枚举真相
-  - `/stop`、`/new`、`/follow`、`/detach` 落地后会抑制重复终态 notice append
+  - `/stop`、`/new`、`/detach` 落地后会抑制重复终态 notice append
   - VS Code `attach_instance` 若后续带 thread-selection announce，daemon 也会抑制这类重复 append，避免菜单卡收口后又补一张同义结果卡；headless 收到旧 `attach_instance` 卡片回调时只返回拒绝 notice，不会进入 attach / thread-selection followup
 4. active picker 阻断例外
   - 当事件流只有 `path_picker_active` / `target_picker_processing` 阻断 notice 时，daemon 不做首结果替换，保持当前卡可继续在原 owner 子步骤里完成
@@ -551,9 +553,9 @@ MCP request 卡片当前新增的可视语义：
 
 - 这批动作的 owner 已经从“daemon/gateway 里的散落动作白名单”收束成“`FeishuUIIntent` -> lifecycle policy -> controller replaceable event”三段。
 - `/menu` 分组内命令的阶段可见性当前已收束到统一策略：
-  - `/follow` 仅在 `vscode_working` 可见
+  - 跟随命令不再进入菜单或帮助页
   - `/new` 仅在 headless working（当前 stage token 仍为 `normal_working`）可见
-  - `/history` 当前不额外分阶段，headless / `vscode` 里都默认可见；真正能否拿到历史由当前 route 是否能解析出 thread 决定
+  - `/history` 当前不额外分阶段，headless 中默认可见；真正能否拿到历史由当前 route 是否能解析出 thread 决定
   - 其余命令默认可见
   - `codex` 的 `current_work` 分组当前可见 `/stop`、`/compact`、`/steerall`、`/status`，以及仅 headless working（当前 stage token 仍为 `normal_working`）可见的 `/new`
   - `claude` 的 `current_work` 分组当前只保留 `/stop`、`/new`、`/status`
@@ -570,7 +572,6 @@ MCP request 卡片当前新增的可视语义：
   - `switch_target` 分组当前还带一层 mode-aware display projection：
     - `codex` 只显示一个入口，标题为 `工作会话`，实际命令是 canonical `/workspace`
     - `claude` 现在也直接显示 canonical `/workspace` 入口，并落到与 `codex` 同构的 workspace root page：`切换`、`从目录新建`、`从 GIT URL 新建`、`从 Worktree 新建`、`解除接管`
-    - `vscode` 继续分别显示 `/list`、`/use`、`/useall`
   - orchestrator 与 projector 共同复用该策略函数，避免两侧分叉
 - 当前所有可 replace 的 Feishu UI 导航，都采用同一套 lifecycle 策略：
   - daemon freshness：`daemon_lifecycle`
@@ -645,7 +646,7 @@ MCP request 卡片当前新增的可视语义：
 
 - `path_picker_confirm` / `path_picker_cancel`；它们虽然也先走 `FeishuUIIntent`，但不命中 `CurrentCardMode=inline_view` 的动作集合，gateway 会立即 ack 并异步处理；当前默认终态会 sealed 回当前 picker 卡，target picker owner-flow 子步骤会 patch 回原 owner card，独立 `/sendfile` picker 的 cancel / 启动前失败 / 启动成功终态也会 patch 回当前 picker 卡。真正仍保持独立 append-only 的只剩 freshness/ownership 拒绝，或 consumer 主动返回新的 follow-up 可见项
 - attach 这类真正改变产品状态且不属于当前菜单原卡规则的动作
-- 纯文本 slash 的 `/help`、`/status`、`/stop`、`/new`、`/follow`、`/detach`；它们不会把普通文本入口升级成 replace
+- 纯文本 slash 的 `/help`、`/status`、`/stop`、`/new`、`/detach`；它们不会把普通文本入口升级成 replace
 - request 的最终 dispatch 结果，以及 notice-only 的 request invalid / request expired 处理结果
 - 各类 notice、final reply、补充预览、状态类卡片
 
@@ -655,16 +656,14 @@ MCP request 卡片当前新增的可视语义：
   - 若动作来自当前参数卡的 stamped callback（也就是 callback payload 带有效 `daemon_lifecycle_id`，且命中当前参数页 owner），`/mode` `/autocontinue` `/verbose` `/model` `/reasoning` `/access` `/plan` `/claudeprofile` `/codexprofile` `/opencodeprofile` `/deepseekprofile` `/antigravityprofile` 的 apply 会走同卡 patch
   - 成功与 no-op 会把原卡封成 sealed terminal card，并附带“如需再次调整，请重新发送对应命令”的 reopen 提示
   - 校验失败、参数格式错误、或仍未接管目标等前置条件失败，会继续留在同一张参数卡上，保留可重试表单；必要时把刚才输入的参数回填到默认值
-  - 若动作不是从当前参数卡 callback 进入，例如用户直接发送 `/mode vscode`、`/autocontinue on`，则仍保持 append-only，不会把普通文本 slash 升级成 inline replace
+  - 若动作不是从当前参数卡 callback 进入，例如用户直接发送 `/mode claude`、`/autocontinue on`，则仍保持 append-only，不会把普通文本 slash 升级成 inline replace
 - stamped 菜单命令里的非 inline 命令当前分成几类：
   - `/help`、`/status`、`/coworkers` 会直接把首个结果卡替成当前菜单卡；不再 append 一张脱离原卡的帮助卡/状态卡
   - `/list`、`/use`、`/useall` 会直接把首个实例列表 / 线程列表 / 提示 / 结果卡替成当前菜单卡；不再回退到 submission anchor。`/list` attach 成功后若同一事件流里还带 thread-selection follow-up，daemon 也会抑制这张重复卡
-  - `/stop`、`/new`、`/follow`、`/workspace detach` 会把首个 notice / thread-selection 结果卡直接作为当前菜单卡；不再走 submission anchor，也不再 recall
+  - `/stop`、`/new`、`/workspace detach` 会把首个 notice / thread-selection 结果卡直接作为当前菜单卡；不再走 submission anchor，也不再 recall
   - `/compact`、`/steerall`、`/sendfile` 的 `current_work` 菜单入口不再复用锚点路径，而是直接把原菜单卡交给 owner/terminal card 流继续收口
 - stamped 参数卡与迁移卡的非 inline 命令当前额外分两类：
-  - stamped `/mode vscode` 若切换后立刻命中 legacy `editor_settings` 且存在可接管入口，daemon 会先同步静默自动迁到 `managed_shim`；只有缺 target、自动迁移失败、状态检查仍异常，或后续进入 open prompt / 恢复提示时，才会把首张可投影提示卡替回当前参数卡。之后这张卡会被登记为当前 surface 的 `vscode guidance card`，后续异步命中的兼容修复、open prompt、恢复成功/失败、`not_attached_vscode` `/list` 提示，都会继续以 `message.patch` 回到同一张卡；这条强制同步兼容性检测只用于 stamped callback，纯文本 `/mode vscode` 仍保持旧的异步提示语义
-- `/vscode-migrate` 当前也已并入同一套 page contract 根页 / 校验页模型；stamped current-card callback 会先把 root page 或错误页同位替回当前卡，真正执行迁移则改走 `vscode_migrate_owner_flow` callback。迁移结果与后续异步 guidance 继续 patch 在同一张 guidance card 上，不再经由旧文本重解析回调或 bare continuation
-- bare `/upgrade`、bare `/debug`、bare `/cron`、bare `/vscode-migrate` 当前已经退出 bare continuation 与提交态锚点；它们统一改成 page contract 根页/子页模型，stamped current-card callback 会直接把下一张 page 同位替回当前卡，非法参数也继续留在当前页内报错。
+- bare `/upgrade`、bare `/debug`、bare `/cron` 当前已经退出 bare continuation 与提交态锚点；它们统一改成 page contract 根页/子页模型，stamped current-card callback 会直接把下一张 page 同位替回当前卡，非法参数也继续留在当前页内报错。
 - `/upgrade` 命令族当前只服务 `fschannel` 自升级，继续收成“page vs execute”两类共享分类：`/upgrade` 与 `/upgrade track` 属于 page subpage，会继续命中 stamped current-card replace；`/upgrade latest`、`/upgrade dev`、`/upgrade local` 与 `/upgrade track <track>` 属于立即执行分支，不再依赖零散 token heuristics 区分。
 - `/upgrade latest` 当前不走 callback 同步 replace；但只要进入 daemon owner-card 流，同一张升级卡会继续通过 `message.patch` 在 `checking -> confirm -> running/cancelling -> restarting(sealed)` 之间推进，不再依赖“再次发送 `/upgrade latest`”。（第三方 CLI `/upgrade codex|claude|opencode|agy` 与在线升级接口已移除，外部 CLI 版本更新改为提示用户在宿主机自行升级，由 daemon 自动检测指纹漂移并静默轮换空闲实例。）
 - turn-owned 的投递策略当前已经改成“可见结果按各自车道投递，但共享过程卡会在前台边界前主动切段”：
@@ -720,10 +719,9 @@ MCP request 卡片当前新增的可视语义：
 - `global runtime` 提示当前也明确保持 append-only，但它和普通 turn-owned notice 的差异不再是 reply anchor，而是独立 delivery lane：
   - 它们通过 `control.Notice.DeliveryClass=global_runtime` 明确标记，不再只靠“刚好没传 `SourceMessageID`”这种隐式约定
   - projector 当前对所有 notice 都不会 reply 到任何 turn 源消息；`global runtime` 的特殊点只剩 dedupe / family 与独立系统车道
-  - 当前这条车道覆盖真正脱离当前 owner-card / guidance-card 上下文的：surface resume failure、无 active guidance card 可复用的 VS Code resume failure / `open VS Code` prompt、`attached_instance_transport_degraded`、`daemon_shutting_down`、`gateway_apply_failed`
+  - 当前这条车道覆盖真正脱离当前 owner-card / guidance-card 上下文的：surface resume failure、`attached_instance_transport_degraded`、`daemon_shutting_down`、`gateway_apply_failed`
   - 首次发生 `gateway_apply_failed` 时，daemon 在当前事件批次内尝试投递提示。提示自身投递失败时保留在队列中，下一批次可以继续投递。daemon 不重放原消息或命令，提示用户先查询当前状态。更新接口 `230001` 的明确非卡片原因（包括 `ext=` 扩展格式）标记为不可重试。
   - 同一机器人身份下，同一会话的待投递通知串行发送；每次成功仅移除队首，发送期间追加的通知保留。旧机器人身份退役时丢弃旧队列，新身份独立投递。
-  - 若 `VS Code` 兼容修复、`open VS Code` prompt、恢复成功/失败或 `not_attached_vscode` guidance 已经拥有当前 surface 的 active `vscode guidance card`，daemon 会先把 notice 改写成 patchable direct-command card 并回写同一张 guidance card；只有没有可复用 guidance card 的后台 runtime 路径才会落到这条独立车道
 - 这些真正的 global runtime 系统提示不会借用 final-card anchor 或 turn reply-chain；它们仍作为独立系统提示出现在主时间线
 - `/cron`、`/upgrade`、`/debug` 的 stamped 菜单入口与 stamped page callback，当前都会直接把下一张 page 或结果卡同位替回当前卡，不再先外跳 append 一张独立状态/输入卡。
 - “命令已提交”锚点卡当前只剩少量命令继续使用（主要是 `/use`、`/useall`）；这批锚点卡会在短延时后尝试 best-effort 自动撤回，撤回失败时仅静默降级，不影响主流程。
@@ -775,7 +773,6 @@ MCP request 卡片当前新增的可视语义：
 
 1. 全局运行时 notice
   - `surface_resume_*`
-  - `vscode_open_required`
   - `attached_instance_transport_degraded`
   - `daemon_shutting_down`
   - `gateway_apply_failure`
@@ -837,9 +834,6 @@ MCP request 卡片当前新增的可视语义：
     - request 卡不是 replaceable pure navigation
     - `request_user_input` 与 form 模式 `mcp_server_elicitation` 的草稿、跳过态、sealed waiting 态都属于可变产品状态，所以同 daemon 生命周期内额外要求 `request_revision` 匹配
     - 这条规则只用于防止旧 request 卡继续改写当前 request 草稿，不扩展到 `/menu` / selection / path picker / target picker
-  - `/bendtomywill` 编辑卡当前也复用这条例外
-    - 它沿用 `request_id + request_revision` 的 freshness 合同，但不接入 core `PendingRequest`
-    - 旧 patch 卡、旧 revision，或非 owner 用户的点击都会直接收到失效/无权限提示，不会继续改写当前 patch 草稿
   - path picker 当前在这条规则上额外有一个 coarse-grained `picker_id`
     - 它不是每一步导航都变化的 per-view token
     - 但它要求 callback 必须命中当前 surface 上仍然 active 的 picker 生命周期
@@ -872,7 +866,7 @@ MCP request 卡片当前新增的可视语义：
 
 `GatewayID` 是可复用配置槽位，不足以证明 callback 仍属于当前机器人。AppID 替换或配置删除时，controller 会先关闭旧 gateway generation 的 action gate、取消事件源，并等待已经进入统一 action handler 的 callback 排空；只有此后 daemon 才写入 pending identity transition、撤销旧 surface 与 UI/card runtime、提交新的 bot identity generation 并启动新 runtime。
 
-因此新 App 不会沿用同一 GatewayID 下旧机器人的 surface owner、card owner 或 callback runtime。旧 generation 在 gate 关闭后到达的 callback 会被拒绝进入业务 handler；已经进入的 callback 会先完成，再由 identity transition 统一清理其结果。pending transition 会在 durable 清理或 identity commit 失败时保留不可撤回的清理栅栏，后续即使配置改回旧 AppID，也必须先清掉旧 generation 的 card owner；`/bendtomywill` 的 turn patch flow/transaction 也属于这组 card runtime，不能在新 bot identity 下继续投递。这个边界与 `daemon_lifecycle_id` 互补：前者隔离同一 daemon 内的 bot identity 代次，后者隔离 daemon 重启代次。
+因此新 App 不会沿用同一 GatewayID 下旧机器人的 surface owner、card owner 或 callback runtime。旧 generation 在 gate 关闭后到达的 callback 会被拒绝进入业务 handler；已经进入的 callback 会先完成，再由 identity transition 统一清理其结果。pending transition 会在 durable 清理或 identity commit 失败时保留不可撤回的清理栅栏，后续即使配置改回旧 AppID，也必须先清掉旧 generation 的 card owner。这个边界与 `daemon_lifecycle_id` 互补：前者隔离同一 daemon 内的 bot identity 代次，后者隔离 daemon 重启代次。
 
 ## 7. 当前回归基线
 
@@ -918,9 +912,6 @@ MCP request 卡片当前新增的可视语义：
 - [internal/app/daemon/app_ui.go](../../internal/app/daemon/app_ui.go)
 - [internal/app/daemon/app_upgrade.go](../../internal/app/daemon/app_upgrade.go)
 - [internal/app/daemon/app_upgrade_owner_card.go](../../internal/app/daemon/app_upgrade_owner_card.go)
-- [internal/app/daemon/app_turn_patch.go](../../internal/app/daemon/app_turn_patch.go)
-- [internal/app/daemon/app_turn_patch_tx.go](../../internal/app/daemon/app_turn_patch_tx.go)
-- [internal/app/daemon/app_turn_patch_view.go](../../internal/app/daemon/app_turn_patch_view.go)
 - [internal/app/daemon/app_thread_history.go](../../internal/app/daemon/app_thread_history.go)
 - [internal/app/daemon/app_mcp_oauth.go](../../internal/app/daemon/app_mcp_oauth.go)
 - [internal/app/daemon/app_inbound_lifecycle.go](../../internal/app/daemon/app_inbound_lifecycle.go)
@@ -943,8 +934,6 @@ MCP request 卡片当前新增的可视语义：
   - 锁定 `当前计划` 卡保持顶层 append-only，不继承 turn reply anchor
 - [internal/adapter/feishu/projector_image_output_test.go](../../internal/adapter/feishu/projector_image_output_test.go)
   - 锁定图片输出保持顶层发送，不 reply 到 turn 源消息
-- [internal/adapter/feishu/projector_preview_supplement_test.go](../../internal/adapter/feishu/projector_preview_supplement_test.go)
-  - 锁定 final preview supplement 保持顶层 append-only，不借用 final reply 的 reply anchor
 - [internal/adapter/feishu/projector_target_picker_test.go](../../internal/adapter/feishu/projector_target_picker_test.go)
   - 锁定 `FeishuTargetPickerView` 的页头 `StageLabel` / `Question`、target page 双下拉的 byte-budget pagination / footer 保留、Git 表单 payload、`daemon_lifecycle_id` stamp、confirm 按钮结构，以及带 `MessageID` 时改走 `OperationUpdateCard`、terminal stage 移除交互控件
 - [internal/adapter/feishu/projector_path_picker_test.go](../../internal/adapter/feishu/projector_path_picker_test.go)
@@ -961,8 +950,6 @@ MCP request 卡片当前新增的可视语义：
   - 锁定 callback payload 解析、同步等待 replace 的触发条件（inline navigation + stamped command result replacement + dormant command submission anchor compatibility branch）、无 lifecycle 导航仍异步 ack、card/text attention annotation 的 reply/fallback 出站路径，以及共享更新卡的 `message.patch` 出站路径
 - [internal/app/daemon/app_review_mode_test.go](../../internal/app/daemon/app_review_mode_test.go)
   - 锁定菜单 `review` 与 bare `/review` 都先进入同一张 `审阅代码变更` root page，并在 root page 内显式分流 `Review 待提交内容` / `Review 指定提交`；同时锁定普通 final card 上的 `Review 待提交内容` 与 `评审 <short-sha>` footer 继续 append-only、不覆盖源 final card，以及 ready review session final card 的 `继续追问审阅` / `退出审阅` / `按审阅意见继续修改` 路径
-- [internal/app/daemon/app_turn_patch_test.go](../../internal/app/daemon/app_turn_patch_test.go)
-  - 锁定 `/bendtomywill` 打开多题 request 卡、owner/revision 校验、busy/VS Code 拒绝、apply 成功后的 rollout 改写与 reasoning 清理，以及 child restart 失败后的自动回滚收口
 - [internal/app/daemon/app_upgrade_owner_card_test.go](../../internal/app/daemon/app_upgrade_owner_card_test.go)
   - 锁定 `/upgrade latest` checking / confirm / cancel 的 owner-card flow 会通过 page `TrackingKey -> message_id` 回写继续 patch 同一张升级卡
 - [internal/adapter/feishu/projector_exec_command_progress_test.go](../../internal/adapter/feishu/projector_exec_command_progress_test.go)
@@ -1014,7 +1001,7 @@ MCP request 卡片当前新增的可视语义：
 - [internal/core/orchestrator/service_request_reply_anchor_test.go](../../internal/core/orchestrator/service_request_reply_anchor_test.go)
   - 锁定 request prompt 继续继承 turn reply anchor、detached branch request 不会偷走当前 selection，以及 append-only request prompt 会切断当前 active shared-progress segment，确保后续过程重新开新“工作中”卡
 - [internal/core/orchestrator/service_local_request_menu_test.go](../../internal/core/orchestrator/service_local_request_menu_test.go)
-  - 锁定 `/help` 与 `/menu` 当前共用 display projection：`codex` 会把 `switch_target` 收口成 `工作会话`，`claude` 会显示 `/workspace new dir` / `/workspace detach` / `/list` / `/use`，`vscode` 继续保留 `/list` / `/use` / `/useall`
+  - 锁定 `/help` 与 `/menu` 共用命令展示投影，按后端能力选择工作区和会话入口
 - [internal/core/control/feishu_command_page_catalog_test.go](../../internal/core/control/feishu_command_page_catalog_test.go)
   - 锁定 `/menu` 首页不会再从 `/menu` 命令定义隐式继承 maintenance breadcrumb / back button，首页分组按钮文案直接复用分组标题
 - [internal/adapter/feishu/projector_command_catalog_test.go](../../internal/adapter/feishu/projector_command_catalog_test.go)
@@ -1031,9 +1018,9 @@ MCP request 卡片当前新增的可视语义：
 - [internal/app/daemon/app_attention_ping_test.go](../../internal/app/daemon/app_attention_ping_test.go)
   - 锁定 request prompt / final reply / `turn_failed` / `提案计划` / targeted `global runtime` notice 的 attention annotation 归属规则、reply/append 跟随原事件位置的语义、request anchor 失败后不会错误消耗 dedupe 且重试仍可补发，以及 same-batch suppressed runtime notice 不会额外泄漏第二条消息
 - [internal/app/daemon/app_menu_handoff_test.go](../../internal/app/daemon/app_menu_handoff_test.go)
-  - 锁定 `/list` 在 `codex` / `claude` / `vscode` 三条菜单路径下都改走同卡 handoff；其中 Claude `/list` / `/use` 的 target picker 刷新与结果也会留在原菜单卡，vscode `/list` / `/use` / `/useall` 的空态、attach 结果与 `use_thread` 结果同样继续收口在原菜单卡；同时 `/help`、`/coworkers status`、`/steerall`、`/compact`、`/sendfile` 会直接把菜单卡交给后续结果/owner/picker 卡继续收口，`/stop`、`/new`、`/follow`、`/workspace detach` 也会直接 seal 当前菜单卡
+  - 锁定工作区列表菜单的同卡 handoff 和旧实例卡拒绝行为
 - [internal/core/control/feishu_command_support_test.go](../../internal/core/control/feishu_command_support_test.go)
-  - 锁定 command support profile 的命令矩阵：`/new`、`/list`、`/use`、`/steerall` 现在是 visible + allow approximation；`/workspace new dir` 与 `/workspace detach` 在 Claude 下 visible + allow；裸 `/detach` 与其余 `workspace*`、`/useall` 继续 hidden + allow；`/sendfile` 与 `/plan` 在 Claude 下 visible + allow；`/plan`、`/reasoning` 在 OpenCode 下 visible 并走 ACP config option；`/model` 在 Claude/OpenCode 下 hidden + reject；`/review` 在 Claude/OpenCode 下 visible approximation，`/bendtomywill`、`/autocontinue` 继续 hidden + reject
+  - 锁定菜单命令的可见性、后端能力和旧入口拒绝规则
 - [internal/core/control/feishu_command_display_resolver_test.go](../../internal/core/control/feishu_command_display_resolver_test.go)
   - 锁定 Claude `current_work` / `switch_target` / `send_settings` / `common_tools` / `maintenance` 的 help/menu projection，以及 OpenCode `send_settings` 显示 `/mode`、`/reasoning`、`/access`、`/plan`、`/verbose`、`/opencodeprofile`，`common_tools` 显示 `/review`，并隐藏 `/model`。
 - [internal/core/orchestrator/service_mode_backend_test.go](../../internal/core/orchestrator/service_mode_backend_test.go)
@@ -1046,12 +1033,6 @@ MCP request 卡片当前新增的可视语义：
   - 锁定 Claude managed headless launch 会把 `CODEX_REMOTE_INSTANCE_BACKEND=claude` 带入运行环境
 - [internal/app/daemon/app_submission_anchor_test.go](../../internal/app/daemon/app_submission_anchor_test.go)
   - 锁定 `/status` 已退出菜单提交态锚点并直接改成同卡状态结果，同时纯文本 `/status` 继续 append-only；`/cron` / `/upgrade` 的 stamped current-card 路径当前已改成 page-result replacement，不再命中 bare continuation 或提交态锚点
-- [internal/app/daemon/app_vscode_migration_test.go](../../internal/app/daemon/app_vscode_migration_test.go)
-  - 锁定 stamped `/mode vscode` 命中的 legacy `editor_settings` 会默认静默自动迁到 `managed_shim`，成功时不再显式展示迁移提示卡；只有自动迁移失败 / 缺 target / 需要修复时才回落可见 guidance。stamped `/vscode-migrate` root page 仍会继续沿 page-result replacement 打开当前卡；真正的 `vscode_migrate_owner_flow` callback 会把迁移结果同位收口到当前迁移卡，后续命中的 `not_attached_vscode` `/list` guidance 也会继续 patch 回原卡
-- [internal/app/daemon/app_vscode_migration_async_test.go](../../internal/app/daemon/app_vscode_migration_async_test.go)
-  - 锁定后台异步 detect 触发的 VS Code 失败/修复 guidance card，后续 `open VS Code` guidance 会复用同一张 tracked guidance card，而不是额外 append 第二张卡
-- [internal/app/daemon/surface_resume_state_test.go](../../internal/app/daemon/surface_resume_state_test.go)
-  - 锁定 detached vscode surface 的 open prompt 在 exact reconnect 后，会继续 patch 回原 guidance card，而不是追加独立“恢复成功”卡
 - [internal/core/control/inline_replacement_test.go](../../internal/core/control/inline_replacement_test.go)
   - 锁定 `ResolveFeishuFrontstageActionContract(...)` / `SupportsFeishuSynchronousCurrentCardReplacement(...)` 的当前 frontstage contract：`inline_view`、`first_result_card`、`LauncherDisposition` 分类、lifecycle freshness、以及 legacy bare continuation / submission anchor 已退出 live 路径
 - [internal/app/daemon/app_inbound_lifecycle_test.go](../../internal/app/daemon/app_inbound_lifecycle_test.go)
@@ -1061,13 +1042,13 @@ MCP request 卡片当前新增的可视语义：
 - [internal/adapter/feishu/controller_test.go](../../internal/adapter/feishu/controller_test.go)
   - 锁定 gateway remove/upsert 会先关闭旧 action generation，拒绝随后到达的 callback，并等待已经进入 handler 的 callback 排空
 - [internal/app/daemon/admin_feishu_identity_test.go](../../internal/app/daemon/admin_feishu_identity_test.go)
-  - 锁定 AppID 替换会在新 runtime 启动前清理旧 surface/UI runtime 和 turn patch owner runtime，AppSecret-only 更新保留状态，durable 清理失败则保持 pending transition 可重放且不启动新 App；改回旧 AppID 或同槽位重建同 AppID 也会作为新 generation 启动
+  - 锁定 AppID 替换会在新 runtime 启动前清理旧 surface/UI runtime，AppSecret-only 更新保留状态，durable 清理失败则保持 pending transition 可重放且不启动新 App；改回旧 AppID 或同槽位重建同 AppID 也会作为新 generation 启动
 - [internal/core/orchestrator/service_config_prompt_test.go](../../internal/core/orchestrator/service_config_prompt_test.go)
 - [internal/core/orchestrator/service_reply_auto_steer_test.go](../../internal/core/orchestrator/service_reply_auto_steer_test.go)
 - [internal/core/orchestrator/service_steer_all_test.go](../../internal/core/orchestrator/service_steer_all_test.go)
   - 锁定 steer accepted 后的 `用户补充` timeline text：reply 到 turn anchor、只镜像当前补充本体、不泄漏引用/structured bundle tag、图片/文件只计数不重发实体
 - [internal/core/orchestrator/service_thread_selection_test.go](../../internal/core/orchestrator/service_thread_selection_test.go)
-  - 锁定 request gate 对 `/follow`、`/use`、selection rebind 的冻结
+  - 锁定 request gate 对 `/use`、selection rebind 的冻结
 - [internal/core/orchestrator/service_headless_thread_test.go](../../internal/core/orchestrator/service_headless_thread_test.go)
   - 锁定 headless 主链 target picker 的 workspace 过滤、recoverable-only workspace 暴露与 VS Code path 的隔离
 
@@ -1085,7 +1066,7 @@ MCP request 卡片当前新增的可视语义：
 8. request prompt / selection prompt / path picker / target picker 是否把产品状态机职责偷渡进 Feishu UI 层
 9. `/history` 的 owner-card runtime 与 history 业务态是否仍保持单一真相源，而不是重新长回两套 owner lifecycle
 10. route / attach 上下文变化后，workspace page / target picker / path picker / history / review picker 这类旧卡是否仍会留下“看似可点、第一次点才报过期”的假活状态
-11. AppID 替换或删除时，旧 gateway generation 的 callback 是否在旧 surface/UI runtime 清理前完成关闭与排空；identity pending transition 是否能挡住清理失败后的旧 AppID unchanged 启动；新 App 不得因复用 GatewayID 而继承旧 card owner 或 turn patch owner runtime
+11. AppID 替换或删除时，旧 gateway generation 的 callback 是否在旧 surface/UI runtime 清理前完成关闭与排空；identity pending transition 是否能挡住清理失败后的旧 AppID unchanged 启动；新 App 不得因复用 GatewayID 而继承旧 card owner
 
 ## 待讨论取舍
 

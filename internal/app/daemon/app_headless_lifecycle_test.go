@@ -244,8 +244,8 @@ func TestDaemonStartHeadlessUsesResolvedWorkspaceForConflictingThreadCWD(t *test
 		t.Fatalf("expected conflicting command to launch from resolved thread cwd %q, got %#v", threadCWD, captured)
 	}
 	managed := app.managedHeadlessRuntime.Processes["inst-conflict"]
-	if managed == nil || filepath.Clean(managed.WorkspaceRoot) != filepath.Clean(threadCWD) {
-		t.Fatalf("expected managed runtime to keep resolved workspace root %q, got %#v", threadCWD, managed)
+	if managed == nil || filepath.Clean(managed.ThreadCWD) != filepath.Clean(threadCWD) {
+		t.Fatalf("expected managed runtime to keep resolved launch directory %q, got %#v", threadCWD, managed)
 	}
 }
 
@@ -467,11 +467,9 @@ func TestDaemonShutdownStopsManagedHeadlessAndRemovesRuntimeState(t *testing.T) 
 		Threads:       map[string]*state.ThreadRecord{},
 	})
 	app.managedHeadlessRuntime.Processes["inst-headless-1"] = &headlessruntime.Process{
-		InstanceID:    "inst-headless-1",
-		PID:           4321,
-		WorkspaceRoot: "/data/dl/droid",
-		DisplayName:   "headless",
-		Status:        headlessruntime.StatusBusy,
+		InstanceID: "inst-headless-1",
+		PID:        4321,
+		Status:     headlessruntime.StatusBusy,
 	}
 
 	if err := app.Shutdown(context.Background()); err != nil {
@@ -696,11 +694,18 @@ func TestDaemonPrewarmsManagedHeadlessToMinIdle(t *testing.T) {
 	if len(launches) != 1 {
 		t.Fatalf("expected one prewarm launch, got %#v", launches)
 	}
+	if launches[0].LaunchMode != relayruntime.HeadlessLaunchModeAppServer {
+		t.Fatalf("expected Codex app-server prewarm launch, got %#v", launches[0])
+	}
+	if id := launches[0].InstanceID; id == "" || app.managedHeadlessRuntime.Processes[id] == nil || !containsEnvEntry(launches[0].Env, "CODEX_REMOTE_INSTANCE_ID="+id) {
+		t.Fatalf("expected prewarm launch and tracked instance to share one ID, got %#v", launches[0])
+	}
 	if launches[0].WorkDir != stateDir {
 		t.Fatalf("expected prewarm workdir to use state dir, got %#v", launches[0])
 	}
 	if !containsEnvEntry(launches[0].Env, "CODEX_REMOTE_INSTANCE_SOURCE=headless") ||
 		!containsEnvEntry(launches[0].Env, "CODEX_REMOTE_INSTANCE_MANAGED=1") ||
+		!containsEnvEntry(launches[0].Env, "CODEX_REMOTE_INSTANCE_DISPLAY_NAME=headless") ||
 		!containsEnvEntry(launches[0].Env, "CODEX_REMOTE_LIFETIME=daemon-owned") {
 		t.Fatalf("expected managed headless prewarm env, got %#v", launches[0].Env)
 	}
@@ -708,7 +713,7 @@ func TestDaemonPrewarmsManagedHeadlessToMinIdle(t *testing.T) {
 		t.Fatalf("expected one managed headless record, got %#v", app.managedHeadlessRuntime.Processes)
 	}
 	for _, managed := range app.managedHeadlessRuntime.Processes {
-		if managed.Status != headlessruntime.StatusStarting || managed.WorkspaceRoot != stateDir || managed.DisplayName != "headless" {
+		if managed.Status != headlessruntime.StatusStarting || managed.ThreadCWD != stateDir {
 			t.Fatalf("unexpected prewarmed managed headless record: %#v", managed)
 		}
 	}

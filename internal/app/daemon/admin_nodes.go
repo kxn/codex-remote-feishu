@@ -299,7 +299,6 @@ func (a *App) buildAdminNodeSummaries(ctx context.Context, store *team.Store) ([
 	localCap := a.probeLocalNodeCapabilities(ctx)
 	hubVersion := localCap.AgentVersion
 	hubFingerprint := localCap.BuildFingerprint
-	hubProtocol := nodehub.ProtocolVersion
 	usageByNode := a.collectNodeUsageSummaries(ctx, store)
 
 	out := make([]adminNodeSummary, 0, len(records))
@@ -367,7 +366,7 @@ func (a *App) buildAdminNodeSummaries(ctx context.Context, store *team.Store) ([
 			t := n.LastHeartbeatAt
 			hbPtr = &t
 		}
-		compat, compatReason := computeNodeCompatibility(n, hubVersion, hubFingerprint, hubProtocol)
+		compat, compatReason := nodeCompatibilityView(n, hubVersion, hubFingerprint)
 		var uPtr *nodeUsageSummary
 		if u, ok := usageByNode[n.ID]; ok {
 			copyU := u
@@ -750,11 +749,14 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 	if a == nil || gatewayID == "" {
 		return nil
 	}
+	a.mu.Lock()
 	stopTargets, remoteIDs, removedCount, err := a.resetSingleChatGatewayStateLocked(gatewayID)
 	if err != nil {
+		a.mu.Unlock()
 		return err
 	}
-	stopped := a.stopManagedHeadlessTargetsWithoutResumeSync(stopTargets)
+	stopped, stopErr := a.runManagedStopsLocked(stopTargets)
+	a.mu.Unlock()
 	for _, remoteID := range remoteIDs {
 		a.killRemoteSingleChatSession(remoteID, "gateway_reset")
 		stopped++
@@ -762,13 +764,10 @@ func (a *App) resetSingleChatGatewayState(gatewayID string) error {
 	if removedCount > 0 || stopped > 0 {
 		log.Printf("reset legacy single-chat gateway state: gateway=%s removed_surfaces=%d stopped_headless=%d", gatewayID, removedCount, stopped)
 	}
-	return nil
+	return stopErr
 }
 
-func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHeadlessStopTarget, []string, int, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
+func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedStop, []string, int, error) {
 	stopTargets := a.collectExclusiveManagedHeadlessForGatewayLocked(gatewayID)
 	remoteIDs := a.collectExclusiveRemoteSingleChatForGatewayLocked(gatewayID)
 	removedSurfaceIDs := make([]string, 0)
@@ -839,7 +838,7 @@ func (a *App) resetSingleChatGatewayStateLocked(gatewayID string) ([]managedHead
 			uniqueRemoved[trimmed] = struct{}{}
 		}
 	}
-	return stopTargets, remoteIDs, len(uniqueRemoved), nil
+	return a.reserveManagedStopsLocked(stopTargets, forceStop), remoteIDs, len(uniqueRemoved), nil
 }
 
 func (a *App) purgeSingleChatGatewayRuntimeStateLocked(gatewayID string, surfaceIDs []string) {

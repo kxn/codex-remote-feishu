@@ -93,18 +93,6 @@ func (g *gitCLI) runRaw(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimRight(string(output), "\r\n"), nil
 }
 
-func splitNonEmptyLines(text string) []string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
-}
-
 func splitRawNonEmptyLines(text string) []string {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	out := make([]string, 0, len(lines))

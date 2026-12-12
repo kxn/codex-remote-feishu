@@ -179,7 +179,7 @@ func (s *Service) handleAsyncUserInput(surface *state.SurfaceConsoleRecord, acti
 	record := runtime.AsyncUserInputs[action.Request.RequestID]
 	if record == nil || record.Submitted || record.Revision != action.Request.RequestRevision ||
 		record.ActorUserID != action.ActorUserID || surface.AttachedInstanceID != record.InstanceID || surface.SelectedThreadID != record.ThreadID ||
-		(surface.RouteMode != state.RouteModePinned && surface.RouteMode != state.RouteModeFollowLocal) {
+		surface.RouteMode != state.RouteModePinned {
 		return notice(surface, "async_question_expired", "这个问题卡片已失效或已回答，请在当前会话直接回复。")
 	}
 	answer := ""

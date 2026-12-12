@@ -9,10 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func preparePlatform(cmd *exec.Cmd) {
-	preparePlatformWithEnv(cmd, nil)
-}
-
 func preparePlatformWithEnv(cmd *exec.Cmd, env []string) {
 	if cmd == nil {
 		return

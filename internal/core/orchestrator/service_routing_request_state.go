@@ -28,38 +28,25 @@ func (s *Service) reconcileInstanceSurfaceThreads(instanceID string) []eventcont
 		clearAutoContinueRuntime(surface)
 		prevThreadID := surface.SelectedThreadID
 		prevRouteMode := surface.RouteMode
-		switch surface.RouteMode {
-		case state.RouteModeFollowLocal:
-			events = append(events, s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeFollowLocal)...)
-			if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
-				AttachedInstanceID: inst.InstanceID,
-				RouteMode:          state.RouteModeFollowLocal,
-			}) {
-				continue
-			}
-			events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已变化", surfaceOverlayRouteCleanupOptions{})...)
-			events = append(events, s.threadSelectionEvents(surface, "", string(state.RouteModeFollowLocal), "跟随当前 VS Code（等待中）")...)
-			events = append(events, s.reevaluateFollowSurface(surface)...)
-		default:
-			events = append(events, s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeUnbound)...)
-			if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
-				AttachedInstanceID: inst.InstanceID,
-				RouteMode:          state.RouteModeUnbound,
-			}) {
-				continue
-			}
-			events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已变化", surfaceOverlayRouteCleanupOptions{})...)
-			events = append(events, s.threadSelectionEvents(surface, "", string(state.RouteModeUnbound), "未选择会话")...)
-			events = append(events, eventcontract.Event{
-				Kind:             eventcontract.KindNotice,
-				SurfaceSessionID: surface.SurfaceSessionID,
-				Notice: &control.Notice{
-					Code: "selected_thread_lost",
-					Text: "原先选择的会话已不可用，请重新 /use 选择会话。",
-				},
-			})
-			events = append(events, s.autoPromptUseThread(surface, inst)...)
+
+		events = append(events, s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeUnbound)...)
+		if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
+			AttachedInstanceID: inst.InstanceID,
+			RouteMode:          state.RouteModeUnbound,
+		}) {
+			continue
 		}
+		events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已变化", surfaceOverlayRouteCleanupOptions{})...)
+		events = append(events, s.threadSelectionEvents(surface, "", string(state.RouteModeUnbound), "未选择会话")...)
+		events = append(events, eventcontract.Event{
+			Kind:             eventcontract.KindNotice,
+			SurfaceSessionID: surface.SurfaceSessionID,
+			Notice: &control.Notice{
+				Code: "selected_thread_lost",
+				Text: "原先选择的会话已不可用，请重新 /use 选择会话。",
+			},
+		})
+		events = append(events, s.autoPromptUseThread(surface, inst)...)
 	}
 	return events
 }

@@ -325,10 +325,6 @@ func adminOpenCodeProfileViews(cfg config.AppConfig) []adminOpenCodeProfileView 
 	return views
 }
 
-func adminOpenCodeProfileViewFromProfile(profile config.OpenCodeProfile) adminOpenCodeProfileView {
-	return adminOpenCodeProfileViewFromConfig(config.AppConfig{}, profile)
-}
-
 func adminOpenCodeProfileViewFromConfig(cfg config.AppConfig, profile config.OpenCodeProfile) adminOpenCodeProfileView {
 	expanded := profile.OpenCodeAPIProfileSecretConfig
 	var provider *config.ModelProviderConfig

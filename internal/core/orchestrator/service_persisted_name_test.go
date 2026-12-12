@@ -74,9 +74,9 @@ func TestDesktopRenameRefreshesListAndStatusWithoutRetargeting(t *testing.T) {
 		if view == nil || displayThreadTitle(view.Inst, view.Thread) != "dasheng_memory · "+name {
 			t.Errorf("active runtime must not hide saved desktop name %q: %#v", name, view)
 		}
-		current := svc.currentInstanceThreadViews(surface)
+		current := svc.scopedMergedThreadViews(surface)
 		if len(current) != 1 || displayThreadTitle(current[0].Inst, current[0].Thread) != "dasheng_memory · "+name {
-			t.Errorf("current-instance dropdown must also use saved name %q", name)
+			t.Errorf("workspace dropdown must also use saved name %q", name)
 		}
 		snapshot := svc.buildSnapshot(surface)
 		if snapshot.Attachment.SelectedThreadTitle != "dasheng_memory · "+name {
@@ -143,7 +143,7 @@ func TestDesktopNameUnselectedOutsideRecentListStillRefreshes(t *testing.T) {
 	inst.Threads["old-thread"] = &state.ThreadRecord{ThreadID: "old-thread", Name: "旧运行名", CWD: surface.ClaimedWorkspaceKey, WorkspaceKey: surface.ClaimedWorkspaceKey, Loaded: true}
 	row := state.ThreadRecord{ThreadID: "old-thread", CWD: surface.ClaimedWorkspaceKey, Name: "旧会话的新名字", PersistedName: "旧会话的新名字"}
 	svc.SetPersistedThreadCatalog(&fakePersistedThreadCatalog{byID: map[string]state.ThreadRecord{"old-thread": row}})
-	for _, views := range [][]*mergedThreadView{svc.mergedThreadViews(surface), svc.currentInstanceThreadViews(surface)} {
+	for _, views := range [][]*mergedThreadView{svc.mergedThreadViews(surface), svc.scopedMergedThreadViews(surface)} {
 		found := false
 		for _, view := range views {
 			if view.ThreadID == "old-thread" {

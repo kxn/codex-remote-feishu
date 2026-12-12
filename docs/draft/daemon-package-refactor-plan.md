@@ -1,7 +1,7 @@
 # Daemon Package Refactor Plan
 
 > Type: `draft`
-> Updated: `2026-04-18`
+> Updated: `2026-12-12`
 > Summary: 为 `internal/app/daemon` 输出拆分方案，明确职责簇、共享状态压力、建议的分阶段抽取顺序，并同步 `#247` 第一轮维护主线的当前落点：phase A / B 已完成 `toolRuntime`、`surfaceResumeRuntime`、`upgradeRuntime` 收口，后续仍需继续处理 headless / admin / ingress 等剩余大簇。
 
 ## 1. 目标
@@ -28,7 +28,7 @@
 4. [admin_feishu_handlers.go](../../internal/app/daemon/admin_feishu_handlers.go)
 5. [app_ingress.go](../../internal/app/daemon/app_ingress.go)
 6. [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-7. [admin_vscode.go](../../internal/app/daemon/admin_vscode.go)
+7. `admin_vscode.go`（原拆分对象，已退役）
 8. [tool_service.go](../../internal/app/daemon/tool_service.go)
 
 但真正的问题不是“某一个文件太长”，而是大量职责持续向 `*App` 聚合。
@@ -83,8 +83,8 @@
 - [admin_feishu_handlers.go](../../internal/app/daemon/admin_feishu_handlers.go)
 - [admin_feishu_onboarding.go](../../internal/app/daemon/admin_feishu_onboarding.go)
 - [admin_feishu_runtime.go](../../internal/app/daemon/admin_feishu_runtime.go)
-- [admin_vscode.go](../../internal/app/daemon/admin_vscode.go)
-- [admin_instances.go](../../internal/app/daemon/admin_instances.go)
+- `admin_vscode.go`（原拆分对象，已退役）
+- [app_headless_process.go](../../internal/app/daemon/app_headless_process.go)
 - [admin_storage_images.go](../../internal/app/daemon/admin_storage_images.go)
 - [admin_storage_preview.go](../../internal/app/daemon/admin_storage_preview.go)
 
@@ -105,7 +105,7 @@
 - [app_headless.go](../../internal/app/daemon/app_headless.go)
 - [app_headless_pool.go](../../internal/app/daemon/app_headless_pool.go)
 - [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-- [surface_resume_state.go](../../internal/app/daemon/surface_resume_state.go)
+- [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
 - [workspace_surface_context.go](../../internal/app/daemon/workspace_surface_context.go)
 
 这部分负责：
@@ -124,7 +124,7 @@
 - [app_upgrade.go](../../internal/app/daemon/app_upgrade.go)
 - [app_upgrade_execute.go](../../internal/app/daemon/app_upgrade_execute.go)
 - [external_access.go](../../internal/app/daemon/external_access.go)
-- [app_feishu_attention.go](../../internal/app/daemon/app_feishu_attention.go)
+- [app_attention_ping.go](../../internal/app/daemon/app_attention_ping.go)
 
 这部分负责：
 
@@ -233,7 +233,7 @@
 切口：
 
 - [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-- [surface_resume_state.go](../../internal/app/daemon/surface_resume_state.go)
+- [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
 - [workspace_surface_context.go](../../internal/app/daemon/workspace_surface_context.go)
 
 原因：
@@ -289,7 +289,7 @@
 - [admin_feishu_handlers.go](../../internal/app/daemon/admin_feishu_handlers.go)
 - [admin_feishu_onboarding.go](../../internal/app/daemon/admin_feishu_onboarding.go)
 - [admin_feishu_runtime.go](../../internal/app/daemon/admin_feishu_runtime.go)
-- [admin_vscode.go](../../internal/app/daemon/admin_vscode.go)
+- `admin_vscode.go`（原拆分对象，已退役）
 
 原因：
 

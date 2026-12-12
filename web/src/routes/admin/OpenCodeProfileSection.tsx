@@ -256,7 +256,6 @@ export function OpenCodeProfileSection(props: OpenCodeProfileSectionProps) {
     <>
       <ConfigSectionShell
         sectionTitle="OpenCode"
-        sectionDescription="管理 OpenCode API 配置"
         emptyLoadErrorTitle="当前还不能读取 OpenCode 配置"
         loadError={loadError}
         onReload={onReload}

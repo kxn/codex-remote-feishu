@@ -305,22 +305,11 @@ func TestTypedReviewDiscoveryMarksReviewThreadBeforeTurnStarts(t *testing.T) {
 	}
 }
 
-func TestFollowSurfaceIgnoresObservedReviewThreadFocus(t *testing.T) {
+func TestPinnedSurfaceIgnoresObservedReviewThreadFocus(t *testing.T) {
 	svc, surface, _ := newReviewSessionService(t)
-	inst := svc.root.Instances["inst-1"]
-	surface.RouteMode = state.RouteModeFollowLocal
-	inst.ObservedFocusedThreadID = "thread-review"
-
-	events := svc.reevaluateFollowSurface(surface)
-
-	if len(events) != 0 {
-		t.Fatalf("review focus must not produce a follow rebind: %#v", events)
-	}
-	if surface.SelectedThreadID != "thread-main" {
-		t.Fatalf("review focus must keep parent selected, got %q", surface.SelectedThreadID)
-	}
-	if svc.followLocalWouldRetarget(surface, inst) {
-		t.Fatal("review focus must not be reported as a follow retarget")
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{Kind: agentproto.EventThreadFocused, ThreadID: "thread-review"})
+	if svc.root.Instances["inst-1"].ObservedFocusedThreadID != "thread-review" || surface.SelectedThreadID != "thread-main" || surface.RouteMode != state.RouteModePinned {
+		t.Fatalf("observing review focus must keep parent pinned: %+v", surface)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
@@ -217,49 +218,23 @@ func (a *App) probeLocalNodeProfiles(cfg config.AppConfig, baseEnv []string) (ma
 	return profiles, details
 }
 
-func computeNodeCompatibility(
-	n team.NodeRecord,
-	hubVersion string,
-	hubBuildFingerprint string,
-	hubProtocol int,
-) (team.NodeCompatibilityStatus, string) {
-	if n.IsLocal || n.ID == team.LocalNodeID {
-		return team.NodeCompatibilityCompatible, ""
+// Web and Feishu only translate the decision enforced by the Hub.
+func nodeCompatibilityView(n team.NodeRecord, hubVersion, hubBuildFingerprint string) (team.NodeCompatibilityStatus, string) {
+	report := nodehub.ComputeNodeCompatibility(hubVersion, hubBuildFingerprint, n)
+	switch report.ReasonCode {
+	case nodehub.ProtocolTooOld:
+		return report.Status, fmt.Sprintf("节点协议版本（v%d）低于 Hub 要求的最低版本（v%d），请先升级节点后再调度任务。", report.ProtocolVersion, report.MinProtocolVersion)
+	case nodehub.ProtocolDiffers:
+		return report.Status, fmt.Sprintf("节点协议版本（v%d）与 Hub（v%d）不同，建议同步升级。", report.ProtocolVersion, nodehub.ProtocolVersion)
+	case nodehub.VersionDiffers:
+		if report.NodeVersion == "" {
+			return report.Status, fmt.Sprintf("节点未上报版本号（Hub 版本 %s），建议同步升级。", report.HubVersion)
+		}
+		return report.Status, fmt.Sprintf("节点版本（%s）与 Hub（%s）不一致，建议同步升级。", report.NodeVersion, report.HubVersion)
+	case nodehub.BuildDiffers:
+		return report.Status, "同平台同版本号但构建指纹不一致，建议升级节点二进制。"
 	}
-	if hubProtocol <= 0 {
-		hubProtocol = nodehub.ProtocolVersion
-	}
-	nodeProto := n.ProtocolVersion
-	if nodeProto <= 0 {
-		nodeProto = 1
-	}
-	if nodeProto < nodehub.MinCompatibleProtocolVersion || nodeProto != hubProtocol {
-		return team.NodeCompatibilityIncompatible, fmt.Sprintf(
-			"节点协议版本（v%d）与 Hub（v%d）不兼容，请先执行节点自升级后再调度任务。",
-			nodeProto, hubProtocol,
-		)
-	}
-	nodeVer := strings.TrimSpace(n.AgentVersion)
-	hubVer := strings.TrimSpace(hubVersion)
-	nodeFP := strings.TrimSpace(n.BuildFingerprint)
-	hubFP := strings.TrimSpace(hubBuildFingerprint)
-	if hubVer != "" && nodeVer != "" && !strings.EqualFold(nodeVer, hubVer) {
-		return team.NodeCompatibilityUpdateRecommended, fmt.Sprintf(
-			"节点版本（%s）与 Hub（%s）不一致，建议同步升级。",
-			nodeVer, hubVer,
-		)
-	}
-	if hubVer != "" && nodeVer == "" {
-		return team.NodeCompatibilityUpdateRecommended, fmt.Sprintf(
-			"节点未上报版本号（Hub 版本 %s），建议同步升级。",
-			hubVer,
-		)
-	}
-	if hubFP != "" && nodeFP != "" && !strings.EqualFold(nodeFP, hubFP) &&
-		strings.EqualFold(n.OS, runtime.GOOS) && strings.EqualFold(n.Arch, runtime.GOARCH) {
-		return team.NodeCompatibilityUpdateRecommended, "同平台同版本号但构建指纹不一致，建议升级节点二进制。"
-	}
-	return team.NodeCompatibilityCompatible, ""
+	return report.Status, report.Reason
 }
 
 func (a *App) collectNodeUsageSummaries(ctx context.Context, store *team.Store) map[string]nodeUsageSummary {
@@ -421,57 +396,20 @@ func decodeNodeLocalProfilesDetail(n team.NodeRecord) (map[string][]string, map[
 	return profiles, detail
 }
 
-func (a *App) isBackendInstalledOnNode(ctx context.Context, nodeID, backend string) (bool, string, error) {
-	nodeID = team.NormalizeNodeID(nodeID)
-	parsed, ok := agentproto.ParseBackend(agentproto.Backend(backend))
-	if !ok {
-		return false, fmt.Sprintf("不支持的对话后端：%s", backend), nil
-	}
-	targetBackend := string(parsed)
+func (a *App) adminNodeOptions(ctx context.Context, nodeID string) (orchestrator.NodeOptionInfo, error) {
 	if nodeID == team.LocalNodeID {
-		capSummary := a.probeLocalNodeCapabilities(ctx)
-		for _, item := range capSummary.BackendsDetail {
-			if strings.EqualFold(strings.TrimSpace(item.Backend), targetBackend) {
-				if item.Installed {
-					return true, "", nil
-				}
-				reason := strings.TrimSpace(item.Reason)
-				if reason == "" {
-					reason = fmt.Sprintf("本机节点 node:local 未安装或未检测到 %s。", targetBackend)
-				}
-				return false, reason, nil
-			}
-		}
-		for _, b := range capSummary.Backends {
-			if strings.EqualFold(strings.TrimSpace(b), targetBackend) {
-				return true, "", nil
-			}
-		}
-		return false, fmt.Sprintf("本机节点 node:local 未安装或未检测到 %s。", targetBackend), nil
+		cap := a.probeLocalNodeCapabilities(ctx)
+		return orchestrator.NodeOptionInfo{ID: nodeID, DisplayName: "本机", Backends: cap.Backends, BackendsDetail: nodeBackendOptions(cap.BackendsDetail)}, nil
 	}
-
 	store, err := a.openNodesStoreForAdmin()
 	if err != nil {
-		return false, "", err
+		return orchestrator.NodeOptionInfo{}, err
 	}
-	n, err := store.GetNode(ctx, nodeID)
+	rec, err := store.GetNode(ctx, nodeID)
 	if err != nil {
-		return false, "", err
+		return orchestrator.NodeOptionInfo{}, err
 	}
-	detail := decodeNodeBackendsDetail(n)
-	for _, item := range detail {
-		if strings.EqualFold(strings.TrimSpace(item.Backend), targetBackend) {
-			if item.Installed {
-				return true, "", nil
-			}
-			reason := strings.TrimSpace(item.Reason)
-			if reason == "" {
-				reason = fmt.Sprintf("远端节点 %q 未安装或未检测到 %s。", nodeID, targetBackend)
-			}
-			return false, reason, nil
-		}
-	}
-	return false, fmt.Sprintf("远端节点 %q 未安装或未上报可用后端 %s。", nodeID, targetBackend), nil
+	return nodeCapabilitiesFromRecord(rec), nil
 }
 
 func (a *App) persistLocalNodeCapabilities(ctx context.Context, store *team.Store, capSummary team.NodeCapabilitySummary) {

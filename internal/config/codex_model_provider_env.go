@@ -95,13 +95,6 @@ func InvalidateUserShellEnvCache() {
 	userShellPATHCacheMu.Unlock()
 }
 
-// LookupUserShellEnvValueFresh bypasses the user-shell PATH cache and samples
-// a fresh value from the user's login shell / platform environment.
-func LookupUserShellEnvValueFresh(env []string, key string) (string, error) {
-	InvalidateUserShellEnvCache()
-	return LookupUserShellEnvValue(env, key)
-}
-
 // SetUserShellEnvLookupForTest overrides lookupUserShellEnvValue for tests that
 // should not spawn an interactive user login shell, returning a restore closure.
 func SetUserShellEnvLookupForTest(fn func(env []string, key string) (string, error)) func() {

@@ -211,6 +211,9 @@ func (a *App) shutdownDrainPollValue() time.Duration {
 }
 
 func (a *App) shutdownRelayInstancesWithTimeout(drainTimeout, poll time.Duration) (map[string]struct{}, error) {
+	// Both shutdown paths have set shuttingDown under App.mu. Let any
+	// scheduled probes and reserved stops settle before taking the final PID snapshot.
+	a.backendMaintenance.Wait()
 	targets := a.collectRelayShutdownTargets()
 	if len(targets) == 0 {
 		return nil, nil

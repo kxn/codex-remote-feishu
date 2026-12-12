@@ -62,13 +62,6 @@ type attachWorkspaceOptions struct {
 	OverlayCleanup        surfaceOverlayRouteCleanupOptions
 }
 
-type attachInstanceMode string
-
-const (
-	attachInstanceModeDefault       attachInstanceMode = "default"
-	attachInstanceModeSurfaceResume attachInstanceMode = "surface_resume"
-)
-
 type threadSelectionDisplayMode string
 
 const (

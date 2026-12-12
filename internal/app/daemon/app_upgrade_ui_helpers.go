@@ -21,10 +21,6 @@ func (a *App) upgradeUsageEventsLocked(surfaceID, formDefault, message string) [
 	return commandPageEvents(surfaceID, buildUpgradeRootPageView(install.InstallState{}, formDefault, "error", message))
 }
 
-func upgradeUsageEvents(surfaceID, formDefault, message string) []eventcontract.Event {
-	return commandPageEvents(surfaceID, buildUpgradeRootPageView(install.InstallState{}, formDefault, "error", message))
-}
-
 func debugNoticeEvent(surfaceID, code, text string) eventcontract.Event {
 	return eventcontract.Event{
 		Kind:             eventcontract.KindNotice,

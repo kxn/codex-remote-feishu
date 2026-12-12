@@ -138,15 +138,6 @@ func (t *Translator) observeCurrentModeUpdate(sessionID string, update map[strin
 	return events
 }
 
-func (t *Translator) updateUsage(sessionID string, last agentproto.TokenUsageBreakdown) agentproto.Event {
-	usage := t.threadUsage[sessionID]
-	if usage == nil {
-		usage = &agentproto.ThreadTokenUsage{}
-	}
-	usage.Last = last
-	return t.appendTotalUsage(sessionID, usage, last)
-}
-
 // updatePromptTurnUsage merges session/prompt response usage into thread totals while
 // preserving Antigravity's latest per-call context window occupancy from usage_update.
 func (t *Translator) updatePromptTurnUsage(sessionID string, turnUsage agentproto.TokenUsageBreakdown) agentproto.Event {

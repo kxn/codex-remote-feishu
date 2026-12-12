@@ -174,8 +174,8 @@ func TestStage2_CreateRunActiveProjectGuardUpgradeDeferralAndCoalescePersist(t *
 	}
 	reclaimed, err := store.ClaimNextInbox(ctx, time.Now().UTC())
 	// ClaimNextInbox itself requires ProjectActive, so simulate claim before pause:
-	if reclaimed != nil {
-		t.Fatalf("paused project should not claim: %+v", reclaimed)
+	if err != nil || reclaimed != nil {
+		t.Fatalf("paused project should not claim: %+v err=%v", reclaimed, err)
 	}
 	_ = store.UpdateProjectStatus(ctx, proj.ID, ProjectActive)
 	reclaimed, err = store.ClaimNextInbox(ctx, time.Now().UTC())

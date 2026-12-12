@@ -70,14 +70,6 @@ func selectionViewFromEvent(t *testing.T, event eventcontract.Event) *control.Fe
 	return event.SelectionView
 }
 
-func selectionContextFromEvent(t *testing.T, event eventcontract.Event) *control.FeishuUISelectionContext {
-	t.Helper()
-	if event.SelectionContext == nil {
-		t.Fatalf("expected selection context, got %#v", event)
-	}
-	return event.SelectionContext
-}
-
 func singleTargetPickerEvent(t *testing.T, events []eventcontract.Event) *control.FeishuTargetPickerView {
 	t.Helper()
 	if len(events) != 1 {

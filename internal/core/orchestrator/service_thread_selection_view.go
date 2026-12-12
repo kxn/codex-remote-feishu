@@ -24,66 +24,7 @@ func (s *Service) threadViewSelectableInCurrentScope(surface *state.SurfaceConso
 	return mergedThreadWorkspaceClaimKey(view) == workspaceKey
 }
 
-func (s *Service) currentInstanceThreadViews(surface *state.SurfaceConsoleRecord) []*mergedThreadView {
-	if surface == nil {
-		return nil
-	}
-	inst := s.root.Instances[strings.TrimSpace(surface.AttachedInstanceID)]
-	if inst == nil {
-		return nil
-	}
-	owner := s.instanceClaimSurface(inst.InstanceID)
-	names := s.persistedThreadNames(state.EffectiveInstanceBackend(inst), inst.Threads, surface.SelectedThreadID)
-	views := make([]*mergedThreadView, 0, len(inst.Threads))
-	for _, thread := range ordinaryVisibleThreads(inst) {
-		if thread == nil {
-			continue
-		}
-		view := &mergedThreadView{
-			ThreadID:       thread.ThreadID,
-			Backend:        state.EffectiveInstanceBackend(inst),
-			Inst:           inst,
-			Thread:         threadWithPersistedName(thread, names),
-			CurrentVisible: true,
-		}
-		if inst.Online {
-			view.AnyVisibleInst = inst
-			if s.surfaceInstanceCompatibleForAttach(surface, inst) {
-				view.CompatibleAnyVisibleInst = inst
-			}
-			if owner == nil || owner.SurfaceSessionID == surface.SurfaceSessionID {
-				view.FreeVisibleInst = inst
-				if s.surfaceInstanceCompatibleForAttach(surface, inst) {
-					view.CompatibleFreeVisibleInst = inst
-				}
-			}
-		}
-		if busyOwner := s.threadClaimSurface(thread.ThreadID); busyOwner != nil && busyOwner.SurfaceSessionID != surface.SurfaceSessionID {
-			view.BusyOwner = busyOwner
-		}
-		views = append(views, view)
-	}
-	sortMergedThreadViews(views)
-	return views
-}
-
-func (s *Service) currentInstanceThreadView(surface *state.SurfaceConsoleRecord, threadID string) *mergedThreadView {
-	threadID = strings.TrimSpace(threadID)
-	if threadID == "" {
-		return nil
-	}
-	for _, view := range s.currentInstanceThreadViews(surface) {
-		if view != nil && view.ThreadID == threadID {
-			return view
-		}
-	}
-	return nil
-}
-
 func (s *Service) scopedMergedThreadViews(surface *state.SurfaceConsoleRecord) []*mergedThreadView {
-	if s.surfaceIsVSCode(surface) && strings.TrimSpace(surface.AttachedInstanceID) != "" {
-		return s.currentInstanceThreadViews(surface)
-	}
 	views := s.mergedThreadViews(surface)
 	workspaceKey := s.threadSelectionWorkspaceScope(surface)
 	if workspaceKey == "" {
@@ -116,9 +57,6 @@ func (s *Service) threadSelectionStatus(surface *state.SurfaceConsoleRecord, vie
 		return "", true
 	}
 	if surface != nil && surface.SelectedThreadID == view.ThreadID && s.surfaceOwnsThread(surface, view.ThreadID) {
-		if surface.RouteMode == state.RouteModeFollowLocal {
-			return "当前跟随中", false
-		}
 		return "已接管", false
 	}
 	if owner := s.workspaceBusyOwnerForView(surface, view); owner != nil {

@@ -187,10 +187,6 @@ func (s *Service) normalizeSurfaceRouteCoreState(surface *state.SurfaceConsoleRe
 		if next.SelectedThreadID == "" || next.PreparedThreadCWD != "" || next.PreparedFromThreadID != "" {
 			return surfaceRouteCoreState{}, nil, false
 		}
-	case state.RouteModeFollowLocal:
-		if next.PreparedThreadCWD != "" || next.PreparedFromThreadID != "" {
-			return surfaceRouteCoreState{}, nil, false
-		}
 	case state.RouteModeNewThreadReady:
 		if next.SelectedThreadID != "" || next.PreparedThreadCWD == "" {
 			return surfaceRouteCoreState{}, nil, false

@@ -2,17 +2,22 @@
 
 > Type: `general`
 > Updated: `2026-12-12`
-> Summary: 同步后台静默自动恢复（无下线/接管成功提示，超时前超过 8s 发一次 `headless_start_slow`，失败仍报错）与五后端二进制漂移空闲轮换机制。
+> Summary: 统一节点切换前校验、本机后端探测与回收、团队消息交付，移除已退役的跟随与主动子进程重启状态。
+
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
 > 4. headless restore 不再把 visible VS Code 或 visible external mismatch 误当成 exact-thread auto-restore 目标；手动 `attach workspace` 也不再 silent 接管 profile/backend-contract mismatch 的实例。
 > 5. Claude managed headless 的 exact-thread restore 现在额外要求“目标 session 的 cwd 仍属于该 instance 当前 workspace”才允许原地复用；跨 workspace 旧 session 会改走 restart/fresh-start，不再把当前 attached Claude instance 的 metadata 直接 silent retarget 到别的目录。
-> `codex <-> claude <-> opencode` 的 headless backend 互切现在统一锚定当前工作区目录：只要切换前已有当前 workspace，surface 就会保留这份 workspace claim，并优先 attach 目标 backend 下同 workspace 的兼容在线实例；若只剩 incompatible managed headless，则会 restart 成匹配合同；若没有兼容实例，则会 fresh-start matching managed headless，并保留原来的 unbound / new-thread-ready / exact-thread continuation 意图。进入 Claude workspace 时，surface 会按 `workspace+profile` 快照恢复飞书临时 `reasoning / access` override；`plan` 不写入也不恢复这套快照，而 `/status` 会把“最近观察到的当前会话权限/模式”和“下条飞书消息的实际 override”分开投影。2026-08-11 补充：OpenCode `/access` 是 relaunch-backed runtime desired，合法私聊写 bot capability 的 `PromptOverride.AccessMode`，队列冻结该 desired access 但 dispatch 不发送 ACP per-turn override；空闲 workspace 立即按 `OpenCodeRuntimeAccessMode` 重启，不空闲时由 prompt dispatch preflight 进入 `PendingHeadless(Purpose=prompt_dispatch_restart)` 后自动继续原消息。OpenCode `/plan on|off` 已开放为 ACP session mode 动态切换，queue item 只在飞书显式 override 存在时冻结 `PlanMode`，dispatch 时由 translator 在 `session/prompt` 前发送 `session/set_config_option configId=mode`；`/plan clear` 清掉本地 override，后续 prompt 不再强制 mode，跟随 OpenCode 当前/默认状态。2026-08-12 #877 补充：OpenCode `/reasoning low|medium|high|xhigh|max|clear` 也是飞书显式 runtime override，存入 bot/surface `PromptOverride.ReasoningEffort`；queue item 冻结该 reasoning override，dispatch 时 translator 在 `session/prompt` 前按固定顺序执行 `mode` 后 `effort` 的 `session/set_config_option`。只有当前 OpenCode session/model 通过 ACP `configOptions id=effort` 声明支持时才允许修改；否则 `/reasoning` fail closed 并提示当前模型/配置不支持。2026-08-09 补充：OpenCode headless 使用同一条 mode/profile/restart 主链，`/mode opencode` 与 `/opencodeprofile` 都会冻结 `OpenCodeAdmissionRef` 并在 workspace 内走 `workspace_route_restart`；OpenCode observed config 不写回 workspace defaults，profile revision 不匹配时 fail closed。2026-08-01 补充：Codex headless admission 现在在 queue item、PendingHeadless 和 daemon start command 上冻结 `CodexAdmissionRef`；daemon runtime resolver 优先消费该精确 definition/preference revision，而不是启动时重读 current Profile。resolver 输出的 `CodexConnectionContract` 与 `CodexThreadPolicy` 会回填到 pending launch，并在实例连回后成为 active instance 与 route actual 的 observed contract；Codex instance compatibility 在 route actual 带 connection contract 时必须匹配 `ConnectionContractID`，同 Profile 的 Key/端点 generation 变化不会复用旧 child。当前进程内 pending/queue/active owner 也会进入 Codex Profile references projection，删除检查不只看 durable bot/surface resume owner。同日补充：Codex prompt dispatch、`thread/start`、`thread/resume`、compact resume 与 `process.child.restart` restore 现在统一携带 typed `CodexResumePolicy`；`apply_target_profile` 会显式传目标 `modelProvider`，只在 policy 为 explicit/preserved 时传 `model` 与 reasoning/review/context config，`codex_default` 不再从本地 UI template 或旧 thread metadata 猜值；profile instruction 作为 thread policy 进入 `developerInstructions`，不再通过 `model_catalog_json` 修改 `instructions_template`；`agents.default_subagent_model` 作为 first-class launch override 注入，只有 DeepSeek/MiMo 等 catalog-backed provider 才额外注入 provider-owned catalog，普通 GPT/OpenAI-like profile 不生成 generic managed catalog。`TurnStarted` 会把 requested/effective context window 写入 `CodexEffectiveThreadContract`，当上游 effective window 小于 requested window 时标记 `context_preference_clamped`。2026-05-02 的新变化是：Claude headless 的 `/reasoning` 也正式并入 headless launch contract，queue item / auto-continue / review apply 都会冻结各自目标 reasoning；真正 dispatch 前统一比较 `desired launch contract` 与 wrapper hello 上报的 observed runtime contract，若不一致则进入 `PendingHeadless(Purpose=prompt_dispatch_restart)`，由 daemon 显式 `kill + start headless`，实例重新 attach 后再自动继续原 dispatch。Claude `/access` 与 `/plan` 仍保留动态 permission-mode 通道，不被并入 Claude reasoning restart-only 合同；其中显式 `/access` override 还会额外写入 `workspace+profile` 快照，而 `plan` 不会。Codex/OpenCode Profile 切换也已并入同一条 surface 级 headless 重启主链，切换时会沿用与 Claude profile 相同的 request-gate / busy-gate / current-workspace continuation 规则；idle detached 更新 bot record 的 canonical Profile 并投影同 gateway surface，workspace 内则由发起 surface 直接重启或 fresh-start 当前工作区。其余能力仍保持此前基线：headless 的被动恢复入口（attach unbound、`selected_thread_lost`、`thread_claim_lost`）统一回到“锁定当前工作区”的 target picker，不再回退旧 scoped selection prompt；VS Code `/list` / `/use` / `/useall` 继续走结构化实例/线程卡，其中线程选择统一成当前实例内的 dropdown，并隐藏不可切换会话、改用 plain-text 提示说明。surface-level backend seam 也已正式落成真实状态：headless 下区分 `codex` / `claude` / `opencode` 三个 backend，workspace defaults、surface resume 与 detached catalog context 都按 backend 分区，`/mode` 的底层语义收口成 `codex|claude|opencode|vscode`，其中 `normal` 仍作为 `codex` 的兼容 alias。另一个新变化是拆出了独立 `autocontinue` overlay：它由 orchestrator 本地 codex/gateway error-family policy 驱动，拥有自己的 queue lane、reply anchor、tail-only 状态卡与 backoff，不再和“正常结束后继续催活”混用；request gate 现在还补上了 `item/tool/call` 的最小 fail-closed 分支：relay / Feishu / headless 会展示只读 `tool_callback` 提示，并立即自动回写 unsupported 结构化结果，避免 tool 在中途 silent hang；同时 detached-branch 产品入口已经正式接上：普通文本里的 `[什么？]` / `[耸肩摊手]` 会分别触发 `fork_ephemeral` / `start_ephemeral`，统一复用 `keep_surface_selection`，且不会再让 detour turn 污染当前 surface 默认 thread；review mode 的 detached review session 也已接入同一条远端状态机：review thread 会带显式 `source=review` / parent-thread 元数据，surface 会在不改绑当前选中 thread 的前提下记录 `ReviewSession` runtime，并把后续审阅文本继续路由到 review thread；与此同时，普通 attach/list/use 候选现在会显式排除 `source=review` 会话，不再把 detached review thread 混进 merged thread list、current-instance dropdown 或 workspace recency。本轮还把 `process.child.restart` 收口成“两段式 restart 合同”：`ack` 只代表新 child 已接管，thread restore 结果改由独立 outcome event 回传，daemon 会对 `/bendtomywill` 与 standalone Codex upgrade 统一等待最终 outcome，因此 late restore 不会再把 patch / upgrade 误判成已失败或已完成。2026-05-06 的补充是：Claude wrapper 在“当前 child 已经 `--resume` 到某个旧 session”时，如果 surface 明确要求 `PromptExecutionMode=start_new + threadID=""`，会先把 child 重启成 fresh launch，再清掉旧的 expected-resume 影子状态，确保 `/new` 的首条消息不会重新落回被恢复的旧 Claude session。同一轮里，remote-surface 的 execution lifecycle 也已明确拆成两个 sibling seam：dispatch core 统一 owner `DispatchMode / ActiveQueueItemID / QueuedQueueItemIDs / pendingRemote / activeRemote`，recovery core 统一 owner `PendingHeadless / headless attach-fail-expire / disconnect-degraded-timeout teardown`；`prompt_dispatch_restart` 只保留显式 handshake，不再让 queue/recovery 在业务路径里平行散写同一批 carrier。注意：2026-04-29 新拍板的下一轮 Claude MVP 产品边界不再由本文定义，而改以 [Claude Backend Integration Plan](../inprogress/claude-backend-integration-plan.md) 第 `7.6` / `12.1` 节为准；本文仍只记录当前 live 实现。
+> `codex <-> claude <-> opencode` 的 headless backend 互切现在统一锚定当前工作区目录：只要切换前已有当前 workspace，surface 就会保留这份 workspace claim，并优先 attach 目标 backend 下同 workspace 的兼容在线实例；若只剩 incompatible managed headless，则会 restart 成匹配合同；若没有兼容实例，则会 fresh-start matching managed headless，并保留原来的 unbound / new-thread-ready / exact-thread continuation 意图。进入 Claude workspace 时，surface 会按 `workspace+profile` 快照恢复飞书临时 `reasoning / access` override；`plan` 不写入也不恢复这套快照，而 `/status` 会把“最近观察到的当前会话权限/模式”和“下条飞书消息的实际 override”分开投影。2026-08-11 补充：OpenCode `/access` 是 relaunch-backed runtime desired，合法私聊写 bot capability 的 `PromptOverride.AccessMode`，队列冻结该 desired access 但 dispatch 不发送 ACP per-turn override；空闲 workspace 立即按 `OpenCodeRuntimeAccessMode` 重启，不空闲时由 prompt dispatch preflight 进入 `PendingHeadless(Purpose=prompt_dispatch_restart)` 后自动继续原消息。OpenCode `/plan on|off` 已开放为 ACP session mode 动态切换，queue item 只在飞书显式 override 存在时冻结 `PlanMode`，dispatch 时由 translator 在 `session/prompt` 前发送 `session/set_config_option configId=mode`；`/plan clear` 清掉本地 override，后续 prompt 不再强制 mode，跟随 OpenCode 当前/默认状态。2026-08-12 #877 补充：OpenCode `/reasoning low|medium|high|xhigh|max|clear` 也是飞书显式 runtime override，存入 bot/surface `PromptOverride.ReasoningEffort`；queue item 冻结该 reasoning override，dispatch 时 translator 在 `session/prompt` 前按固定顺序执行 `mode` 后 `effort` 的 `session/set_config_option`。只有当前 OpenCode session/model 通过 ACP `configOptions id=effort` 声明支持时才允许修改；否则 `/reasoning` fail closed 并提示当前模型/配置不支持。2026-08-09 补充：OpenCode headless 使用同一条 mode/profile/restart 主链，`/mode opencode` 与 `/opencodeprofile` 都会冻结 `OpenCodeAdmissionRef` 并在 workspace 内走 `workspace_route_restart`；OpenCode observed config 不写回 workspace defaults，profile revision 不匹配时 fail closed。2026-08-01 补充：Codex headless admission 现在在 queue item、PendingHeadless 和 daemon start command 上冻结 `CodexAdmissionRef`；daemon runtime resolver 优先消费该精确 definition/preference revision，而不是启动时重读 current Profile。resolver 输出的 `CodexConnectionContract` 与 `CodexThreadPolicy` 会回填到 pending launch，并在实例连回后成为 active instance 与 route actual 的 observed contract；Codex instance compatibility 在 route actual 带 connection contract 时必须匹配 `ConnectionContractID`，同 Profile 的 Key/端点 generation 变化不会复用旧 child。当前进程内 pending/queue/active owner 也会进入 Codex Profile references projection，删除检查不只看 durable bot/surface resume owner。同日补充：Codex prompt dispatch、`thread/start`、`thread/resume`与 compact resume 现在统一携带 typed `CodexResumePolicy`；`apply_target_profile` 会显式传目标 `modelProvider`，只在 policy 为 explicit/preserved 时传 `model` 与 reasoning/review/context config，`codex_default` 不再从本地 UI template 或旧 thread metadata 猜值；profile instruction 作为 thread policy 进入 `developerInstructions`，不再通过 `model_catalog_json` 修改 `instructions_template`；`agents.default_subagent_model` 作为 first-class launch override 注入，只有 DeepSeek/MiMo 等 catalog-backed provider 才额外注入 provider-owned catalog，普通 GPT/OpenAI-like profile 不生成 generic managed catalog。`TurnStarted` 会把 requested/effective context window 写入 `CodexEffectiveThreadContract`，当上游 effective window 小于 requested window 时标记 `context_preference_clamped`。2026-05-02 的新变化是：Claude headless 的 `/reasoning` 也正式并入 headless launch contract，queue item / auto-continue / review apply 都会冻结各自目标 reasoning；真正 dispatch 前统一比较 `desired launch contract` 与 wrapper hello 上报的 observed runtime contract，若不一致则进入 `PendingHeadless(Purpose=prompt_dispatch_restart)`，由 daemon 显式 `kill + start headless`，实例重新 attach 后再自动继续原 dispatch。Claude `/access` 与 `/plan` 仍保留动态 permission-mode 通道，不被并入 Claude reasoning restart-only 合同；其中显式 `/access` override 还会额外写入 `workspace+profile` 快照，而 `plan` 不会。Codex/OpenCode Profile 切换也已并入同一条 surface 级 headless 重启主链，切换时会沿用与 Claude profile 相同的 request-gate / busy-gate / current-workspace continuation 规则；idle detached 更新 bot record 的 canonical Profile 并投影同 gateway surface，workspace 内则由发起 surface 直接重启或 fresh-start 当前工作区。其余能力仍保持此前基线：headless 的被动恢复入口（attach unbound、`selected_thread_lost`、`thread_claim_lost`）统一回到“锁定当前工作区”的 target picker，不再回退旧 scoped selection prompt；VS Code `/list` / `/use` / `/useall` 继续走结构化实例/线程卡，其中线程选择统一成当前实例内的 dropdown，并隐藏不可切换会话、改用 plain-text 提示说明。surface-level backend seam 也已正式落成真实状态：headless 下区分 `codex` / `claude` / `opencode` 三个 backend，workspace defaults、surface resume 与 detached catalog context 都按 backend 分区，`/mode` 的底层语义收口成 `codex|claude|opencode|antigravity|deepseek`，其中 `normal` 仍作为 `codex` 的兼容 alias。另一个新变化是拆出了独立 `autocontinue` overlay：它由 orchestrator 本地 codex/gateway error-family policy 驱动，拥有自己的 queue lane、reply anchor、tail-only 状态卡与 backoff，不再和“正常结束后继续催活”混用；request gate 现在还补上了 `item/tool/call` 的最小 fail-closed 分支：relay / Feishu / headless 会展示只读 `tool_callback` 提示，并立即自动回写 unsupported 结构化结果，避免 tool 在中途 silent hang；同时 detached-branch 产品入口已经正式接上：普通文本里的 `[什么？]` / `[耸肩摊手]` 会分别触发 `fork_ephemeral` / `start_ephemeral`，统一复用 `keep_surface_selection`，且不会再让 detour turn 污染当前 surface 默认 thread；review mode 的 detached review session 也已接入同一条远端状态机：review thread 会带显式 `source=review` / parent-thread 元数据，surface 会在不改绑当前选中 thread 的前提下记录 `ReviewSession` runtime，并把后续审阅文本继续路由到 review thread；与此同时，普通 attach/list/use 候选现在会显式排除 `source=review` 会话，不再把 detached review thread 混进 merged thread list、current-instance dropdown 或 workspace recency。2026-05-06 的补充是：Claude wrapper 在“当前 child 已经 `--resume` 到某个旧 session”时，如果 surface 明确要求 `PromptExecutionMode=start_new + threadID=""`，会先把 child 重启成 fresh launch，再清掉旧的 expected-resume 影子状态，确保 `/new` 的首条消息不会重新落回被恢复的旧 Claude session。同一轮里，remote-surface 的 execution lifecycle 也已明确拆成两个 sibling seam：dispatch core 统一 owner `DispatchMode / ActiveQueueItemID / QueuedQueueItemIDs / pendingRemote / activeRemote`，recovery core 统一 owner `PendingHeadless / headless attach-fail-expire / disconnect-degraded-timeout teardown`；`prompt_dispatch_restart` 只保留显式 handshake，不再让 queue/recovery 在业务路径里平行散写同一批 carrier。注意：2026-04-29 新拍板的下一轮 Claude MVP 产品边界不再由本文定义，而改以 [Claude Backend Integration Plan](../inprogress/claude-backend-integration-plan.md) 第 `7.6` / `12.1` 节为准；本文仍只记录当前 live 实现。
 
 2026-08-13 #887 补充：detached review 不再把普通聊天框输入自动路由到 review thread。ready 结果卡显式提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`；只有第一个动作会开启一次性纯文字 capture，其他普通文字、图片、文件均被 Review overlay gate 拦截。
 
 ## 1. 文档定位
+
+2026-12-12 状态归属更新。执行节点、后端和模型来源的候选由 `NodeModelSelection` 统一校验。手动切换、自动选择、Web 和运行前检查复用同一规则。自动选择跳过不合法组合，拒绝时保留原绑定、工作区与草稿。节点注册、目录和 RPC 共享 `ComputeNodeCompatibility`，部分重注册以存储返回的有效元数据为准。低于最低协议的节点禁止普通派发，高于当前协议仅提示升级。跨系统或架构不直接比较构建指纹。离线或待维护节点仍可配置，实际执行受在线和兼容性限制。
+
+团队消息的话题与执行任务分别解析。工作间协查发给非负责人时保留原话题，执行绑定按最终接收者重算。运行中的提醒按 run、频道与消息序号记录，只有实际返回正文的读取才确认对应消息。结束时对未读频道幂等补投。详见[实施与验收](../implemented/runtime-ssot-and-retirement.md)。
 
 2026-12-08 补充（全 Harness 动态参数探测与状态传播）：
 1. ACP `CommandModelList` 在无已打开 session 且无缓存目录时，对启用 `probeCWD` 的后端（Antigravity `agy` / DeepSeek `dsh`）通过临时 `session/new` 在专用隔离目录 `codex-remote-catalog-probe` 探测模型与 `configOptions` 列表后立即 `session/close` 清理临时会话，并以 `EventModelCatalogUpdated` 上报（探测报错降级为 catalog `ErrorMessage` 而不是全局 `EventSystemError`）；`codexstate`、`claudestate`、`antigravitystate`、`opencodestate`、`deepseekstate` 五套本地目录/工作区索引统一过滤该探测目录；`ResetForChildRestart()` 清空 `lastModelCatalog` 缓存。
@@ -31,7 +36,7 @@
 - 工作树未提交改动、同步分叉、工具冲突和临时数据面失败不构成无条件任务禁令：保留可用工作区与成果，安全推进可合并内容，并把传入版本及恢复报告交给本轮角色继续处理。首次没有可用输入、协议确实不兼容等情况才返回明确准备失败。
 - 本地和远端群 assistant final 复用反静默记录；协议失败或缺少真实终态不伪报成功，保留会话/业务成果供恢复。
 
-2026-08-01 #766 补充：Codex Profile-aware resume 不再把 requested policy 当作 observed actual。普通 dispatch、compact 与 `process.child.restart` restore 在目标 thread 已有同 connection/provider 的 `CodexEffectiveThreadContract` 时使用 `preserve_thread_settings`，保留 observed model/reasoning，同时仍请求当前 Profile 的 context preference；否则使用 `apply_target_profile`。`CodexEffectiveThreadContract` 只记录 `thread/started` 或 `thread.settings.updated` 已证明的 provider/model/reasoning，以及 `turn/started` 的 requested/effective context window；缺少 provider evidence 或 observed provider 与 Resume Policy 冲突时，wrapper 在 `turn.started` 上附带 `codex_protocol_incomplete`，不把 requested provider/model/reasoning 伪装成 actual。2026-08-02 补充：Codex headless 的跨模型组自动新会话有两道状态机边界：`/codexprofile` 在生成 headless continuation 时先比较当前 thread/source runtime 组与目标 Profile 组，普通 dispatch 在冻结 queue item 时再比较旧 thread 已证明模型组与当前目标模型组；目前模型组只分 `gpt` 与 `non_gpt`。目标 Profile 组优先由 Profile 声明的模型推导，DeepSeek catalog-backed dynamic API Profile 不再因为走动态目录而被归到 GPT 组。双方都可判定且不同组时，不再复用旧 thread；profile/backend 切换进入 `workspace_route_restart + PrepareNewThread=true`，dispatch guard 同步把 surface 切到 `new_thread_ready`，并提示用户已自动新建会话。目标模型继续由 typed `CodexResumePolicy`、目标 Profile 或用户显式 override 持有，不在 wrapper/adapter 清理历史 item。
+2026-08-01 #766 补充：Codex Profile-aware resume 不再把 requested policy 当作 observed actual。普通 dispatch与 compact 在目标 thread 已有同 connection/provider 的 `CodexEffectiveThreadContract` 时使用 `preserve_thread_settings`，保留 observed model/reasoning，同时仍请求当前 Profile 的 context preference；否则使用 `apply_target_profile`。`CodexEffectiveThreadContract` 只记录 `thread/started` 或 `thread.settings.updated` 已证明的 provider/model/reasoning，以及 `turn/started` 的 requested/effective context window；缺少 provider evidence 或 observed provider 与 Resume Policy 冲突时，wrapper 在 `turn.started` 上附带 `codex_protocol_incomplete`，不把 requested provider/model/reasoning 伪装成 actual。2026-08-02 补充：Codex headless 的跨模型组自动新会话有两道状态机边界：`/codexprofile` 在生成 headless continuation 时先比较当前 thread/source runtime 组与目标 Profile 组，普通 dispatch 在冻结 queue item 时再比较旧 thread 已证明模型组与当前目标模型组；目前模型组只分 `gpt` 与 `non_gpt`。目标 Profile 组优先由 Profile 声明的模型推导，DeepSeek catalog-backed dynamic API Profile 不再因为走动态目录而被归到 GPT 组。双方都可判定且不同组时，不再复用旧 thread；profile/backend 切换进入 `workspace_route_restart + PrepareNewThread=true`，dispatch guard 同步把 surface 切到 `new_thread_ready`，并提示用户已自动新建会话。目标模型继续由 typed `CodexResumePolicy`、目标 Profile 或用户显式 override 持有，不在 wrapper/adapter 清理历史 item。
 
 这份文档描述的是**当前代码已经实现**的 remote surface 状态机，不是历史问题列表，也不是未来方案草稿。
 
@@ -74,13 +79,13 @@
 7. [internal/core/control/types.go](../../internal/core/control/types.go)
 8. [internal/core/control/feishu_commands.go](../../internal/core/control/feishu_commands.go)
 9. [internal/core/orchestrator/service_autocontinue.go](../../internal/core/orchestrator/service_autocontinue.go)
-10. [internal/core/orchestrator/service_claude_headless_preflight.go](../../internal/core/orchestrator/service_claude_headless_preflight.go)
+10. [internal/core/orchestrator/service_headless_preflight.go](../../internal/core/orchestrator/service_headless_preflight.go)
 11. [internal/core/orchestrator/service_headless_contract_switch.go](../../internal/core/orchestrator/service_headless_contract_switch.go)
 12. [internal/core/orchestrator/service_queue.go](../../internal/core/orchestrator/service_queue.go)
 13. [internal/core/orchestrator/service_review_actions.go](../../internal/core/orchestrator/service_review_actions.go)
 14. [internal/core/orchestrator/service_surface_attach.go](../../internal/core/orchestrator/service_surface_attach.go)
 15. [internal/core/orchestrator/service_overlay_runtime.go](../../internal/core/orchestrator/service_overlay_runtime.go)
-16. [internal/core/orchestrator/service_recovery.go](../../internal/core/orchestrator/service_recovery.go)
+16. [internal/core/orchestrator/service_recovery_core.go](../../internal/core/orchestrator/service_recovery_core.go)
 16. [internal/codexstate/sqlite_threads.go](../../internal/codexstate/sqlite_threads.go)
 17. [internal/adapter/feishu/gateway/routing.go](../../internal/adapter/feishu/gateway/routing.go)
 18. [internal/adapter/feishu/gateway.go](../../internal/adapter/feishu/gateway.go)
@@ -90,12 +95,12 @@
 22. [internal/app/daemon/app_headless.go](../../internal/app/daemon/app_headless.go)
 23. [internal/app/daemon/app_ingress.go](../../internal/app/daemon/app_ingress.go)
 24. [internal/app/daemon/app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-25. [internal/app/daemon/surface_resume_state.go](../../internal/app/daemon/surface_resume_state.go)
+25. [internal/app/daemon/app_surface_resume_policy.go](../../internal/app/daemon/app_surface_resume_policy.go)
 26. [internal/app/daemon/app_test.go](../../internal/app/daemon/app_test.go)
 27. [internal/app/daemon/surface_resume_state_test.go](../../internal/app/daemon/surface_resume_state_test.go)
-28. [internal/app/daemon/admin_vscode.go](../../internal/app/daemon/admin_vscode.go)
-29. [internal/app/daemon/app_vscode_migration.go](../../internal/app/daemon/app_vscode_migration.go)
-30. [internal/app/daemon/app_vscode_migration_test.go](../../internal/app/daemon/app_vscode_migration_test.go)
+28. [internal/app/daemon/surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)
+29. [internal/core/orchestrator/service_node_selection.go](../../internal/core/orchestrator/service_node_selection.go)
+30. [internal/core/orchestrator/service_node_selection_test.go](../../internal/core/orchestrator/service_node_selection_test.go)
 31. [internal/app/wrapper/app.go](../../internal/app/wrapper/app.go)
 32. [internal/core/orchestrator/service_path_picker.go](../../internal/core/orchestrator/service_path_picker.go)
 33. [internal/core/orchestrator/service_target_picker.go](../../internal/core/orchestrator/service_target_picker.go)
@@ -104,17 +109,17 @@
 36. [internal/core/orchestrator/service_target_picker_git_import.go](../../internal/core/orchestrator/service_target_picker_git_import.go)
 37. [internal/app/daemon/app_git_workspace_import.go](../../internal/app/daemon/app_git_workspace_import.go)
 38. [internal/app/gitworkspace/import.go](../../internal/app/gitworkspace/import.go)
-39. [internal/app/daemon/app_turn_patch.go](../../internal/app/daemon/app_turn_patch.go)
-40. [internal/app/daemon/app_turn_patch_tx.go](../../internal/app/daemon/app_turn_patch_tx.go)
-41. [internal/app/daemon/app_turn_patch_view.go](../../internal/app/daemon/app_turn_patch_view.go)
-36. [internal/app/daemon/turnpatchruntime/model.go](../../internal/app/daemon/turnpatchruntime/model.go)
-37. [internal/codexstate/turn_patch_storage.go](../../internal/codexstate/turn_patch_storage.go)
-38. [internal/codexstate/turn_patch_ledger.go](../../internal/codexstate/turn_patch_ledger.go)
-39. [internal/app/daemon/app_codex_upgrade.go](../../internal/app/daemon/app_codex_upgrade.go)
-40. [internal/app/daemon/app_child_restart_wait.go](../../internal/app/daemon/app_child_restart_wait.go)
-41. [internal/app/wrapper/app_child_session.go](../../internal/app/wrapper/app_child_session.go)
-42. [internal/app/wrapper/app_io.go](../../internal/app/wrapper/app_io.go)
-43. [internal/adapter/codex/translator_observe_server.go](../../internal/adapter/codex/translator_observe_server.go)
+39. [internal/app/nodehub/compat.go](../../internal/app/nodehub/compat.go)
+40. [internal/app/daemon/admin_runtime_requirements.go](../../internal/app/daemon/admin_runtime_requirements.go)
+41. [internal/app/daemon/app_backend_drift.go](../../internal/app/daemon/app_backend_drift.go)
+42. [internal/app/daemon/app_headless_backend_stop.go](../../internal/app/daemon/app_headless_backend_stop.go)
+43. [internal/app/daemon/app_backend_recycle_test.go](../../internal/app/daemon/app_backend_recycle_test.go)
+44. [internal/app/team/inbox_routing.go](../../internal/app/team/inbox_routing.go)
+45. [internal/app/team/coordinator_steer.go](../../internal/app/team/coordinator_steer.go)
+46. [internal/app/team/coordinator_delivery_test.go](../../internal/app/team/coordinator_delivery_test.go)
+47. [internal/app/wrapper/app_child_session.go](../../internal/app/wrapper/app_child_session.go)
+48. [internal/app/wrapper/app_io.go](../../internal/app/wrapper/app_io.go)
+49. [internal/adapter/codex/translator_observe_server.go](../../internal/adapter/codex/translator_observe_server.go)
 
 ## 2. 审计前提
 
@@ -184,7 +189,7 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 21. room workspace 与 surface resume 候选比较使用 `state.ResolveWorkspaceClaimKey(...)` / `state.ResolveHeadlessResumeWorkspaceKey(...)` 的 claim-key 语义，而不是纯字符串 normalize；同一宿主目录的 symlink、macOS `/var` vs `/private/var`、Windows 短/长路径不应制造多个候选。
 22. 同 room 的 surface resume 候选彼此不一致，或与 durable room workspace 不一致时，daemon 记录排序后的冲突诊断并在统一 ingress 入口阻断普通文本、`/list`、`/use` 与菜单回调，返回 `room_workspace_recovery_conflict`；不得按最新时间或当前 bot 静默任选 workspace。修复持久化状态并重启后退出该 fail-closed 状态。
 23. surface resume 在当前 surface 暂时无法生成 target 时，只能回退上一份与当前 effective workspace 一致的 target。primary bot 把 room workspace 从 A 切到 B 或清空 room workspace 后，sibling surface 的 effective workspace 已由 room SSOT 变成 B 或空；daemon 必须在同一持久化事务中丢弃 sibling 的旧 A target，再写入 room 新状态，避免一次合法切换或清空在下次启动时制造伪恢复冲突。当前 surface 仍有明确 target 时不走这条 fallback，真实不一致仍由启动 conflict gate fail closed。
-24. `GatewayID` 只表示可复用配置槽位，committed AppID/generation 才表示当前 bot identity。AppID 替换或配置删除时，controller 会先关闭旧 gateway generation 的 action gate、取消事件源并等待已经进入的 action 排空；随后 daemon 在 identity store 写入 pending transition，并以可重放 identity transition 清掉该 gateway 的 surface、surface resume、bot capability、匹配的 room primary、claim/UI/turn/progress/permission、turn patch flow/transaction 等 bot-owned runtime。room workspace 继续保留；新 App 不会继承旧 surface、旧会话、旧 primary 或旧 `/bendtomywill` owner card。durable 清理或 identity commit 任一步失败时，新 runtime 不启动，后续 apply 继续重放同一 transition；即使配置改回旧 AppID 或同槽位重建同 AppID，也会先完成旧 generation 清理并提交新 generation。仅 AppSecret 变化不会触发该清理。
+24. `GatewayID` 只表示可复用配置槽位，committed AppID/generation 才表示当前 bot identity。AppID 替换或配置删除时，controller 会先关闭旧 gateway generation 的 action gate、取消事件源并等待已经进入的 action 排空；随后 daemon 在 identity store 写入 pending transition，并以可重放 identity transition 清掉该 gateway 的 surface、surface resume、bot capability、匹配的 room primary、claim/UI/turn/progress/permission 等 bot-owned runtime。room workspace 继续保留；新 App 不会继承旧 surface、旧会话、旧 primary 或旧卡片归属。durable 清理或 identity commit 任一步失败时，新 runtime 不启动，后续 apply 继续重放同一 transition；即使配置改回旧 AppID 或同槽位重建同 AppID，也会先完成旧 generation 清理并提交新 generation。仅 AppSecret 变化不会触发该清理。
 
 ### 2.3 飞书私聊 surface identity 当前依赖 preferred actor id
 
@@ -215,7 +220,6 @@ surface 不是单一枚举，而是五层正交状态叠加。
 | `M0 HeadlessCodex` | `ProductMode=normal`，`Backend=codex` | headless 主链的 Codex 分支；也是新 surface 默认值。当前会开启 workspace claim 仲裁，并把已占用 workspace 投影到 `/status` |
 | `M1 HeadlessClaude` | `ProductMode=normal`，`Backend=claude` | headless 主链的 Claude 分支。workspace defaults、surface resume 与 detached catalog context 都按 Claude backend 分区；surface 还会额外携带当前 `ClaudeProfileID`，并按 `workspace+profile` 恢复飞书显式 `reasoning / access` override；`plan` 不从这套快照恢复；不进入 VS Code 语义，但已经共享 headless exact-thread 恢复主链，并在需要时通过 Claude 原生 `--resume` 恢复旧 session |
 | `M2 HeadlessOpenCode` | `ProductMode=normal`，`Backend=opencode` | headless 主链的 OpenCode 分支。workspace defaults、surface resume 与 detached catalog context 按 OpenCode backend 分区；detached catalog context 会读取 OpenCode 本地 SQLite persisted session/project metadata，而不是启动 OpenCode instance 后调用 ACP `session/list`；surface 携带当前 `OpenCodeProfileID`、可选 `OpenCodeAdmissionRef`、`/access` desired runtime access 与 `/reasoning` desired ACP effort override；API profile 启动必须匹配 frozen revision，声明 reasoning 的 API profile 会给模型暴露固定 `low/medium/high/xhigh/max` variants；不进入 VS Code 语义，复用 headless workspace/session route contract |
-| `M3 VSCode` | `ProductMode=vscode`，`Backend=codex` | VS Code 专属分支；只能显式 `/mode vscode` 进入。当前不参与 workspace claim，仍保留既有 instance/thread-first 路由语义 |
 
 补充说明：
 
@@ -245,40 +249,29 @@ surface 不是单一枚举，而是五层正交状态叠加。
          4. retryable 失败后续即使观测到 `workspace_busy` / `thread_busy` / `thread_not_found` 这类派生状态，也不会改写已经建立的更具体根因；同一根因在同一恢复 episode 里不会重复刷失败卡。
          5. daemon 同步 headless 恢复运行态时，只把 `surfaceID / ProductMode / Backend / provider/profile / ResumeThreadID / ResumeThreadCWD / ResumeWorkspaceKey / ResumeRouteMode / ResumeHeadless` 视为“恢复目标身份”；`ResumeInstanceID` 只作为 exact visible instance 优先尝试的执行 hint，不再决定 headless episode identity；`ResumeThreadTitle`、gateway/chat/actor、verbosity、更新时间等展示或投递元数据变化只刷新 entry，不重置 `NextAttemptAt`、`LastNoticeCode` 或 sticky failure。
          6. daemon 在 auto-restore 启动 managed headless 前会检查最终 `WorkDir` 是否仍存在且是目录；不存在时返回 `headless_restore_workspace_missing`，发一次可诊断提示并把本 episode 标为 terminal，直到用户 `/list`、`/use`、`/new` 或目标合同改变前不再按 tick 盲 retry。
-   5. `vscode` mode surface 会按 persisted `ResumeInstanceID` 继续尝试恢复：
-      1. 先做本机 VS Code 兼容性检查：
-         1. 若检测到旧版 `settings.json` override，或当前 managed shim 已失效，则保持 detached，并发迁移/修复卡片。
-         2. 若兼容性检查通过，才继续 exact-instance 恢复。
-      2. 只允许恢复到 exact VS Code instance，不做 workspace fallback。
-      3. 恢复成功后直接回到现有 vscode attach/follow-local 路径。
-      4. 若当前还没有新的 VS Code 活动可继续 follow，会保留 follow waiting，并明确提示用户去 VS Code 再说一句话或手动 `/use`。
-      5. VS Code 恢复失败也使用 daemon recovery episode 记账；例如 exact instance 已被其它 surface 占用时，只在同一 episode 第一次发 busy failure notice，后续 backoff 到期仍 busy 时保持静默，直到恢复成功或 target 改变。
-      6. `vscode` 不会参与 managed-headless exact-thread continuation；`surface resume state` 在 load/write 时也会把所有非 headless entry（当前即 `ProductMode!=normal`）的 `ResumeHeadless` 强制归零，因此 `vscode` surface 不会保留可继续触发这条恢复分支的持久化目标。
 3. `/mode` 当前只在没有 live remote work 的 surface 上执行切换：
-   1. 接受 `normal|codex|claude|opencode|vscode` 五种字面值；其中 `normal` 是 `codex` 的兼容 alias。
-   2. `codex = Backend=codex + ProductMode=normal`，`claude = Backend=claude + ProductMode=normal`，`opencode = Backend=opencode + ProductMode=normal`，`vscode = Backend=codex + ProductMode=vscode`。
+   1. 目标 backend 必须在当前节点的能力范围内。`normal` 是 `codex` 的兼容别名。
+   2. 先校验目标节点、backend、模型来源和凭据组合，校验通过才进入清理和切换。持久化模式为 `normal`。
    1. 会先走 detach-like 清理。
    2. 清掉 attachment / workspace claim / thread claim、`PromptOverride`、`PendingRequest`、`RequestCapture`、`PreparedThread*`、staged image / staged file 与 queued draft。
    3. 如果切换前后都处于 headless 主链（当前 persisted token 仍是 `ProductMode=normal`），且 backend 在 `codex` / `claude` / `opencode` 之间变化，只要切换前已经存在当前 workspace，则 surface 会恢复这份 workspace claim，并立即优先 attach 目标 backend 下同 workspace 的在线 instance；若当前还没有可 attach 的目标 backend instance，则直接启动 fresh managed headless，并保留 `new_thread_ready` 意图，而不是停在 detached idle。Claude fresh headless 仍会显式走 `claude-app-server`，OpenCode fresh headless 显式走 `opencode-acp`，都不复用 Codex `app-server` 入口再靠 env 猜 backend。
    4. 如果切换前后发生了 backend 或 `ProductMode` 变化，会清掉 `surface resume state` 里的旧 resume target，避免 `codex` / `claude` / `opencode` 之间串恢复。
    5. 如果当时还带着 `PendingHeadless`，会先显式 kill 当前 headless 启动流程，并清掉 `surface resume state` 里的 headless 恢复目标与内存恢复状态。
 4. 若当前仍有 live remote work，则 `/mode` 直接拒绝，并明确提示用户 `/stop` 或 `/detach`。
-5. `Abandoning` 仍是更高优先级 gate；但 `PendingHeadless` 不再阻塞 `/mode`，用户可以直接切到 `vscode` 终止恢复流程。
+5. `Abandoning` 优先阻止切换。`/mode` 可取消待启动的 headless 流程，`/node` 在此期间拒绝切换。
 6. 当前工作会话命令已经按主运行面分流：
    1. `codex` 的主展示命令是 `workspace` 命令族：`/workspace` / `/workspace new` 负责父页导航，`/workspace list` / `/workspace new dir` / `/workspace new git` / `/workspace new worktree` 打开四张独立业务卡；旧 `/list` / `/use` / `/useall` 只是 alias。
-   2. `claude` 的主展示也已收口到同一套 `workspace` 命令族：菜单里的 `switch_target` 现在和 `codex` 一样直接进入 `/workspace` 父页，并显示 `切换`、`从目录新建`、`从 GIT URL 新建`、`从 Worktree 新建`、`解除接管` 五个入口；`/list`、`/use`、`/useall` 继续保留为 hidden + allow 兼容 alias，`current_work` 仍保留 `/new`，`常用工具` 继续显示 `/history` 与 `/sendfile`；`/review` 与 `/bendtomywill` 当前已经退出 Claude 主展示面，回到 hidden + reject。
-   3. `vscode` 主链继续列在线 VS Code instance。
+   2. `claude` 的主展示也已收口到同一套 `workspace` 命令族：菜单里的 `switch_target` 现在和 `codex` 一样直接进入 `/workspace` 父页，并显示 `切换`、`从目录新建`、`从 GIT URL 新建`、`从 Worktree 新建`、`解除接管` 五个入口；`/list`、`/use`、`/useall` 继续保留为 hidden + allow 兼容 alias，`current_work` 仍保留 `/new`，`常用工具` 继续显示 `/history` 与 `/sendfile`；`/review` 当前已经退出 Claude 主展示面，回到 hidden + reject。
 7. `Verbosity` 当前也是 surface 级偏好：
    1. `/verbose quiet|normal|verbose|chatty` 直接改当前 surface。
    2. `/detach` 不会清掉它。
    3. daemon 重启后，latent surface 会从 `surface resume state` 恢复之前的 `Verbosity`。
-8. 合法 Feishu surface 的 `PlanMode` 业务事实位于 gateway/bot 级 `BotCapabilitySettings`；私聊与群聊都读取该 record，非 canonical surface 才保留本地偏好。headless 与 `vscode` 的下发语义不同：
+8. 合法 Feishu surface 的 `PlanMode` 业务事实位于 gateway/bot 级 `BotCapabilitySettings`；私聊与群聊都读取该 record，非 canonical surface 才保留本地偏好。下发规则如下：
    1. 私聊 `/plan on|off` 对最新 bot record 做 plan 字段事务，只影响后续新 turn；`/plan clear` 会清掉显式 plan 覆盖并把同 gateway surface 投影恢复成 `off`。群聊不能直接执行这些配置命令，但提案计划执行和已确认的 Claude `ExitPlanMode` 属于运行生命周期转移：record 已存在时通过 lifecycle 字段事务更新 plan，record 缺失时只更新当前 surface 的 route-derived 状态，不拥有首建权。
    2. 当前 running turn、已入队消息、当前 turn 的 `/steer` 与 reply auto-steer 都不受新设置追溯改写。
    3. Codex/Claude headless 主链的 queue item 会在入队时冻结 `PlanMode`，dispatch `turn/start` 时再把它落到 `PromptOverrides.PlanMode -> collaborationMode.mode=plan/default`。
    4. OpenCode 主链接受 Feishu `PlanMode` 显式 override；`/plan on|off` 只影响后续新 turn，queue item 冻结 `FrozenPlanMode` 后在 ACP translator 中映射为 `session/set_config_option configId=mode value=plan|build`，且必须在 `session/prompt` 前成功。`/plan clear` 后 `FrozenPlanMode` 保持 empty，dispatch 不再下发 mode。若同一 prompt 同时冻结 `PlanMode` 与 OpenCode reasoning override，translator 先设置 `mode`，再设置 `effort`，最后才发送 `session/prompt`；任一 set-config 失败都不会继续 prompt。
-   5. `vscode` 主链同样属于 shared-authority：只有用户显式 `/plan on|off` 后才会冻结 `PlanMode`；若未设置或已 `/plan clear`，queue item 的 `FrozenPlanMode` 保持 empty，dispatch 时不下发 plan override，让 VS Code/backend 保持当前状态。
-   6. `/detach`、`/new`、`/use`、`/mode normal|codex|claude|opencode|vscode` 不会顺手清掉 bot record 里的 `PlanMode`；daemon 重启后，latent surface 不从 `surface resume state` 恢复 `PlanMode`，而由 bot capability store 重新投影，旧 surface resume entry 里的 `planMode` 会被忽略并在下一次保存时清理。
+   6. `/detach`、`/new`、`/use`、`/mode normal|codex|claude|opencode|antigravity|deepseek` 不会顺手清掉 bot record 里的 `PlanMode`；daemon 重启后，latent surface 不从 `surface resume state` 恢复 `PlanMode`，而由 bot capability store 重新投影，旧 surface resume entry 里的 `planMode` 会被忽略并在下一次保存时清理。
    7. 在 `claude` 模式下，`PlanMode` 也不进入 `workspace+profile` 快照：
       1. 进入某个 Claude workspace 时，会按 `workspace + ClaudeProfileID` 恢复最近一次飞书临时 `ReasoningEffort / AccessMode` 覆盖；已有 bot record 时结果经 lifecycle 字段事务写回并投影到同 gateway surface，无 record 时只保留为当前 surface 的 route-derived 执行状态。
       2. 离开该 workspace 或切走该 profile 前，会把当前显式 `ReasoningEffort / AccessMode` 覆盖写回独立的 `workspace+profile` 持久化 store。
@@ -296,14 +289,13 @@ surface 不是单一枚举，而是五层正交状态叠加。
    5. Codex headless 的跨模型组检查先发生在 `/codexprofile` continuation 规划阶段：若当前 pinned thread 的 source 组与目标 Profile 组分别可判定且一个是 `gpt`、另一个是 `non_gpt`，切换不会生成 exact-thread restore，也不会借用 `fresh_workspace` onboarding；它会转换成 `PendingHeadless(Purpose=workspace_route_restart, PrepareNewThread=true)`。该 pending 与 daemon start command 不携带旧 `ThreadID`，`WorkspaceKey` / `ThreadCWD` 进入同一条 `ResolveHeadlessResumeWorkspaceKey(...)` 边界：cwd 位于 workspace root 下时保留稳定 root，cwd 已不属于旧 root 时改以 cwd 作为 workspace claim；旧 managed child 仍会被显式 kill，连回后直接进入 `R5 NewThreadReady`。
    6. 普通 `resume_existing + follow_execution_thread` dispatch 仍保留第二道兼容检查：旧 thread 模型优先取 `CodexEffectiveThread.Model`，再取 `ExplicitModel` / `ThreadSettings.Model` / `LastModelReroute.ToModel`；目标模型优先取非 thread 来源的 prompt config，再取当前 `CodexThreadPolicy` 的 explicit/default 目标。若旧组与目标组分别可判定且不同，本次输入会改写为 `start_new`，surface 同步进入 `R5 NewThreadReady`，`PreparedFromThreadID` 记录旧 thread，`PreparedThreadCWD` 保留原 cwd，并追加 `codex_model_group_new_thread` notice。不可判定或同组时继续复用旧 thread。
    7. 跨模型组自动新会话不进入 detour / review / keep-selection 临时会话路径，也不在 adapter 清理 Codex 历史。若目标模型来自 `CodexThreadPolicy`，dispatch 会清掉由旧 thread base config 推导出的 model override，避免 prompt override 反向覆盖目标 Profile policy。
-   8. headless 主链的 base config 当前只读取 thread explicit config、backend/profile-scoped workspace defaults、fixed Codex API Profile 的 profile 模型策略与 surface override；旧 `InstanceRecord.CWDDefaults` 和旧 workspace-defaults storage key 都不再参与 headless fallback。`CWDDefaults` 仅保留给 `vscode` 的 observed-config 展示与 freeze 语义。
+   8. headless 主链的 base config 当前只读取 thread explicit config、backend/profile-scoped workspace defaults、fixed Codex API Profile 的 profile 模型策略与 surface override；旧 `InstanceRecord.CWDDefaults` 和旧 workspace-defaults storage key 都不再参与 headless fallback。
    9. Codex 不再硬编码 `gpt-5.5` / `xhigh` 作为 `surface_default`：当本机默认 Codex surface 没有 thread/workspace/surface 显式模型配置时，展示与推理候选依次读取 `$CODEX_HOME/config.toml`（含激活 `[profiles.<name>]`）的 `model`/`model_reasoning_effort`（来源 `codex_config`）与当前模型目录默认条目（来源 `catalog_default`），且仅作展示与目录查询用途，不向 queue item 冻结或下发隐式 `model` 覆盖；translator 仅从 `thread/start` / `thread/resume` 响应补齐 `collaborationMode.settings.model` 以满足协议约束，从而让 Codex CLI 原生遵循用户配置或自身内置默认值。
    9. Claude headless 的 runtime `permissionMode` 现在会通过标准 `config.observed(thread)` 回填 thread observed access/plan；`/status`、`/access`、`/plan` 和 headless prompt freeze 都读这条 observed state，而不是把它误持久成 workspace default。
    10. Claude headless 在没有飞书显式 `/access` override 时，下一条 prompt 的 base access 会优先跟随当前 thread observed access；旧的 Claude workspace default access 不再参与这条解析。
    11. OpenCode `/access` 只保留 `full_access` / `confirm` runtime desired；queue item 冻结该字段用于 dispatch preflight 的 launch-contract 比较，但 `prompt.send` 不携带 ACP per-turn `AccessMode` override。空 `AccessMode` 表示继承 OpenCode 本机默认，并要求 current child 的 `OpenCodeRuntimeAccessMode` 同样为空才算兼容。
    12. OpenCode `/reasoning` 保留 `low/medium/high/xhigh/max` runtime desired；queue item 冻结该字段用于 ACP `effort` preflight，`prompt.send` 只携带 `ReasoningEffort`，不携带 OpenCode model/access override。bare `/reasoning` 的按钮优先来自当前模型通过 ACP `configOptions id=effort` 暴露的 options；当前模型没有 `effort` options 时只显示自动并给出不支持/等待刷新提示。带参数 `/reasoning` 在 OpenCode 下必须能按当前 model catalog 证明 `effort` 支持，否则拒绝且不写 override。`config_option_update id=effort` 会写入 thread observed reasoning，`/status` / config summary 会把 observed current effort 与下条飞书消息 explicit override 分开显示。
    13. Claude reasoning 仍由 profile/default + surface explicit override 生成 headless launch contract；本轮 Codex “自动=不下发 reasoning override”不改变 Claude 的 `workspace+profile` snapshot、`prompt_dispatch_restart` 或 profile default reasoning 语义。
-   14. `vscode` 主链只冻结飞书显式 requested override；observed cwd/thread config 仍可用于 `/status` / 参数卡展示，但不会在没有本地显式覆盖时被重新下发给 backend。
    15. Codex translator 收到 empty access override 时不会改写 `approvalPolicy` / `sandboxPolicy`；只有显式 `full` / `confirm` 才会下发对应权限策略。
 10. headless workspace-first 主链当前已经完成这一轮产品收窄：
    1. bare `/workspace` 是工作会话父页，固定展示 `切换`、`从目录新建`、`从 GIT URL 新建`、`从 Worktree 新建`、`解除接管` 五个入口；bare `/workspace new` 是只含三条新建路径的子页。
@@ -339,32 +331,21 @@ surface 不是单一枚举，而是五层正交状态叠加。
       2. 这类卡片会隐藏工作区下拉，只保留当前工作区的会话候选；若当前工作区只剩 `new_thread` 可走，会自动预选这一个候选。
       3. 用户若尝试从旧卡切到别的工作区，或确认一个已经不属于当前工作区的旧候选，服务端不会 cross-workspace fallback，而是刷新同一张锁定卡，并明确提示“当前工作区已锁定”。
    9. `/new` 已变成 workspace-owned prepared state。
-   10. `/follow` 在 headless 主链下只返回迁移提示，不再进入 follow route。
-11. `vscode` 主链当前已经完成这一轮收窄：
-   1. `/list` attach/switch instance 后默认进入 follow-first，而不是落回 pinned/unbound。
-   2. 默认跟随目标只看 `ObservedFocusedThreadID`，不再回落 `ActiveThreadID`。
-   3. detached `vscode /use` / `/useall` 会直接拒绝，并要求先 `/list`。
-   4. attached `vscode /use` / `/useall` 只看当前 attached instance 的已知 thread 集合；`/use` 显示最近 5 个，`/useall` 显示当前实例全部会话，两者都统一成当前实例内的 dropdown 选择。
-   5. dropdown 当前不会再把不可切换 thread 作为 disabled 选项渲染在卡面里，而是直接隐藏，并在卡片正文追加 plain-text 提示说明“已省略当前不可切换的会话”。
-   6. `vscode /use` 的 one-shot force-pick 会保留 `RouteMode=follow_local`，后续 observed focus 仍可覆盖。
-   7. 若 `/list`、`/use`、`/useall` 来自带 `daemon_lifecycle_id` 的当前菜单卡 callback，实例列表 / 线程列表 / attach 结果 / use 结果会继续沿当前菜单卡时间线收口，不再退回 submission-anchor 或额外 detached notice。
-   8. 若 stamped `/mode vscode` 在切换后立刻命中 legacy `editor_settings` 且存在可接管入口，daemon 会先静默自动迁到 `managed_shim`，成功后直接继续 open prompt / resume failure 等后续链路；只有缺 target、自动迁移失败、或需要修复的 managed shim，才会把首张可投影提示卡优先替换当前卡。纯文本 `/mode vscode` 仍保留原来的异步提示语义。
+   10. `/follow` 仅保留已下线提示。
 
 ### 3.2 路由主状态
 
 | 代号 | 条件 | 用户语义 |
 | --- | --- | --- |
-| `R0 Detached` | `AttachedInstanceID == ""` | 当前没有接管任何目标；headless 主链下表现为“未接管工作区”，`vscode` 下表现为“未接管实例” |
+| `R0 Detached` | `AttachedInstanceID == ""` | 当前未接管工作区 |
 | `R1 AttachedUnbound` | `AttachedInstanceID != ""`，`RouteMode=unbound`，`SelectedThreadID == ""` | 已接管目标但当前没有可发送 thread；headless 主链下通常表示“已接管 workspace、未选 thread” |
 | `R2 AttachedPinned` | `AttachedInstanceID != ""`，`RouteMode=pinned`，`SelectedThreadID != ""`，且持有 thread claim | 当前输入固定发到该 thread |
-| `R3 FollowWaiting` | `AttachedInstanceID != ""`，`RouteMode=follow_local`，`SelectedThreadID == ""` | 仅 `vscode` 合法：已进入 follow，但当前没有可接管 thread |
-| `R4 FollowBound` | `AttachedInstanceID != ""`，`RouteMode=follow_local`，`SelectedThreadID != ""`，且持有 thread claim | 仅 `vscode` 合法：已跟随到一个 thread |
 | `R5 NewThreadReady` | `AttachedInstanceID != ""`，`RouteMode=new_thread_ready`，`SelectedThreadID == ""`，`PreparedThreadCWD != ""` | 仅 headless 主链合法：已准备一个待 materialize 的新 thread；下一条普通文本会创建新 thread |
 
 补充说明：
 
 1. 从 2026-05-03 起，`R1~R5` 的 live mutation 已收口到同一个 route-core transition seam：
-   1. `AttachedInstanceID`、`SelectedThreadID`、`RouteMode`、`PreparedThread*` 与 `PreparedAt` 不再允许由 attach/use/follow/new/detach/kick/thread-lost 各自平行直写；进入或刷新 `R5 NewThreadReady`、清理 prepared route 都必须走 route-core-owned API。
+   1. `AttachedInstanceID`、`SelectedThreadID`、`RouteMode`、`PreparedThread*` 与 `PreparedAt` 不再允许由 attach/use/new/detach/kick/thread-lost 各自平行直写；进入或刷新 `R5 NewThreadReady`、清理 prepared route 都必须走 route-core-owned API。
    2. 真正发生 attachment 变更时，会在同一处重做 workspace / instance / thread claim 对齐。
    3. 仅在同一 attachment 内切换 route 时，不再重复改写 instance claim；这类 transition 只重排 thread claim 与 route 主字段，避免把历史兼容态或 kick-thread 迁移路径卡死在“instance claim 必须先转移”的半状态。
    4. detached recovery / reattach cleanup 若需要丢弃 `PreparedThread*`，会通过 route core 归一到 `R0 Detached` + workspace continuation memory，而不是只清 prepared 字段后留下 `RouteMode=new_thread_ready` 的半状态。
@@ -379,12 +360,7 @@ surface 不是单一枚举，而是五层正交状态叠加。
       3. 若 persisted route 本身就是 workspace-owned `new_thread_ready`，且同 backend 当前已有对应 workspace 实例，则会直接进入 `R5 NewThreadReady`。
       4. visible/workspace 路径需要 fresh workspace prepare 时，会先进入 `G1 PendingHeadlessStarting`；fresh headless 完成后再回到 `R1 AttachedUnbound` 或带 `PreparedThreadCWD` 的 `R5 NewThreadReady`。
       5. 若还在等待 daemon 启动后的首轮 refresh，则会暂时保持 `R0 Detached` 并静默等待；若 persisted target 还带着 `ResumeHeadless=true` + 已连回的 visible `ResumeInstanceID`，managed-headless continuation 也会一起等待这轮 refresh。
-   5. 对 `vscode` 来说，这个 latent detached 也可能是短暂中间态：
-      1. 若本机 VS Code 集成仍是旧版 `settings.json` override，或 managed shim 因扩展升级而失效，会保持 `R0 Detached` 并改发迁移/修复卡片。
-      2. 兼容性检查通过后，exact instance 恢复成功会进入 `R3 FollowWaiting` 或 `R4 FollowBound`。
-      3. 若目标 instance 还没重新连回，会保持 `R0 Detached` 并静默等待。
-      4. 不做 workspace fallback，也不会进入 headless 恢复。
-   6. 若该 surface 的 `surface resume state` 里仍带有 `ResumeHeadless=true` 的 concrete thread-restore 目标，daemon 会在同一条 headless recovery 主链里先尝试 exact visible attach；只有 visible 路径没恢复成功时，才继续进入 managed-headless exact-thread continuation；`vscode` 不会进入这条分支。这里的 continuation 已按 backend 生效，不再只限 Codex。
+   6. 若该 surface 的 `surface resume state` 里仍带有 `ResumeHeadless=true` 的 concrete thread-restore 目标，daemon 会在同一条 headless recovery 主链里先尝试 exact visible attach；只有 visible 路径没恢复成功时，才继续进入 managed-headless exact-thread continuation。这里的 continuation 已按 backend 生效，不再只限 Codex。
 2. 这种 latent surface 在 route 维度上仍然是 `R0 Detached`，不是新的 route state。
 3. 当前 startup 阶段不会因为 resume target 元数据而在 materialize 当下直接进入 `R1~R5`；是否进入后台恢复、是否转入 `G1 PendingHeadlessStarting`，仍取决于 daemon 后续恢复调度与 surface recovery policy，而不是 materialize 本身。Feishu 群聊当前不进入后台恢复，后续只由被 @ 的 on-demand 路径承接。
 4. Feishu 群聊 data-plane 输入在 `R0 Detached` 且没有 `AttachedInstanceID` 时走 room-workspace gate / continuation：
@@ -398,8 +374,7 @@ surface 不是单一枚举，而是五层正交状态叠加。
    2. 动作是普通 `ActionTextMessage`；若文本附带文件，原 action 会连同 `Files` 一起进入 continuation，恢复后再由统一 ingress 文件暂存逻辑处理。
    3. surface 是 Feishu group surface，当前没有 attached instance，也没有 pending headless。
    4. `surface resume state` 中存在 headless-compatible resume target。
-   5. surface 不是 `vscode` mode；VS Code 群聊 lazy recovery 当前只返回不支持提示，不自动恢复。
-6. Feishu 群聊 on-demand resume 启动 headless 时，daemon 会把当前文本 action 作为短生命周期内存 continuation 保存到 `surfaceResumeRuntime`。headless attach 成功后，daemon 先删除 continuation，再进入统一 locked ingress episode，并仅禁用再次 on-demand recovery；因此原消息会重新经过 rejected inbound、room workspace conflict、upgrade owner flow、turn patch transaction/flow 等当前动态 gate。启动失败或 pending timeout 会清掉 continuation，并把本次恢复失败反馈给当前交互。
+6. Feishu 群聊 on-demand resume 启动 headless 时，daemon 会把当前文本 action 作为短生命周期内存 continuation 保存到 `surfaceResumeRuntime`。headless attach 成功后，daemon 先删除 continuation，再进入统一 locked ingress episode，并仅禁用再次 on-demand recovery；因此原消息会重新经过 rejected inbound、room workspace conflict、upgrade owner flow 等当前动态 gate。启动失败或 pending timeout 会清掉 continuation，并把本次恢复失败反馈给当前交互。
 7. 群聊 on-demand 恢复的 terminal 失败（与后台自动恢复同一套 `isTerminalSurfaceResumeFailure` 判定）在同一恢复目标下跨消息只发一次失败卡：daemon 用 `surfaceResumeRuntime.groupTerminalFailureNotices` 记录最后一次 terminal 通知码，直接失败（`TryAutoResumeHeadlessSurface` 返回 Failed）与 daemon 启动失败（`handleManagedHeadlessLaunchFailure` 消费 group continuation）两条路径都先经过该去重；恢复目标内容变化（resume entry 持久化变化）、恢复成功或用户显式重选（`/list`、`/use`、`/new` 等会改写 resume target 的路径）会清掉该记录，允许重新通知。非 terminal 失败（如 `thread_not_found`）不受此去重影响，每次触发消息仍按当前交互反馈。
 
 ### 3.2.1 thread 运行时状态 overlay
@@ -503,12 +478,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    3. 2026-08-15 补充：detached 初始 review turn 失败时，orchestrator 会先向 surface 追加 `review_failed` 错误 notice（带 `临时会话 · 审阅` 标签），再释放 reservation 并清掉 overlay；没有可显示结果时不静默结束
 5. `SelectedThreadID == ParentThreadID` 是 detached review session 的选择不变量，不再是判断 `ReviewSession` 是否存在的唯一依据。若旧版本或异常投影曾把 `SelectedThreadID` 污染成 `ReviewThreadID`，显式追问、`退出审阅`、`按审阅意见继续修改` 会先尝试恢复 parent selection，再继续处理。
 6. 新发起 review 时，若当前候选线程本身是 `source=review`，服务端必须先回溯到它的 parent thread，再把 `review.start` 发给 parent；review thread 不能作为新的 review 启动目标。
-7. `V1 Active` / `V2 Ready` 都不会把 surface route 从 `pinned/follow` 改成新的 route 值。普通聊天框始终属于主线程；Review overlay 只负责在未显式选择动作时阻断普通文字/图片/文件，以及在 `AwaitingFollowUpText=true` 时消费恰好一条纯文字。图片和文件在 staging 前拒绝，不会变成后续主线程草稿。
+7. `V1 Active` / `V2 Ready` 都不会把 surface route 从 `pinned` 改成新的 route 值。普通聊天框始终属于主线程；Review overlay 只负责在未显式选择动作时阻断普通文字/图片/文件，以及在 `AwaitingFollowUpText=true` 时消费恰好一条纯文字。图片和文件在 staging 前拒绝，不会变成后续主线程草稿。
 8. `继续追问审阅` 只接受最新 `ActionMessageID` 对应结果卡、ready 且无 queued / dispatching / running review work 的 session；按钮本身不发送 prompt，只设置一次性 capture。下一条纯文字冻结为 `resume_existing + ReviewThreadID + SourceThreadID=ParentThreadID + keep_surface_selection`，随后立即清 capture；capture 尚未消费时可用 `/stop` 取消本次追问输入并保留 ReviewSession。追问结果和 lifecycle 都不会覆盖初始 `LastReviewText`。
 9. `退出审阅` 在 ready 时直接退出；active turn 上会先按 review thread / turn 发送一次 interrupt，并保持 overlay 与 room reservation，直到匹配终态到达后再清理。queued / dispatching 但尚无可中断 turn id 时拒绝提前清理，避免孤儿 review child。`按审阅意见继续修改` 只接受 ready 且 review work 全部为空的 session，随后清理 overlay，并以新的 `prompt.send(resume_existing)` 把固化结果发回 parent thread。三个结果卡动作都要求命中最新 `ActionMessageID`；同 daemon 下的旧结果卡返回 `review_action_card_expired`，不能再改写当前 session。
 10. `ReviewSession` 明确记录 `Backend` 与 `ExecutorKind`，当前允许 `codex_native_detached`、`claude_fork_session`、`opencode_acp_fork` 与 `antigravity_acp_new`；surface backend、attached instance backend、session backend/executor 必须一致。backend mismatch 的文字、图片、文件和结果卡动作统一 fail closed；idle mismatch 会释放 reservation 并清 overlay。四种 backend 的 `/review` 均可见，OpenCode 以 approximation 暴露 ACP fork executor，Antigravity 以 approximation 暴露 `antigravity_acp_new`（`PromptExecutionModeStartEphemeral` + `PromptPurposeReview` + 审阅 prompt 约束 + ACP `mode=plan` + wrapper 拒绝写入/权限放行；仅在全局显式启用 `system_prompt_append` 时额外发送 `_meta.antigravity.systemPrompt.append`），并在退出审阅、应用修改或异常中止时下发 `session/close` 回收临时 worker。
-11. 当前 review session 没有独立的 attach/list 暴露语义，也不会自动把 review thread 变成 surface 默认选中 thread；普通 attach/list/use 候选现在会显式过滤 `source=review` 的 detached review thread。OpenCode ACP 的 `thread.focused` 仍可更新 instance-level observed focus，但 follow surface 会把 `source=review` 视为不可跟随目标并保留当前 parent selection；review 结束或失败后也不会延迟误绑到 fork。
-12. 当 `ReviewSession.ActiveTurnID` 非空时，这层 overlay 还会进入统一 route-mutation blocker seam：`/use`、`/follow`、`/new`、`/claudeprofile`、`/codexprofile`、`/compact` 等会改工作目标的动作都会直接拒绝，并返回 `review_running`；只有 idle review session 会在 detach-like cleanup 或 route change 时被自动清掉。
+11. review thread 不进入默认接管和选中路径。观测到本地焦点不触发远端改绑。
+12. 当 `ReviewSession.ActiveTurnID` 非空时，这层 overlay 还会进入统一 route-mutation blocker seam：`/use`、`/new`、`/claudeprofile`、`/codexprofile`、`/compact` 等会改工作目标的动作都会直接拒绝，并返回 `review_running`；只有 idle review session 会在 detach-like cleanup 或 route change 时被自动清掉。
 13. Claude `/review` 复用普通 queue/dispatch 生命周期，但启动 plan 固定为 `fork_ephemeral + SourceThreadID=parent + keep_surface_selection + Purpose=review`。wrapper 按同一 command id 重启 child，并以 `--resume parent --fork-session` 创建新 session；restart 后同一 command 的第二次翻译只发送 prompt，不会重复 fork。review child 使用专用 reviewer agent，工具面只开放 `Read/Glob/Grep`，明确禁用 Bash/Edit/Write/Task 等写入或任意执行能力；普通 Claude start/resume/fork 不继承 reviewer flags。
 14. OpenCode `/review` 使用同样的 typed fork plan。ACP 必须先收到 `session/fork` 的新 session，再确认其 `configOptions.mode` 含 `review`，依次发送 `session/set_config_option mode=review`、可选 `effort`，全部成功后才发送 `session/prompt`；review intent 忽略普通 plan override，不能把 fork 切回 `plan/build`。mode 缺失、set-config RPC error 或 prompt 前其他关联 `system.error` 都按 command id 回滚 dispatching queue item、ReviewSession、remote ownership 与 room reservation，不留下半死 overlay。
 15. OpenCode profile compiler 始终生成 `agent.review(mode=primary)`；API profile 的 `ReviewModel` 仅映射到 `agent.review.model`，空值继承主模型，不生成顶层 `review_model`。review agent 的 tools/permission 均默认 deny，只显式允许 Read/Glob/Grep；translator 还会对 typed review session 的 permission request 与 `fs/write_text_file` 直接 fail closed，旧写授权也不能旁路。
@@ -544,13 +519,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 | `G2 PendingRequest` | `PendingRequests` 非空 | 普通文本/图片/文件会被待处理请求门禁挡住；当前仍只有一套 pending request substrate，但卡面语义会按 `SemanticKind` 区分为 approval、`approval_command`、`approval_file_change`、`approval_network`、`request_user_input`、`permissions_request_approval`、`mcp_server_elicitation_form`、`mcp_server_elicitation_url`、`mcp_server_elicitation_approval`、`tool_callback` 等变体。顶层 `tool/requestUserInput` 与 `item` 形式共用同一 `request_user_input` gate；`mcp_server_elicitation_approval` 仍是 `mcpServer/elicitation/request` wire family，只把 `_meta.codex_approval_kind=mcp_tool_call` 的 approval 语义产品化为本次/本会话允许，`persist=always` 不开放持久授权；`tool_callback` 当前不会等待用户作答，而是以只读提示 + 自动 unsupported 回写的 fail-closed 方式短暂占用 gate，直到上游 `request.resolved` 清理 |
 | `G3 RequestCapture` | `ActiveRequestCapture != nil` | 下一条普通文本会被当成拒绝反馈 |
 | `G4 PathPicker` | 当前 surface 的 active path picker runtime 非空 | 当前存在一个仍有效的飞书路径选择器；core 只关心“gate 是否存在、是否阻断 competing UI / route mutation、confirm/cancel 后如何交给 consumer”，不关心目录浏览细节 |
-| `G5 TargetPickerProcessing` | 当前 surface 的 active target picker 处于 Git import 或 Worktree create processing | 当前存在一个仍有效的 Git/Worktree owner-card 业务流；普通文本/图片/文件、`/list`、`/use`、`/useall`、`/new`、`/follow`、`/detach`、bare config 与其它 competing card flow 都会被挡住并提示等待完成、取消，或使用 `/status`；只保留 `/status`、reaction/recall 与 `target_picker_cancel` |
+| `G5 TargetPickerProcessing` | 当前 surface 的 active target picker 处于 Git import 或 Worktree create processing | 当前存在一个仍有效的 Git/Worktree owner-card 业务流；普通文本/图片/文件、`/list`、`/use`、`/useall`、`/new`、`/detach`、bare config 与其它 competing card flow 都会被挡住并提示等待完成、取消，或使用 `/status`；只保留 `/status`、reaction/recall 与 `target_picker_cancel` |
 | `G6 AbandoningGate` | `Abandoning=true` | 只有 `/status` 与 `/autocontinue` 继续正常，其余动作被挡 |
-| `G7 VSCodeCompatibilityBlocked` | `ProductMode=vscode`，surface detached，且本机检测到“不能安全自动收口”的 VS Code 兼容性问题 | daemon 不再自动恢复 exact instance，也不再发普通“请先打开 VS Code”提示，而是改发必要的修复/失败反馈；legacy `editor_settings` 若已存在可接管入口，会先静默自动迁到 `managed_shim`，只有缺 target、自动迁移失败或 stale managed shim 时才真正停在这个 gate。若这张提示由 stamped `/mode vscode` 当前卡同步触发，则优先承接到当前卡，否则保持独立 runtime 提示 |
-| `G8 TurnPatchEditing` | daemon 侧存在当前 surface 的 active turn-patch flow，且 `stage=editing` | 当前 frontstage 被 patch 卡占用；只有同一张 patch 卡的 `request_respond` / `request_control` 与 reaction/recall 可以继续，其它动作会被挡住并提示先提交或取消 |
 | `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` | 这是 daemon 顶层的独立升级 gate；只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡自身动作继续，其它 competing 输入会被拒绝；与 `G10` 严格互斥（含磁盘未完成 `PendingUpgrade` 与 `StartInFlight`/`CheckInFlight`，且支持超时未启动 helper 的 stale `StartInFlight` 自愈） |
-| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active standalone CLI upgrade transaction 非空 | 这是 daemon 顶层的独立 upgrade gate，涵盖 4 个后端，不复用自升级 `codex-remote` owner-flow。发起 surface 的普通输入直接挡住；其它依赖目标后端的 attached surface 走“写入队列 + notice + `paused_for_local`”；与 `G9` 自升级严格互斥（`startBackendUpgrade` 与 Feishu `/upgrade <backend>` 均拒绝并发自升级，Web Admin 返回 HTTP 409），且 `App.Shutdown` / console close 会取消活动事务的 context 并等待其收尾完成后再退出 |
-| `G11 TurnPatchTransactionRunning` | daemon 侧存在当前 instance 的 active turn-patch transaction | 发起 surface 与同 instance 上其它 attached surface 的状态改写类输入都会被挡住；当前只保留 `/status`、`/list`、`/help`、`/menu`、`/history`、`/debug`、reaction/recall 等查看类动作，直到 patch apply / rollback 收口。事务只会在 rollout 写盘后对应的 child restart 最终 outcome 成功，或在失败/超时后自动回滚并完成恢复 restart 收口后退出 |
 | `G12 BotCapabilitySettingsInvalid` | 合法 Feishu surface 对应的 gateway record 已存在，但 record 无法规范化或 storage key 与 record gateway 不一致 | capability effective read、配置与 lifecycle mutation、普通 action、queue 和 AutoContinue dispatch 全部 fail closed，不回退 raw surface；只保留 `/stop`、`/detach` 与 `/workspace detach` 释放执行和 route 资源。详细节流与恢复规则见 6.2 覆盖门禁 |
 
 原生 `agent_message.delivery=async` 的 `questions(title/options)` 使用独立内存草稿和问题卡，不进入 `PendingRequests`、不占用 active owner flow，也不捕获普通聊天或 staged 附件。多题逐题作答后，一次性将问题与答案加入原 thread 的现有队列；仅在派发正常、原 thread 正在执行且没有 pending steer 时，将本次答案单独 steer。暂停派发时保留排队；同步确认或 feedback capture 未处理时拒绝最终提交并保留草稿；steer 与 turn 结束相撞时沿现有恢复队列处理。turn 结束不清此草稿，换 instance/thread、旧 revision、非原发起者、重复提交和重启后旧卡均不能投递。跨模型组设置不兼容时提示恢复设置，不自动创建 thread；`ContractRefreshPending` 且实例契约不兼容时拒绝最终提交并保留草稿，明确提示任务结束后直接在聊天中发送回答，由普通输入入口触发配置切换，或恢复原配置后重试本卡。`/new` 首轮可凭精确 Remote binding 复用已有输出绑定路径显示问题卡；无效结构沿用文本回退。
@@ -569,7 +540,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    4. `ApplySurfaceAction()` 入口当前会先做一次 expired picker 清理：
       1. 若 active path picker runtime 的 `ExpiresAt <= now`，先清 gate，再继续处理当前 action。
       2. 这样即使用户不再点击旧 picker 卡片，只要发任意新动作，也不会卡在长期 `path_picker_active`。
-2. route-mutation blocker 当前不再由 `/use`、`/follow`、`/new`、`/compact`、`/claudeprofile`、`/codexprofile`等各自横向拼装，而是统一走一条查询 seam：
+2. route-mutation blocker 当前不再由 `/use`、`/new`、`/compact`、`/claudeprofile`、`/codexprofile`等各自横向拼装，而是统一走一条查询 seam：
    1. 当前 blocker 只会回答 `target_picker`、`path_picker`、`request_capture`、`pending_request`、`review_running` 这五类原因。
    2. `review_running` 只在 `ReviewSession.ActiveTurnID` 非空时成立；idle review session 不再长期占用 gate，而是交给 route-change / detach-like cleanup 清掉。
 3. `G2 PendingRequest` 的 runtime source of truth 现在已经从 `Phase` / `PendingDispatchCommandID` 散写，收口到 `RequestPromptRecord.LifecycleState`：
@@ -586,12 +557,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 当前规则：
 
-1. 这些 overlay 的清理不再散落在 detach / `/use` / `/follow` / `/new` 各处，而是统一经由 cleanup seam 处理。
+1. 这些 overlay 的清理不再散落在 detach / `/use` / `/new` 各处，而是统一经由 cleanup seam 处理。
 2. 会触发这条 seam 的路径包括：
    1. `finalizeDetachedSurface(...)`
    2. `prepareSurfaceForExecutionReattach(...)`
-   3. `/use`、`/follow`、`/new`
-   4. `selected_thread_lost`、`thread_claim_lost`、follow retarget、victim release 这类 route retarget
+   3. `/use`、`/new`
+   4. `selected_thread_lost`、`thread_claim_lost`、victim release 这类 route retarget
 3. cleanup seam 同时负责两件事：
    1. 清掉 runtime carrier。
    2. 若旧 overlay 仍持有稳定 `message_id` / owner anchor，则主动把旧卡 patch 成 sealed `已失效` / 只读失败态，而不是等用户再点一次旧卡才发现失效。
@@ -666,7 +637,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 7. autoContinue episode 当前不会跨目标长期悬挂：
    1. `/detach`
    2. `/new`
-   3. `/use` / `/follow` 等显式 route mutation
+   3. `/use` 等显式 route mutation
    4. 目标 thread 丢失或被强踢
    以上路径都会清掉当前 episode，只保留 `/autocontinue` 的 enable 开关
 8. 若某个 episode 来自 `keep_surface_selection` detour：
@@ -685,7 +656,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    1. `RecordPromptSuggestionAnchor`（来自 daemon 投递 final reply 拆分卡的最后一张卡 `MessageID`）与 `applyPromptSuggestionEvent` 相互容忍任意到达顺序；只有同时具备有效 `MessageID` 与非空规范化文本时才投影 `KindPromptSuggestionUpdated`。
 3. 提交、编辑切换与失效清理：
    1. 默认投影预览态（`Editing=false`：标题 + 完整建议正文 + 「直接发送」/「编辑后发送」）。`ActionSubmitPromptSuggestion` 按 `OptionID` 分支：`edit` 将 `PromptSuggestionRecord.Editing` 切为 `true` 并以 `InlineReplaceCurrentCard=true` 原位切到 `multiline_text` 多行编辑表单；`cancel` 将 `Editing` 切回 `false` 恢复预览态；`send` 直接以 `SuggestionText` 发送；`submit_edit` 提交表单编辑内容。若 `submit_edit` 显式清空输入框（`PromptSuggestionInputPresent=true && Text==""`），返回 `prompt_suggestion_empty` notice 且保留原建议及当前编辑态不被清除。有效发送会校验当前 active 记录未提交且 `(instance, thread, turn, messageID)` 匹配后标记 `Submitted=true` 并清掉记录，再发出 `KindPromptSuggestionUpdated{Clear: true, InlineReplaceCurrentCard: true}` + `ActionTextMessage`。
-   2. 任何新的用户消息（`handleText` / `stageImage` / `stageFile`）、`/stop`、`/compact`、`/review`、route 变更（`/new`、`/use`、`/useall`、`/detach`、`/mode`、`/workspace`、`/follow` via `cleanupContextBoundSurfaceOverlays`）、新 turn 开始（`EventTurnStarted`）或实例断开都会清除 `PromptSuggestion`；若有在途 Codex prediction 且非 turn-start 自清路径，则同步下发 `thread.prediction.cancel`。
+   2. 任何新的用户消息（`handleText` / `stageImage` / `stageFile`）、`/stop`、`/compact`、`/review`、route 变更（`/new`、`/use`、`/useall`、`/detach`、`/mode`、`/workspace` via `cleanupContextBoundSurfaceOverlays`）、新 turn 开始（`EventTurnStarted`）或实例断开都会清除 `PromptSuggestion`；若有在途 Codex prediction 且非 turn-start 自清路径，则同步下发 `thread.prediction.cancel`。
 
 ## 4. 当前已实现的不变量
 
@@ -769,10 +740,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
       - `codex headless` 可见 `/codexprofile`
       - `claude headless` 可见 `/claudeprofile`
       - `opencode headless` 可见 `/opencodeprofile`
-      - `vscode` 不显示这些 backend profile 入口
       - Feishu 群聊 context 下会隐藏 `/mode`、provider/profile、`/model`、`/reasoning`、`/access`、`/plan` 这些 bot 能力设置入口，只保留 `/verbose` 等 surface/context 设置
    4. `common_tools` 当前显式开放 `/history` 与 `/sendfile`。
-   5. `/review`、`/bendtomywill` 与 `/autocontinue` 继续 hidden + reject，不会在 Claude mode 下伪装成可用入口。
+   5. `/review` 与 `/autocontinue` 继续 hidden + reject，不会在 Claude mode 下伪装成可用入口。
    6. 裸 `/detach`、其余 `workspace*` 与 `/useall` 当前是 hidden + allow 兼容入口：不出现在 Claude 主展示菜单里，但仍由同一 support profile 显式允许，供 target picker / 旧 slash / 子页回退继续复用同一工作区与会话壳。
 2. `/list` 与 `/use` 当前继续复用 headless workspace-session target picker 壳，不另造一套 Claude 专用卡。
 3. 但 target picker 的 workspace/session 候选已经只按当前 backend 过滤：
@@ -833,7 +803,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    1. `current_work` 显示 `/stop`、`/new`、`/status`；`/new` 标为 approximation，沿用现有会话控制壳；`/steerall` hidden + reject，OpenCode ACP 当前不支持把补充输入并入当前执行。
    2. `send_settings` 显示 `/reasoning`、`/access`、`/plan`、`/verbose`、`/opencodeprofile`；`/model` hidden + reject。OpenCode 模型仍来自 profile 或原生配置；`/reasoning` 通过 ACP session `effort` 动态切换，`/plan` 通过 ACP session `mode` 动态切换。
    3. `switch_target` 显示 `workspace` 命令族；`/list`、`/use`、`/useall`、裸 `/detach` hidden + allow，继续作为旧 slash / target picker 回退入口。
-   4. `/history`、`/sendfile`、`/mode`、`/admin`、`/upgrade`、`/debug`、`/help`、`/menu` 继续显示；`/compact`、`/review`、`/bendtomywill`、`/autocontinue`、`/follow`、`/cron` hidden + reject，不伪装成 OpenCode 原生能力。
+   4. `/history`、`/sendfile`、`/mode`、`/admin`、`/upgrade`、`/debug`、`/help`、`/menu` 继续显示；`/compact`、`/review`、`/autocontinue`、`/cron` hidden + reject，不伪装成 OpenCode 原生能力。
 2. OpenCode target picker 候选只合并 `Backend=opencode` 的在线实例和 OpenCode 本地 SQLite catalog 可恢复 metadata；不会读取 Codex SQLite 或 Claude session store，也不会把 Codex/Claude 会话混进 `/list` / `/use`。
 3. `/mode opencode` 若切换前已有当前 workspace，不会只留下 detached surface：
    1. 优先 attach 同 workspace 的在线 OpenCode instance。
@@ -863,47 +833,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 4. `[什么？]`（`fork_ephemeral`）因 `agy acp` 不支持 `session/fork` 会明确拒绝并建议改用 `[耸肩摊手]`（`start_ephemeral`）；`/review` 使用 `ReviewExecutorAntigravityACPNew` 并在结束时发送 `session/close`。当会话处于 `full_access` 时，`/review` 队列项仅在本次审阅内冻结 `AccessModeConfirm` 并触发安全的非 skip-permissions 重启，不改写用户持久化的 `PromptOverride.AccessMode`。
 5. 配置漂移检测依赖 daemon 启动/迁移探测及 Web 设置保存热同步后的 `Root.AntigravityAvailability`；当 `Checked && !BinaryResolved` 时，`checkSurfaceProfileDrift` 经 `/mode` 修复通道生成可选其它运行模式的修复卡片（`Sealed=false`）并附带 Web 管理页面指引。
 
-### 4.1.3 `vscode` `/list` 先选 instance，并显式投影“当前实例”
+### 4.1.3 旧模式兼容边界
 
-当前 `vscode` 的 `/list` 仍然只列在线 VS Code instance，但卡片展示已经切到 instance-aware 的专用布局。
-
-对应实现里：
-
-1. `presentInstanceSelection()` 只保留在线且 `source=vscode` 的实例，不再夹带 headless。
-2. Feishu 卡片当前走专用 `grouped_attach_instance` 布局，不再复用旧的通用 selection 模板。
-   1. 若 surface 当前已 attach instance，会先在顶部投影“当前实例”摘要，格式为 `实例标签 + 当前跟随状态`，并附带“换实例才用 /list”的短提示。
-   2. 当前实例不会再混进下面的可点击列表。
-   3. 其他实例按“可接管 / 其他状态”分组，按钮使用全宽动作前缀文案，例如 `接管 · web`、`切换 · admin`、`不可接管 · ops`。
-   4. 每个实例的第二行状态压缩为短元信息，例如 `2分前 · 当前焦点可跟随`、`1小时前 · 等待 VS Code 焦点`、`30分前 · 当前被其他飞书会话接管`。
-   5. 组内排序优先 `ObservedFocusedThreadID` 非空的实例，再按该实例可见 thread 的最近活跃时间倒序；无时间时再回退到 `InstanceID`。
-3. 卡片按钮仍走 `attach_instance -> ActionAttachInstance`，但这条 action 当前只允许作为 VS Code instance 兼容入口改变 route。若同一张旧卡片回调到已经切回 headless 的 surface，orchestrator 会返回 `attach_instance_headless_rejected` notice，并保持当前 workspace claim、attached instance、selected thread 与 route mode 不变。
-4. attach / switch 成功后，surface 仍会进入既有的 follow-local 语义：有 observed focus 时进入 `R4 FollowBound`，否则进入 `R3 FollowWaiting`。
-5. 若 `attach_instance` 来自 stamped 菜单卡 callback，attach 成功 / 失败结果会直接替换当前实例选择卡；若同一动作后面还带 thread-selection follow-up，daemon 会抑制这张重复 append，避免菜单卡已经收口后又补第二张卡。
-
-### 4.1.4 vscode `/use` / `/useall` 仍是 instance-scoped thread 选择，但菜单路径会把结果留在原卡
-
-当前 `vscode` 的 `/use` / `/useall` 产品语义没有放宽，仍然只围绕当前 attached VS Code instance 的 thread 集合展开。
-
-对应实现里：
-
-1. detached `/use` / `/useall` 仍直接拒绝，并提示先 `/list` 选择一个 VS Code 实例；若入口来自 stamped 菜单卡，这张提示卡会直接替换当前菜单卡，不再外跳提交态锚点。
-2. attached `/use` 当前显示当前实例最近 5 个 thread 的 dropdown；`/useall` 显示当前实例全部 thread 的 dropdown。
-3. dropdown 当前会直接过滤掉不可切换 thread，不再把它们作为 disabled 选项留在卡面里；若发生过滤，卡片正文会追加 plain-text 提示。
-4. thread 选择仍走 `use_thread -> ActionUseThread`；只是 Feishu 投影从旧按钮/分页 prompt 收敛成当前实例内的结构化 dropdown。
-5. 选择 thread 后，same-thread / busy / attach-known-thread / visible-thread 切换等既有产品语义保持不变；但若入口来自 stamped 菜单卡，首张可投影结果卡会继续替回当前菜单卡，不再额外 append 一张 detached notice 或“命令已提交”锚点卡。
-
-### 4.1.5 stamped `/mode vscode` 与 `/vscode-migrate` 的 owner-card 收口边界
-
-这轮实现没有改 `vscode` 兼容性检查本身的产品语义，只改了它在 card callback 场景下的承接 carrier。
-
-对应实现里：
-
-1. 若 `/mode vscode` 来自带 `daemon_lifecycle_id` 的当前参数卡 / 菜单卡 callback，daemon 会在切换成功后立即失效旧缓存，并对 VS Code 兼容性做一次同步判定。
-2. 若这次同步判定发现 legacy `editor_settings` 且已存在可接管入口，daemon 会先同步静默自动迁到 `managed_shim`，不再先弹“确认迁移”主提示卡。
-3. 若自动迁移成功且不再残留兼容性问题，后续继续走原有 `open VS Code` / recover 流；若缺 target、自动迁移失败、迁移后状态仍异常，或本来就是 stale managed shim 修复，daemon 才会把首张可投影提示卡直接替换当前卡，而不是再走独立 runtime notice / catalog。
-4. 若 `/mode vscode` 是纯文本 slash 入口，仍保持原来的异步检测与提示语义，不把普通文本入口升级成 current-card replace。
-5. `/vscode-migrate` 当前会先进入 `ActionVSCodeMigrateCommand -> DaemonCommandVSCodeMigrateCommand`，打开同一套 VS Code 迁移 page root；若入口来自 stamped current-card callback，root page / 校验失败页会直接同位替回当前卡。
-6. 真正执行迁移的按钮当前不再发旧的文本重解析回调，而是显式发 `vscode_migrate_owner_flow -> ActionVSCodeMigrate`；迁移结果与后续 guidance 会继续 patch 在同一张 guidance card 上。
+`M3`、路由 `R3/R4`、恢复门禁 `G7` 已退役。旧 `/mode vscode`、`/follow` 分别返回 `mode_vscode_retired`、`follow_retired`。旧接管卡片不能覆盖已有选择。焦点事件可以更新实例观测值，不能改变远端 thread claim。历史 VS Code 记录由 `surfaceresume.NormalizeEntry` 清理旧实例、线程与路由目标，保留有效工作区信息。调试、协议与二进制探测仍可识别 VS Code 来源。
 
 ### 4.2 thread claim 仍是全局的，但在 headless 主链下退回 workspace 内仲裁
 
@@ -928,9 +860,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 这意味着：
 
-1. `starting` 时不能旁路 attach/use/follow/new。
+1. `starting` 时不能旁路 attach/use/new。
 2. detached `/use` 触发的 preselected headless，在实例连上后会直接落到目标 thread，不会再进入手工 selecting。
-3. `/mode vscode` 与 `/detach` 都会主动取消当前恢复流程，并回到 detached 态；此外还有启动超时 watchdog。
+3. `/detach` 主动取消当前恢复流程，回到 detached 态。另有启动超时 watchdog。
 4. `PendingHeadless` 当前有四类产品语义：
    1. `Purpose=thread_restore`：显式 `/use` 一个需要后台恢复的 thread，或 auto-restore。
    2. `Purpose=fresh_workspace`：`/workspace new dir` 流程选了一个当前没有可复用实例的目录。
@@ -942,8 +874,8 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    2. 若启动耗时达到 `HeadlessLaunchSlowNoticeDelay`（默认 `8s`）仍未完成且未超时，daemon/orchestrator 至多投递一次 `headless_start_slow` 提示用户耐心等待（`SlowNoticeSent=true` 去重）；正常 auto-restore / visible resume / `AutoRestore` workspace continuation 接管成功后不再发送恢复/接管成功 notice（`headless_restore_attached`、`surface_resume_attached`、auto-restore 下的 `workspace_route_restarted` / `workspace_attached` / `new_thread_ready` 均静默收口），连接后直接在后台同步 attach 与 surface resume backoff。
    3. 若 managed headless 已连回但 exact-thread 接管失败，连接结果会被视为本轮 auto-restore 的 terminal outcome：清掉 `PendingHeadless`，kill 这次拉起的 headless，保留持久化恢复目标，并交给 daemon backoff 后再试。
    4. exact-thread 接管成功后会以当前连接实例上的 thread metadata 与 pending restore target 为准，不使用全局 merged thread view，避免同名 thread 从其它实例泄漏 workspace/CWD。
-   5. 失败或超时仍正常上报：先进入 daemon recovery notice gate，由同一套 `LastFailureCode` / `LastNoticeCode` / sticky failure / backoff 记账决定是否投递恢复失败 notice；normal/headless 后台自动恢复中，`start_timeout`、`workspace_busy`、`thread_busy`、`thread_not_found` 等仍可能随启动顺序或 catalog 刷新变化的失败只记录 backoff 并静默等待下一轮 evidence，不立即打断用户；确定性的 workspace/cwd 缺失、provider/profile/runtime 不可用才会投递一次恢复失败 notice。VS Code resume failure 仍保留首个 busy/not-found 可见提示。
-   6. daemon 每 60s（及管理页 `POST /api/admin/runtime-requirements/reload` 手动触发）会比对五个本地后端当前解析二进制的 `BinaryFingerprint`（Codex 在未显式覆盖时自动比较并优先跟随较新版本的 `app-server-daemon` 托管包 `managed_daemon`，否则平滑回退 PATH / VS Code bundle），仅在预热池、`managedInstanceIdleForRecycleLocked` 判定的空闲实例或 AI Team 空闲暖槽出现指纹漂移时执行计划内静默停止并触发前述 auto-restore，对忙碌中的实例绝不打断。
+   5. 失败或超时仍正常上报：先进入 daemon recovery notice gate，由同一套 `LastFailureCode` / `LastNoticeCode` / sticky failure / backoff 记账决定是否投递恢复失败 notice；normal/headless 后台自动恢复中，`start_timeout`、`workspace_busy`、`thread_busy`、`thread_not_found` 等仍可能随启动顺序或 catalog 刷新变化的失败只记录 backoff 并静默等待下一轮 evidence，不立即打断用户；确定性的 workspace/cwd 缺失、provider/profile/runtime 不可用才会投递一次恢复失败 notice。
+   6. daemon 每 60s（及管理页 `POST /api/admin/runtime-requirements/reload` 手动触发）会比对五个本地后端当前解析二进制的 `BinaryFingerprint`（Codex 在未显式覆盖时自动比较并优先跟随较新版本的 `app-server-daemon` 托管包 `managed_daemon`，否则平滑回退 PATH / VS Code bundle），仅在预热池、`managedDriftLocked` 判定的空闲实例或 AI Team 空闲暖槽出现指纹漂移时执行计划内静默停止并触发前述 auto-restore，对忙碌中的实例绝不打断。
 7. `PendingHeadless.AutoRestore=true` 时，手动 `/upgrade latest` 与允许 dev feed 的 flavor（源码 `dev` 与 release `alpha`）下的 `/upgrade dev` 检查结果 prompt 不再因为这条后台恢复占位被判成“当前窗口不空闲”；自动升级提示仍保持保守，不会优先挑这种 surface 弹卡。
 8. `Purpose=prompt_dispatch_restart` 的 attach 完成后不会重走 fresh workspace / exact-thread restore 的大路径；surface 只做最小 reattach，然后由统一 dispatch owner 继续原本那条 queued 或 auto-continue 发送，避免在“切推理强度”时把 queue/runtime 状态清空。
 
@@ -976,10 +908,10 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 当前有两类固定规则：
 
-1. 普通 route change，例如 `/use`、`vscode /follow`、follow 自动切换、claim 丢失回退：
+1. 普通 route change，例如 `/use`、claim 丢失回退：
    1. 丢 staged image 与 staged file。
    2. 不会静默把未冻结附件串到新 thread。
-2. clear 语义，例如 `/stop`、`/detach`、`/mode`、`/new`、`R5` 下的 `/use` / `vscode /follow`：
+2. clear 语义，例如 `/stop`、`/detach`、`/mode`、`/new`、`R5` 下的 `/use`：
    1. staged image / staged file 和 queued draft 都会被显式丢弃。
    2. 会发 discard reaction / notice。
 
@@ -1010,7 +942,6 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 当前 `/new` 已实现为 clear-and-prepare：
 
 1. headless 主链下，只要 surface 已 attach 且当前 workspace 已知，就允许进入。
-2. `vscode` 下，`/new` 直接拒绝，并明确提示用户先 `/mode codex`、`/mode claude` 或 `/mode opencode`，或继续 follow / `/use` 当前 VS Code 会话。
 3. 不允许 fallback 到 home。
 4. 进入时会释放旧 thread claim，但保留 instance attachment 与 `PromptOverride`。
 5. `PreparedThreadCWD`、`PreparedFromThreadID`、`PreparedAt` 会显式保存。
@@ -1085,14 +1016,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 1. 当前 `ProductMode`
    1. `normal`
-   2. `vscode`
 2. 当前 Claude profile（仅 `Backend=claude` 时）
    1. 只读展示当前 `ClaudeProfileName / ClaudeProfileID`
    2. 不承担切换或管理入口
 3. 当前 attach 对象类型
    1. `工作区`
-   2. `VS Code 实例`
-   3. `headless 实例`
+   2. `headless 实例`
    4. `实例`
 4. 当前已占用的 workspace（若有）
 5. request gate：
@@ -1114,9 +1043,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 它仍然不是完整调试面板，但已经能回答最关键的问题：
 
-1. 当前到底记住的是 `normal` 还是 `vscode`。
+1. 当前工作区、执行节点与后端。
 2. Claude 当前到底是哪个 profile。
-3. 当前接管的是工作区、VS Code 实例，还是 headless/其他实例。
+3. 当前接管的是工作区还是托管实例。
 4. 当前到底占着哪个 workspace。
 5. 下一条文本是不是会先被 request gate 吃掉。
 6. 下一条文本是不是会先被 legacy `/model` capture 兼容态吃掉。
@@ -1128,20 +1057,16 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 当前 `/mode` 的实现边界已经固定为：
 
-1. bare `/mode` 当前不再直接回 `Snapshot`，而是返回当前模式 + `codex` / `claude` / `opencode` / `vscode` 切换卡；其中 `normal` 仍只作为 `codex` 的兼容 slash alias。
-2. `/mode normal|codex|claude|opencode|vscode` 允许在 detached、idle attached、或 `PendingHeadless` 尚未进入 live remote work 的 surface 上切换。
-3. 切换时一定先做 detach-like 清理；大多数目标会进入 detached 态，但若切到另一条 headless backend 且切换前已有当前 workspace，则会保留该 workspace claim，并立即进入“attach 已在线目标 backend instance”或“启动 fresh managed headless”的后续链路，而不是停在 detached idle。
+1. bare `/mode` 显示当前模式及目标节点可选的后端。历史 `normal` 仍作为 `codex` 别名。
+2. `/mode normal|codex|claude|opencode|antigravity|deepseek` 允许在 detached、idle attached、或 `PendingHeadless` 尚未进入 live remote work 的 surface 上切换。
+3. 校验通过后才做 detach-like 清理；大多数目标会进入 detached 态，但若切到另一条 headless backend 且切换前已有当前 workspace，则会保留该 workspace claim，并立即进入“attach 已在线目标 backend instance”或“启动 fresh managed headless”的后续链路，而不是停在 detached idle。
 4. 若切换前存在 `PendingHeadless` 或 `surface resume state` 里仍带着 headless 恢复目标，会一并 kill / clear，避免 mode 切完以后又被后台恢复拉回 headless。
-5. `vscode` surface 不参与 managed-headless exact-thread continuation；而且 `surface resume state` 会把非 headless entry（当前即 `ProductMode!=normal`）的 `ResumeHeadless` 硬归零，避免 daemon 重启后从持久化状态重新长出这条恢复入口。
 6. 当前 mode 会通过 bot capability store 跨 daemon 重启保留：
    1. startup 会先从 surface resume 恢复 latent route、`ProductMode` 执行 hint 与 `Verbosity`，随后由 bot capability store 覆盖合法 Feishu surface 的 mode/backend 投影
    2. headless 主链会继续按 persisted target 尝试自动恢复：workspace-owned route 直恢复 workspace intent；thread target 先 exact visible attach；`ResumeHeadless=true` 时再继续 exact-thread continuation
    3. 若存在 `ResumeThreadID`，在首轮 `threads.refresh -> threads.snapshot` 完成前会先静默等待，不会过早降级或直接报失败
-   4. `vscode` 会按 exact `ResumeInstanceID` 尝试恢复：恢复成功后回到 `follow_local`，若暂时缺少新的 VS Code 活动则明确提示用户去 VS Code 再说一句话或手动 `/use`
-7. 切换当前已经会改变 `/list` 的主交互语义：
-   1. `codex`、`claude` 与 `opencode` 下 `/list` 都是 workspace chooser。
-   2. `vscode` 下 `/list` 是 instance chooser。
-8. headless 主链下 `/follow` 已退出长期路径；`vscode` 当前则固定走 follow-first，并把 `/use` 收窄到当前 instance 内的一次性 force-pick。
+7. `/list` 使用工作区选择器。
+8. `/follow` 只返回退役提示，不改变路由。
 9. 若当前仍有 running / dispatching / queued work，则 `/mode` 会直接拒绝，而不是进入半切换状态。
 
 ### 4.13 `/autocontinue` 是 surface 级、内存态、跨 route 可查询的自动继续开关
@@ -1172,21 +1097,19 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    2. bare `/workspace` 当前固定展示四个并列入口：`切换`、`从目录新建`、`从 GIT URL 新建`、`解除接管`。
    3. bare `/workspace new` 当前是单独的新建方式页，展示 `从目录新建`、`从 GIT URL 新建` 与 `从 Worktree 新建`。
    4. `codex` 下 `/list`、`/use`、`/useall`、`/detach` 不再作为主展示菜单项，但 alias / parser 兼容仍保留，并分别汇合到 `/workspace list` 与 `/workspace detach`。
-   5. `claude` 下 `current_work` 分组当前直接显示 `/new`、`/status`，`switch_target` 分组直接显示 `/workspace new dir`、`/workspace detach`、`/list`、`/use`；裸 `/detach`、其余 `workspace*`、`/useall`、`/review` 与 `/bendtomywill` 不再出现在主展示菜单里。
-   6. `vscode` 的 `工作会话` 仍分别显示 `/list`、`/use`、`/useall`。
-   7. headless 主链不展示 `/follow`；`vscode` 才展示 `/follow`。
-   8. `/new` 只在 headless working 可见；`/status` 当前在 `基本命令`，`/history` 在 `常用工具`，其中 `/status` 与 `/history` 在 headless / vscode 都可见；对 `claude`，解除接管当前改从 `switch_target` 分组里的 `/workspace detach` 进入，而 `/review` / `/bendtomywill` 已退出主展示面。
+   5. `claude` 下 `current_work` 分组当前直接显示 `/new`、`/status`，`switch_target` 分组直接显示 `/workspace new dir`、`/workspace detach`、`/list`、`/use`；裸 `/detach`、其余 `workspace*`、`/useall`、`/review` 不再出现在主展示菜单里。
+   7. 菜单与帮助隐藏已退役的模式及跟随入口。
+   8. `/new` 只在 headless working 可见；`/status` 当前在 `基本命令`，`/history` 在 `常用工具`，其中 `/status` 与 `/history` 在 headless 都可见；对 `claude`，解除接管当前改从 `switch_target` 分组里的 `/workspace detach` 进入，而 `/review` 已退出主展示面。
 3. `/help` 当前也复用同一套 display projection：
    1. `codex` 下帮助文本里的主展示入口已经切到 `workspace` 命令族：`/workspace`、`/workspace list`、`/workspace new`、`/workspace new dir`、`/workspace new git`、`/workspace new worktree`、`/workspace detach`。
-   2. `claude` 下帮助文本的主展示入口当前会保留 `/new`、`/workspace new dir`、`/workspace detach`、`/list`、`/use` 这组 visible MVP 会话主链，并在 `常用工具` 展示 `/history` 与 `/sendfile`；`/review`、`/bendtomywill` 仍只存在于 parser / reject 兼容层，不作为主展示帮助入口；裸 `/detach`、其余 `workspace*` 与 `/useall` 是 hidden + allow 兼容入口，也不作为主展示帮助入口。
-   3. `vscode` 下帮助文本仍保留 `/list`、`/use`、`/useall` 三个独立入口。
+   2. `claude` 下帮助文本的主展示入口当前会保留 `/new`、`/workspace new dir`、`/workspace detach`、`/list`、`/use` 这组 visible MVP 会话主链，并在 `常用工具` 展示 `/history` 与 `/sendfile`；`/review` 仍只存在于 parser / reject 兼容层，不作为主展示帮助入口；裸 `/detach`、其余 `workspace*` 与 `/useall` 是 hidden + allow 兼容入口，也不作为主展示帮助入口。
    4. `/mcpoauth <server>` 当前 help-visible、menu-hidden；它用于显式发起 MCP server OAuth login，不进入 `/menu` 主展示。
 4. bare 参数命令现在统一走“快捷按钮 + 单字段表单”：
   1. `参数设置`：`/reasoning`、`/model`、`/access`、`/plan`、`/verbose`、`/autocontinue`
   2. `系统管理`：`/mode`
    3. 表单提交通过 card callback `page_submit` 直接回填结构化 `action_kind/field_name/action_arg_prefix`，再生成 canonical `Action.Text`。
 5. `常用工具` 分组里的 `/primary` 只在群聊 context 展示，并按 `PrimaryBotState` 投影为“设为本群主机器人 / 取消主机器人 / 切换为当前机器人 / 查看状态 / 刷新权限”；单聊菜单隐藏，但手输 `/primary...` 会提示只能在群聊使用。
-6. `常用工具` 分组里的 `/cron`、`/bendtomywill`，以及 `系统管理` 分组里的 `/debug`、`/upgrade` 当前仍然是直接触发 daemon 动作的命令入口，不属于参数卡表单；`/mcpoauth` 也是直接 daemon command，但当前不进菜单，只在 slash/help 路径暴露。
+6. `常用工具` 分组里的 `/cron`，以及 `系统管理` 分组里的 `/debug`、`/upgrade` 当前仍然是直接触发 daemon 动作的命令入口，不属于参数卡表单；`/mcpoauth` 也是直接 daemon command，但当前不进菜单，只在 slash/help 路径暴露。
 7. 二级分组当前通过卡片按钮 + breadcrumb 返回首页实现，不依赖飞书后台把整棵导航树都铺成静态菜单。
 8. 同上下文菜单导航当前已经支持“替换当前卡片”而不是追加新卡，但只限窄范围：
    1. `/menu` 首页 <-> 二级分组页
@@ -1216,45 +1139,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    2. 真正的 final / request / plan / image / progress 输出仍 reply 到原用户消息
 3. dispatch 优先级高于普通 queued user item，但不会清空原队列
 
-### 4.18 `/bendtomywill` 是 headless 当前 thread 的前台事务卡，不回改已展示旧消息
-
-当前 `/bendtomywill` 的实现边界已经固定为：
-
-1. 入口与适用面：
-   1. bare `/bendtomywill` 与菜单里的 `修补当前会话` 是同一条 daemon-side 流程。
-   2. 只允许在 `headless + attached instance + selected thread` 下打开。
-   3. VS Code surface、未 attached surface、未选 thread、实例离线，或未启用 patch storage 时都会直接拒绝。
-2. 打开 patch 卡前的预检：
-   1. 当前 instance 必须空闲。
-   2. 除了自身正在编辑的 patch 卡外，不能存在 active turn-patch tx、upgrade tx、upgrade owner-flow、active remote、pending remote、compact、steer、pending request、request capture、queued item、非 `normal` dispatch mode、`PendingHeadless` 或 `Abandoning`。
-   3. 这使 `/bendtomywill` 成为强互斥的高风险事务入口，不走排队。
-3. 编辑阶段：
-   1. daemon 会从 rollout truth 读取当前 thread 的最新 completed assistant turn 预览，而不是改已展示消息。
-   2. 当前只对显式 refusal / placeholder 模式做候选点检测；若没有命中，会直接返回 notice，不打开卡。
-   3. 命中后会打开一张复用 `request_user_input` 载体的多题 patch 卡：每题只展示命中片段摘录与预填模板，不展示全文。
-   4. 同一张卡会按 `request_revision` 逐题 inline 刷新；只有发起者本人可以继续回答或取消。
-   5. 编辑期间当前 surface 进入 `G8 TurnPatchEditing`：除同一张卡的 `request_respond` / `request_control` 与 reaction/recall 外，其它动作都会被挡住。
-4. apply 事务：
-   1. 全部题目确认后，daemon 会再次确认当前 attached instance / thread 没有漂移。
-   2. 事务开始时会对同一 instance 上全部 attached surface 调 `PauseSurfaceDispatch(...)`，因此这些 surface 都会表现成 `E4 PausedForLocal`；但中间 child stop/start 噪音不会对上层额外翻译成 offline/online 提示。
-   3. 存储层只写 rollout JSONL：会先做 digest/turn 校验、写备份、记录 latest-only rollback ledger，再替换 latest assistant turn 命中的 message，并同步清掉该 turn 的 reasoning line。
-   4. 写盘完成后 daemon 会发送 `process.child.restart`，并通过 shared restart waiter 继续等待两段式结果：
-      1. `ack=true` 只代表新 child 已成功拉起并接管实例。
-      2. 只有后续收到匹配的 `process.child.restart.updated(status=succeeded)`，这次 apply 才算真正成功，前台才会切到 patch 成功页。
-      3. wrapper 会对 child stdout 做 generation fence，因此旧代 child 的晚到 restore/输出不会再回头污染当前 patch 事务。
-   5. 若 launch ack 被拒绝、restore outcome 明确失败，或 daemon 侧等待 outcome 超时，daemon 会先自动把 rollout 回滚到备份，再发第二次 child restart 尝试恢复运行态；失败页会明确区分“修补未生效，磁盘已恢复”与“运行态恢复也失败”。
-5. rollback 事务：
-   1. rollback 入口支持 `/bendtomywill rollback [patch_id]`，以及 patch 成功页上的回滚按钮。
-   2. 只允许回滚同一 thread 最近一次 patch；若 latest pointer 已变化，或 patch 后 rollout digest 已漂移，就会拒绝回滚。
-   3. rollback 同样要求原发起者、当前 attached thread 与 instance 仍然匹配，并复用与 apply 同级别的 dispatch freeze + child restart。
-6. 用户可见语义：
-   1. patch 与 rollback 成功后，后续输入会继续落在同一 thread。
-   2. 已经发出去的旧消息不会被回改；patch 只影响后续上下文。
-   3. 成功页会保留最近一次 rollback 按钮；失败页不会留下半活跃事务。
-
 ## 5. 主要状态迁移
 
-### 5.1 attach / use / follow / new
+### 5.1 attach / use / new
 
 ```text
 R0 Detached
@@ -1265,14 +1152,10 @@ R0 Detached
   -- target picker confirm(thread，headless 且需要新 headless) --> R0 + G1 PendingHeadlessStarting
   -- target picker confirm(new_thread，headless 且 workspace 可直接 attach) --> R5 NewThreadReady
   -- target picker confirm(new_thread，headless 且 workspace 仅 recoverable-only) --> R0 + G1 PendingHeadlessStarting
-  -- /list -> attach_instance(vscode 且 observed focus 可接管) --> R4 FollowBound
-  -- /list -> attach_instance(vscode 且尚无可接管 observed focus) --> R3 FollowWaiting
   -- stale attach_instance card callback(headless) --> 保持当前 route/claim/selection，返回 attach_instance_headless_rejected
-  -- /use(thread，vscode) --> 拒绝 + migration to /list
   -- daemon startup latent headless surface + exact visible thread restore --> R2 AttachedPinned
   -- daemon startup latent headless surface + workspace fallback --> R1 AttachedUnbound
   -- daemon startup latent headless surface + waiting first refresh --> 保持 R0 Detached
-  -- daemon startup latent vscode surface + exact instance resume --> R3 FollowWaiting 或 R4 FollowBound
   -- Feishu 群聊 @ data-plane 输入(headless，同 room 无 workspace binding) --> 保持 R0 Detached，返回 room_workspace_required；不打开 target picker、不保存 pending text、不 stage 图片/文件
   -- Feishu 群聊 @ 文本(headless，同 room 已有 workspace binding) --> workspace continuation 到 R1 或 G1；若进入 G1，attach 成功后通过统一 ingress episode replay 原消息并重新经过当前动态 gate；若只存在同 room sibling claimed instance，则 fresh-start 当前 bot 自己的 headless context；若同 room active reservation 命中则保持 R0 并提示 room_workspace_active
   -- Feishu 群聊 @ 图片/文件(headless，同 room 已有 workspace binding) --> workspace continuation 到 R1 或 G1，并在当前 bot surface stage 图片/文件；不继承同 room sibling selected thread；若同 room active reservation 命中则保持 R0 并提示 room_workspace_active
@@ -1286,8 +1169,7 @@ R1 AttachedUnbound
   -- /useall(headless substrate) --> 保持 R1 AttachedUnbound，打开 target picker（允许跨 workspace）
   -- target picker confirm(thread，同/跨 workspace) --> R2 AttachedPinned 或 G1 PendingHeadlessStarting
   -- target picker confirm(new_thread，当前/其它可接管 workspace) --> R5 NewThreadReady
-  -- /follow(vscode) --> R4 FollowBound 或 R3 FollowWaiting
-  -- /follow(headless) --> 拒绝 + migration notice
+  -- /follow --> follow_retired
   -- /new(headless，workspace 已知) --> R5 NewThreadReady
   -- /detach --> R0 Detached
 
@@ -1297,25 +1179,9 @@ R2 AttachedPinned
   -- /useall(headless substrate) --> 保持 R2 AttachedPinned，打开 target picker（允许跨 workspace）
   -- target picker confirm(other thread，同/跨 workspace) --> R2 AttachedPinned 或 G1 PendingHeadlessStarting
   -- target picker confirm(new_thread，同/跨 workspace) --> R5 NewThreadReady 或 G1 PendingHeadlessStarting
-  -- /follow(vscode) --> R4 FollowBound 或 R3 FollowWaiting
-  -- /follow(headless) --> 拒绝 + migration notice
+  -- /follow --> follow_retired
   -- /new(headless 且无 live remote work，workspace 已知) --> R5 NewThreadReady
-  -- selected thread claim 丢失 --> R1 AttachedUnbound 或 R3 FollowWaiting(vscode)
-  -- /detach(no live work) --> R0 Detached
-  -- /detach(live work) --> E6 Abandoning -> R0 Detached
-
-R3 FollowWaiting
-  -- VS Code focus 到可接管 thread --> R4 FollowBound
-  -- /use(thread，当前 attached instance 可见) --> R4 FollowBound
-  -- /use(thread，其他 instance / persisted global thread) --> 拒绝 + migration to /list
-  -- /detach --> R0 Detached
-
-R4 FollowBound
-  -- VS Code focus 切到其他可接管 thread --> R4 FollowBound
-  -- VS Code focus 消失或被别人占用 --> R3 FollowWaiting
-  -- /use(thread，当前 attached instance 可见) --> R4 FollowBound
-  -- /use(thread，其他 instance / persisted global thread) --> 拒绝 + migration to /list
-  -- /new --> 拒绝 + 提示先 `/mode codex`、`/mode claude` 或 `/mode opencode`，或继续 follow / `/use`
+  -- selected thread claim 丢失 --> R1 AttachedUnbound
   -- /detach(no live work) --> R0 Detached
   -- /detach(live work) --> E6 Abandoning -> R0 Detached
 
@@ -1327,7 +1193,7 @@ R5 NewThreadReady
   -- /list(headless) --> 保持 R5 NewThreadReady，打开 target picker
   -- /use / /useall(headless substrate) 且仅有 staged/queued draft --> 打开 target picker；confirm 后 discard drafts + 切换或重新准备
   -- /use / /useall(headless substrate) 且首条消息已 dispatching/running --> 打开 target picker；confirm 时拒绝 route exit
-  -- /follow(headless) --> 拒绝 + migration notice
+  -- /follow --> follow_retired
   -- 重复 /new 且无 draft --> 保持 R5，仅回 already_new_thread_ready
   -- 重复 /new 且仅有 staged/queued draft --> discard drafts，保持 R5
   -- dispatch / command reject / thread-start reject / runtime fail(新 thread 尚未权威建立) --> 保持 R5
@@ -1344,7 +1210,7 @@ R5 NewThreadReady
 4. 若首轮失败时 durable thread 尚未建立，surface 会自动回到可重试的 `R5`；下一条文本会再次尝试 create-thread。
 5. 若 durable thread 已建立但本轮仍失败，例如 `thread/start` 成功后 `turn/start` 被拒绝，则 surface 会提交到新 thread，并在该 thread 上展示失败。
 6. 若是在 `R1 AttachedUnbound` 下先发图片或文件，当前实现会先隐式进入 `R5` 并把附件保留为 staged；随后第一条文本会按“新 thread 首条输入”把 staged image / staged file + 文本一起发送。
-7. `R5` 下 `/use`、`/follow` 只会在首条消息已 `dispatching/running` 时被拒绝；若只是 staged/queued draft，会先丢弃再切走。
+7. `R5` 下 `/use` 只会在首条消息已 `dispatching/running` 时被拒绝；若只是 staged/queued draft，会先丢弃再切走。
 8. `/attach` 或 `/use` 进入某个已选 thread 后，还会执行一次 thread replay 检查：
    1. 该 thread idle 且存在 `UndeliveredReplay` 时，会立刻补发并清空。
    2. 该 thread busy 时不会插入旧 final/旧 notice，候选保留到后续 idle 的 `/attach` 或 `/use`。
@@ -1370,24 +1236,13 @@ R5 NewThreadReady
    4. `/workspace new dir`：不会立即改 route，而是先打开目录 path picker；stale 初始路径只影响初始展示位置，会回退到最近存在父目录，root 越界、symlink escape 或权限错误仍 fail closed。confirm/cancel 回调会先异步 ack，再把最新主卡 patch 回同一张 owner card。只有主卡确认时才真正进入 `R5` / fresh managed headless `R5`，cancel 则保持当前 route 不变。
    5. `/workspace new git`：不会立即改 route，而是在同一张主卡上填写仓库地址/目录名、选择父目录，并由 daemon-side `workspace.git_import` 在持锁外执行 `git clone`；confirm 后 surface 进入 `G5 TargetPickerProcessing`，success / failure / cancel 都封回同卡 terminal，其中 success 最终进入 `R5`。
    6. `/workspace new worktree` 与 list 内部 Worktree 子页：不会立即改 route，而是在同一张主卡上填写基准工作区、新分支名与可选目录名，并由 daemon-side `workspace.git_worktree.create` 在持锁外执行 `git worktree add`；confirm 会先 dry-run 检查群 workspace change gate，primary/busy 不满足时同卡回写错误且不创建目录；通过后才进入 `G5 TargetPickerProcessing`。success / failure / cancel 都封回同卡 terminal，其中 success 最终进入 `R5`。如果 worktree 创建完成后当前 surface 立即进入 `new_thread_ready`，此前由非 `RoomNoWorkspace` gate 路径合法保存的 pending text 会在同一 completion path 里重放；若仍等待 headless 连接，则保留 pending text 交给 snapshot runtime 重放。
-8. attached `vscode /use` / `/useall` 当前有两条额外约束：
-   1. 只展示当前 attached instance 的可见 thread，不再走 merged global thread view。
-   2. force-pick 后会保留 `RouteMode=follow_local`，后续 observed focus 变化仍可覆盖。
-   3. attached `vscode /use` / `/useall` 当前都会在顶部插入一个“当前实例”摘要，格式为 `实例标签 + 当前跟随状态`。
-   4. attached `vscode /list` 当前不再走旧 attach-instance prompt，而是直接渲染结构化 instance card：保留按钮式操作，但底层已经不再依赖 `FeishuDirectSelectionPrompt`。
-   5. attached `vscode /use` 当前会直接渲染结构化 thread dropdown，只保留最近 5 个可切换会话；选项文案改成 `workspace basename · 首条用户消息摘要`，不再保留旧分页 / “更多”按钮。
-   6. attached `vscode /useall` 当前会直接渲染结构化 thread dropdown，并列出当前实例全部可切换会话；不可切换项不再逐条展示，只在卡片下方补一条“已省略当前不可切换的会话”提示。
-   7. VS Code thread dropdown 当前直接把 `use_thread(field_name=selection_thread)` callback 发回 gateway；选择动作不再先回投旧 selection prompt 再取按钮 payload。
 9. target picker confirm 进入跨 workspace / cross-instance target 时，当前实现仍会先走 detach 语义清理：
    1. queued / staged draft 会被清掉。
    2. `PromptOverride`、pending request、request capture 会被清掉。
    3. 当前 instance claim 会先释放，再 attach 到新目标。
 10. 当 surface 处于 `PendingRequest`、`RequestCapture` 或 active path picker runtime 存在时：
-   1. same-instance `/use`
-   2. `/follow`
-   3. follow-local 自动重绑定
-   当前都会被冻结，避免 UI 宣布的新目标和下一条普通输入的实际落点不一致。
-   4. 若是 active path picker runtime，当前还会额外把 `/list`、`/menu`、bare config cards、`/detach` 等 competing Feishu card flow 一并挡住，只保留 picker 自身回调与 `/status`。
+   1. same-instance `/use` 被冻结，避免界面选择与下一条普通输入的落点不一致。
+   2. 若是 active path picker runtime，当前还会额外把 `/list`、`/menu`、bare config cards、`/detach` 等 competing Feishu card flow 一并挡住，只保留 picker 自身回调与 `/status`。
 11. 若实例连上时发现历史兼容残留的 pending headless 且没有 preselected thread，只会自动 kill 该 headless、清 gate，并提示改用 `/use` / `/useall`。
 12. daemon 侧后台 auto-restore 使用的是 headless-only resolver：
    1. 当前可见 thread 若只存在于 VS Code instance，不会被自动 attach 到 VS Code。
@@ -1475,7 +1330,7 @@ E3 Running
 13. compact pending/running 也属于 `surfaceHasLiveRemoteWork`：
    1. `/mode` 会直接拒绝
    2. `/detach` 会进入 delayed detach / abandoning
-   3. `/use`、`/follow`、`/new` 这类 route mutation 会被挡住，不会在 compact 期间偷偷切走当前 thread
+   3. `/use`、`/new` 这类 route mutation 会被挡住，不会在 compact 期间偷偷切走当前 thread
 14. remote turn 在 `turn.completed` 时，若当前 item 命中 `terminalCause=autocontinue_eligible_failure`，则 autoContinue 会接管收口：
    1. direct `turn_failed` notice 被抑制
    2. surface 进入 autoContinue overlay
@@ -1486,14 +1341,14 @@ E3 Running
 21. autoContinue 当前不会跨目标长期悬挂：
    1. `/detach`
    2. `/new`
-   3. `/use` / `/follow`
+   3. `/use`
    4. thread 丢失 / 被强踢
    都会清掉当前 episode，只保留 enable 开关
 22. detached-branch 文本入口当前已经直接挂在普通 text ingress：
    1. 文本里出现 `[什么？]` 时，当前会走 `fork_ephemeral + keep_surface_selection`；它要求 surface 当前已经选中一个可见 thread，服务端会把这个 thread 作为 `source/main thread`；若当前 backend 为 Antigravity，则因 `agy acp` 不支持 `session/fork` 而直接拒绝并引导改用 `[耸肩摊手]`。
    2. 文本里出现 `[耸肩摊手]` 时，当前会走 `start_ephemeral + keep_surface_selection`；它不要求 surface 已有选中 thread
    3. detour 触发文本只作为入口信号：服务端会先把它从实际 prompt 文本里剥掉，再把消息派发给上游
-   4. detour 文本当前会显式绕过 reply auto-steer、implicit `/new` 准备态推进，以及 normal/vscode 的 unbound 输入门禁；运行时只把“当前选中 thread 的 cwd / prepared cwd / workspace root”当作临时会话的 base cwd，不会因此改写 surface 自己的 `SelectedThreadID` 或 `RouteMode`
+   4. detour 文本当前会显式绕过 reply auto-steer、implicit `/new` 准备态推进，以及 headless 的 unbound 输入门禁；运行时只把“当前选中 thread 的 cwd / prepared cwd / workspace root”当作临时会话的 base cwd，不会因此改写 surface 自己的 `SelectedThreadID` 或 `RouteMode`
    5. detour turn 收尾后，surface 仍保持原先的 route / selected thread；当前只会在同一 reply lane（或原本的顶层 append lane）追加一条 `detour_returned` notice，提示“临时会话已结束，已切回原会话。”
 23. detached review session 当前复用同一套“execution thread 与 surface selected thread 分离”的承接方式，但语义比 detour 更强：
    1. review thread 必须先带 `source=review`；surface 会优先在 `turn.started(remote_surface)` 时把它识别成 review session。若 Codex 的 `thread/started` 早于 `review/start` result 且暂时没有 `threadSource`，translator 会在 result 返回后按 `reviewThreadId` / `turn.id` 补一条 review metadata `thread.discovered(remote_surface)`，orchestrator 会先 merge source 再激活 pending session；若这轮 `turn.started` 还没拿到 remote-surface 归属，则会退回由 `entered_review_mode` / `exited_review_mode` 生命周期 item 激活同一个 pending session
@@ -1531,29 +1386,13 @@ E5 HandoffWait
 1. `/new` 本身不会绕过 instance 级本地仲裁。
 2. `R5` 下首条消息如果碰到本地活动，仍可能先在 `PausedForLocal/HandoffWait` 中排队。
 
-### 5.3.1 standalone Codex 升级事务对 dispatch 的影响
+### 5.3.1 本机后端轮换与派发互斥
 
-```text
-G0 None
-  -- daemon startStandaloneCodexUpgrade(initiator surface) --> 发起 surface 进入 G10 StandaloneCodexUpgradeRunning
-
-E0/E1(other standalone-codex-backed surface)
-  -- daemon startStandaloneCodexUpgrade --> E4 PausedForLocal
-  -- 用户发送文本/图片/文件 --> 保持 E4；输入先按原 route 冻结进 queue，但不 dispatch
-  -- daemon finishStandaloneCodexUpgrade(success/failure) --> E0 Idle 或 E1 Queued，并继续 dispatchNext
-```
-
-补充说明：
-
-1. 这是 daemon 级全局事务，不要求其它 surface 先收到主动广播。
-2. 这里只覆盖真正依赖 standalone Codex 的 surface；attached VS Code surface、以及 detached 的 `vscode` mode surface 当前不会因为这条事务被 pause / busy / restart。
-3. 非发起 surface 当前只有在用户真的尝试输入时，才会看到“当前正在升级 Codex，这条输入会在升级完成后执行”的 notice。
-4. 发起 surface 不会走“排队后恢复”语义；它的普通输入会被直接挡住，避免把 owner-flow 和普通 turn 混在一起。
-5. 这条路径当前只把 `ActionTextMessage`、`ActionImageMessage`、`ActionFileMessage` 当作 queueable input；其它 slash/menu/card 动作仍直接拒绝。
-6. install 完成后的 child restart 当前同样走 shared restart waiter：
-   1. `process.child.restart` 的 bare `ack` 只代表新 child 已接管。
-   2. 只有匹配的 restore outcome `process.child.restart.updated(status=succeeded)` 到达后，upgrade transaction 才会真正结束并恢复 `paused_for_local` surface。
-   3. 若 restore outcome 失败或 daemon 等待超时，upgrade 也会以失败事务收口，不会再出现“child 其实还在恢复，但 surface 先被误判成升级失败/成功”的半死状态。
+1. `resolveBackendRuntimeSpecs` 为管理页和轮换提供相同的二进制解析结果。强制检测更新指纹但不停止进程。按后端记录探测代次，晚到的旧结果不能覆盖新结果。
+2. `managedDriftLocked` 统一展示与选取目标，实时 turn、请求和队列优先于缓存的 idle 状态。远端会话不交给本机进程控制。
+3. 锁内选取并预留实例，先保存恢复状态，标记 stopping 并撤销在线资格。此时不得接管、重复停止或继续派发。锁外执行进程停止，回锁后核对实例、进程对象及 PID。旧结果不得删除替换实例。
+4. 仍在线的实例停止失败后恢复原状态，断线期间保留停止预留，停止失败时已断线的实例保持离线。停止失败不计作轮换成功。团队暖槽在自己的锁内退出复用池，停止失败记录日志，不把旧槽放回复用池。
+5. daemon 不再登记主动 `process.child.restart` 等待表。wrapper 的子进程控制和协议解析独立保留。后台轮换不会执行第三方 CLI 安装或升级。关机先拒绝新的探测和停止预留，等待已调度的轮换与进程停止结束后再取得退出目标。
 
 ### 5.4 daemon 重启恢复与 headless 生命周期
 
@@ -1572,7 +1411,7 @@ G1 PendingHeadlessStarting
   -- instance connected 且 pending.ThreadID != "" 且 auto-restore --> R2 AttachedPinned + G0 None + 单条恢复成功 notice
   -- instance connected 且 pending.ThreadID != "" 且 auto-restore exact-thread 接管失败 --> kill headless + clear pending + R0 Detached + 单条恢复失败 notice
   -- instance connected 且 pending.ThreadID == "" 且也不是 fresh_workspace/workspace_route_restart（仅历史兼容兜底） --> kill headless + generic notice + G0 None
-  -- /mode codex|claude|opencode|vscode（目标 backend 或 ProductMode 发生变化） --> kill headless + clear persisted resume target + G0 None + R0 Detached(目标 mode/backend)
+  -- /mode codex|claude|opencode|antigravity|deepseek（目标 backend 或 ProductMode 发生变化） --> kill headless + clear persisted resume target + G0 None + R0 Detached(目标 mode/backend)
   -- /detach --> kill headless + G0 None + R0 Detached
   -- Tick timeout --> kill headless + clear pending；thread/fresh workspace 路径按需 detach，`workspace_route_restart` / `prompt_dispatch_restart` 保留当前 workspace route
 ```
@@ -1583,7 +1422,7 @@ G1 PendingHeadlessStarting
 2. 登录 Shell `PATH` 采样使用洁净基线环境变量运行交互式登录 Shell（`setsid` 隔离控制终端信号，兼容 bash/zsh/sh/fish；Windows 读取系统与用户 `Path` 注册表并按 Shell > 进程基线合并且大小写不敏感匹配 `PATH`），保留 20 秒短期缓存并在环境刷新或 CLI 升级后主动失效；daemon 启动阶段在计算 `setup` 状态前先同步登录 Shell `PATH` 至当前进程与非累积 `InitialBasePATH`，onboarding 探测跳过 `--version` 子进程并支持 `?refresh=1` 主动重采，`CODEX_REMOTE_PREPEND_PATH` 继续只用于内部 role-kit wrapper 优先级。
 3. 除显式 `manual_config`（自定义绝对路径）与环境变量覆盖外，4 个后端默认采用 `follow_shell` 解析主机 `PATH` 中的可执行文件；运行时、wrapper 与环境探测在 `config.json` 记录的手动路径失效（如 `nvm` 目录迁移删除）时自动回退到 Shell/`PATH` 可用版本，并在 `/api/admin/runtime-requirements/detect`、`backends[].staleConfiguredPath`/`warning` 与 `checks` 中发出非阻塞 `warn` 告警（保持 `ready=true`，支持一键清空恢复跟随 Shell），而环境变量覆盖（含记录 `envKey`）与 `PUT /api/admin/runtime-requirements/backends/{backend}` 显式保存仍保持严格校验（裁剪引号、拒绝相对路径、`ErrSelfExecutableLoop`/自指与 VS Code bundle 路径，并在目标 backend 升级中或忙态下返回 `409 Conflict`、保存后先释放 `adminConfigMu` 再回收空闲 Team/headless 槽位）。
 4. daemon 与 wrapper 对接管型 headless 仍强制隔离上游 transport，所有本机 config/OAuth/capability probes 显式使用 stdio 并保留原有 `CODEX_HOME` 与既有凭据（且在无显式 `BaseEnv`/`HOME` 的测试环境维持未探测兼容边界）；VS Code host-bound 客户端继续独立由 VS Code 更新，不走独立 CLI 升级流程。
-5. 主机 CLI 手动升级入口现覆盖 `codex`、`claude`、`opencode`、`antigravity`（`agy`）四个后端：仅针对当前目标 backend 的在线会话、surface 队列（含 `pending_compact`）、AI Team 预热槽位/Coordinator 活跃运行/Role DM/Claude side-ask 做严格 Option B 忙态校验，任一相关任务活跃即禁止开始升级（升级期间的 Team 派发延迟重入队，不计入 crash breaker）；通过校验后先停止该 backend 的空闲托管实例与 AI Team 预热槽再执行升级命令；若预检扫描到同用户、同解析路径/包根目录的外部进程（已排除 daemon 与受控子进程树），需由用户显式确认（飞书二次按钮或 Web 未默认勾选的复选框）才按 `(PID, StartTime)` 核验防复用与后序子孙树清理后终止；升级结果区分 `changed=false` 无变更与真实版本升级，HTTP 接口按错误语义映射 `409 Conflict` / `400 Bad Request`。
+5. 用户自行更新主机 CLI 后，daemon 按 5.3.1 的规则处理指纹变化。`/upgrade` 只负责 fschannel 自升级及版本轨道。
 
 daemon startup 的 headless resume 额外规则：
 
@@ -1621,39 +1460,6 @@ daemon startup 的 headless resume 额外规则：
    2. 若后台 auto-restore 的 workspace 启动失败或超时（`AutoRestore=true`）：保持 `R0 Detached`，通过 `HeadlessRestoreLaunchFailureCode` / `NoticeForHeadlessRestoreFailure` 与 daemon `recordSurfaceResumeFailureLocked` 进入终态终止或退避节流；缺少 Claude Profile 等确定性配置错误标记 `Retryable=false` 并只发一次恢复失败提示
    3. 若目标是 `ResumeHeadless=true` 的 concrete managed-headless thread restore：headless resume 会在同一条主链里继续 exact-thread continuation，并投影 headless-specific notice；不会再把这件事交给独立的第二 recovery 通道
 
-daemon startup 的 vscode resume 额外规则：
-
-1. 触发点：
-   1. daemon startup 后的 tick
-   2. `hello`
-   3. `threads.snapshot`
-   4. `thread.discovered`
-   5. `thread.focused`
-   6. `disconnect`
-2. 前置条件：
-   1. surface 当前是 `vscode` mode
-   2. surface 当前没有显式 attach
-   3. surface 当前没有 pending headless
-   4. `surface resume state` 里仍有 `ResumeInstanceID`
-3. 恢复规则：
-   1. 只认 exact `ResumeInstanceID`
-   2. unrelated instance 的 `hello` 不会触发 attach
-   3. 不做 workspace fallback，也不走 headless
-   4. 若 surface resume 里还残留 headless 恢复目标，mode 切换与后续 state sync 会把它清掉；旧 hint 文件不参与运行时恢复
-4. exact instance 当前在线且可接管时：
-   1. 复用现有 vscode attach/follow-local 路径
-   2. 若已有可跟随焦点，则进入 `R4 FollowBound`
-   3. 若还没有新的 VS Code 活动，则进入 `R3 FollowWaiting`
-   4. 只发一条“已恢复到 VS Code 实例”的 notice，并明确提示去 VS Code 再说一句话或手动 `/use`
-5. 若 exact instance 还没连回：
-   1. 保持 `R0 Detached`
-   2. 静默等待
-   3. 不给失败提示
-6. 若 exact instance 当前已被其他飞书 surface 接管：
-   1. 保持 `R0 Detached`
-   2. 发一条恢复失败提示
-   3. 进入 daemon 内存态 backoff
-
 后台 auto-restore 额外规则：
 
 1. 触发点：
@@ -1671,12 +1477,11 @@ daemon startup 的 vscode resume 额外规则：
    3. surface 当前没有 pending headless
    4. `surface resume state` 里仍存在 `ResumeHeadless=true` 且 `ResumeThreadID` 非空的恢复目标
    5. surface recovery policy 允许后台恢复；Feishu 群聊 surface 不满足这个条件，只 materialize latent context，不会由 startup/tick 自动拉起 headless
-5. Feishu 群聊按需恢复的 continuation 不是独立 dispatch lane：`PendingHeadless` attach 成功后，daemon 会先清 continuation，再把 clone 的原 action 送回统一 locked ingress episode，并禁用再次 on-demand recovery。这样 replay 会重新经过当前 rejected inbound、room workspace conflict、upgrade owner flow、turn patch transaction/flow 与后续 sync 收尾；若任一 gate 阻断，continuation 仍保持已消费，只返回当前 gate 的单次提示，不会下一次 `hello` 再重放。
+5. Feishu 群聊按需恢复的 continuation 不是独立 dispatch lane：`PendingHeadless` attach 成功后，daemon 会先清 continuation，再把 clone 的原 action 送回统一 locked ingress episode，并禁用再次 on-demand recovery。这样 replay 会重新经过当前 rejected inbound、room workspace conflict、upgrade owner flow 与后续 sync 收尾；若任一 gate 阻断，continuation 仍保持已消费，只返回当前 gate 的单次提示，不会下一次 `hello` 再重放。
 6. 解析顺序：
    1. 先看当前 merged thread view
    2. 若 thread 不可见但 hint 仍有 `threadID + threadCWD`，允许构造 synthetic view
    3. 之后只允许落到 headless 目标，不会自动 attach 到 VS Code
-7. 若 surface 当前是 `vscode` mode，后台恢复会直接跳过，不会 attach 现有 headless，也不会启动新的 headless。
 8. 若 daemon 启动后的首轮 `threads.refresh -> threads.snapshot` 还没走完，且当前又无法从 visible/synthetic view 判定恢复目标：
    1. 保持 `R0 Detached`
    2. 静默等待
@@ -1684,7 +1489,7 @@ daemon startup 的 vscode resume 额外规则：
 9. 若首轮 refresh 已完成，目标 thread 仍不可判定：
    1. 保持 `R0 Detached`
    2. 在后台自动恢复中记录 `thread_not_found` / `headless_restore_thread_not_found` 与 backoff，但不投递恢复失败提示；thread catalog、实例连回和 synthetic view 仍可能在后续 tick 补齐 evidence
-   3. VS Code 或手动恢复路径仍可对当前交互投递一次 “暂时无法找到之前会话” 提示
+   3. 手动恢复路径仍可对当前交互投递一次 “暂时无法找到之前会话” 提示
 10. 后台恢复成功 attach 时：
    1. 不补发 thread replay
    2. 不补 thread selection changed 卡片
@@ -1722,7 +1527,7 @@ detach 时额外保证：
 ### 5.6 transport degraded / reconnect / hard disconnect
 
 ```text
-R1/R2/R3/R4/R5 + inst.Online=true
+R1/R2/R5 + inst.Online=true
   -- ApplyInstanceTransportDegraded --> 保持当前 route state + inst.Online=false
 
 transport degraded retained attachment
@@ -1753,21 +1558,20 @@ transport degraded retained attachment
 5. 因为 attachment 仍在，所以 `/status` 必须明确显示“实例离线但接管关系保留”；同时 retained-offline 状态下必须保留显式逃生口：
    1. `/detach` 立即生效，不进入 `Abandoning`
    2. `/stop` 只返回 `stop_instance_offline` 提示，不伪造已发送 interrupt
-6. reconnect 只恢复实例在线和 follow 评估，不会因为 queued item 还在就抢先重派；必须等 preserved turn 自己 `completed/failed` 后，后续 queued work 才会继续出队。
+6. reconnect 只恢复实例在线，不会因为 queued item 还在就抢先重派；必须等 preserved turn 自己 `completed/failed` 后，后续 queued work 才会继续出队。
 7. 如果该 surface 的 `surface resume state` 仍保留 `ResumeHeadless=true` 的 concrete thread-restore 目标，hard disconnect 回到 `R0 Detached` 后会重新进入同一条 headless recovery 主链里的 exact-thread continuation 判定。
 8. daemon graceful shutdown 也不是 `transport_degraded`。当前实现会在真正停掉 Feishu gateway 前，对内存里允许 daemon lifecycle notice 的 surface best-effort 发送单条 `daemon_shutting_down` notice；Feishu 群聊 surface 会被跳过，Feishu 私聊与非 Feishu surface 保持现有行为。如果某个 surface 或 gateway 发送失败，只记录日志，不阻塞最终退出。
 9. 这几类提示当前统一归类为 `global runtime` 独立车道，而不是 `owner-flow` 或 `turn-owned`：
-   1. 真正脱离当前 owner-card 上下文的 surface resume / VS Code resume failure
-   2. 真正脱离当前 owner-card 上下文的 `open VS Code` prompt
+   1. 真正脱离当前 owner-card 上下文的 surface resume failure
    3. `attached_instance_transport_degraded`
    4. `daemon_shutting_down`
    5. `gateway_apply_failed`
 10. `global runtime` 提示当前统一保持顶层 append-only：
    1. 不 reply 到 turn 源消息
-   2. 不 patch 当前 owner-card / target picker / request prompt；当前唯一例外是 stamped `/mode vscode` 会在 fallback 到这条车道前，先尝试把首张可投影兼容提示卡承接到当前卡
+   2. 不 patch 当前 owner-card / target picker / request prompt。
    3. 不借用 turn-owned reply-chain 或 final-card anchor
 11. 当前的重复触发策略已经按 family 收口到同一 helper，而不再散在各入口各写一份：
-   1. resume failure / VS Code open prompt 仍以 source 侧恢复 backoff 为主，helper 只额外做短窗去重，避免同批次重复弹出
+   1. resume failure 仍以 source 侧恢复 backoff 为主，helper 只额外做短窗去重，避免同批次重复弹出
    2. `attached_instance_transport_degraded` 当前按 `surface + family + code` 做短窗节流，避免离线抖动时连续刷同一张系统提示
    3. `daemon_shutting_down` 当前仍是一轮 shutdown 里每 surface 最多一条，并附带较长 dedupe 窗口
    4. `gateway_apply_failed` 当前会先排入 daemon 的 pending runtime notice 队列，待下一次正常 gateway apply 成功前置冲刷；同 surface 同 family 的重复错误会按 dedupe key 收敛
@@ -1777,35 +1581,35 @@ transport degraded retained attachment
 
 ### 6.1 基础路由态
 
-除单元格显式写 `vscode` 外，`headless` 路径当前包含 `codex` / `claude` / `opencode` 三个 backend；OpenCode 在 workspace/session 壳上与 headless 主链一致，差异由 4.1.2 的 command profile 与 admission 规则约束。
+主路由只保留以下四种状态。后端和节点能力限制在此基础上叠加。
 
-| 命令 | `R0 Detached` | `R1 AttachedUnbound` | `R2 AttachedPinned` | `R3 FollowWaiting` | `R4 FollowBound` | `R5 NewThreadReady` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `/list` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| `/workspace` `/workspace new` | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳；`vscode`: 拒绝并提示先切到 headless |
-| `/workspace list` `/workspace new dir` `/workspace new git` `/workspace new worktree` | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡；`vscode`: 拒绝并提示先切到 headless |
-| `/new` | 拒绝 | `headless`: 允许；`vscode`: 拒绝 | `headless`: 允许；若存在 compact/steer/queued/dispatching/running 或运行中的 review turn 则拒绝；空闲 review session 会被清掉；`vscode`: 拒绝 | 拒绝 | 拒绝 | 允许；若首条消息已 dispatching/running 则拒绝；空闲 review session 会被清掉 |
-| `/compact` | 提示先 `/list` / `/use` 接管并绑定会话 | 提示先 `/use`，或直接发文本开启新会话 | 允许；仅对当前已绑定 thread 生效，若已有 compact/steer/queued/dispatching/running 则拒绝 | 提示先在 VS Code 里进入会话，或手动 `/use` | 允许；仅对当前跟随到的 thread 生效，若已有 compact/steer/queued/dispatching/running 则拒绝 | 提示先发送首条文本真正创建会话 |
-| `/history` | 提示先 `/list` 接管在线实例 | 提示先 `/use`，或直接发文本开启新会话 | 允许；读取当前选中 thread 的历史 | 提示先在 VS Code 里进入会话，或手动 `/use` | 允许；读取当前跟随 thread 的历史 | 提示先发送首条文本真正创建会话 |
-| `/mcpoauth <server>` | 拒绝并提示先 `/list` / `/use` 接管实例 | 允许；省略 `threadId` 发起 app-scoped OAuth login | 允许；传当前 selected thread 作为 `threadId` | 允许；没有 selected thread 时省略 `threadId` | 允许；传当前跟随 thread 作为 `threadId` | 允许；省略 `threadId` 发起 app-scoped OAuth login |
-| `/use` `/useall` | `codex headless`: 二者都只是 `/workspace list` 的 alias；`/use` 偏向当前 workspace，`/useall` 允许跨 workspace；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用 workspace-session 切换卡；`vscode`: 拒绝并提示先 `/list` | `codex headless`: 二者都打开 `/workspace list` 切换卡；`/use` 默认当前 workspace，`/useall` 允许跨 workspace；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一底层切换卡；`vscode`: `/use`=当前 instance 最近 5 个，`/useall`=当前 instance 全量 | `codex headless`: 二者都打开 `/workspace list` 切换卡，允许在 confirm 时切到其他 workspace 的已有会话；但若存在 compact/steer/queued/dispatching/running，confirm 时拒绝 route exit；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一切换卡；`vscode`: `/use`=当前 instance 最近 5 个，`/useall`=当前 instance 全量 | `/use`=当前 instance 最近 5 个，`/useall`=当前 instance 全量 | `/use`=当前 instance 最近 5 个，`/useall`=当前 instance 全量；若存在 compact/steer/queued/dispatching/running，则拒绝切走当前 thread | `codex headless`: 允许打开 `/workspace list` 切换卡；若仅有 unsent draft，confirm 前会先丢弃；若首条已 dispatching/running，则 confirm 时拒绝 route exit。`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一路径 |
-| `/follow` | `headless`: 拒绝并提示迁移；`vscode`: 拒绝并提示先 `/list` | `headless`: 拒绝并提示迁移；`vscode`: 允许 | `headless`: 拒绝并提示迁移；`vscode`: 允许；若存在 compact/steer/queued/dispatching/running 则拒绝 route change | 允许 | 允许；若存在 compact/steer/queued/dispatching/running，则保持当前 thread 不切换 | 拒绝并提示迁移 |
-| `/mode` | 允许 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 |
-| `/autocontinue` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| `/help` `/menu` `/debug` `/upgrade` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| `/primary on/off/status/refresh` | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway |
-| `/steerall` | 允许；通常返回 noop 提示；OpenCode hidden + reject | 允许；通常返回 noop 提示；OpenCode hidden + reject | 允许；仅在存在同 thread queued + running turn 时并入，否则 noop；OpenCode hidden + reject | 允许；通常返回 noop 提示；OpenCode hidden + reject | 允许；仅在存在同 thread queued + running turn 时并入，否则 noop；OpenCode hidden + reject | 允许；通常返回 noop 提示；OpenCode hidden + reject |
-| 文本 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再按 `R1` 文本规则进入新会话首条输入；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入新会话首条输入；`vscode`: 拒绝 | 允许 | 拒绝 | 允许 | 允许首条；首条 queued/dispatching/running 后拒绝第二条 |
-| 图片 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再 stage 到当前 bot；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入 `R5` 后暂存；`vscode`: 拒绝 | 允许 | 拒绝 | 允许 | 仅在首条文本尚未入队前允许 |
-| 文件 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再 stage 到当前 bot；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入 `R5` 后暂存；`vscode`: 拒绝 | 允许 | 拒绝 | 允许 | 仅在首条文本尚未入队前允许 |
-| 请求按钮 | 拒绝 | 拒绝 | 允许 | 拒绝 | 允许 | 理论上通常不会出现；若出现仍按 attached surface 处理 |
-| `/stop` | 通常无效果 | 通常无效果 | 允许 | 允许 | 允许 | 允许；可清掉 staged/queued draft |
-| `/status` | 允许 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| `/detach` | 允许但通常只提示已 detached；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；dispatching/running 时走 abandoning；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias |
-| bare `/mode` / bare `/autocontinue` | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
-| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 与 Antigravity 三者均开放（Antigravity `/access` 额外开放 `auto` 与 `accept-edits`/`auto_edit`），Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
-| bare `/debug` `/upgrade` | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 |
-| 带参数 `/model` `/reasoning` `/access` | Feishu 私聊 headless：Codex 与 Antigravity 三者均允许（Codex/Claude 拒绝 `auto`），Claude 允许 reasoning/access，OpenCode 允许 access；OpenCode reasoning 因缺 ACP `effort` 证据拒绝，Claude/OpenCode model 由 command support 拒绝。VS Code 与非 Feishu surface 保持拒绝 | 允许 | 允许 | 允许 | 允许 | 允许 |
+| 命令 | `R0 Detached` | `R1 AttachedUnbound` | `R2 AttachedPinned` | `R5 NewThreadReady` |
+| --- | --- | --- | --- | --- |
+| `/list` | 允许 | 允许 | 允许 | 允许 |
+| `/workspace` `/workspace new` | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳 | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳 | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳 | `codex headless`: 允许，分别打开工作会话父页 / 新建方式页；`claude headless`: hidden + allow，继续复用同一工作区与会话壳 |
+| `/workspace list` `/workspace new dir` `/workspace new git` `/workspace new worktree` | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡 | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡 | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡 | `codex headless`: 允许，分别打开切换卡 / 目录新建卡 / Git 新建卡 / Worktree 新建卡；`claude headless`: `/workspace new dir` visible + allow，`/workspace list` / `/workspace new git` / `/workspace new worktree` hidden + allow，继续复用同一 target picker / 新建工作区卡 |
+| `/new` | 拒绝 | `headless`: 允许 | `headless`: 允许；若存在 compact/steer/queued/dispatching/running 或运行中的 review turn 则拒绝；空闲 review session 会被清掉 | 允许；若首条消息已 dispatching/running 则拒绝；空闲 review session 会被清掉 |
+| `/compact` | 提示先 `/list` / `/use` 接管并绑定会话 | 提示先 `/use`，或直接发文本开启新会话 | 允许；仅对当前已绑定 thread 生效，若已有 compact/steer/queued/dispatching/running 则拒绝 | 提示先发送首条文本真正创建会话 |
+| `/history` | 提示先 `/list` 接管在线实例 | 提示先 `/use`，或直接发文本开启新会话 | 允许；读取当前选中 thread 的历史 | 提示先发送首条文本真正创建会话 |
+| `/mcpoauth <server>` | 拒绝并提示先 `/list` / `/use` 接管实例 | 允许；省略 `threadId` 发起 app-scoped OAuth login | 允许；传当前 selected thread 作为 `threadId` | 允许；省略 `threadId` 发起 app-scoped OAuth login |
+| `/use` `/useall` | `codex headless`: 二者都只是 `/workspace list` 的 alias；`/use` 偏向当前 workspace，`/useall` 允许跨 workspace；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用 workspace-session 切换卡 | `codex headless`: 二者都打开 `/workspace list` 切换卡；`/use` 默认当前 workspace，`/useall` 允许跨 workspace；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一底层切换卡 | `codex headless`: 二者都打开 `/workspace list` 切换卡，允许在 confirm 时切到其他 workspace 的已有会话；但若存在 compact/steer/queued/dispatching/running，confirm 时拒绝 route exit；`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一切换卡 | `codex headless`: 允许打开 `/workspace list` 切换卡；若仅有 unsent draft，confirm 前会先丢弃；若首条已 dispatching/running，则 confirm 时拒绝 route exit。`claude headless`: `/use` 可见、`/useall` hidden + allow，二者复用同一路径 |
+| `/follow` | 已下线 | 已下线 | 已下线 | 已下线 |
+| `/mode` | 允许 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 | 允许；若有 compact/steer/queued/dispatching/running 则拒绝 |
+| `/autocontinue` | 允许 | 允许 | 允许 | 允许 |
+| `/help` `/menu` `/debug` `/upgrade` | 允许 | 允许 | 允许 | 允许 |
+| `/primary on/off/status/refresh` | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway | 允许；私聊只提示只能在群聊使用，群聊中设置/取消/查看 room primary gateway |
+| `/steerall` | 允许；通常返回 noop 提示；OpenCode hidden + reject | 允许；通常返回 noop 提示；OpenCode hidden + reject | 允许；仅在存在同 thread queued + running turn 时并入，否则 noop；OpenCode hidden + reject | 允许；通常返回 noop 提示；OpenCode hidden + reject |
+| 文本 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再按 `R1` 文本规则进入新会话首条输入；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入新会话首条输入 | 允许 | 允许首条；首条 queued/dispatching/running 后拒绝第二条 |
+| 图片 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再 stage 到当前 bot；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入 `R5` 后暂存 | 允许 | 仅在首条文本尚未入队前允许 |
+| 文件 | 一般拒绝；Feishu 群 headless 若同 room 已绑定 workspace，则先继承 room workspace 并接管/启动当前 bot context，再 stage 到当前 bot；同 room 无 workspace 时返回 `room_workspace_required` | `headless`: 允许并隐式进入 `R5` 后暂存 | 允许 | 仅在首条文本尚未入队前允许 |
+| 请求按钮 | 拒绝 | 拒绝 | 允许 | 理论上通常不会出现；若出现仍按 attached surface 处理 |
+| `/stop` | 通常无效果 | 通常无效果 | 允许 | 允许；可清掉 staged/queued draft |
+| `/status` | 允许 | 允许 | 允许 | 允许 |
+| `/detach` | 允许但通常只提示已 detached；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias | 允许；dispatching/running 时走 abandoning；`codex` 与 `claude` 的菜单主展示命令都已切到 `/workspace detach`，裸 `/detach` 只保留兼容 alias |
+| bare `/mode` / bare `/autocontinue` | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
+| bare `/model` `/reasoning` `/access` | Feishu 私聊 headless 按 backend 开放 bot setting 参数卡：Codex 与 Antigravity 三者均开放（Antigravity `/access` 额外开放 `auto` 与 `accept-edits`/`auto_edit`），Claude 开放 reasoning/access，OpenCode 开放 access；OpenCode reasoning 因缺 ACP `effort` 证据返回 attachment-required 卡，Claude/OpenCode model 由 command support hidden + reject。VS Code 与非 Feishu surface 保留 attachment-required 卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 | 允许，返回快捷按钮 + 表单卡 |
+| bare `/debug` `/upgrade` | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 | 允许，返回状态 + 快捷按钮 + 表单卡 |
+| 带参数 `/model` `/reasoning` `/access` | Feishu 私聊 headless：Codex 与 Antigravity 三者均允许（Codex/Claude 拒绝 `auto`），Claude 允许 reasoning/access，OpenCode 允许 access；OpenCode reasoning 因缺 ACP `effort` 证据拒绝，Claude/OpenCode model 由 command support 拒绝。VS Code 与非 Feishu surface 保持拒绝 | 允许 | 允许 | 允许 |
 
 Feishu 群聊 surface 对 bot 能力设置有额外覆盖规则：`/mode`、provider/profile（含 `/codexprofile`、`/claudeprofile`、`/opencodeprofile`、`/deepseekprofile`、`/antigravityprofile`）、`/model`、`/reasoning`、`/access`、`/plan` 的 bare open、带参数 apply 与同卡 callback 都不修改群 surface 或 bot SSOT，并提示到私聊修改；`/autocontinue`、`/verbose` 仍按当前群 surface/context 生效。`/primary` 只改 room primary gateway，不改 workspace/session/thread route；`/primary on` 只强制刷新当前 gateway 的群普通消息权限并写入 `PrimaryGatewayID`，不查询飞书群管理员；群聊纯 @ 当前 bot 且没有其它非空内容时等价于 `/primary on`，但已是当前 primary 时静默 no-op。机器人进群自动 bootstrap 只在 `chat.get` 证明群内唯一机器人且 room primary 为空时写入，不替换已有 primary。已有 room workspace 时，只有当前 primary bot 能切换；无 primary 或其他 bot 必须先对目标 bot 执行 `/primary on`。
 
@@ -1816,15 +1620,12 @@ Feishu 群聊 surface 对 bot 能力设置有额外覆盖规则：`/mode`、prov
 | 覆盖状态 | 当前行为 |
 | --- | --- |
 | `G1 PendingHeadlessStarting` | 只允许 `/status`、`/autocontinue`、`/debug`、`/upgrade`、`/mode`、`/detach`、revoke/reaction；其中 `/mode` 若实际切到了新的 backend 或 `ProductMode`，会直接 kill 当前恢复流程并清空持久化 headless / resume target；reaction 即使放行到 action 层，也只会在满足 steering 条件时生效。若当前 pending 只是后台 auto-restore 占位，手动 `/upgrade latest` 与允许 dev feed 的 flavor（源码 `dev` 与 release `alpha`）下的 `/upgrade dev` 允许继续弹候选升级卡 |
-| `G2 PendingRequest` | 普通文本、图片、文件、`/new`、`/compact` 被挡；`/use`、`/follow`、follow 自动重绑定只要会改路由也都会被冻结；`/mode` 允许，并会把 request gate 一并清掉；用户也可以先处理请求卡片。request family 当前仍共用同一 gate / revision / waiting-dispatch substrate，但前台激活语义已进一步收口成“同一 surface 只激活队头 request”：若同一 turn 连续到达多条 renderable request，orchestrator 会按到达顺序排队，只展示第一条；后续 request 要等前一条真正 `request.resolved` 或整轮 turn 结束后才会依次激活，避免多张可点击 request card 并列出现。队头 request 当前还显式区分 `pending_visibility` / `visible` / `delivery_degraded` 三种前台可见性：`pending_visibility` 表示 request 已进入 gate，但系统还在尝试把确认卡显示到 owner surface；`visible` 表示当前 request card 已真正送达，可继续沿同一张 owner card 刷新；`delivery_degraded` 表示最近一次投递失败，普通输入仍被 gate 挡住，但 `/status` 与后续前台交互会优先触发 redelivery。与此同时，队头 request 的 lifecycle 也继续投影到 blocker / `/status`：`submitting` 会明确显示“正在提交，等待本地后端接收”，`awaiting_backend_consume` 会明确显示“已提交，等待后端继续处理”；若同时存在 `pending_visibility` / `delivery_degraded`，`/status` 会把“已提交”与“卡片仍在显示中/送达失败”一起说明，不再把这些状态压成同一句泛化 `pending_request`。卡面语义继续由 orchestrator 单点归一化成 `SemanticKind`：approval family 会区分 `approval_command`、`approval_file_change`、`approval_network`、`approval_can_use_tool`、`plan_confirmation`；其中 `approval_can_use_tool` 当前默认显式暴露 `accept` / `decline` / `captureFeedback`，若 request metadata 里保留了非空 `permissionSuggestions`，还会额外暴露 `acceptForSession`：`acceptForSession` 会直接派发 same-request allow，Claude translator 会把观测到的 `permissionSuggestions` 原样回写成 native `updatedPermissions[]`；若 suggestions 缺失，前台不会暴露这条入口，误收到时 translator 也会 fail-closed。`captureFeedback` 不会再拆成 follow-up prompt，而是进入 `G3 RequestCapture`，把下一条文本回写成同一次 request 的 `{decision=decline, message=<feedback>}`，且不触发 interrupt。`plan_confirmation` 当前显式暴露 accept / acceptForSession / decline / revise：`acceptForSession` 不再直接代表“立刻持续授权”，而是把同一条 pending request inline 切到 request-local structured permission panel；panel submit 仍留在 `G2 PendingRequest`，先把当前卡 seal 成摘要态，再派发 `{decision=accept, permissionSelection={scope=session, grant_level, directories[], rule_classes[]}}`；`decline` 仍是 hard stop，`revise` 会进入 `G3 RequestCapture`，把下一条文本作为 same-request guidance 回写给 Claude，而不是复用 generic `captureFeedback` 的“拒绝 + follow-up 入队”语义。其余 approval 语义继续按 `availableDecisions` 生成 `accept`、`acceptForSession`、`decline`、`cancel` 等决策；`request_user_input` 继续支持“单题自动推进”；`permissions_request_approval` 会投影成权限授予卡，支持“允许本次 / 本会话允许 / 拒绝”；`mcp_server_elicitation` 会分成 url / form / approval 三种语义，其中 form 型同样是单题自动推进，optional 字段需要显式 `skip_optional`，底部 `cancel_request` 只取消当前 request、不打断 turn；approval 型仍回写 MCP elicitation `{action, content, _meta}`，默认“允许本次”会删除 request `_meta.persist` 广告后发送 `action=accept`，若上游 `_meta.persist` 广告 `session` 才显示“本会话允许”并回写 `_meta.persist=session`，若广告 `always` 只提示当前飞书端暂不支持持久授权，不开放 `_meta.persist=always` 提交入口；Claude delegated task 场景下，request card 还会追加 `来自 Task (...)` 这类来源标签，避免把 Task 内的 pending request 误解成“Task 卡死”。这些卡都会在 `request_revision` 上做 same-daemon freshness 校验。`tool_callback` 当前则进入只读 fail-closed 分支：若前面没有别的 pending request，它会 append 一张 sealed `tool_callback` 提示卡并立即自动派发结构化 unsupported 结果；若前面已有队头 request，则会先排队，等轮到自己成为队头时再走同样的 auto-dispatch。无论哪种路径，在上游 `request.resolved` 之前，这个 pending request 仍会保持 gate，避免 route/输入穿透。若这条自动回写被本地 Codex 拒绝，卡片不会错误退回可编辑态，而是继续保持 sealed，并明确提示用户可用 `/stop` 结束当前 turn |
-| `G3 RequestCapture` | 下一条文本优先被当成反馈；图片、文件、`/new`、`/compact`、`/use`、`/follow`、follow 自动重绑定只要会改路由也都会被 request-capture gate 冻住；`/mode` 允许，并会把 capture gate 一并清掉。当前 capture family 继续至少分成三类：generic approval 的 `captureFeedback` 会把当前 request 先拒绝，再把下一条文本排成普通 follow-up queue item；`approval_can_use_tool` 的 `captureFeedback` 不会生成 follow-up queue item，而是把下一条文本直接回写成当前 request 的 same-request deny-with-message；`plan_confirmation` 的 `revise` 则不会生成 follow-up queue item，而是把下一条文本直接回写成当前 request 的 same-request deny-with-guidance |
-| `G4 PathPicker` | 只允许当前 active picker 自己的 enter/up/select/confirm/cancel callback、`/status`、普通文本/图片/文件、revoke/reaction；`/workspace` 命令族、`/list`、`/use`、`/useall`、`/follow`、`/new`、`/detach`，以及 `/menu` / bare config / 其它 competing Feishu card flow 当前都会被挡住并提示先确认或取消 picker。confirm / cancel 会先清 gate，再把结果交给 consumer 或默认 notice；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate；若 picker 已过期，则会在下一次 action 入口自动清 gate |
-| `G5 TargetPickerProcessing` | 只允许当前 Git/Worktree owner-card 自己的 `target_picker_cancel`、`/status`、reaction/recall；普通文本/图片/文件、`/workspace` 命令族、`/list`、`/use`、`/useall`、`/new`、`/follow`、`/detach`、bare config 与其它 competing Feishu card flow 当前都会被挡住，并按当前 pending kind 提示“正在导入 Git 工作区”或“正在创建 Worktree 工作区”；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate。注意：这里阻断的是 competing user action，不是同一 owner-flow 自己的内部 continuation；只要 continuation 明确保留当前 target picker owner，clone/worktree 成功后的 attach workspace / prepare new thread 仍允许继续推进，并把结果收回同一张卡。Git clone / worktree create / prepare 完成、失败、取消或 flow 失效后会清 gate；cancel 判断 matching pending headless 时同样使用 `ResolveHeadlessResumeWorkspaceKey(pending.WorkspaceKey, pending.ThreadCWD)`，避免 workspaceKey 旧值导致同一 pending 无法被 kill/consume |
-| `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` 时，只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡的 `upgrade_owner_flow(confirm/cancel)`；普通文本/图片/文件、`/list`、`/use`、`/useall`、`/new`、`/follow`、`/detach`、bare config 与其它 competing card flow 当前都会在 `handleAction(...)` 顶层被挡住，并提示“当前正在准备升级”；helper 启动前若用户取消，会先切到 cancelling，再封成 terminal `升级已取消`；helper 即将切换前会把 owner card 封成 `正在重启`，随后等待 daemon 生命周期切换自然结束 |
-| `G10 StandaloneCodexUpgradeRunning` | daemon 侧 active 后端 CLI 升级事务（`codex` / `claude` / `opencode` / `antigravity`）运行中时，会先于现有 self-upgrade owner-flow gate 处理目标 backend 相关输入。发起 surface 只允许 `/status`、`/debug`、`/upgrade`、reaction/recall 与后续升级 owner-flow 动作；其它普通输入直接返回 `codex_upgrade_running` 提示。其它受当前升级 backend 影响的 attached surface（VS Code surface 及其它无关 backend surface 完全跳过）的文本/图片/文件会先通过既有 ingress 路径入队，但 dispatch 维持暂停，并追加“升级完成后执行”的同 code notice；已被预停空闲托管实例且未 attach 的 surface 及非 queueable 动作直接提示当前正在升级该 backend，不进入缓存也不拉起新子进程 |
-| `G11 TurnPatchTransactionRunning` | daemon 侧 active turn-patch transaction 运行中时，会先于普通 reducer 处理输入。当前 instance 的 attached surface 会统一被 `PauseSurfaceDispatch(...)`；发起 surface 与同 instance 其它 surface 的普通文本/图片/文件、`/bendtomywill`、`/bendtomywill rollback`、`/new`、`/compact`、`/detach`、bare config 与其它 competing card flow 都会被拒绝，并提示“当前正在修补/回滚当前会话”；只保留 `/status`、`/list`、`/help`、`/menu`、`/history`、`/debug`、reaction/recall 这类查看动作，直到 transaction 成功或失败收口 |
+| `G2 PendingRequest` | 普通文本、图片、文件、`/new`、`/compact` 被挡；`/use`只要会改路由也都会被冻结；`/mode` 允许，并会把 request gate 一并清掉；用户也可以先处理请求卡片。request family 当前仍共用同一 gate / revision / waiting-dispatch substrate，但前台激活语义已进一步收口成“同一 surface 只激活队头 request”：若同一 turn 连续到达多条 renderable request，orchestrator 会按到达顺序排队，只展示第一条；后续 request 要等前一条真正 `request.resolved` 或整轮 turn 结束后才会依次激活，避免多张可点击 request card 并列出现。队头 request 当前还显式区分 `pending_visibility` / `visible` / `delivery_degraded` 三种前台可见性：`pending_visibility` 表示 request 已进入 gate，但系统还在尝试把确认卡显示到 owner surface；`visible` 表示当前 request card 已真正送达，可继续沿同一张 owner card 刷新；`delivery_degraded` 表示最近一次投递失败，普通输入仍被 gate 挡住，但 `/status` 与后续前台交互会优先触发 redelivery。与此同时，队头 request 的 lifecycle 也继续投影到 blocker / `/status`：`submitting` 会明确显示“正在提交，等待本地后端接收”，`awaiting_backend_consume` 会明确显示“已提交，等待后端继续处理”；若同时存在 `pending_visibility` / `delivery_degraded`，`/status` 会把“已提交”与“卡片仍在显示中/送达失败”一起说明，不再把这些状态压成同一句泛化 `pending_request`。卡面语义继续由 orchestrator 单点归一化成 `SemanticKind`：approval family 会区分 `approval_command`、`approval_file_change`、`approval_network`、`approval_can_use_tool`、`plan_confirmation`；其中 `approval_can_use_tool` 当前默认显式暴露 `accept` / `decline` / `captureFeedback`，若 request metadata 里保留了非空 `permissionSuggestions`，还会额外暴露 `acceptForSession`：`acceptForSession` 会直接派发 same-request allow，Claude translator 会把观测到的 `permissionSuggestions` 原样回写成 native `updatedPermissions[]`；若 suggestions 缺失，前台不会暴露这条入口，误收到时 translator 也会 fail-closed。`captureFeedback` 不会再拆成 follow-up prompt，而是进入 `G3 RequestCapture`，把下一条文本回写成同一次 request 的 `{decision=decline, message=<feedback>}`，且不触发 interrupt。`plan_confirmation` 当前显式暴露 accept / acceptForSession / decline / revise：`acceptForSession` 不再直接代表“立刻持续授权”，而是把同一条 pending request inline 切到 request-local structured permission panel；panel submit 仍留在 `G2 PendingRequest`，先把当前卡 seal 成摘要态，再派发 `{decision=accept, permissionSelection={scope=session, grant_level, directories[], rule_classes[]}}`；`decline` 仍是 hard stop，`revise` 会进入 `G3 RequestCapture`，把下一条文本作为 same-request guidance 回写给 Claude，而不是复用 generic `captureFeedback` 的“拒绝 + follow-up 入队”语义。其余 approval 语义继续按 `availableDecisions` 生成 `accept`、`acceptForSession`、`decline`、`cancel` 等决策；`request_user_input` 继续支持“单题自动推进”；`permissions_request_approval` 会投影成权限授予卡，支持“允许本次 / 本会话允许 / 拒绝”；`mcp_server_elicitation` 会分成 url / form / approval 三种语义，其中 form 型同样是单题自动推进，optional 字段需要显式 `skip_optional`，底部 `cancel_request` 只取消当前 request、不打断 turn；approval 型仍回写 MCP elicitation `{action, content, _meta}`，默认“允许本次”会删除 request `_meta.persist` 广告后发送 `action=accept`，若上游 `_meta.persist` 广告 `session` 才显示“本会话允许”并回写 `_meta.persist=session`，若广告 `always` 只提示当前飞书端暂不支持持久授权，不开放 `_meta.persist=always` 提交入口；Claude delegated task 场景下，request card 还会追加 `来自 Task (...)` 这类来源标签，避免把 Task 内的 pending request 误解成“Task 卡死”。这些卡都会在 `request_revision` 上做 same-daemon freshness 校验。`tool_callback` 当前则进入只读 fail-closed 分支：若前面没有别的 pending request，它会 append 一张 sealed `tool_callback` 提示卡并立即自动派发结构化 unsupported 结果；若前面已有队头 request，则会先排队，等轮到自己成为队头时再走同样的 auto-dispatch。无论哪种路径，在上游 `request.resolved` 之前，这个 pending request 仍会保持 gate，避免 route/输入穿透。若这条自动回写被本地 Codex 拒绝，卡片不会错误退回可编辑态，而是继续保持 sealed，并明确提示用户可用 `/stop` 结束当前 turn |
+| `G3 RequestCapture` | 下一条文本优先被当成反馈；图片、文件、`/new`、`/compact`、`/use`只要会改路由也都会被 request-capture gate 冻住；`/mode` 允许，并会把 capture gate 一并清掉。当前 capture family 继续至少分成三类：generic approval 的 `captureFeedback` 会把当前 request 先拒绝，再把下一条文本排成普通 follow-up queue item；`approval_can_use_tool` 的 `captureFeedback` 不会生成 follow-up queue item，而是把下一条文本直接回写成当前 request 的 same-request deny-with-message；`plan_confirmation` 的 `revise` 则不会生成 follow-up queue item，而是把下一条文本直接回写成当前 request 的 same-request deny-with-guidance |
+| `G4 PathPicker` | 只允许当前 active picker 自己的 enter/up/select/confirm/cancel callback、`/status`、普通文本/图片/文件、revoke/reaction；`/workspace` 命令族、`/list`、`/use`、`/useall`、`/new`、`/detach`，以及 `/menu` / bare config / 其它 competing Feishu card flow 当前都会被挡住并提示先确认或取消 picker。confirm / cancel 会先清 gate，再把结果交给 consumer 或默认 notice；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate；若 picker 已过期，则会在下一次 action 入口自动清 gate |
+| `G5 TargetPickerProcessing` | 只允许当前 Git/Worktree owner-card 自己的 `target_picker_cancel`、`/status`、reaction/recall；普通文本/图片/文件、`/workspace` 命令族、`/list`、`/use`、`/useall`、`/new`、`/detach`、bare config 与其它 competing Feishu card flow 当前都会被挡住，并按当前 pending kind 提示“正在导入 Git 工作区”或“正在创建 Worktree 工作区”；非 owner 或 owner 已知但 actor identity 缺失时只回拒绝 notice，不清当前 gate。注意：这里阻断的是 competing user action，不是同一 owner-flow 自己的内部 continuation；只要 continuation 明确保留当前 target picker owner，clone/worktree 成功后的 attach workspace / prepare new thread 仍允许继续推进，并把结果收回同一张卡。Git clone / worktree create / prepare 完成、失败、取消或 flow 失效后会清 gate；cancel 判断 matching pending headless 时同样使用 `ResolveHeadlessResumeWorkspaceKey(pending.WorkspaceKey, pending.ThreadCWD)`，避免 workspaceKey 旧值导致同一 pending 无法被 kill/consume |
+| `G9 UpgradeOwnerFlowRunning` | daemon 侧 active upgrade owner-flow 处于 `running` / `cancelling` / `restarting` 时，只允许 `/status`、`/upgrade`、`/debug`、reaction/recall 与同一张升级卡的 `upgrade_owner_flow(confirm/cancel)`；普通文本/图片/文件、`/list`、`/use`、`/useall`、`/new`、`/detach`、bare config 与其它 competing card flow 当前都会在 `handleAction(...)` 顶层被挡住，并提示“当前正在准备升级”；helper 启动前若用户取消，会先切到 cancelling，再封成 terminal `升级已取消`；helper 即将切换前会把 owner card 封成 `正在重启`，随后等待 daemon 生命周期切换自然结束 |
 | `G6 AbandoningGate / E6 Abandoning` | `Abandoning` 已在执行 overlay 中持有真实状态；对外门禁与 `G6` 一致：只允许 `/status`、`/autocontinue`；再次 `/detach` 只回 `detach_pending`；`/mode` 与其余动作统一拒绝。该 gate 当前只会在“已有真实 started turn 或其它 live work 仍需收尾”时进入；若只是 pre-start dispatching 残留，则 `/detach` 会直接失败 active item 并完成 detach，不再经过 `G6` |
-| `G7 VSCodeCompatibilityBlocked` | 只影响 daemon 的 detached-vscode 恢复路径：exact-instance auto-resume 与普通 open-vscode prompt 会被抑制，改发必要的修复/失败反馈；legacy `editor_settings` 若能安全静默迁到 `managed_shim`，则不会长时间停在这条 gate。surface 侧 `/list`、`/mode`、`/status` 等动作仍按 route matrix 正常处理。若提示由 stamped `/mode vscode` 当前卡同步触发，则优先承接到当前卡；后台恢复路径仍走独立 runtime 提示。异步兼容性检测 goroutine 只允许更新 compatibility cache 和 follow-up 标记；实际 prompt/recovery 必须等下一次 daemon 串行入口通过统一 surface recovery pipeline 消费该标记，避免绕过 orchestrator service 的串行状态边界 |
 | `G12 BotCapabilitySettingsInvalid` | 仅当 canonical map 中已有 record 但 record 无法规范化，或 storage key 与 record gateway 不一致时进入；absent record 不属于该 gate。effective capability read 不回退 surface raw 值，普通 action、plan proposal、Claude snapshot restore、queued prompt 与 AutoContinue dispatch 均停止并返回 `bot_capability_settings_invalid`；已有 queued/AutoContinue 状态保留，不会被错误推进，重复 dispatch notice 按分钟冷却。`/stop`、`/detach` 与 `/workspace detach` 仍允许释放执行与 route 资源。正常 store materialize / private configuration transaction 会拒绝非法 record，修复状态文件并重启后退出该 gate |
 
 Claude `PendingHeadless(Purpose=prompt_dispatch_restart)` 额外规则：
@@ -1858,8 +1659,8 @@ retained-offline overlay 额外规则：
 | `show_workspace_threads` | `ActionShowWorkspaceThreads` | headless 主链下以指定 workspace 为默认项重新打开 `/workspace list` 切换卡（兼容旧 recoverable-workspace 入口） |
 | `attach_instance` | `ActionAttachInstance` | VS Code instance attach；headless 收到旧卡回调时拒绝并要求重新打开 `/list` |
 | `use_thread` | `ActionUseThread` | 直达 thread 切换 |
-| `show_threads` | `ActionShowThreads` | headless 主链下重新打开 `/workspace list` 切换卡；`vscode` 下仍是当前实例最近会话视图；两条路径当前都会默认排除 `source=review` 的 detached review thread |
-| `show_all_threads` | `ActionShowAllThreads` | headless 主链下重新打开 `/workspace list` 切换卡；`vscode` 下仍是当前实例全部会话视图；两条路径当前都会默认排除 `source=review` 的 detached review thread |
+| `show_threads` | `ActionShowThreads` | headless 主链下重新打开 `/workspace list` 切换卡；选择器当前都会默认排除 `source=review` 的 detached review thread |
+| `show_all_threads` | `ActionShowAllThreads` | headless 主链下重新打开 `/workspace list` 切换卡；选择器当前都会默认排除 `source=review` 的 detached review thread |
 | `show_all_thread_workspaces` | `ActionShowAllThreadWorkspaces` | headless 主链下重新打开 `/workspace list` 切换卡（兼容旧 grouped 总览展开动作） |
 | `show_recent_thread_workspaces` | `ActionShowRecentThreadWorkspaces` | headless 主链下重新打开 `/workspace list` 切换卡（兼容旧 grouped 总览返回动作） |
 | `history_page` | `ActionHistoryPage` | `/history` 列表页翻页；会先同步把当前卡切到 loading，再异步重查当前 thread history |
@@ -1876,8 +1677,6 @@ retained-offline overlay 额外规则：
 | `prompt_suggestion_submit` | `ActionSubmitPromptSuggestion` | final reply card 底部 Next Prompt Suggestion 两段式交互与提交；`option_id=send/edit/submit_edit/cancel` 分别触发直接发送、原位切到 `multiline_text` 多行编辑表单、提交编辑内容或退回可读预览态 |
 | `kick_thread_confirm` | `ActionConfirmKickThread` | 强踢前再次校验实时状态 |
 | `kick_thread_cancel` | `ActionCancelKickThread` | 仅回 notice |
-| `/vscode-migrate` | `ActionVSCodeMigrateCommand` | 打开 VS Code 迁移 page root；仅在 `vscode` 的 slash help 中展示，headless 主链下不进入 help/menu，直接输入则返回“仅 VS Code 模式可用”页 |
-| `vscode_migrate_owner_flow` | `ActionVSCodeMigrate` | VS Code 迁移 page 的 owner-flow callback；点击后走本机 managed-shim 迁移链路，并把结果继续收口在同一张 guidance card 上 |
 
 文本命令直接映射：
 
@@ -1901,7 +1700,7 @@ retained-offline overlay 额外规则：
 3. `/mode codex`
 4. `/mode claude`
 5. `/mode opencode`
-6. `/mode vscode`
+6. `/mode antigravity`、`/mode deepseek`
 
 这些字面值都映射到 `ActionModeCommand`，由服务端在当前 surface 上解释并决定是否执行切换。
 
@@ -1913,14 +1712,6 @@ retained-offline overlay 额外规则：
 4. `/plan clear`
 
 四者都映射到 `ActionPlanCommand`，由服务端在当前 surface 上解释；合法 Feishu 私聊会字段级更新 gateway/bot record 的 `PlanMode` / 显式 plan override 并刷新同 gateway 投影，非 canonical surface 才使用本地 owner。真正的提案 handoff 卡按钮单独走 `ActionPlanProposalDecision`，并通过 lifecycle transaction 更新已有 record。
-
-同时，文本命令里新增：
-
-1. `/bendtomywill`
-2. `/bendtomywill rollback`
-3. `/bendtomywill rollback <patch_id>`
-
-三者当前都会先映射到 `ActionTurnPatchCommand`，再由 daemon 按参数二次解析成“打开 patch 卡”或“回滚最近一次修补”；成功页上的回滚按钮则单独走 `ActionTurnPatchRollback`。
 
 补充说明：
 
@@ -1943,7 +1734,7 @@ retained-offline overlay 额外规则：
 
 ## 8. 当前死状态审计结论
 
-这轮按当前实现重新审计后，以下几类 bug-grade 半死状态已经收口：
+以下为历史审计记录。已退役的 VS Code 模式、跟随和迁移入口仅记录当时行为，现行合同见 4.1.3。
 
 1. **instance 半 attach**：已修复。第二个 surface attach 同一 instance 会直接失败。
 2. **数字文本误切换 thread**：已修复。数字文本现在是普通消息。
@@ -1951,7 +1742,7 @@ retained-offline overlay 额外规则：
 4. **staged attachment 跟着 route change 串 thread**：已修复。route change 或 clear 会显式丢弃 staged image / staged file 并告知用户。
 5. **`PausedForLocal` 永久卡住**：已修复。现在有 watchdog。
 6. **`Abandoning` 永久锁死**：已修复。现在有 watchdog。
-7. **`/follow` 切模式但 thread 不变时 UI 不知道 route mode 已变**：已修复。现在会补发 route-mode selection 投影。
+7. 旧跟随回调只返回退役提示，选中线程保持不变。
 8. **`/new` 的空 thread 归属靠 `ActiveThreadID` 猜**：已修复。现在改成显式 `remote_surface + SurfaceSessionID` 相关性。
 9. **`R5 NewThreadReady` 在 queued draft 时没有出口**：已修复。现在 `/use`、`/follow`、`/detach`、`/stop`、重复 `/new` 都有明确语义。
 10. **detach 期间最后一条 final / thread notice 会被完全吞掉**：已修复。当前会保留单条 thread 级 replay，并在后续 idle 的 `/attach` 或 `/use` 时一次性补发。

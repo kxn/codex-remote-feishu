@@ -468,3 +468,20 @@ func TestVSCodeFollowWaitingTextGuidesVSCodeOrUse(t *testing.T) {
 		t.Fatalf("expected retired /follow not to mutate unbound state, got %#v", surface)
 	}
 }
+
+func TestAttachRejectsUnavailableManagedInstance(t *testing.T) {
+	now := time.Now()
+	svc := newServiceForTest(&now)
+	svc.UpsertInstance(&state.InstanceRecord{InstanceID: "stopping", Managed: true, WorkspaceKey: "/workspace"})
+	events := svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "s", ChatID: "c", ActorUserID: "u", InstanceID: "stopping"})
+	surface := svc.root.Surfaces["s"]
+	if surface == nil || surface.AttachedInstanceID != "" || surface.ClaimedWorkspaceKey != "" {
+		t.Fatalf("claimed unavailable instance: %+v", surface)
+	}
+	for _, event := range events {
+		if event.Notice != nil && event.Notice.Code == "instance_offline" {
+			return
+		}
+	}
+	t.Fatalf("missing rejection: %+v", events)
+}

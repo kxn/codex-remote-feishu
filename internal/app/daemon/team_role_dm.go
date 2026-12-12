@@ -515,14 +515,14 @@ func (c *RoleDMController) HasActiveRunsForBackend(backend agentproto.Backend) b
 	if c == nil {
 		return false
 	}
-	target := normalizeTeamBackend(backend)
+	target := normalizeDaemonBackend(backend)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, q := range c.chats {
 		if q == nil || q.active == nil || team.NormalizeNodeID(q.active.nodeID) != team.LocalNodeID {
 			continue
 		}
-		if normalizeTeamBackend(q.active.backend) == target {
+		if normalizeDaemonBackend(q.active.backend) == target {
 			return true
 		}
 	}

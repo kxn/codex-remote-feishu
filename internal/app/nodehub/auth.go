@@ -67,16 +67,6 @@ func HashNodeSecret(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ConstantTimeSecretMatch(secret, expectedHash string) bool {
-	secret = strings.TrimSpace(secret)
-	expectedHash = strings.ToLower(strings.TrimSpace(expectedHash))
-	if secret == "" || expectedHash == "" {
-		return false
-	}
-	actual := HashNodeSecret(secret)
-	return subtle.ConstantTimeCompare([]byte(actual), []byte(expectedHash)) == 1
-}
-
 func GenerateRandomHexToken(byteLen int) (string, error) {
 	if byteLen <= 0 {
 		byteLen = 32

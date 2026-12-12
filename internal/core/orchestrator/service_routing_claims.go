@@ -66,11 +66,6 @@ func (s *Service) surfaceIsHeadless(surface *state.SurfaceConsoleRecord) bool {
 	return state.IsHeadlessProductMode(s.normalizeSurfaceProductMode(surface))
 }
 
-func (s *Service) surfaceIsVSCode(surface *state.SurfaceConsoleRecord) bool {
-	_ = surface
-	return false
-}
-
 func (s *Service) surfaceCurrentWorkspaceKey(surface *state.SurfaceConsoleRecord) string {
 	if surface == nil || !s.surfaceUsesWorkspaceClaims(surface) {
 		return ""

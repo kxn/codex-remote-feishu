@@ -19,16 +19,8 @@ const (
 	snapshotStatusPreviewLimit = 24
 )
 
-func projectSnapshotElements(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary) []map[string]any {
-	return projectSnapshotElementsAt(snapshot, daemonBinary, currentDirectory, worktree, time.Now().UTC())
-}
-
 func projectSnapshotElementsAt(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary, now time.Time) []map[string]any {
 	return cardkit.AppendTextSections(nil, snapshotSectionsAt(snapshot, daemonBinary, currentDirectory, worktree, now))
-}
-
-func snapshotSections(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary) []control.FeishuCardTextSection {
-	return snapshotSectionsAt(snapshot, daemonBinary, currentDirectory, worktree, time.Now().UTC())
 }
 
 func snapshotSectionsAt(snapshot control.Snapshot, daemonBinary, currentDirectory string, worktree *gitWorktreeSummary, now time.Time) []control.FeishuCardTextSection {

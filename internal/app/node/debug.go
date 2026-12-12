@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 )
 
@@ -126,13 +125,6 @@ func ExportRunBundle(ctx context.Context, cfg NodeConfig, runMgr *RunManager, ag
 		SizeBytes: uploaded.SizeBytes,
 		Filename:  filename,
 	}, nil
-}
-
-// ExportRunBundleWithLocalExchange exports an Edge-shaped snapshot to a local store.
-// Hub callers supply their own registered process and log evidence instead.
-func ExportRunBundleWithLocalExchange(ctx context.Context, cfg NodeConfig, agentVersion, runID string, store *exchange.LocalCASStore) (*team.ExchangeUploadRef, error) {
-	cfg = cfg.Normalized("")
-	return ExportDiagnosticBundleWithLocalExchange(ctx, cfg, collectNodeBundleSnapshot(ctx, cfg, nil, agentVersion, runID), store)
 }
 
 func collectNodeBundleSnapshot(ctx context.Context, cfg NodeConfig, runMgr *RunManager, agentVersion, runID string) DiagnosticBundleSnapshot {

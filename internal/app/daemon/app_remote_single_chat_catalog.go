@@ -14,6 +14,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 )
 
@@ -210,6 +211,24 @@ type daemonNodeCatalogProvider struct {
 	app *App
 }
 
+func hubProviderCapabilities(mp config.ModelProviderConfig) orchestrator.HubProviderCapabilities {
+	return orchestrator.HubProviderCapabilities{
+		ID:                mp.ID,
+		Protocol:          mp.Protocol,
+		HasAPIKey:         strings.TrimSpace(mp.APIKey) != "",
+		SupportedBackends: config.ModelProviderSupportedBackends(mp.Protocol),
+	}
+}
+
+func (p daemonNodeCatalogProvider) HubProvider(id string) orchestrator.HubProviderCapabilities {
+	loaded, err := p.app.loadAdminConfig()
+	if err != nil {
+		return orchestrator.HubProviderCapabilities{}
+	}
+	mp, _ := config.FindModelProvider(loaded.Config.ModelProviders, id)
+	return hubProviderCapabilities(mp)
+}
+
 func (p daemonNodeCatalogProvider) ListNodes() []orchestrator.NodeOptionInfo {
 	if p.app == nil {
 		return nil
@@ -277,20 +296,7 @@ func (a *App) localNodeOptionInfo() orchestrator.NodeOptionInfo {
 			info.DefaultWorkspaceRoot = strings.TrimSpace(cached.DefaultWorkspaceRoot)
 		}
 		info.Backends = append([]string(nil), cached.Backends...)
-		if len(cached.BackendsDetail) > 0 {
-			info.BackendsDetail = make(map[string]orchestrator.NodeBackendInfo, len(cached.BackendsDetail))
-			for _, item := range cached.BackendsDetail {
-				b := strings.ToLower(strings.TrimSpace(item.Backend))
-				if b == "" {
-					continue
-				}
-				info.BackendsDetail[b] = orchestrator.NodeBackendInfo{
-					Installed: item.Installed,
-					Version:   strings.TrimSpace(item.Version),
-					Reason:    strings.TrimSpace(item.Reason),
-				}
-			}
-		}
+		info.BackendsDetail = nodeBackendOptions(cached.BackendsDetail)
 	}
 	return info
 }
@@ -306,36 +312,66 @@ func (a *App) remoteNodeOptionInfoFromRecord(
 	if nh != nil {
 		online = nh.Registry().IsOnline(nid)
 	}
-	compat, compatReason := computeNodeCompatibility(rec, hubVersion, hubFP, nodehub.ProtocolVersion)
-	detailSlice := decodeNodeBackendsDetail(rec)
-	var detailMap map[string]orchestrator.NodeBackendInfo
+	compat, compatReason := nodeCompatibilityView(rec, hubVersion, hubFP)
+	info := nodeCapabilitiesFromRecord(rec)
+	info.Online = online
+	info.CompatibilityStatus = string(compat)
+	info.CompatibilityReason = compatReason
+	return info
+}
+
+func nodeBackendOptions(detail []team.NodeBackendCapability) map[string]orchestrator.NodeBackendInfo {
+	options := make(map[string]orchestrator.NodeBackendInfo, len(detail))
+	for _, item := range detail {
+		if backend := strings.ToLower(strings.TrimSpace(item.Backend)); backend != "" {
+			options[backend] = orchestrator.NodeBackendInfo{Installed: item.Installed, Version: strings.TrimSpace(item.Version), Reason: strings.TrimSpace(item.Reason)}
+		}
+	}
+	return options
+}
+
+func nodeCapabilitiesFromRecord(rec team.NodeRecord) orchestrator.NodeOptionInfo {
+	detail := decodeNodeBackendsDetail(rec)
 	var backends []string
-	if len(detailSlice) > 0 {
-		detailMap = make(map[string]orchestrator.NodeBackendInfo, len(detailSlice))
-		for _, item := range detailSlice {
-			b := strings.ToLower(strings.TrimSpace(item.Backend))
-			if b == "" {
-				continue
-			}
-			detailMap[b] = orchestrator.NodeBackendInfo{
-				Installed: item.Installed,
-				Version:   strings.TrimSpace(item.Version),
-				Reason:    strings.TrimSpace(item.Reason),
-			}
-			if item.Installed {
-				backends = append(backends, b)
-			}
+	for _, item := range detail {
+		if item.Installed {
+			backends = append(backends, strings.ToLower(strings.TrimSpace(item.Backend)))
 		}
 	}
 	return orchestrator.NodeOptionInfo{
-		ID:                   nid,
+		ID:                   team.NormalizeNodeID(rec.ID),
 		DisplayName:          strings.TrimSpace(rec.DisplayName),
 		OS:                   strings.TrimSpace(rec.OS),
-		Online:               online,
 		DefaultWorkspaceRoot: strings.TrimSpace(rec.DefaultWorkspaceRoot),
 		Backends:             backends,
-		BackendsDetail:       detailMap,
-		CompatibilityStatus:  string(compat),
-		CompatibilityReason:  compatReason,
+		BackendsDetail:       nodeBackendOptions(detail),
+		LocalProfiles:        nodeLocalProfiles(rec),
 	}
+}
+
+// Older agents may report names only. When details are available for a backend,
+// they are authoritative, including explicitly unavailable profiles.
+func nodeLocalProfiles(rec team.NodeRecord) map[string]map[string]bool {
+	names, detail := decodeNodeLocalProfilesDetail(rec)
+	if len(names) == 0 && len(detail) == 0 {
+		return nil
+	}
+	profiles := make(map[string]map[string]bool)
+	for b, list := range names {
+		profiles[b] = make(map[string]bool)
+		for _, name := range list {
+			profiles[b][strings.TrimSpace(name)] = true
+		}
+	}
+	for b, list := range detail {
+		profiles[b] = make(map[string]bool)
+		for _, entry := range list {
+			for _, label := range []string{entry.ID, entry.Name} {
+				if k := strings.TrimSpace(label); k != "" {
+					profiles[b][k] = entry.Available
+				}
+			}
+		}
+	}
+	return profiles
 }

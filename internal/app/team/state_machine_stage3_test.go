@@ -326,7 +326,6 @@ func TestStage3_OutboxSingleClaimLinksStaleSkipAndStatusRollover(t *testing.T) {
 }
 
 func TestStage3_AddressingDedupFreshnessTypingAndStandingRefresh(t *testing.T) {
-	ctx := context.Background()
 	ctx, store, coord, gw, proj, leader, dev, _ := setupStage1TestEnv(t)
 
 	// 1. #group:<shortId> resolves to TargetThread instead of being hijacked by strings.HasPrefix("#").
@@ -454,17 +453,18 @@ func TestStage3_AddressingDedupFreshnessTypingAndStandingRefresh(t *testing.T) {
 		t.Fatalf("expected AddReaction + RemoveReaction on MarkTyping/ClearTyping race, got %d ops (last=%s)", opsLen, lastOpKind)
 	}
 
-	// 6. ShouldRefreshStandingPrompt does not commit hash until CommitStandingPromptHash.
+	// A failed dispatch must not commit the new digest before the next retry.
 	th := t.TempDir()
-	CommitStandingPromptHash(th, "s1", "h1", time.Now().UTC())
-	if !ShouldRefreshStandingPrompt(th, "s1", "h2") {
-		t.Fatal("expected ShouldRefreshStandingPrompt=true for h1->h2")
+	before := StandingPromptDigest{FullHash: "h1", CoreHash: "core", RosterHash: "old"}
+	after := StandingPromptDigest{FullHash: "h2", CoreHash: "core", RosterHash: "new", RosterSection: "new roster"}
+	CommitStandingPromptDigest(th, "s1", before, time.Now().UTC())
+	for attempt := range 2 {
+		if delta, changed := ComputeStandingRefreshDelta(th, "s1", after); !changed || delta != after.RosterSection {
+			t.Fatalf("attempt %d: expected uncommitted roster change, got delta=%q changed=%v", attempt, delta, changed)
+		}
 	}
-	if !ShouldRefreshStandingPrompt(th, "s1", "h2") {
-		t.Fatal("expected ShouldRefreshStandingPrompt not to commit before CommitStandingPromptHash")
-	}
-	CommitStandingPromptHash(th, "s1", "h2", time.Now().UTC())
-	if ShouldRefreshStandingPrompt(th, "s1", "h2") {
-		t.Fatal("expected ShouldRefreshStandingPrompt=false after CommitStandingPromptHash")
+	CommitStandingPromptDigest(th, "s1", after, time.Now().UTC())
+	if _, changed := ComputeStandingRefreshDelta(th, "s1", after); changed {
+		t.Fatal("committed digest still needs refresh")
 	}
 }

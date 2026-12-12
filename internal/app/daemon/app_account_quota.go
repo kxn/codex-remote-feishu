@@ -65,13 +65,6 @@ func snapshotQuotaTarget(snapshot *control.Snapshot) backendquota.Target {
 	if snapshot == nil {
 		return backendquota.Target{}
 	}
-	if state.IsVSCodeProductMode(state.ProductMode(snapshot.ProductMode)) {
-		return backendquota.Target{
-			Backend:    agentproto.BackendCodex,
-			ProfileID:  state.NativeCodexProfileID,
-			InstanceID: strings.TrimSpace(snapshot.Attachment.InstanceID),
-		}
-	}
 	backend, ok := agentproto.ParseBackend(snapshot.Backend)
 	if !ok {
 		return backendquota.Target{}

@@ -29,10 +29,6 @@ func permissionOptionStyle(option permissionOption) string {
 	return "primary"
 }
 
-func resolvePermissionOptionID(response map[string]any) string {
-	return resolvePermissionOptionIDWithOptions(response, nil)
-}
-
 func resolvePermissionOptionIDWithOptions(response map[string]any, options []permissionOption) string {
 	if id := strings.TrimSpace(xutil.LookupStringFromAny(response["optionId"])); id != "" {
 		return id

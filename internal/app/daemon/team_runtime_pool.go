@@ -14,8 +14,7 @@ import (
 
 var _ team.WarmCarrierController = (*TeamCarrierRuntime)(nil)
 var _ team.WarmTaskCarrierController = (*TeamCarrierRuntime)(nil)
-var _ team.BusySteerController = (*TeamCarrierRuntime)(nil)
-var _ team.TaskAwareSteerController = (*TeamCarrierRuntime)(nil)
+var _ team.RunSteerController = (*TeamCarrierRuntime)(nil)
 
 const maxAssistantTextBufferBytes = 4096
 
@@ -159,6 +158,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.awaitingPrompt = true
 		slot.promptCommandID = ""
 		slot.runID = req.RunID
+		slot.taskID = req.TaskID
 		slot.instanceID = req.InstanceID
 		slot.dmSink = sink
 		slot.turnID = ""
@@ -642,15 +642,10 @@ func (r *TeamCarrierRuntime) observeTokenUsage(connID uint64, instanceID string,
 	}
 }
 
-func (r *TeamCarrierRuntime) SteerActiveTurn(ctx context.Context, projectID, roleID, prompt string) (bool, error) {
-	return r.SteerActiveTurnForTask(ctx, projectID, roleID, "", prompt)
-}
-
-func (r *TeamCarrierRuntime) SteerActiveTurnForTask(_ context.Context, projectID, roleID, taskID, prompt string) (bool, error) {
-	if r == nil || r.app == nil || strings.TrimSpace(prompt) == "" {
+func (r *TeamCarrierRuntime) SteerActiveTurn(_ context.Context, run team.AgentRun, prompt string) (bool, error) {
+	if r == nil || r.app == nil || run.ID == "" || strings.TrimSpace(prompt) == "" {
 		return false, nil
 	}
-	taskID = strings.TrimSpace(taskID)
 	r.mu.Lock()
 	var targetWSID, sessionID, turnID string
 	var compacting bool
@@ -659,10 +654,7 @@ func (r *TeamCarrierRuntime) SteerActiveTurnForTask(_ context.Context, projectID
 		if slot == nil || slot.finished || slot.stopping || slot.idle {
 			continue
 		}
-		if slot.projectID != projectID || slot.roleID != roleID {
-			continue
-		}
-		if taskID != "" && strings.TrimSpace(slot.taskID) != taskID {
+		if slot.runID != run.ID || slot.projectID != run.ProjectID || slot.roleID != run.RoleID || slot.taskID != run.TaskID {
 			continue
 		}
 		if !team.SupportsLiveTurnSteer(slot.backend) {
@@ -695,9 +687,9 @@ func (r *TeamCarrierRuntime) SteerActiveTurnForTask(_ context.Context, projectID
 		IssuedAt:  time.Now().UTC(),
 		Kind:      agentproto.CommandTurnSteer,
 		Origin: agentproto.Origin{
-			Surface: "team:" + strings.TrimSpace(projectID),
-			UserID:  roleID,
-			ChatID:  projectID,
+			Surface: "team:" + strings.TrimSpace(run.ProjectID),
+			UserID:  run.RoleID,
+			ChatID:  run.ProjectID,
 		},
 		Target: agentproto.Target{
 			ThreadID: strings.TrimSpace(sessionID),

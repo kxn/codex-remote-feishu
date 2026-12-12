@@ -350,18 +350,12 @@ func wakeTargetSubscribersAndMentions(ctx context.Context, coord *Coordinator, p
 		if err != nil || mem.Status != MemberActive {
 			continue
 		}
-		inboxTaskID := ""
+		inboxTaskID, canSteer := resolveMessageDelivery(ctx, coord.store, project.ID, rid, ref.TaskID)
 		content := FormatMessageEnvelope(msg)
-		if ref.Kind == TargetWorkroom && ref.TaskID != "" {
-			if rid == taskOwnerID {
-				inboxTaskID = ref.TaskID
-			} else if taskNumber > 0 {
-				content = fmt.Sprintf("[任务工作间 #%d 协查通知（非当前负责人，请先只读查看并答复，勿直接抢占任务代码）]\n%s", taskNumber, content)
-			}
-		} else {
-			inboxTaskID = resolveInboxTaskBinding(ctx, coord.store, project.ID, rid, ref.TaskID)
+		if ref.Kind == TargetWorkroom && rid != taskOwnerID && taskNumber > 0 {
+			content = fmt.Sprintf("[任务工作间 #%d 协查通知（非当前负责人，请先只读查看并答复，勿直接抢占任务代码）]\n%s", taskNumber, content)
 		}
-		if coord.ScheduleAgentSteer(ctx, project.ID, rid, inboxTaskID, ref.Canonical, senderLabel) {
+		if canSteer && coord.scheduleAgentSteer(rid, inboxTaskID, msg, senderLabel) {
 			continue
 		}
 		_, inserted, _ := coord.store.EnqueueInbox(ctx, InboxMessage{
@@ -403,7 +397,6 @@ func handleInboxCheck(w http.ResponseWriter, r *http.Request, coord *Coordinator
 			return
 		}
 	}
-	coord.RecordSteerConsumed(caller.Project.ID, caller.Role.ID, caller.Auth.TaskID, "")
 	writeJSONOK(w, map[string]any{
 		"ok":      true,
 		"view":    view,
@@ -430,7 +423,7 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 	var afterSeq, aroundSeq int64
 	if unreadOnly {
 		if cursor, cErr := coord.store.GetReadCursor(r.Context(), caller.Project.ID, caller.Role.ID, ref.Canonical); cErr == nil {
-			afterSeq = cursor.LastReadSeq
+			afterSeq = coord.unreadAfterSeq(caller.Auth.RunID, ref.Canonical, cursor.LastReadSeq)
 		}
 	}
 	if around := strings.TrimSpace(q.Get("around")); around != "" {
@@ -463,8 +456,8 @@ func handleMsgRead(w http.ResponseWriter, r *http.Request, coord *Coordinator, c
 		last := msgs[len(envelopes)-1]
 		coord.ledger.RecordSeenForScope(caller.Project.ID, caller.Role.ID, callerLedgerScopeTaskID(caller), ref.Canonical, last.Seq)
 		_ = coord.store.AdvanceReadCursor(r.Context(), caller.Project.ID, caller.Role.ID, ref.Canonical, last.Seq, last.ShortID)
+		coord.recordSteerRead(caller.Auth.RunID, ref.Canonical, msgs[:len(envelopes)])
 	}
-	coord.RecordSteerConsumed(caller.Project.ID, caller.Role.ID, caller.Auth.TaskID, ref.Canonical)
 	resp := map[string]any{
 		"ok":        true,
 		"target":    ref.Canonical,

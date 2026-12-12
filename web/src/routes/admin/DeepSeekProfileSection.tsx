@@ -395,7 +395,6 @@ export function DeepSeekProfileSection(props: DeepSeekProfileSectionProps) {
 
       <ConfigSectionShell
         sectionTitle="DeepSeek Harness"
-        sectionDescription="管理 DeepSeek Harness API 配置"
         emptyLoadErrorTitle="当前还不能读取 DeepSeek 配置"
         loadError={loadError}
         onReload={onReload}

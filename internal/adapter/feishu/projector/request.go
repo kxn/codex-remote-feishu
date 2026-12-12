@@ -337,13 +337,9 @@ func requestPromptFormElement(prompt control.FeishuRequestView, daemonLifecycleI
 	if value := strings.TrimSpace(question.DefaultValue); value != "" {
 		input["default_value"] = value
 	}
-	submit := cardFormSubmitButtonElement("提交", stampActionValue(map[string]any{
-		frontstagecontract.CardActionPayloadKeyKind:            cardActionKindSubmitRequestForm,
-		frontstagecontract.CardActionPayloadKeyRequestID:       prompt.RequestID,
-		frontstagecontract.CardActionPayloadKeyRequestType:     strings.TrimSpace(prompt.RequestType),
-		frontstagecontract.CardActionPayloadKeyFieldName:       name,
-		frontstagecontract.CardActionPayloadKeyRequestRevision: prompt.RequestRevision,
-	}, daemonLifecycleID))
+	submit := cardFormSubmitButtonElement("提交", stampActionValue(frontstagecontract.ActionPayloadSubmitRequestForm(
+		prompt.RequestID, prompt.RequestType, name, prompt.RequestRevision,
+	), daemonLifecycleID))
 	if len(submit) == 0 {
 		return nil
 	}
@@ -383,12 +379,9 @@ func requestPromptStructuredFormElement(prompt control.FeishuRequestView, daemon
 			elements = append(elements, element)
 		}
 	}
-	submit := cardFormActionButtonElement(xutil.FirstNonEmpty(strings.TrimSpace(prompt.StructuredForm.SubmitLabel), "提交"), "primary", stampActionValue(map[string]any{
-		frontstagecontract.CardActionPayloadKeyKind:            cardActionKindSubmitRequestForm,
-		frontstagecontract.CardActionPayloadKeyRequestID:       prompt.RequestID,
-		frontstagecontract.CardActionPayloadKeyRequestType:     strings.TrimSpace(prompt.RequestType),
-		frontstagecontract.CardActionPayloadKeyRequestRevision: prompt.RequestRevision,
-	}, daemonLifecycleID), false, "fill")
+	submit := cardFormActionButtonElement(xutil.FirstNonEmpty(strings.TrimSpace(prompt.StructuredForm.SubmitLabel), "提交"), "primary", stampActionValue(frontstagecontract.ActionPayloadSubmitRequestForm(
+		prompt.RequestID, prompt.RequestType, "", prompt.RequestRevision,
+	), daemonLifecycleID), false, "fill")
 	if len(submit) != 0 {
 		submit["name"] = "submit_request_structured"
 		elements = append(elements, submit)

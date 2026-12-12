@@ -46,7 +46,7 @@ func TestTeamRuntimeSnakeCaseItemEventsAndUsage(t *testing.T) {
 	m1, _, _ := tr.Store.AppendMessage(ctx, team.TeamMessage{
 		ProjectID: proj.ID, Target: "#group", SenderType: "human", SenderID: "u1", Kind: "chat", Body: "seen-before-compaction",
 	})
-	tr.Coordinator.Ledger().RecordSeen(proj.ID, eng.ID, "#group", m1.Seq)
+	tr.Coordinator.Ledger().RecordSeenForScope(proj.ID, eng.ID, "", "#group", m1.Seq)
 
 	run, err := tr.Store.CreateRun(ctx, team.AgentRun{
 		ID: "run-sc-1", ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-sc-1", Status: team.RunRunning,
@@ -90,7 +90,7 @@ func TestTeamRuntimeSnakeCaseItemEventsAndUsage(t *testing.T) {
 	if pct := tr.Coordinator.Guards().ContextUtilization(proj.ID, eng.ID); pct != 48 {
 		t.Fatalf("expected ContextUtilization=48%%, got %d", pct)
 	}
-	if seen := tr.Coordinator.Ledger().GetSeen(proj.ID, eng.ID, "#group"); seen != 0 {
+	if seen := tr.Coordinator.Ledger().GetSeenForScope(proj.ID, eng.ID, "", "#group"); seen != 0 {
 		t.Fatalf("expected context_compaction event to ResetSession baseline to 0, got %d", seen)
 	}
 	out := tr.Coordinator.Guards().FinishRun(run.ID, team.RunDone, time.Now().UTC())
@@ -176,23 +176,26 @@ func TestTeamRuntimeSteerActiveTurnBackends(t *testing.T) {
 	connectSlot("team-steer-claude", "proj-steer", "r-claude", agentproto.BackendClaude, "th-claude", "turn-claude")
 	connectSlot("team-steer-opencode", "proj-steer", "r-opencode", agentproto.BackendOpenCode, "th-oc", "turn-oc")
 
-	okCodex, err := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-codex", "codex steer msg")
+	if ok, err := tr.Carrier.SteerActiveTurn(ctx, team.AgentRun{ID: "old-run", ProjectID: "proj-steer", RoleID: "r-codex"}, "obsolete steer"); err != nil || ok {
+		t.Fatalf("stale run reused active slot: ok=%v err=%v", ok, err)
+	}
+	okCodex, err := tr.Carrier.SteerActiveTurn(ctx, team.AgentRun{ID: "run-r-codex", ProjectID: "proj-steer", RoleID: "r-codex"}, "codex steer msg")
 	if err != nil || !okCodex {
 		t.Fatalf("expected Codex steer to succeed, got ok=%v err=%v", okCodex, err)
 	}
-	okClaude, err := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-claude", "claude steer msg")
+	okClaude, err := tr.Carrier.SteerActiveTurn(ctx, team.AgentRun{ID: "run-r-claude", ProjectID: "proj-steer", RoleID: "r-claude"}, "claude steer msg")
 	if err != nil || !okClaude {
 		t.Fatalf("expected Claude steer to succeed, got ok=%v err=%v", okClaude, err)
 	}
-	okOC, sErr := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-opencode", "opencode steer msg")
+	okOC, sErr := tr.Carrier.SteerActiveTurn(ctx, team.AgentRun{ID: "run-r-opencode", ProjectID: "proj-steer", RoleID: "r-opencode"}, "opencode steer msg")
 	if sErr != nil || okOC {
 		t.Fatalf("expected OpenCode steer to return (false, nil), got ok=%v err=%v", okOC, sErr)
 	}
 
-	// Multiple concurrent active slots for the same role -> SteerActiveTurn safely returns false so inbox routes by taskID.
+	// A duplicate run ID must never be routed to an arbitrary slot.
 	connectSlot("team-steer-pool-1", "proj-steer", "r-pool", agentproto.BackendCodex, "th-pool-1", "turn-pool-1")
 	connectSlot("team-steer-pool-2", "proj-steer", "r-pool", agentproto.BackendCodex, "th-pool-2", "turn-pool-2")
-	if okMulti, mErr := tr.Carrier.SteerActiveTurn(ctx, "proj-steer", "r-pool", "ambiguous steer"); mErr != nil || okMulti {
+	if okMulti, mErr := tr.Carrier.SteerActiveTurn(ctx, team.AgentRun{ID: "run-r-pool", ProjectID: "proj-steer", RoleID: "r-pool"}, "ambiguous steer"); mErr != nil || okMulti {
 		t.Fatalf("expected multi-slot SteerActiveTurn to return (false, nil), got ok=%v err=%v", okMulti, mErr)
 	}
 	// Task-isolated warm pool slots keep separate keys and are both reclaimed cleanly by ReleaseWarmRole.

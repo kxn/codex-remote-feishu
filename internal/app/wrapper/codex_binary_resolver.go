@@ -22,16 +22,6 @@ func resolveNormalCodexBinary(configPath, configured string) (string, error) {
 	return resolved.Path, nil
 }
 
-// ResolveNormalCodexBinaryPreview returns the same effective binary selection
-// that the wrapper would use at runtime, but without rewriting config.
-func ResolveNormalCodexBinaryPreview(configured string) (string, error) {
-	resolved, err := resolveNormalCodexBinaryWithOptions("", configured, os.Environ(), false)
-	if err != nil {
-		return "", err
-	}
-	return resolved.Path, nil
-}
-
 // ResolveNormalCodexBinaryPreviewWithEnv resolves the effective Codex binary and
 // its source metadata against the supplied environment without rewriting config.
 func ResolveNormalCodexBinaryPreviewWithEnv(env []string, configured string) (config.ResolvedBackendBinary, error) {

@@ -39,10 +39,6 @@ func (t *Translator) observeCapabilityState(method string, message map[string]an
 	}}}
 }
 
-func extractCapabilityStateUpdate(method string, message map[string]any) *agentproto.CapabilityStateUpdate {
-	return extractCapabilityStateUpdateWithAccount(method, message, nil, time.Now().UTC())
-}
-
 func extractCapabilityStateUpdateWithAccount(method string, message map[string]any, account *agentproto.AccountState, observedAt time.Time) *agentproto.CapabilityStateUpdate {
 	params := lookupMap(message, "params")
 	update := &agentproto.CapabilityStateUpdate{

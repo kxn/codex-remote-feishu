@@ -25,12 +25,12 @@ type fakeSteerRuntime struct {
 	steered        []string
 }
 
-func (f *fakeSteerRuntime) SteerActiveTurn(_ context.Context, projectID, roleID, prompt string) (bool, error) {
+func (f *fakeSteerRuntime) SteerActiveTurn(_ context.Context, run AgentRun, prompt string) (bool, error) {
 	if !f.steerSupported {
 		return false, nil
 	}
 	f.muSteer.Lock()
-	f.steered = append(f.steered, projectID+"::"+roleID+"::"+prompt)
+	f.steered = append(f.steered, run.ProjectID+"::"+run.RoleID+"::"+prompt)
 	f.muSteer.Unlock()
 	return true, nil
 }
@@ -158,7 +158,7 @@ func TestR5BornReadSelfSystemLinesAndCompactionBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unseen, _, err := listUnseenForRole(ctx, store, ledger, proj.ID, leader.ID, "#group", false, 0)
+	unseen, _, err := listUnseenForRoleInScope(ctx, store, ledger, proj.ID, leader.ID, "", "#group", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,15 +181,15 @@ func TestR5BornReadSelfSystemLinesAndCompactionBaseline(t *testing.T) {
 	}
 
 	// Mark read up to m3, verify empty, then ResetSession (post-compaction) restores visibility even though DB cursor = m3.Seq!
-	ledger.RecordSeen(proj.ID, leader.ID, "#group", m3.Seq)
+	ledger.RecordSeenForScope(proj.ID, leader.ID, "", "#group", m3.Seq)
 	_ = store.AdvanceReadCursor(ctx, proj.ID, leader.ID, "#group", m3.Seq, m3.ShortID)
-	afterSeen, _, _ := listUnseenForRole(ctx, store, ledger, proj.ID, leader.ID, "#group", false, 0)
+	afterSeen, _, _ := listUnseenForRoleInScope(ctx, store, ledger, proj.ID, leader.ID, "", "#group", false, 0)
 	if len(afterSeen) != 0 {
 		t.Fatalf("expected 0 unseen before compaction reset, got %d", len(afterSeen))
 	}
 
 	ledger.ResetSession(proj.ID, leader.ID)
-	afterCompact, _, _ := listUnseenForRole(ctx, store, ledger, proj.ID, leader.ID, "#group", false, 0)
+	afterCompact, _, _ := listUnseenForRoleInScope(ctx, store, ledger, proj.ID, leader.ID, "", "#group", false, 0)
 	if len(afterCompact) != 2 {
 		t.Fatalf("expected compacted session to re-surface 2 non-self messages despite DB cursor=%d, got %d", m3.Seq, len(afterCompact))
 	}
@@ -432,10 +432,10 @@ func TestR5RFC070ColdCacheRecycleAndStandingPromptRefresh(t *testing.T) {
 	homeDir := ProjectRoleHomeDir(stateDir, proj.ID, eng.ID)
 	rosterA := []RosterMemberInfo{{Role: leader, MemberStatus: MemberActive, ActiveBusy: false}, {Role: eng, MemberStatus: MemberActive, ActiveBusy: false}}
 	rosterBusy := []RosterMemberInfo{{Role: leader, MemberStatus: MemberActive, ActiveBusy: true}, {Role: eng, MemberStatus: MemberActive, ActiveBusy: true}}
-	_, h1 := BuildStableStandingPromptForHash(proj, eng, rosterA, homeDir)
-	_, h2 := BuildStableStandingPromptForHash(proj, eng, rosterBusy, homeDir)
+	h1 := BuildStandingPromptDigest(proj, eng, rosterA, nil, homeDir, "").FullHash
+	h2 := BuildStandingPromptDigest(proj, eng, rosterBusy, nil, homeDir, "").FullHash
 	if h1 != h2 {
-		t.Fatalf("expected BuildStableStandingPromptForHash to ignore ActiveBusy churn")
+		t.Fatalf("expected BuildStandingPromptDigest to ignore ActiveBusy churn")
 	}
 
 	// Add QA role to project roster -> standing prompt hash changes on resumed turn 2!
@@ -471,11 +471,12 @@ func TestR5BusySteerIngress(t *testing.T) {
 	})
 	ingress := NewGroupIngress(coord)
 
-	_, err := store.CreateRun(ctx, AgentRun{ID: "run-active-eng", ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-eng", Status: RunRunning})
+	run, err := store.CreateRun(ctx, AgentRun{ID: "run-active-eng", ProjectID: proj.ID, RoleID: eng.ID, CarrierInstanceID: "inst-eng", Status: RunRunning})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	coord.activeRuns[run.ID] = &activeRunHandle{run: run, backend: agentproto.BackendCodex}
 	ingress.HandleGroupAction(ctx, control.Action{
 		Kind:        control.ActionTextMessage,
 		GatewayID:   "gw-eng",

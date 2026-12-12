@@ -2,9 +2,10 @@ package team
 
 import (
 	"context"
-	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"sync"
 	"time"
+
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
 type activeRunHandle struct {
@@ -32,11 +33,7 @@ type activeRunHandle struct {
 	phase                 string
 	compacting            bool
 	recentActions         []string
-	lastSteerSentAt       time.Time
-	steerConsumedAt       time.Time
-	pendingSteerTarget    string
-	pendingSteerText      string
-	steerRetryCount       int
+	pendingSteers         map[string]*steerDelivery
 	stalledWarn           bool
 	recovering            bool
 	stopped               bool

@@ -12,7 +12,15 @@ import (
 )
 
 type stubNodeCatalogProvider struct {
-	nodes []NodeOptionInfo
+	nodes    []NodeOptionInfo
+	provider HubProviderCapabilities
+}
+
+func (s *stubNodeCatalogProvider) HubProvider(id string) HubProviderCapabilities {
+	if s.provider.ID == id {
+		return s.provider
+	}
+	return HubProviderCapabilities{}
 }
 
 func (s *stubNodeCatalogProvider) ListNodes() []NodeOptionInfo {

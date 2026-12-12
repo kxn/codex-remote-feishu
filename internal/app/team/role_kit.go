@@ -368,12 +368,6 @@ func DeleteRoleKitHomeEntry(roleHome, kind, name string) error {
 	return os.RemoveAll(target)
 }
 
-// FormatRoleKitPromptSection renders the compact Role Kit prompt block describing
-// `$CODEX_REMOTE_ROLE_HOME`, isolation boundaries, and discovered skills/tools.
-func FormatRoleKitPromptSection(roleHomeDir string, forDirectChat bool) string {
-	return FormatRoleKitPromptSectionForNode(roleHomeDir, forDirectChat, false)
-}
-
 // FormatRoleKitPromptSectionForNode scans skills/ and bin/ from Hub's roleHomeDir
 // while substituting symbolic `$CODEX_REMOTE_ROLE_HOME` paths for remote nodes so
 // Hub-local absolute paths never leak onto remote Linux/Windows workers.

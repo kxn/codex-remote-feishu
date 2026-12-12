@@ -17,7 +17,6 @@ func (s *Service) finalizeDetachedSurfaceWithOverlayCleanup(surface *state.Surfa
 		return nil
 	}
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
-	instanceID := surface.AttachedInstanceID
 	events := s.maybeSealPlanProposalForRouteChange(surface, "当前工作目标已断开，当前提案计划已失效。")
 	clearAutoContinueRuntime(surface)
 	s.clearRemoteOwnership(surface)
@@ -37,13 +36,7 @@ func (s *Service) finalizeDetachedSurfaceWithOverlayCleanup(surface *state.Surfa
 	clearSurfaceFinalCards(surface)
 	surface.LastSelection = nil
 	s.clearPendingTextInput(surface)
-	if strings.TrimSpace(instanceID) == "" {
-		return events
-	}
-	if inst := s.root.Instances[instanceID]; inst == nil || !inst.Online {
-		return events
-	}
-	return append(events, s.reevaluateFollowSurfaces(instanceID)...)
+	return events
 }
 
 func (s *Service) finishSurfaceAfterWork(surface *state.SurfaceConsoleRecord) []eventcontract.Event {
@@ -57,29 +50,12 @@ func (s *Service) finishSurfaceAfterWork(surface *state.SurfaceConsoleRecord) []
 		events = append(events, s.releaseManagedHeadlessAfterDetach(surface, instanceID)...)
 		return append(events, notice(surface, "detached", s.detachedText(surface))...)
 	}
-	if surface.RouteMode == state.RouteModeFollowLocal && !s.surfaceHasLiveRemoteWork(surface) {
-		return s.reevaluateFollowSurface(surface)
-	}
+
 	return nil
 }
 
 func (s *Service) followLocal(surface *state.SurfaceConsoleRecord) []eventcontract.Event {
 	return notice(surface, "follow_retired", "外部 IDE 跟随命令 /follow 已下线。请使用 /list 选择工作区，并通过 /use 或 /new 切换托管会话。")
-}
-
-func (s *Service) followLocalWouldRetarget(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) bool {
-	_, _ = surface, inst
-	return false
-}
-
-func (s *Service) reevaluateFollowSurfaces(instanceID string) []eventcontract.Event {
-	_ = instanceID
-	return nil
-}
-
-func (s *Service) reevaluateFollowSurface(surface *state.SurfaceConsoleRecord) []eventcontract.Event {
-	_ = surface
-	return nil
 }
 
 func (s *Service) presentKickThreadPrompt(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, threadID string, owner *state.SurfaceConsoleRecord) []eventcontract.Event {
@@ -154,11 +130,6 @@ func (s *Service) releaseVictimThread(surface *state.SurfaceConsoleRecord, inst 
 	routeMode := state.RouteModeUnbound
 	title := "未选择会话"
 	events := s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeUnbound)
-	if surface.RouteMode == state.RouteModeFollowLocal {
-		routeMode = state.RouteModeFollowLocal
-		title = "跟随当前 VS Code（等待中）"
-		events = s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeFollowLocal)
-	}
 	if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
 		AttachedInstanceID: inst.InstanceID,
 		RouteMode:          routeMode,
@@ -172,13 +143,9 @@ func (s *Service) releaseVictimThread(surface *state.SurfaceConsoleRecord, inst 
 		SurfaceSessionID: surface.SurfaceSessionID,
 		Notice: &control.Notice{
 			Code: "thread_claim_lost",
-			Text: "当前会话已被其他飞书会话接管。请重新 /use 选择会话，或等待本地切换。",
+			Text: "当前会话已被其他飞书会话接管。请重新 /use 选择会话。",
 		},
 	})
-	if routeMode == state.RouteModeUnbound {
-		events = append(events, s.autoPromptUseThread(surface, inst)...)
-	} else {
-		events = append(events, s.reevaluateFollowSurface(surface)...)
-	}
+	events = append(events, s.autoPromptUseThread(surface, inst)...)
 	return events
 }

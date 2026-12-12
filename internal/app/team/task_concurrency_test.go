@@ -300,7 +300,7 @@ func TestReviewRejectionEscalationAndLeaderArbitrationReset(t *testing.T) {
 		msgs, _ := store.ListMessages(ctx, ListMessagesQuery{ProjectID: proj.ID, Target: "#group:#1"})
 		if len(msgs) > 0 {
 			maxSeq := msgs[len(msgs)-1].Seq
-			coord.Ledger().RecordSeen(proj.ID, qa.ID, "#group:#1", maxSeq)
+			coord.Ledger().RecordSeenForScope(proj.ID, qa.ID, "", "#group:#1", maxSeq)
 			_ = store.AdvanceReadCursor(ctx, proj.ID, qa.ID, "#group:#1", maxSeq, msgs[len(msgs)-1].ID)
 		}
 		cAss, rAss := postToolJSON(t, srv.URL+"/api/team/v1/task/assign", qaTok, map[string]any{
@@ -338,7 +338,7 @@ func TestReviewRejectionEscalationAndLeaderArbitrationReset(t *testing.T) {
 	// Leader reassigns to eng -> reject_count resets to 0.
 	msgs, _ := store.ListMessages(ctx, ListMessagesQuery{ProjectID: proj.ID, Target: "#group:#1"})
 	if len(msgs) > 0 {
-		coord.Ledger().RecordSeen(proj.ID, lead.ID, "#group:#1", msgs[len(msgs)-1].Seq)
+		coord.Ledger().RecordSeenForScope(proj.ID, lead.ID, "", "#group:#1", msgs[len(msgs)-1].Seq)
 	}
 	cLead, _ := postToolJSON(t, srv.URL+"/api/team/v1/task/assign", leadTok, map[string]any{
 		"task":       "#1",
@@ -374,16 +374,16 @@ func TestStandingPromptFullSpecialtiesStatusCardMultiSlotAndBotAddedNotice(t *te
 		t.Fatalf("expected arbitration rule in leader SOP, got:\n%s", prompt)
 	}
 
-	_, h1 := BuildStableStandingPromptForHash(proj, lead, []RosterMemberInfo{
+	h1 := BuildStandingPromptDigest(proj, lead, []RosterMemberInfo{
 		{Role: lead, MemberStatus: MemberActive},
 		{Role: feDev, MemberStatus: MemberActive, ActiveBusy: false, ActiveRunCount: 0},
-	}, "/tmp/lead")
-	_, h2 := BuildStableStandingPromptForHash(proj, lead, []RosterMemberInfo{
+	}, nil, "/tmp/lead", "").FullHash
+	h2 := BuildStandingPromptDigest(proj, lead, []RosterMemberInfo{
 		{Role: lead, MemberStatus: MemberActive},
 		{Role: feDev, MemberStatus: MemberActive, ActiveBusy: true, ActiveRunCount: 2},
-	}, "/tmp/lead")
+	}, nil, "/tmp/lead", "").FullHash
 	if h1 != h2 {
-		t.Fatal("expected BuildStableStandingPromptForHash to ignore ActiveRunCount churn")
+		t.Fatal("expected BuildStandingPromptDigest to ignore ActiveRunCount churn")
 	}
 
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)

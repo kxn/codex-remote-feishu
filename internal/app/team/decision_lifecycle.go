@@ -118,17 +118,6 @@ func enqueueCanceledDecisionCardPatches(ctx context.Context, store *Store, outbo
 	}
 }
 
-func (c *Coordinator) cancelAndPatchTaskDecisions(ctx context.Context, project Project, fallbackGatewayID, taskID, reason, decidedBy string) {
-	if c == nil || c.store == nil || strings.TrimSpace(taskID) == "" {
-		return
-	}
-	canceled, err := c.store.CancelPendingTaskDecisions(ctx, taskID, reason, decidedBy)
-	if err != nil || len(canceled) == 0 {
-		return
-	}
-	enqueueCanceledDecisionCardPatches(ctx, c.store, c.outbox, project.ChatID, fallbackGatewayID, canceled)
-}
-
 func looksLikeClarificationQuestion(replyText, optionsJSON string) bool {
 	trimmed := strings.TrimSpace(replyText)
 	if trimmed == "" {

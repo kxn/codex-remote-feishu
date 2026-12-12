@@ -1,8 +1,8 @@
 # Managed Headless Pool 设计
 
 > Type: `implemented`
-> Updated: `2026-04-08`
-> Summary: 把 `#22` 的最终实现结论沉淀为当前 source of truth，记录 managed headless pool 的状态、预热、后台 refresh 和复用边界。
+> Updated: `2026-12-12`
+> Summary: 记录托管实例池的启动、复用、断线和停止预留，明确停止失败时的恢复和计数规则。
 
 ## 1. 文档定位
 
@@ -25,7 +25,7 @@
 1. detached `/use` 命中离线 thread 时，resolver 会优先尝试复用可用 managed headless；没有合适实例时再启动 preselected headless。
 2. daemon 会维护默认 `min-idle = 1` 的最小预热池，确保至少有一个 warm member 可以被后续 thread-first 路径复用。
 3. idle managed headless 会按 bounded 策略后台发送 `threads.refresh`，持续维护 detached/global thread catalog 的 freshness。
-4. admin 实例摘要会展示当前 pool member 的状态、最近 refresh 时间和真实 workspace metadata，而不是继续显示复用前的旧 root。
+4. 复用后更新实际 workspace 元数据。后台回收和管理页共用漂移及忙闲判定。
 
 这里保留一条实现前提：
 
@@ -36,7 +36,7 @@
 
 ### 3.1 状态机
 
-当前 daemon 显式维护四种 pool member 状态：
+当前 daemon 显式维护五种 pool member 状态：
 
 1. `starting`
    - headless 进程刚被拉起，还在等待 hello。
@@ -49,7 +49,9 @@
    - daemon 会记录 `IdleSince`，并把它视为可复用 pool member。
 4. `offline`
    - 实例断连，或 `starting` 超过 `StartTTL` 仍未连回 relay。
-   - offline member 继续保留给 admin 可观测，但不再计入 `min-idle`。
+   - 离线成员不计入 `min-idle`。
+5. `stopping`
+   - 在锁内登记停止，退出复用和派发，再在锁外停止进程。回锁后核对实例、进程与 PID，仅成功且仍持有原记录的停止操作计数。失败时保留错误与跟踪，断线记录保持离线。
 
 ## 3.2 后台 refresh 与最小预热
 
@@ -70,7 +72,7 @@
 
 1. 若目标 thread 只剩离线快照，但存在 idle managed headless，可直接复用该 idle member。
 2. 复用或 preselected create 成功后，实例会自动 attach 到目标 thread。
-3. managed headless 的 `WorkspaceRoot / DisplayName` 会收敛到当前真实目标 thread 的 `cwd`，避免 admin 面继续显示复用前的旧 root。
+3. managed headless 的 `WorkspaceRoot / DisplayName` 会收敛到当前真实目标 thread 的 `cwd`。
 4. source instance 上暂存的 notice / final replay 会在 headless 接手时一并回放。
 
 这意味着当前实现已经不再把 managed headless 当成“和 VS Code 实例并列的手工恢复入口”，而是当成 daemon 背后的 thread resolver 资源。
@@ -92,12 +94,14 @@
 
 1. daemon pool lifecycle:
    - [app_headless_pool.go](../../internal/app/daemon/app_headless_pool.go)
-   - [admin_instances.go](../../internal/app/daemon/admin_instances.go)
+   - [app_headless_process.go](../../internal/app/daemon/app_headless_process.go)
+   - [app_headless_backend_stop.go](../../internal/app/daemon/app_headless_backend_stop.go)
 2. thread-first reuse / preselected headless:
    - [service_test.go](../../internal/core/orchestrator/service_test.go)
 3. daemon tests:
    - [app_test.go](../../internal/app/daemon/app_test.go)
-   - [admin_instances_test.go](../../internal/app/daemon/admin_instances_test.go)
+   - [app_headless_lifecycle_test.go](../../internal/app/daemon/app_headless_lifecycle_test.go)
+   - [app_backend_recycle_test.go](../../internal/app/daemon/app_backend_recycle_test.go)
 
 相关 issue：
 
@@ -108,4 +112,4 @@
 1. idle managed headless 的后台 refresh 调度
 2. `min-idle = 1` 预热与 replacement
 3. detached `/use` 对 idle managed headless 的复用
-4. reused headless 的 workspace retarget 与 admin 可观测面一致性
+4. 复用后更新工作区，停止失败、重复轮换和进程替换不会破坏当前实例。

@@ -12,7 +12,6 @@ type RouteMode string
 
 const (
 	RouteModePinned         RouteMode = "pinned"
-	RouteModeFollowLocal    RouteMode = "follow_local"
 	RouteModeNewThreadReady RouteMode = "new_thread_ready"
 	RouteModeUnbound        RouteMode = "unbound"
 )
@@ -41,10 +40,6 @@ func NormalizeProductMode(mode ProductMode) ProductMode {
 
 func IsHeadlessProductMode(mode ProductMode) bool {
 	return NormalizeProductMode(mode) == ProductModeNormal
-}
-
-func IsVSCodeProductMode(mode ProductMode) bool {
-	return false
 }
 
 // IsVSCodeProductModeToken 报告 mode 字符串是否代表 VS Code 模式，

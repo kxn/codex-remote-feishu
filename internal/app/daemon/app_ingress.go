@@ -546,6 +546,13 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	capabilities := agentproto.EffectiveHelloCapabilities(hello)
 
 	inst := a.service.Instance(hello.Instance.InstanceID)
+	if proc := a.managedHeadlessRuntime.Processes[hello.Instance.InstanceID]; proc != nil && proc.Status == headlessruntime.StatusStopping {
+		if hello.Instance.PID <= 0 || hello.Instance.PID == proc.PID {
+			return
+		}
+		// A replacement must not inherit the previous generation's stop reservation.
+		delete(a.managedHeadlessRuntime.Processes, hello.Instance.InstanceID)
+	}
 	if inst == nil {
 		inst = &state.InstanceRecord{
 			InstanceID: hello.Instance.InstanceID,
@@ -706,9 +713,6 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 			a.handleUIEventsLocked(ctx, oauthEvents)
 			continue
 		}
-		if event.Kind == agentproto.EventProcessChildRestartUpdated {
-			a.noteChildRestartOutcomeEventLocked(instanceID, event)
-		}
 		if event.Kind == agentproto.EventTurnCompleted {
 			a.traceTurnLifecycle(instanceID, event)
 		}
@@ -864,7 +868,6 @@ func (a *App) onCommandAck(ctx context.Context, instanceID string, ack agentprot
 	if a.noteManagedRefreshAckLocked(instanceID, ack) {
 		return
 	}
-	a.noteChildRestartCommandAckLocked(ctx, instanceID, ack)
 	if historyEvents, handled := a.handleThreadHistoryCommandAckLocked(instanceID, ack); handled {
 		a.handleUIEventsLocked(ctx, historyEvents)
 		return
@@ -892,23 +895,11 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 	inst := a.service.Instance(instanceID)
 	if inst == nil {
 		a.noteManagedHeadlessDisconnectedLocked(instanceID)
-		a.failChildRestartWaitersForInstanceLocked(instanceID, agentproto.ErrorInfo{
-			Layer:     "daemon",
-			Stage:     "instance_disconnect",
-			Operation: string(agentproto.CommandProcessChildRestart),
-			Message:   "relay instance disconnected while waiting child restart outcome。",
-		})
 		return
 	}
 	suppressPlannedOfflineNotice := managed != nil && managed.Status == headlessruntime.StatusStopping
 	uiEvents := a.service.ApplyInstanceDisconnectedWithOptions(instanceID, orchestrator.InstanceDisconnectOptions{
 		SuppressOfflineNotice: suppressPlannedOfflineNotice,
-	})
-	a.failChildRestartWaitersForInstanceLocked(instanceID, agentproto.ErrorInfo{
-		Layer:     "daemon",
-		Stage:     "instance_disconnect",
-		Operation: string(agentproto.CommandProcessChildRestart),
-		Message:   "relay instance disconnected while waiting child restart outcome。",
 	})
 	a.noteManagedHeadlessDisconnectedLocked(instanceID)
 	log.Printf(

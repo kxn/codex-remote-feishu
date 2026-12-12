@@ -9,6 +9,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
+	"github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -102,9 +103,14 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 				a.traceSteerCommand(event.SurfaceSessionID, instanceID, dispatchCommand)
 			}
 			dispatchCommand = a.prepareAgentCommandForDispatch(instanceID, dispatchCommand)
-			a.mu.Unlock()
-			err := a.sendAgentCommand(instanceID, dispatchCommand)
-			a.mu.Lock()
+			var err error
+			if proc := a.managedHeadlessRuntime.Processes[instanceID]; proc != nil && proc.Status == headlessruntime.StatusStopping {
+				err = errors.New("后台实例正在停止，请稍后重试")
+			} else {
+				a.mu.Unlock()
+				err = a.sendAgentCommand(instanceID, dispatchCommand)
+				a.mu.Lock()
+			}
 			if err != nil {
 				log.Printf("relay send command failed: instance=%s kind=%s err=%v", instanceID, event.Command.Kind, err)
 				if orchestrator.NonTurnAgentCommand(event.Command.Kind) {

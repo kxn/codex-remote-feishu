@@ -312,12 +312,17 @@ func ActionPayloadRequestControl(requestID, requestType, requestControl, questio
 	return payload
 }
 
-func ActionPayloadSubmitRequestForm(requestID, requestType string) map[string]any {
-	return map[string]any{
-		CardActionPayloadKeyKind:        CardActionKindSubmitRequestForm,
-		CardActionPayloadKeyRequestID:   strings.TrimSpace(requestID),
-		CardActionPayloadKeyRequestType: strings.TrimSpace(requestType),
+func ActionPayloadSubmitRequestForm(requestID, requestType, fieldName string, revision int) map[string]any {
+	payload := map[string]any{
+		CardActionPayloadKeyKind:            CardActionKindSubmitRequestForm,
+		CardActionPayloadKeyRequestID:       requestID,
+		CardActionPayloadKeyRequestType:     strings.TrimSpace(requestType),
+		CardActionPayloadKeyRequestRevision: revision,
 	}
+	if fieldName != "" {
+		payload[CardActionPayloadKeyFieldName] = fieldName
+	}
+	return payload
 }
 
 func ActionPayloadPathPicker(kind, pickerID, entryName string) map[string]any {

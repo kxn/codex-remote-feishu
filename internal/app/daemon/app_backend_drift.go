@@ -6,13 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
-	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -33,6 +31,8 @@ type backendDriftRuntimeState struct {
 	CheckInterval      time.Duration
 	LastCheckedAt      time.Time
 	CheckInFlight      bool
+	ProbeGeneration    uint64
+	Published          map[agentproto.Backend]uint64
 	Expected           map[agentproto.Backend]config.BinaryFingerprint
 	LastRecycleAttempt map[string]recycleAttemptRecord
 }
@@ -67,34 +67,31 @@ func allLocalHarnessBackends() []agentproto.Backend {
 	}
 }
 
-func resolveCurrentBackendFingerprint(loaded config.LoadedAppConfig, baseEnv []string, backend agentproto.Backend) (config.ResolvedBackendBinary, config.BinaryFingerprint, error) {
-	if len(baseEnv) == 0 {
-		baseEnv = os.Environ()
+func (a *App) beginBackendProbe() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.backendDriftRuntime.ProbeGeneration++
+	return a.backendDriftRuntime.ProbeGeneration
+}
+
+// A slow version probe may finish after a config change. Publish per backend
+// so refreshing one does not invalidate concurrent probes of other backends.
+func (r *backendDriftRuntimeState) publish(b agentproto.Backend, fp config.BinaryFingerprint, generation uint64) {
+	if r.Published[b] > generation {
+		return
 	}
-	target := normalizeDaemonBackend(backend)
-	var (
-		resolved config.ResolvedBackendBinary
-		err      error
-	)
-	switch target {
-	case agentproto.BackendCodex:
-		codexRealBinary, _ := resolvedCodexRealBinarySettingWithEnv(loaded, baseEnv)
-		resolved, err = wrapper.ResolveNormalCodexBinaryPreviewWithEnv(baseEnv, codexRealBinary)
-	case agentproto.BackendClaude:
-		resolved, err = resolveClaudeForRequirements(baseEnv, strings.TrimSpace(loaded.Config.Claude.BinaryPath))
-	case agentproto.BackendOpenCode:
-		resolved, err = resolveOpenCodeForRequirements(baseEnv, strings.TrimSpace(loaded.Config.OpenCode.BinaryPath))
-	case agentproto.BackendAntigravity:
-		resolved, err = resolveAntigravityForRequirements(baseEnv, strings.TrimSpace(loaded.Config.Antigravity.BinaryPath))
-	case agentproto.BackendDeepSeek:
-		resolved, err = resolveDeepSeekForRequirements(baseEnv, strings.TrimSpace(loaded.Config.DeepSeek.BinaryPath))
-	default:
-		return config.ResolvedBackendBinary{}, config.BinaryFingerprint{}, errors.New("unsupported backend")
+	if r.Published == nil {
+		r.Published = make(map[agentproto.Backend]uint64)
 	}
-	if err != nil || strings.TrimSpace(resolved.Path) == "" {
-		return resolved, config.BinaryFingerprint{}, err
+	r.Published[b] = generation
+	if fp.Key() == "" {
+		delete(r.Expected, b)
+		return
 	}
-	return resolved, config.ComputeBinaryFingerprint(resolved), nil
+	if r.Expected == nil {
+		r.Expected = map[agentproto.Backend]config.BinaryFingerprint{}
+	}
+	r.Expected[b] = fp
 }
 
 func (a *App) currentBackendExpectedFingerprint(backend agentproto.Backend) string {
@@ -111,59 +108,29 @@ func (a *App) currentBackendExpectedFingerprint(backend agentproto.Backend) stri
 	}
 	a.mu.Unlock()
 
-	loaded := a.loadAdminConfigOrDefault()
-	baseEnv := a.effectiveHeadlessBaseEnv()
-	_, fp, err := resolveCurrentBackendFingerprint(loaded, baseEnv, target)
-	if err != nil {
-		return ""
-	}
-	key := fp.Key()
-	if key == "" {
-		return ""
-	}
-	a.mu.Lock()
-	if a.backendDriftRuntime.Expected == nil {
-		a.backendDriftRuntime.Expected = map[agentproto.Backend]config.BinaryFingerprint{}
-	}
-	a.backendDriftRuntime.Expected[target] = fp
-	a.mu.Unlock()
-	return key
+	return a.refreshExpectedBackendFingerprints(target)[target].Key()
 }
 
 func (a *App) refreshExpectedBackendFingerprints(targetBackend agentproto.Backend) map[agentproto.Backend]config.BinaryFingerprint {
 	if a == nil {
 		return nil
 	}
+	generation := a.beginBackendProbe()
 	loaded := a.loadAdminConfigOrDefault()
 	baseEnv := a.effectiveHeadlessBaseEnv()
 
-	backends := allLocalHarnessBackends()
-	if targetBackend != "" {
-		backends = []agentproto.Backend{normalizeDaemonBackend(targetBackend)}
-	}
-	probed := make(map[agentproto.Backend]config.BinaryFingerprint, len(backends))
-	for _, b := range backends {
-		_, fp, err := resolveCurrentBackendFingerprint(loaded, baseEnv, b)
-		if err != nil || fp.Key() == "" {
-			probed[b] = config.BinaryFingerprint{}
-			continue
-		}
-		probed[b] = fp
+	specs := resolveBackendRuntimeSpecs(loaded, baseEnv, targetBackend)
+	probed := make(map[agentproto.Backend]config.BinaryFingerprint, len(specs))
+	for b, spec := range specs {
+		probed[b] = spec.fingerprint()
 	}
 
 	a.mu.Lock()
-	if a.backendDriftRuntime.Expected == nil {
-		a.backendDriftRuntime.Expected = map[agentproto.Backend]config.BinaryFingerprint{}
-	}
 	for b, fp := range probed {
-		if fp.Key() == "" {
-			delete(a.backendDriftRuntime.Expected, b)
-			continue
-		}
-		a.backendDriftRuntime.Expected[b] = fp
+		a.backendDriftRuntime.publish(b, fp, generation)
 	}
-	snapshot := make(map[agentproto.Backend]config.BinaryFingerprint, len(backends))
-	for _, b := range backends {
+	snapshot := make(map[agentproto.Backend]config.BinaryFingerprint, len(probed))
+	for b := range probed {
 		if fp, ok := a.backendDriftRuntime.Expected[b]; ok && fp.Key() != "" {
 			snapshot[b] = fp
 		}
@@ -188,7 +155,11 @@ func (a *App) maybeScheduleBackendDriftCheckLocked(now time.Time) {
 	}
 	a.backendDriftRuntime.CheckInFlight = true
 	a.backendDriftRuntime.LastCheckedAt = now
-	go a.runBackendDriftCheck(now)
+	a.backendMaintenance.Add(1)
+	go func() {
+		defer a.backendMaintenance.Done()
+		a.runBackendDriftCheck(now)
+	}()
 }
 
 func (a *App) runBackendDriftCheck(now time.Time) {
@@ -211,17 +182,40 @@ func (a *App) runBackendDriftCheck(now time.Time) {
 		config.InvalidateUserShellEnvCache()
 	}
 
-	expected := a.refreshExpectedBackendFingerprints("")
+	a.refreshExpectedBackendFingerprints("")
+	a.recycleStaleBackends(now, "", false)
+}
 
+func (a *App) recycleStaleBackends(now time.Time, backend agentproto.Backend, manual bool) backendReloadStats {
 	a.mu.Lock()
 	if a.shuttingDown {
 		a.mu.Unlock()
-		return
+		return backendReloadStats{}
 	}
-	targets, _ := a.collectStaleBackendRecycleTargetsLocked(now, "", false)
+	targets, deferred := a.collectStaleBackendRecycleTargetsLocked(now, backend, manual)
+	stops := a.reserveManagedStopsLocked(targets, recycleIdle)
+	stopped, _ := a.runManagedStopsLocked(stops)
+	keys := make(map[agentproto.Backend]string)
+	for b, fp := range a.backendDriftRuntime.Expected {
+		if (backend == "" || b == backend) && fp.Key() != "" {
+			keys[b] = fp.Key()
+		}
+	}
 	a.mu.Unlock()
-
-	a.executeBackendRecycle(now, targets, expected, "")
+	stats := backendReloadStats{ReloadedManagedCount: stopped, DeferredBusyCount: deferred}
+	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil && len(keys) > 0 {
+		stats.ReloadedTeamCount = tr.Carrier.StopStaleIdleSlots(keys, 2*time.Second)
+	}
+	if stats.ReloadedManagedCount > 0 || stats.ReloadedTeamCount > 0 {
+		a.mu.Lock()
+		if !a.shuttingDown {
+			a.ensureMinIdleManagedHeadlessLocked(now)
+			events := a.runSurfaceRecoveryPipelineLocked(context.Background(), now, surfaceRecoveryPipelineOptions{RunHeadlessRecovery: true, SyncAllSurfaceResumeState: true})
+			a.enqueueDaemonAsyncResultLocked(daemonAsyncUIEvents(events))
+		}
+		a.mu.Unlock()
+	}
+	return stats
 }
 
 func (a *App) resolvedManagedProcessBackendLocked(instanceID string, proc *headlessruntime.Process, pendingByInstance map[string]agentproto.Backend) agentproto.Backend {
@@ -256,63 +250,17 @@ func (a *App) collectStaleBackendRecycleTargetsLocked(now time.Time, targetBacke
 		}
 	}
 
-	pendingByInstance := make(map[string]agentproto.Backend)
-	if a.service != nil {
-		for _, surface := range a.service.Surfaces() {
-			if surface != nil && surface.PendingHeadless != nil && strings.TrimSpace(surface.PendingHeadless.InstanceID) != "" {
-				pendingByInstance[surface.PendingHeadless.InstanceID] = normalizeDaemonBackend(surface.Backend)
-			}
-		}
-	}
-
-	busyIDs := a.collectBusyInstanceIDsLocked()
-	instanceIDs := make([]string, 0, len(a.managedHeadlessRuntime.Processes))
-	for instanceID := range a.managedHeadlessRuntime.Processes {
-		instanceIDs = append(instanceIDs, instanceID)
-	}
-	sort.Strings(instanceIDs)
-
-	var (
-		targets           []managedHeadlessStopTarget
-		deferredBusyCount int
-	)
-	for _, instanceID := range instanceIDs {
-		proc := a.managedHeadlessRuntime.Processes[instanceID]
-		if proc == nil || proc.PID <= 0 || a.isRemoteSession(instanceID) {
+	var targets []managedHeadlessStopTarget
+	deferredBusyCount := 0
+	for _, item := range a.managedDriftLocked(a.backendDriftRuntime.Expected) {
+		if !item.stale || (targetBackend != "" && item.backend != targetBackend) {
 			continue
 		}
-		if proc.Status == headlessruntime.StatusStarting ||
-			proc.Status == headlessruntime.StatusStopping ||
-			proc.Status == headlessruntime.StatusOffline {
-			continue
-		}
-		var inst *state.InstanceRecord
-		if a.service != nil {
-			inst = a.service.Instance(instanceID)
-		}
-		if inst != nil && (a.isRemoteNodeIDValue(inst.NodeID) || state.IsVSCodeOrDefaultSource(inst.Source)) {
-			continue
-		}
-		procBackend := a.resolvedManagedProcessBackendLocked(instanceID, proc, pendingByInstance)
-		if targetBackend != "" && procBackend != normalizeDaemonBackend(targetBackend) {
-			continue
-		}
-
-		expectedKey := a.backendDriftRuntime.Expected[procBackend].Key()
-		actualKey := strings.TrimSpace(proc.BackendBinaryFingerprint)
-		if actualKey == "" && inst != nil {
-			actualKey = strings.TrimSpace(inst.BackendBinaryFingerprint)
-		}
-		if actualKey == "" || expectedKey == "" || actualKey == expectedKey {
-			continue
-		}
-
-		isIdle := proc.Status == headlessruntime.StatusIdle ||
-			(!busyIDs[instanceID] && a.managedInstanceIdleForRecycleLocked(instanceID))
-		if !isIdle {
+		if item.busy {
 			deferredBusyCount++
 			continue
 		}
+		instanceID, expectedKey := item.target.InstanceID, item.expected
 		if !ignoreCooldown {
 			if prev, ok := a.backendDriftRuntime.LastRecycleAttempt[instanceID]; ok &&
 				prev.Fingerprint == expectedKey &&
@@ -327,54 +275,10 @@ func (a *App) collectStaleBackendRecycleTargetsLocked(now time.Time, targetBacke
 			Fingerprint: expectedKey,
 			AttemptedAt: now,
 		}
-		targets = append(targets, managedHeadlessStopTarget{
-			InstanceID: instanceID,
-			PID:        proc.PID,
-		})
+		targets = append(targets, item.target)
 	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].InstanceID < targets[j].InstanceID })
 	return targets, deferredBusyCount
-}
-
-func (a *App) executeBackendRecycle(now time.Time, targets []managedHeadlessStopTarget, expected map[agentproto.Backend]config.BinaryFingerprint, stopAllIdleTeamFor agentproto.Backend) backendReloadStats {
-	if a == nil {
-		return backendReloadStats{}
-	}
-	var stats backendReloadStats
-	stats.ReloadedManagedCount = a.stopManagedHeadlessTargets(targets, nil)
-
-	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
-		if stopAllIdleTeamFor != "" {
-			stats.ReloadedTeamCount = tr.Carrier.StopIdleSlotsForBackend(stopAllIdleTeamFor, 2*time.Second)
-		} else if len(expected) > 0 {
-			expectedKeys := make(map[agentproto.Backend]string, len(expected))
-			for b, fp := range expected {
-				if key := fp.Key(); key != "" {
-					expectedKeys[b] = key
-				}
-			}
-			if len(expectedKeys) > 0 {
-				stats.ReloadedTeamCount = tr.Carrier.StopStaleIdleSlots(expectedKeys, 2*time.Second)
-			}
-		}
-	}
-
-	if stats.ReloadedManagedCount > 0 || stats.ReloadedTeamCount > 0 {
-		if now.IsZero() {
-			now = time.Now().UTC()
-		}
-		a.mu.Lock()
-		if !a.shuttingDown {
-			a.ensureMinIdleManagedHeadlessLocked(now)
-			events := a.runSurfaceRecoveryPipelineLocked(context.Background(), now, surfaceRecoveryPipelineOptions{
-				RunHeadlessRecovery:       true,
-				HandleEvents:              false,
-				SyncAllSurfaceResumeState: true,
-			})
-			a.enqueueDaemonAsyncResultLocked(daemonAsyncUIEvents(events))
-		}
-		a.mu.Unlock()
-	}
-	return stats
 }
 
 func (a *App) reloadBackendRuntimes(targetBackend agentproto.Backend) (runtimeRequirementsResponse, backendReloadStats, error) {
@@ -382,16 +286,8 @@ func (a *App) reloadBackendRuntimes(targetBackend agentproto.Backend) (runtimeRe
 		return runtimeRequirementsResponse{}, backendReloadStats{}, errors.New("daemon app is nil")
 	}
 	a.refreshRuntimeEnvironmentState()
-	expected := a.refreshExpectedBackendFingerprints(targetBackend)
-
-	now := time.Now().UTC()
-	a.mu.Lock()
-	targets, deferredBusyCount := a.collectStaleBackendRecycleTargetsLocked(now, targetBackend, true)
-	a.mu.Unlock()
-
-	stats := a.executeBackendRecycle(now, targets, expected, "")
-	stats.DeferredBusyCount = deferredBusyCount
-
+	a.refreshExpectedBackendFingerprints(targetBackend)
+	stats := a.recycleStaleBackends(time.Now().UTC(), targetBackend, true)
 	detect, err := a.buildRuntimeRequirementsResponseWithOptions(true)
 	if err != nil {
 		return runtimeRequirementsResponse{}, stats, err
@@ -416,55 +312,17 @@ func backendUpdateHint(backend string) string {
 	}
 }
 
-func (a *App) enrichBackendRuntimeInfosWithDrift(infos []backendRuntimeInfo) {
-	if a == nil || len(infos) == 0 {
-		return
-	}
-	// Resolve any missing expected fingerprint outside a.mu.
-	missing := make([]int, 0)
-	a.mu.Lock()
-	for i := range infos {
-		if b, ok := normalizeRuntimeRequirementBackend(infos[i].Backend); ok {
-			if fp, exists := a.backendDriftRuntime.Expected[b]; !exists || fp.Key() == "" {
-				missing = append(missing, i)
-			}
-		}
-	}
-	a.mu.Unlock()
+type managedDrift struct {
+	target      managedHeadlessStopTarget
+	backend     agentproto.Backend
+	expected    string
+	stale, busy bool
+}
 
-	computed := make(map[agentproto.Backend]config.BinaryFingerprint, len(missing))
-	for _, idx := range missing {
-		info := infos[idx]
-		b, ok := normalizeRuntimeRequirementBackend(info.Backend)
-		if !ok || strings.TrimSpace(info.ResolvedPath) == "" {
-			continue
-		}
-		fp := config.ComputeBinaryFingerprint(config.ResolvedBackendBinary{
-			Path:     strings.TrimSpace(info.ResolvedPath),
-			RealPath: strings.TrimSpace(info.RealPath),
-			Source:   config.BinaryResolveSource(strings.TrimSpace(info.Source)),
-		})
-		if fp.Key() != "" {
-			computed[b] = fp
-		}
-	}
-
-	type driftCounts struct {
-		running   int
-		staleIdle int
-		staleBusy int
-	}
-	countsByBackend := make(map[agentproto.Backend]driftCounts, len(infos))
-
-	a.mu.Lock()
-	if len(computed) > 0 {
-		if a.backendDriftRuntime.Expected == nil {
-			a.backendDriftRuntime.Expected = map[agentproto.Backend]config.BinaryFingerprint{}
-		}
-		for b, fp := range computed {
-			a.backendDriftRuntime.Expected[b] = fp
-		}
-	}
+// Both the admin projection and the recycler classify the same set of
+// processes. A cached idle status never overrides a live turn or request.
+func (a *App) managedDriftLocked(expected map[agentproto.Backend]config.BinaryFingerprint) []managedDrift {
+	var items []managedDrift
 	pendingByInstance := make(map[string]agentproto.Backend)
 	if a.service != nil {
 		for _, surface := range a.service.Surfaces() {
@@ -489,36 +347,48 @@ func (a *App) enrichBackendRuntimeInfosWithDrift(infos []backendRuntimeInfo) {
 			continue
 		}
 		b := a.resolvedManagedProcessBackendLocked(instanceID, proc, pendingByInstance)
-		c := countsByBackend[b]
-		c.running++
-
-		expectedKey := a.backendDriftRuntime.Expected[b].Key()
-		actualKey := strings.TrimSpace(proc.BackendBinaryFingerprint)
-		if actualKey == "" && inst != nil {
-			actualKey = strings.TrimSpace(inst.BackendBinaryFingerprint)
+		want := expected[b].Key()
+		actual := strings.TrimSpace(proc.BackendBinaryFingerprint)
+		if actual == "" && inst != nil {
+			actual = strings.TrimSpace(inst.BackendBinaryFingerprint)
 		}
-		if actualKey != "" && expectedKey != "" && actualKey != expectedKey {
-			isIdle := proc.Status == headlessruntime.StatusIdle ||
-				(proc.Status != headlessruntime.StatusStarting && !busyIDs[instanceID] && a.managedInstanceIdleForRecycleLocked(instanceID))
-			if isIdle {
-				c.staleIdle++
-			} else {
-				c.staleBusy++
-			}
-		}
-		countsByBackend[b] = c
+		items = append(items, managedDrift{
+			target: managedHeadlessStopTarget{InstanceID: instanceID, PID: proc.PID}, backend: b, expected: want,
+			stale: actual != "" && want != "" && actual != want,
+			busy:  proc.Status == headlessruntime.StatusStarting || busyIDs[instanceID],
+		})
 	}
-	a.mu.Unlock()
+	return items
+}
 
+func (a *App) enrichBackendRuntimeInfosWithDrift(infos []backendRuntimeInfo, generation uint64) {
+	expected := make(map[agentproto.Backend]config.BinaryFingerprint, len(infos))
+	index := make(map[agentproto.Backend]*backendRuntimeInfo, len(infos))
 	for i := range infos {
-		b, ok := normalizeRuntimeRequirementBackend(infos[i].Backend)
-		if !ok {
+		if b, ok := normalizeRuntimeRequirementBackend(infos[i].Backend); ok {
+			expected[b] = infos[i].fingerprint
+			index[b] = &infos[i]
+		}
+	}
+	a.mu.Lock()
+	for b, fp := range expected {
+		a.backendDriftRuntime.publish(b, fp, generation)
+	}
+	items := a.managedDriftLocked(expected)
+	a.mu.Unlock()
+	for _, item := range items {
+		info := index[item.backend]
+		if info == nil {
 			continue
 		}
-		c := countsByBackend[b]
-		infos[i].RunningManagedCount = c.running
-		infos[i].StaleIdleCount = c.staleIdle
-		infos[i].StaleBusyCount = c.staleBusy
+		info.RunningManagedCount++
+		if item.stale {
+			if item.busy {
+				info.StaleBusyCount++
+			} else {
+				info.StaleIdleCount++
+			}
+		}
 	}
 }
 

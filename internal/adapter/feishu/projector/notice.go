@@ -8,10 +8,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 )
 
-func ProjectNoticeContent(notice control.Notice) (string, []map[string]any) {
-	return ProjectNoticeContentWithLifecycle(notice, "")
-}
-
 func ProjectNoticeContentWithLifecycle(notice control.Notice, daemonLifecycleID string) (string, []map[string]any) {
 	elements := projectNoticeElements(notice)
 	if len(notice.ActionButtons) == 0 {

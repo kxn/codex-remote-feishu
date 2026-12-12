@@ -140,8 +140,6 @@ func (s *Service) currentThreadHistoryTarget(surface *state.SurfaceConsoleRecord
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
 		switch routeMode {
-		case state.RouteModeFollowLocal:
-			return nil, "", "history_no_thread", "当前还没有跟随到可查看的会话，请先在 VS Code 中进入一个会话后再试 /history。"
 		case state.RouteModePinned:
 			return nil, "", "history_no_thread", "当前选中的会话已经不可用，请重新发送 /use 后再试 /history。"
 		default:

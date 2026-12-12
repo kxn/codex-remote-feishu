@@ -341,15 +341,39 @@ func TestLocalNodeBuildFingerprintMatchesEdgeBinaryIdentity(t *testing.T) {
 		t.Fatalf("hubFP = %q, want edgeFP %q", hubFP, edgeID.BuildFingerprint)
 	}
 
-	compat, reason := computeNodeCompatibility(team.NodeRecord{
+	compat, reason := nodeCompatibilityView(team.NodeRecord{
 		ID:               "linux-edge",
 		OS:               runtime.GOOS,
 		Arch:             runtime.GOARCH,
 		ProtocolVersion:  nodehub.ProtocolVersion,
 		AgentVersion:     "dev",
 		BuildFingerprint: edgeID.BuildFingerprint,
-	}, "dev", hubFP, nodehub.ProtocolVersion)
+	}, "dev", hubFP)
 	if compat != team.NodeCompatibilityCompatible {
 		t.Fatalf("compat = %q (%q), want compatible", compat, reason)
+	}
+}
+
+func TestNodeCatalogMatchesHubCompatibility(t *testing.T) {
+	for _, tt := range []struct {
+		name                       string
+		protocol                   int
+		version, arch, fingerprint string
+		want                       team.NodeCompatibilityStatus
+	}{
+		{"below minimum", 1, "v2.1.0", runtime.GOARCH, "fp", team.NodeCompatibilityIncompatible},
+		{"future protocol", nodehub.ProtocolVersion + 1, "v2.1.0", runtime.GOARCH, "fp", team.NodeCompatibilityUpdateRecommended},
+		{"optional version prefix", nodehub.ProtocolVersion, "2.1.0", runtime.GOARCH, "fp", team.NodeCompatibilityCompatible},
+		{"different platform", nodehub.ProtocolVersion, "v2.1.0", "other", "other-fp", team.NodeCompatibilityCompatible},
+		{"same platform", nodehub.ProtocolVersion, "v2.1.0", runtime.GOARCH, "other-fp", team.NodeCompatibilityUpdateRecommended},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			record := team.NodeRecord{ID: "edge", OS: runtime.GOOS, Arch: tt.arch, ProtocolVersion: tt.protocol, AgentVersion: tt.version, BuildFingerprint: tt.fingerprint}
+			hub := nodehub.ComputeNodeCompatibility("v2.1.0", "fp", record)
+			option := (&App{}).remoteNodeOptionInfoFromRecord(record, nil, "v2.1.0", "fp")
+			if hub.Status != tt.want || option.CompatibilityStatus != string(tt.want) || (option.CompatibilityReason == "") != (tt.want == team.NodeCompatibilityCompatible) {
+				t.Errorf("want %s, Hub %s, catalog %s (%s)", tt.want, hub.Status, option.CompatibilityStatus, option.CompatibilityReason)
+			}
+		})
 	}
 }

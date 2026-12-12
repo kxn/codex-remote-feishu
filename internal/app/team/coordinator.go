@@ -97,7 +97,6 @@ type Coordinator struct {
 	sendIntents  *SendIntentTracker
 	statusCard   *statusCardController
 	handbook     *handbookController
-	steerSched   *steerScheduler
 	runtime      CarrierRuntime
 	cfg          CoordinatorConfig
 
@@ -189,7 +188,6 @@ func NewCoordinator(
 		wakeCh:       make(chan struct{}, 1),
 	}
 	coord.statusCard = newStatusCardController(coord, cfg.StatusCardClient, cfg.SurfaceClient, cfg.StatusCard)
-	coord.steerSched = newSteerScheduler(coord, cfg.SteerDebounceWindow)
 	return coord
 }
 
@@ -697,8 +695,8 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 		c.failLaunch(ctx, handle, pid, "mark_run_running_failed: "+err.Error())
 		return err
 	}
-	if turnID != "" && c.steerSched != nil {
-		c.steerSched.flushHeldForStartup(project.ID, role.ID, msg.TaskID)
+	if turnID != "" {
+		c.flushHeldSteers(run.ID)
 	}
 	go c.watchRunProgress(runCtx, handle)
 	return nil

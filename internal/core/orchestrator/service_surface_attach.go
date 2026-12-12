@@ -116,13 +116,12 @@ func (s *Service) attachWorkspaceWithOptions(surface *state.SurfaceConsoleRecord
 }
 
 func (s *Service) attachInstance(surface *state.SurfaceConsoleRecord, instanceID string) []eventcontract.Event {
-	return s.attachInstanceWithMode(surface, instanceID, attachInstanceModeDefault)
-}
-
-func (s *Service) attachInstanceWithMode(surface *state.SurfaceConsoleRecord, instanceID string, mode attachInstanceMode) []eventcontract.Event {
 	inst := s.root.Instances[instanceID]
 	if inst == nil {
 		return notice(surface, "instance_not_found", "实例不存在。")
+	}
+	if inst.Managed && !inst.Online {
+		return notice(surface, "instance_offline", "目标实例已离线，请重新 /list 选择工作区。")
 	}
 	s.normalizeSurfaceProductMode(surface)
 	surfaceBackend := s.surfaceBackend(surface)

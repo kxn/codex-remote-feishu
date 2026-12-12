@@ -259,7 +259,7 @@ func TestPromptMemorySectionDedupsAndCaps(t *testing.T) {
 	}
 }
 
-func TestTrySteerActiveRoleForTaskRespectsCompactionAndTaskTarget(t *testing.T) {
+func TestSteerMessageRespectsCompactionAndTaskTarget(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 	proj, _, eng := seedTestProject(t, store)
@@ -280,11 +280,11 @@ func TestTrySteerActiveRoleForTaskRespectsCompactionAndTaskTarget(t *testing.T) 
 	}
 	coord.mu.Unlock()
 
-	if coord.TrySteerActiveRoleForTask(ctx, proj.ID, eng.ID, "task-b", "please check B") {
-		t.Fatal("expected TrySteerActiveRoleForTask to return false while task-b is compacting")
+	if _, ok := coord.steerMessage(ctx, proj.ID, eng.ID, "task-b", "please check B"); ok {
+		t.Fatal("expected steerMessage to return false while task-b is compacting")
 	}
-	if !coord.TrySteerActiveRoleForTask(ctx, proj.ID, eng.ID, "task-a", "please check A") {
-		t.Fatal("expected TrySteerActiveRoleForTask to steer non-compacting task-a")
+	if _, ok := coord.steerMessage(ctx, proj.ID, eng.ID, "task-a", "please check A"); !ok {
+		t.Fatal("expected steerMessage to steer non-compacting task-a")
 	}
 	steers := rt.snapshotSteers()
 	if len(steers) != 1 || steers[0].taskID != "task-a" || steers[0].prompt != "please check A" {
@@ -295,7 +295,7 @@ func TestTrySteerActiveRoleForTaskRespectsCompactionAndTaskTarget(t *testing.T) 
 	rt.muSteer.Lock()
 	rt.compacting = true
 	rt.muSteer.Unlock()
-	if coord.TrySteerActiveRoleForTask(ctx, proj.ID, eng.ID, "task-a", "during compaction") {
+	if _, ok := coord.steerMessage(ctx, proj.ID, eng.ID, "task-a", "during compaction"); ok {
 		t.Fatal("expected ErrCarrierCompacting to return false")
 	}
 	coord.mu.Lock()

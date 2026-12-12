@@ -179,15 +179,6 @@ func withRealExecutablePath(resolved ResolvedBackendBinary) ResolvedBackendBinar
 	return resolved
 }
 
-// ResolveExecutableInEnv resolves an executable path or symbolic command name
-// using the supplied environment's shell PATH (if available) and process PATH.
-func ResolveExecutableInEnv(env []string, name string) (string, error) {
-	if len(env) == 0 {
-		env = os.Environ()
-	}
-	return resolveNamedBinaryCandidate(ensureHomeEnv(append([]string{}, env...)), name)
-}
-
 func resolveNamedBinaryCandidate(env []string, value string) (string, error) {
 	value = stripPathEntryQuotes(value)
 	if value == "" {
@@ -314,10 +305,6 @@ func looksLikeExecutablePath(value string) bool {
 		strings.ContainsRune(value, filepath.Separator) ||
 		(filepath.Separator != '/' && strings.ContainsRune(value, '/')) ||
 		(filepath.Separator != '\\' && strings.ContainsRune(value, '\\'))
-}
-
-func resolveExplicitExecutablePath(path string) (string, error) {
-	return resolveExplicitExecutablePathWithEnv(path, os.Getenv("PATHEXT"))
 }
 
 func resolveExplicitExecutablePathWithEnv(path, pathExt string) (string, error) {

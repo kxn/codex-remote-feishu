@@ -142,9 +142,6 @@ func resolveRemoteHubModel(app *App, backend agentproto.Backend, modelSource, mo
 	if team.NormalizeModelSource(modelSource) != team.ModelSourceHubDispatch {
 		return nil, nil
 	}
-	if agentproto.NormalizeBackend(backend) == agentproto.BackendAntigravity {
-		return nil, fmt.Errorf("%w: antigravity forbids hub_dispatch", team.ErrOAuthDispatchForbidden)
-	}
 	if app == nil {
 		return nil, fmt.Errorf("%w: app unavailable for model resolution", team.ErrOAuthDispatchForbidden)
 	}
@@ -152,17 +149,9 @@ func resolveRemoteHubModel(app *App, backend agentproto.Backend, modelSource, mo
 	if err != nil {
 		return nil, fmt.Errorf("%w: load config: %v", team.ErrOAuthDispatchForbidden, err)
 	}
-	cfg := loaded.Config
-	providerID := strings.TrimSpace(hubProviderID)
-	if providerID == "" {
-		return nil, fmt.Errorf("%w: missing hubProviderId for hub_dispatch", team.ErrOAuthDispatchForbidden)
-	}
-	mp, ok := config.FindModelProvider(cfg.ModelProviders, providerID)
-	if !ok || strings.TrimSpace(mp.APIKey) == "" {
-		return nil, fmt.Errorf("%w: hub provider %q missing or has no API key", team.ErrOAuthDispatchForbidden, providerID)
-	}
-	if !config.ModelProviderSupportsBackend(mp.Protocol, string(backend)) {
-		return nil, fmt.Errorf("model provider %q (%s) is incompatible with backend %s", providerID, mp.Protocol, backend)
+	mp, _ := config.FindModelProvider(loaded.Config.ModelProviders, hubProviderID)
+	if code, reason := hubProviderCapabilities(mp).Validate(backend); code != "" {
+		return nil, fmt.Errorf("%w: %s", team.ErrOAuthDispatchForbidden, reason)
 	}
 	modelName := strings.TrimSpace(modelProfile)
 	if modelName == "" && len(mp.ExtraModels) > 0 {

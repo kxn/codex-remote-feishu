@@ -686,10 +686,6 @@ func adminPersistedClaudeSettingsView(cfg config.AppConfig) adminClaudeSettingsV
 	return view
 }
 
-func adminClaudeProfileViewFromConfig(profile config.ClaudeProfile) adminClaudeProfileView {
-	return adminClaudeProfileViewWithCfg(config.AppConfig{}, profile, true, "")
-}
-
 func adminClaudeProfileViewWithCfg(cfg config.AppConfig, profile config.ClaudeProfile, nativeAvailable bool, nativeStatusCode string) adminClaudeProfileView {
 	expanded := profile.ClaudeProfileConfig
 	var provider *config.ModelProviderConfig

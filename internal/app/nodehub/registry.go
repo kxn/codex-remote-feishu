@@ -70,11 +70,16 @@ type NodeRestartEvent struct {
 }
 
 type nodeIdentityMeta struct {
+	os, arch         string
 	displayName      string
 	agentVersion     string
 	bootID           string
 	buildFingerprint string
 	protocolVersion  int
+}
+
+func (m nodeIdentityMeta) nodeRecord(id string) team.NodeRecord {
+	return team.NodeRecord{ID: id, OS: m.os, Arch: m.arch, ProtocolVersion: m.protocolVersion, AgentVersion: m.agentVersion, BuildFingerprint: m.buildFingerprint}
 }
 
 type connRegistrationState struct {
@@ -448,6 +453,11 @@ func (r *Registry) handleNodeRegister(ctx context.Context, nc *nodeConn, env Env
 	curVersion := strings.TrimSpace(reg.AgentVersion)
 	curBuildFP := strings.TrimSpace(reg.BuildFingerprint)
 	displayName := strings.TrimSpace(reg.DisplayName)
+	meta := nodeIdentityMeta{
+		os: reg.OS, arch: reg.Arch,
+		agentVersion: curVersion, bootID: curBootID,
+		buildFingerprint: curBuildFP, protocolVersion: effectiveProto,
+	}
 
 	if store != nil {
 		upserted, err := store.UpsertNode(ctx, team.NodeRecord{
@@ -474,6 +484,10 @@ func (r *Registry) handleNodeRegister(ctx context.Context, nc *nodeConn, env Env
 			unlockDB()
 			return nil, &RPCError{Code: "STORE_ERROR", Message: err.Error()}, true
 		}
+		// A partial registration preserves the last reported version, platform
+		// and build in the store. Use those same facts for the ACK and RPCs.
+		meta.os, meta.arch = upserted.OS, upserted.Arch
+		meta.agentVersion, meta.buildFingerprint = upserted.AgentVersion, upserted.BuildFingerprint
 		if displayName == "" {
 			displayName = strings.TrimSpace(upserted.DisplayName)
 		}
@@ -491,13 +505,8 @@ func (r *Registry) handleNodeRegister(ctx context.Context, nc *nodeConn, env Env
 		if resolvedName == "" {
 			resolvedName = prevDisplayName
 		}
-		r.nodeMeta[nc.nodeID] = nodeIdentityMeta{
-			displayName:      resolvedName,
-			agentVersion:     curVersion,
-			bootID:           curBootID,
-			buildFingerprint: curBuildFP,
-			protocolVersion:  effectiveProto,
-		}
+		meta.displayName = resolvedName
+		r.nodeMeta[nc.nodeID] = meta
 		r.markConnRegisteredLocked(nc.id)
 		onlineHook = r.onNodeOnline
 		restartHook = r.onNodeRestart
@@ -513,7 +522,7 @@ func (r *Registry) handleNodeRegister(ctx context.Context, nc *nodeConn, env Env
 	if displayName == "" {
 		displayName = nc.nodeID
 	}
-	compat := EvaluateNodeCompatibility(hubVer, hubFP, effectiveProto, curVersion, curBuildFP)
+	compat := ComputeNodeCompatibility(hubVer, hubFP, meta.nodeRecord(nc.nodeID))
 	replyPayload := map[string]any{
 		"status":           "ok",
 		"node_id":          nc.nodeID,

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
@@ -229,35 +228,13 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 
 	gatewayID := strings.TrimSpace(req.GatewayID)
 	nodeID := team.NormalizeNodeID(req.NodeID)
-	if nodeID != team.LocalNodeID {
-		if _, err := tr.Store.GetNode(ctx, nodeID); err != nil {
-			if errors.Is(err, team.ErrNotFound) {
-				writeAPIError(w, http.StatusBadRequest, apiError{
-					Code:    "invalid_role_node",
-					Message: fmt.Sprintf("指定的执行节点 %q 不存在。", nodeID),
-				})
-				return
-			}
-			writeAPIError(w, http.StatusInternalServerError, apiError{
-				Code:    "node_lookup_failed",
-				Message: "读取节点信息失败。",
-				Details: err.Error(),
-			})
+	node, nodeErr := a.adminNodeOptions(ctx, nodeID)
+	if nodeErr != nil {
+		if errors.Is(nodeErr, team.ErrNotFound) {
+			writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_role_node", Message: fmt.Sprintf("指定的执行节点 %q 不存在。", nodeID)})
 			return
 		}
-	}
-	if installed, reason, checkErr := a.isBackendInstalledOnNode(ctx, nodeID, backend); checkErr != nil {
-		writeAPIError(w, http.StatusInternalServerError, apiError{
-			Code:    "node_capability_check_failed",
-			Message: "校验证节点后端可用性失败。",
-			Details: checkErr.Error(),
-		})
-		return
-	} else if !installed {
-		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "node_backend_not_installed",
-			Message: reason,
-		})
+		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "node_lookup_failed", Message: "读取节点信息失败。", Details: nodeErr.Error()})
 		return
 	}
 
@@ -271,16 +248,10 @@ func (a *App) handleAdminTeamRoleUpsert(w http.ResponseWriter, r *http.Request, 
 	}
 	modelSource := team.NormalizeModelSource(rawModelSource)
 	hubProviderID := strings.TrimSpace(req.HubProviderID)
-	if modelSource == team.ModelSourceHubDispatch {
-		loaded, cfgErr := a.loadAdminConfig()
-		var cfg config.AppConfig
-		if cfgErr == nil {
-			cfg = loaded.Config
-		}
-		if code, msg := validateHubDispatchedProvider(cfg, backend, hubProviderID); code != "" {
-			writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg})
-			return
-		}
+	selection := node.ModelSelection(modelSource, "", hubProviderID, daemonNodeCatalogProvider{app: a}.HubProvider)
+	if code, msg := selection.Validate(parsedBackend); code != "" {
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg})
+		return
 	}
 
 	if gatewayID != "" {
@@ -586,30 +557,6 @@ func normalizeTeamRoleBackend(backend string) (agentproto.Backend, bool) {
 		return "", false
 	}
 	return agentproto.ParseBackend(agentproto.Backend(backend))
-}
-
-func validateHubDispatchedProvider(cfg config.AppConfig, backend, hubProviderID string) (string, string) {
-	if backend == string(agentproto.BackendAntigravity) {
-		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "Antigravity 依赖本地 OAuth 与网关环境，禁止跨节点下发凭据（仅支持 node_local）。"
-	}
-	if hubProviderID == "" {
-		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "请选择已配置 API Key 的 Hub ModelProvider；禁止下发本机或 OAuth 凭据。"
-	}
-	for _, p := range cfg.ModelProviders {
-		if strings.TrimSpace(p.ID) == hubProviderID {
-			if strings.TrimSpace(p.APIKey) == "" {
-				return "ERR_OAUTH_DISPATCH_FORBIDDEN", "所选 ModelProvider 未配置 API Key，禁止下发至远端节点。"
-			}
-			if !config.ModelProviderSupportsBackend(p.Protocol, backend) {
-				return "provider_backend_incompatible", fmt.Sprintf(
-					"所选 ModelProvider（协议 %q）与后端 %s 不兼容，请选择兼容协议的 API Key Provider。",
-					p.Protocol, backend,
-				)
-			}
-			return "", ""
-		}
-	}
-	return "ERR_OAUTH_DISPATCH_FORBIDDEN", fmt.Sprintf("未找到可用于 API Key 下发的 ModelProvider %q（OAuth 账号禁止下发）。", hubProviderID)
 }
 
 func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj team.Project) (adminTeamProjectSummary, error) {

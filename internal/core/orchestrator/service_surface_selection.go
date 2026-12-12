@@ -168,9 +168,9 @@ func instanceSelectionMetaText(inst *state.InstanceRecord, ageText string, busy 
 	case busy:
 		parts = append(parts, "当前被其他飞书会话接管")
 	case instanceHasObservedFocus(inst):
-		parts = append(parts, "当前焦点可跟随")
+		parts = append(parts, "已检测到当前焦点")
 	default:
-		parts = append(parts, "等待 VS Code 焦点")
+		parts = append(parts, "未选择会话")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -179,11 +179,11 @@ func (s *Service) instanceSelectionContextText(surface *state.SurfaceConsoleReco
 	label := instanceSelectionLabel(inst)
 	stateText := s.vscodeInstanceSurfaceStatus(surface, inst)
 	if stateText == "" {
-		stateText = "等待 VS Code 焦点"
+		stateText = "未选择会话"
 	}
 	return strings.Join([]string{
 		label + " · " + stateText,
-		"焦点切换仍会自动跟随，换实例才用 /list",
+		"请使用 /use 选择会话",
 	}, "\n")
 }
 

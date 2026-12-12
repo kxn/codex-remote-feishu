@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
@@ -17,6 +18,20 @@ import (
 )
 
 const antigravityModelsCacheTTL = 60 * time.Second
+
+// Kept outside adminRuntimeState, which is copied for read-only projections.
+type antigravityModelsCache struct {
+	mu         sync.Mutex
+	generation uint64
+	entry      *antigravityModelsCacheEntry
+}
+
+func (c *antigravityModelsCache) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	c.entry = nil
+}
 
 type antigravityModelsCacheEntry struct {
 	binaryPath string
@@ -64,15 +79,18 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	forceRefresh := strings.EqualFold(refreshParam, "1") || strings.EqualFold(refreshParam, "true")
 
 	now := time.Now().UTC()
-	a.admin.antigravityModelsMu.Lock()
-	cached := a.admin.antigravityModelsCache
+	cache := &a.antigravityModels
+	cache.mu.Lock()
+	cached := cache.entry
 	if !forceRefresh && cached != nil && cached.binaryPath == binaryPath && now.Sub(cached.fetchedAt) < antigravityModelsCacheTTL {
 		resp := cached.response
-		a.admin.antigravityModelsMu.Unlock()
+		cache.mu.Unlock()
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	a.admin.antigravityModelsMu.Unlock()
+	cache.generation++
+	generation := cache.generation
+	cache.mu.Unlock()
 
 	var (
 		resp antigravityModelsResponse
@@ -100,13 +118,15 @@ func (a *App) handleAntigravityModelsList(w http.ResponseWriter, r *http.Request
 	}
 
 	if resp.Available {
-		a.admin.antigravityModelsMu.Lock()
-		a.admin.antigravityModelsCache = &antigravityModelsCacheEntry{
-			binaryPath: binaryPath,
-			fetchedAt:  time.Now().UTC(),
-			response:   resp,
+		cache.mu.Lock()
+		if generation == cache.generation {
+			cache.entry = &antigravityModelsCacheEntry{
+				binaryPath: binaryPath,
+				fetchedAt:  time.Now().UTC(),
+				response:   resp,
+			}
 		}
-		a.admin.antigravityModelsMu.Unlock()
+		cache.mu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

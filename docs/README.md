@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-10`
-> Summary: 新增飞书 AI 团队协作抽象重构方案与 Raft 全套原则对标审计草案索引。
+> Updated: `2026-12-12`
+> Summary: 新增运行时、节点和团队消息状态归属与旧实现清理索引。
 
 ## 1. 适用范围
 
@@ -160,6 +160,7 @@
 
 ### 6.2 `implemented`
 
+- [runtime-ssot-and-retirement.md](./implemented/runtime-ssot-and-retirement.md) — 实例轮换、节点校验、团队交付及旧入口清理的实施与验收。
 - [antigravity-acp-backend-design.md](./implemented/antigravity-acp-backend-design.md) — Antigravity CLI (`agy acp`) 单聊与 AI 团队协作全能力接入设计（只读 SQLite 离线目录、原生系统提示词追加、角色级模型指定、只读 `/review` 与分阶段路线）。
 - [full-repo-ssot-cleanup-plan.md](./implemented/full-repo-ssot-cleanup-plan.md) — 全仓 SSOT 一致性、重复抽象、废弃代码与测试提速审计结论及六阶段实施记录。
 - [cron-bitable-scheduler-design.md](./implemented/cron-bitable-scheduler-design.md)
@@ -180,6 +181,7 @@
 - [web-admin-ui-redesign.md](./implemented/web-admin-ui-redesign.md)
 
 ### 6.3 `inprogress`
+
 
 - [team-collaboration-redesign-and-raft-audit.md](./inprogress/team-collaboration-redesign-and-raft-audit.md) — 飞书 AI 团队协作抽象重构（六条收敛轨道）与 Raft 全套原则对标审计方案。
 - [clean-private-and-teams-design.md](./inprogress/clean-private-and-teams-design.md) — 单聊直连基线与 Raft 风格 10 表群团队极简架构设计及四阶段实施路线。

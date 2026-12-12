@@ -28,6 +28,7 @@ type NodeOptionInfo struct {
 	DefaultWorkspaceRoot string
 	Backends             []string
 	BackendsDetail       map[string]NodeBackendInfo
+	LocalProfiles        map[string]map[string]bool
 	CompatibilityStatus  string
 	CompatibilityReason  string
 }
@@ -35,6 +36,7 @@ type NodeOptionInfo struct {
 type NodeCatalogProvider interface {
 	ListNodes() []NodeOptionInfo
 	GetNode(nodeID string) (NodeOptionInfo, bool)
+	HubProvider(id string) HubProviderCapabilities
 }
 
 type RemoteDirectoryEntry struct {
@@ -191,82 +193,51 @@ func nodeOptionHasBackend(info NodeOptionInfo, backend agentproto.Backend) bool 
 	return false
 }
 
-func (s *Service) nodeInstalledBackends(nodeID string) ([]agentproto.Backend, bool, NodeOptionInfo) {
-	nodeID = state.NormalizeBotNodeID(nodeID)
-	if nodeID == "" {
-		nodeID = "node:local"
-	}
-	if s == nil || s.nodeCatalog == nil {
-		return nil, false, NodeOptionInfo{}
-	}
-	info, ok := s.nodeCatalog.GetNode(nodeID)
-	if !ok {
-		return nil, false, NodeOptionInfo{}
-	}
-	// Treat a catalog entry that declares neither Backends nor BackendsDetail as unknown rather than empty.
-	if len(info.Backends) == 0 && len(info.BackendsDetail) == 0 {
-		return nil, false, info
-	}
-	installed := make([]agentproto.Backend, 0, 5)
-	for _, b := range orderedSupportedBackends() {
-		if nodeOptionHasBackend(info, b) {
-			installed = append(installed, b)
+func (s *Service) targetNodeInfo(surface *state.SurfaceConsoleRecord) NodeOptionInfo {
+	nodeID := s.surfaceTargetNodeID(surface)
+	if s.nodeCatalog != nil {
+		if info, ok := s.nodeCatalog.GetNode(nodeID); ok {
+			return info
 		}
 	}
-	return installed, true, info
-}
-
-func (s *Service) validateBackendForTargetNode(surface *state.SurfaceConsoleRecord, backend agentproto.Backend) (string, bool) {
-	targetNodeID := s.surfaceTargetNodeID(surface)
-	installed, known, info := s.nodeInstalledBackends(targetNodeID)
-	if !known {
-		return "", true
-	}
-	normalized := agentproto.NormalizeBackend(backend)
-	for _, b := range installed {
-		if b == normalized {
-			return "", true
-		}
-	}
-	nodeLabel := xutil.FirstNonEmpty(strings.TrimSpace(info.DisplayName), targetNodeID)
-	if len(installed) == 0 {
-		return fmt.Sprintf("执行节点 %s 当前未检测到任何已安装的 Agent CLI，请先在该节点安装或运行探测。", nodeLabel), false
-	}
-	names := make([]string, 0, len(installed))
-	for _, b := range installed {
-		names = append(names, string(b))
-	}
-	return fmt.Sprintf("执行节点 %s 未安装或不可用 %s。当前节点可用 Agent：%s。", nodeLabel, backendDisplayLabel(normalized), strings.Join(names, " / ")), false
+	return NodeOptionInfo{ID: nodeID}
 }
 
 func (s *Service) modeCommandOptionsForSurface(surface *state.SurfaceConsoleRecord) (options []control.CommandCatalogFormFieldOption, filtered bool, nodeSummary string, emptyWarning string) {
-	targetNodeID := s.surfaceTargetNodeID(surface)
-	if s != nil && s.nodeCatalog != nil {
-		if info, ok := s.nodeCatalog.GetNode(targetNodeID); ok {
-			nodeLabel := xutil.FirstNonEmpty(strings.TrimSpace(info.DisplayName), targetNodeID)
-			stateLabel := "在线"
-			if !info.Online {
-				stateLabel = "离线"
-			}
-			nodeSummary = fmt.Sprintf("%s (%s) · %s", nodeLabel, targetNodeID, stateLabel)
+	node := s.targetNodeInfo(surface)
+	if s.nodeCatalog != nil {
+		label := xutil.FirstNonEmpty(strings.TrimSpace(node.DisplayName), node.ID)
+		stateLabel := "在线"
+		if !node.Online {
+			stateLabel = "离线"
 		}
+		nodeSummary = fmt.Sprintf("%s (%s) · %s", label, node.ID, stateLabel)
 	}
-	installed, known, info := s.nodeInstalledBackends(targetNodeID)
+	selection := s.nodeModelSelection(surface, node)
+	installed, known := node.installedBackends()
 	if !known {
-		return nil, false, nodeSummary, ""
+		if selection.provider == nil && selection.localProfile == "" {
+			return nil, false, nodeSummary, ""
+		}
+		installed = orderedSupportedBackends()
 	}
 	if len(installed) == 0 {
-		nodeLabel := xutil.FirstNonEmpty(strings.TrimSpace(info.DisplayName), targetNodeID)
-		return nil, true, nodeSummary, fmt.Sprintf("执行节点 %s 未检测到任何已安装的 Agent CLI；请先安装并在管理端探测，或先 `/node` 切换其他节点。", nodeLabel)
+		_, warning := selection.Validate(s.surfaceBackend(surface))
+		return nil, true, nodeSummary, warning
 	}
-	opts := make([]control.CommandCatalogFormFieldOption, 0, len(installed))
 	for _, b := range installed {
-		opts = append(opts, control.CommandCatalogFormFieldOption{
-			Value: string(b),
-			Label: string(b),
-		})
+		if code, msg := selection.Validate(b); code != "" {
+			if emptyWarning == "" {
+				emptyWarning = msg
+			}
+			continue
+		}
+		options = append(options, control.CommandCatalogFormFieldOption{Value: string(b), Label: string(b)})
 	}
-	return opts, true, nodeSummary, ""
+	if len(options) > 0 {
+		emptyWarning = ""
+	}
+	return options, true, nodeSummary, emptyWarning
 }
 
 func (s *Service) nodeCommandOptions() []control.CommandCatalogFormFieldOption {
@@ -323,8 +294,7 @@ func (s *Service) nodeLockModeSummary(surface *state.SurfaceConsoleRecord) (lock
 	} else {
 		lockLabel = "允许通过 /node 在飞书动态切换（flexible）"
 	}
-	targetNodeID := s.surfaceTargetNodeID(surface)
-	installed, known, _ := s.nodeInstalledBackends(targetNodeID)
+	installed, known := s.targetNodeInfo(surface).installedBackends()
 	if known {
 		if len(installed) == 0 {
 			backendsLabel = "未检测到已安装 Agent CLI"
@@ -430,47 +400,21 @@ func (s *Service) handleNodeCommand(surface *state.SurfaceConsoleRecord, action 
 		return notice(surface, "node_switch_busy", msg)
 	}
 
-	events := s.discardDrafts(surface)
-	pending := surface.PendingHeadless
-	events = append(events, s.finalizeDetachedSurface(surface)...)
-	if pending != nil {
-		events = append(events, eventcontract.Event{
-			Kind:             eventcontract.KindDaemonCommand,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			DaemonCommand: &control.DaemonCommand{
-				Kind:             control.DaemonCommandKillHeadless,
-				SurfaceSessionID: surface.SurfaceSessionID,
-				InstanceID:       pending.InstanceID,
-				ThreadID:         pending.ThreadID,
-				ThreadTitle:      pending.ThreadTitle,
-				WorkspaceKey:     pending.WorkspaceKey,
-				ThreadCWD:        pending.ThreadCWD,
-			},
-		})
-	}
-
 	currentBackend := s.surfaceBackend(surface)
-	nextBackend := currentBackend
+	nextBackend, reason := s.nodeModelSelection(surface, targetNode).chooseBackend(currentBackend)
+	if reason != "" {
+		if commandCardOwnsInlineResult(action) {
+			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{StatusKind: "error", StatusText: reason, FormDefaultValue: actionCommandArgumentText(action)})
+		}
+		return notice(surface, "node_no_compatible_backend", reason)
+	}
 	autoSwitchedNote := ""
-	installed, known, _ := s.nodeInstalledBackends(targetNodeID)
-	if known {
-		hasCurrent := false
-		for _, b := range installed {
-			if b == currentBackend {
-				hasCurrent = true
-				break
-			}
-		}
-		if !hasCurrent {
-			if len(installed) > 0 {
-				nextBackend = installed[0]
-				autoSwitchedNote = fmt.Sprintf("目标节点未安装 %s，已自动切换为该节点可用的 %s 模式。", backendDisplayLabel(currentBackend), backendDisplayLabel(nextBackend))
-			} else {
-				autoSwitchedNote = "目标节点暂未检测到任何已安装的 Agent CLI，请安装并探测后再选择工作区。"
-			}
-		}
+	if nextBackend != currentBackend {
+		autoSwitchedNote = fmt.Sprintf("目标节点无法使用当前 %s 配置，已自动切换为该节点可用的 %s 模式。", backendDisplayLabel(currentBackend), backendDisplayLabel(nextBackend))
 	}
 
+	events := s.discardDrafts(surface)
+	events = append(events, s.finalizeDetachedSurface(surface)...)
 	if state.SurfaceUsesBotCapabilitySettings(surface) && s.surfaceCanWriteBotCapabilitySettings(surface) {
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.NodeID = targetNodeID

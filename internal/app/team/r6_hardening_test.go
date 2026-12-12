@@ -66,13 +66,13 @@ func TestStandingPromptHashStabilityIgnoresBusyChurn(t *testing.T) {
 		{Role: eng, MemberStatus: MemberActive, ActiveBusy: true},
 	}
 
-	pIdle, hIdle := BuildStableStandingPromptForHash(proj, eng, idleRoster, "/tmp/home-eng")
-	pBusy, hBusy := BuildStableStandingPromptForHash(proj, eng, busyRoster, "/tmp/home-eng")
-	if pIdle != pBusy || hIdle != hBusy {
-		t.Fatalf("stable standing prompt/hash changed across busy flip:\nidleHash=%s busyHash=%s", hIdle, hBusy)
+	dIdle := BuildStandingPromptDigest(proj, eng, idleRoster, nil, "/tmp/home-eng", "")
+	dBusy := BuildStandingPromptDigest(proj, eng, busyRoster, nil, "/tmp/home-eng", "")
+	if dIdle.FullPrompt != dBusy.FullPrompt || dIdle.FullHash != dBusy.FullHash {
+		t.Fatalf("stable standing prompt/hash changed across busy flip:\nidleHash=%s busyHash=%s", dIdle.FullHash, dBusy.FullHash)
 	}
-	if !strings.Contains(pIdle, "[--image <path>] [--file <path>]") {
-		t.Fatalf("expected Section 4 to document --image and --file flags, got:\n%s", pIdle)
+	if !strings.Contains(dIdle.FullPrompt, "[--image <path>] [--file <path>]") {
+		t.Fatalf("expected Section 4 to document --image and --file flags, got:\n%s", dIdle.FullPrompt)
 	}
 }
 

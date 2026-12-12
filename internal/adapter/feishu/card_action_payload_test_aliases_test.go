@@ -51,11 +51,4 @@ const (
 	cardActionKindPromptSuggestionSubmit      = frontstagecontract.CardActionKindPromptSuggestionSubmit
 )
 
-var (
-	actionPayloadWithLifecycle     = frontstagecontract.ActionPayloadWithLifecycle
-	actionPayloadNavigation        = frontstagecontract.ActionPayloadNavigation
-	actionPayloadPageLocalAction   = frontstagecontract.ActionPayloadPageLocalAction
-	actionPayloadUpgradeOwnerFlow  = frontstagecontract.ActionPayloadUpgradeOwnerFlow
-	actionPayloadPageSubmit        = frontstagecontract.ActionPayloadPageSubmit
-	actionPayloadSubmitRequestForm = frontstagecontract.ActionPayloadSubmitRequestForm
-)
+var actionPayloadPageLocalAction = frontstagecontract.ActionPayloadPageLocalAction

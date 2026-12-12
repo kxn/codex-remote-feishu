@@ -222,14 +222,6 @@ func inspectBranchFromHeadFile(gitDir string) (string, bool, bool, error) {
 	return shortHead, true, true, nil
 }
 
-func runGit(cwd string, timeout time.Duration, args ...string) (string, error) {
-	out, err := runGitRaw(cwd, timeout, args...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
-}
-
 func runGitRaw(cwd string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

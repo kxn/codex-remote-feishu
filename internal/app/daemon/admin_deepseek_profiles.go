@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -185,7 +184,7 @@ func (a *App) handleDeepSeekSettingsPut(w http.ResponseWriter, r *http.Request) 
 	a.adminConfigMu.Unlock()
 
 	if changingRuntime {
-		a.evictIdleDeepSeekRuntimes()
+		a.evictIdleBackend(agentproto.BackendDeepSeek)
 	}
 	if strings.TrimSpace(updated.HomeDir) != prevHome {
 		a.refreshDeepSeekPersistedCatalog(updated.HomeDir, log.Printf)
@@ -199,22 +198,6 @@ func (a *App) handleDeepSeekSettingsPut(w http.ResponseWriter, r *http.Request) 
 	a.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, buildDeepSeekSettingsResponse(updated, baseEnv, avail))
-}
-
-func (a *App) evictIdleDeepSeekRuntimes() {
-	if a == nil {
-		return
-	}
-	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
-		tr.Carrier.StopIdleSlotsForBackend(agentproto.BackendDeepSeek, 2*time.Second)
-	}
-	a.mu.Lock()
-	var idleTargets []managedHeadlessStopTarget
-	if len(a.backendBusyReasonsLocked(agentproto.BackendDeepSeek)) == 0 {
-		idleTargets = a.collectManagedHeadlessForBackendLocked(agentproto.BackendDeepSeek)
-	}
-	a.mu.Unlock()
-	a.stopManagedHeadlessTargets(idleTargets, nil)
 }
 
 func buildDeepSeekSettingsResponse(settings config.DeepSeekSettings, baseEnv []string, avail state.DeepSeekAvailability) deepSeekSettingsResponse {
@@ -292,7 +275,7 @@ func (a *App) handleDeepSeekProfileUpdate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a.syncDeepSeekProfilesCatalogFromConfig()
-	a.evictIdleDeepSeekRuntimes()
+	a.evictIdleBackend(agentproto.BackendDeepSeek)
 	a.markNonCodexSurfacesRefreshPendingForProfiles(map[agentproto.Backend]map[string]bool{
 		agentproto.BackendDeepSeek: {canonicalBackendProfileID(agentproto.BackendDeepSeek, profile.ID): true},
 	})
@@ -308,7 +291,7 @@ func (a *App) handleDeepSeekProfileDelete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a.syncDeepSeekProfilesCatalogFromConfig()
-	a.evictIdleDeepSeekRuntimes()
+	a.evictIdleBackend(agentproto.BackendDeepSeek)
 	w.WriteHeader(http.StatusNoContent)
 }
 

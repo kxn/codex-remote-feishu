@@ -54,19 +54,10 @@ func codexBinaryResolveSpec(configuredBinary string, fallback CodexFallbackResol
 	}
 }
 
-// ResolveCodexBinary resolves the Codex CLI executable using unified precedence:
-// CODEX_REAL_BINARY > explicit wrapper.codexRealBinary > newest of (Codex managed
-// app-server-daemon package, fresh user-shell/process PATH) > optional fallback.
-func ResolveCodexBinary(env []string, configuredBinary string, fallback CodexFallbackResolver) (string, error) {
-	resolved, err := ResolveCodexBinaryDetailed(env, configuredBinary, fallback)
-	if err != nil {
-		return "", err
-	}
-	return resolved.Path, nil
-}
-
 // ResolveCodexBinaryDetailed resolves the Codex executable together with its
-// resolution source and canonical symlink target.
+// resolution source and canonical symlink target. CODEX_REAL_BINARY takes
+// precedence over explicit config. Automatic selection prefers a newer managed
+// daemon over PATH and consults the optional fallback if neither is available.
 func ResolveCodexBinaryDetailed(env []string, configuredBinary string, fallback CodexFallbackResolver) (ResolvedBackendBinary, error) {
 	return resolveCodexBinaryDetailed(env, configuredBinary, fallback)
 }

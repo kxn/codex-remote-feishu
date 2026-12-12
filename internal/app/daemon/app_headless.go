@@ -340,16 +340,13 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 	}
 
 	a.managedHeadlessRuntime.Processes[command.InstanceID] = &headlessruntime.Process{
-		InstanceID:    command.InstanceID,
-		Backend:       backend,
-		PID:           pid,
-		RequestedAt:   now,
-		StartedAt:     now,
-		ThreadID:      command.ThreadID,
-		ThreadCWD:     workDir,
-		WorkspaceRoot: workDir,
-		DisplayName:   "headless",
-		Status:        headlessruntime.StatusStarting,
+		InstanceID:  command.InstanceID,
+		Backend:     backend,
+		PID:         pid,
+		RequestedAt: now,
+		StartedAt:   now,
+		ThreadCWD:   workDir,
+		Status:      headlessruntime.StatusStarting,
 	}
 	log.Printf(
 		"headless start requested: surface=%s instance=%s pid=%d thread=%s cwd=%s",
@@ -602,15 +599,8 @@ func (a *App) killManagedHeadless(command control.DaemonCommand) []eventcontract
 			Retryable:        true,
 		})
 	}
-	prevStatus := ""
-	if managed != nil {
-		prevStatus = managed.Status
-		managed.Status = headlessruntime.StatusStopping
-	}
-	if err := a.stopProcess(pid, a.headlessRuntime.KillGrace); err != nil {
-		if managed != nil {
-			managed.Status = prevStatus
-		}
+	stops := a.reserveManagedStopsLocked([]managedHeadlessStopTarget{{InstanceID: command.InstanceID, PID: pid}}, forceStop)
+	if _, err := a.runManagedStopsLocked(stops); err != nil {
 		log.Printf(
 			"headless kill failed: surface=%s instance=%s pid=%d err=%v",
 			command.SurfaceSessionID,
@@ -632,9 +622,6 @@ func (a *App) killManagedHeadless(command control.DaemonCommand) []eventcontract
 			Retryable:        true,
 		}))
 	}
-	delete(a.managedHeadlessRuntime.Processes, command.InstanceID)
-	a.service.RemoveInstance(command.InstanceID)
-	log.Printf("headless kill requested: surface=%s instance=%s pid=%d", command.SurfaceSessionID, command.InstanceID, pid)
 	return nil
 }
 
@@ -661,12 +648,6 @@ func (a *App) observeManagedHeadless(inst *state.InstanceRecord) {
 	}
 	if inst.PID > 0 {
 		managed.PID = inst.PID
-	}
-	if strings.TrimSpace(inst.DisplayName) != "" {
-		managed.DisplayName = inst.DisplayName
-	}
-	if strings.TrimSpace(inst.WorkspaceRoot) != "" {
-		managed.WorkspaceRoot = inst.WorkspaceRoot
 	}
 	managed.LastHelloAt = now
 	managed.LastError = ""

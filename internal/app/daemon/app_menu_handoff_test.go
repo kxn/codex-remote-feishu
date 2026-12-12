@@ -854,7 +854,7 @@ func TestHandleGatewayActionSealsMenuCardForFollowHandoff(t *testing.T) {
 		t.Fatalf("expected follow retired message in replacement card, got %#v", result.ReplaceCurrentCard.CardElements)
 	}
 	snapshot := app.service.SurfaceSnapshot("surface-1")
-	if snapshot == nil || snapshot.Attachment.RouteMode == string(state.RouteModeFollowLocal) {
+	if snapshot == nil || snapshot.Attachment.RouteMode == "follow_local" {
 		t.Fatalf("expected surface not to enter follow-local route after retirement, got %#v", snapshot)
 	}
 }

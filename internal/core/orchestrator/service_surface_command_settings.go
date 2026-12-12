@@ -210,7 +210,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
-	if reason, supported := s.validateBackendForTargetNode(surface, target.Backend); !supported {
+	if code, reason := s.nodeModelSelection(surface, s.targetNodeInfo(surface)).Validate(target.Backend); code != "" {
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				StatusKind:       "error",
@@ -218,7 +218,10 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 				FormDefaultValue: actionCommandArgumentText(action),
 			})
 		}
-		return notice(surface, "mode_backend_not_installed", reason)
+		if code == "node_backend_not_installed" {
+			code = "mode_backend_not_installed"
+		}
+		return notice(surface, code, reason)
 	}
 	targetAlias := state.SurfaceModeAlias(target.ProductMode, target.Backend)
 	if target.ProductMode == currentMode && target.Backend == currentBackend {
@@ -542,7 +545,7 @@ func (s *Service) handlePlanCommand(surface *state.SurfaceConsoleRecord, action 
 		})
 	}
 	current := state.NormalizePlanModeSetting(surface.PlanMode)
-	if target == current && (!s.surfaceUsesLocalRequestedPromptOverrides(surface) || surface.PlanModeOverrideSet) {
+	if target == current {
 		text := fmt.Sprintf("当前 Plan mode 已经是 %s。", target)
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{

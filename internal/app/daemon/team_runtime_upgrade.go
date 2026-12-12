@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"log"
 	"strings"
 	"time"
 
@@ -29,53 +30,13 @@ type teamBackendIdleSlot struct {
 	ConnID    uint64
 }
 
-func normalizeTeamBackend(raw agentproto.Backend) agentproto.Backend {
-	if raw == "" {
-		return agentproto.BackendCodex
-	}
-	if parsed, ok := agentproto.ParseBackend(raw); ok {
-		return parsed
-	}
-	return agentproto.BackendCodex
-}
-
-// AllTrackedPIDs returns all non-zero carrier PIDs currently tracked by active
-// or warm-pooled team slots so host process scanning excludes managed children.
-func (r *TeamCarrierRuntime) AllTrackedPIDs() []int {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	seen := make(map[int]bool, len(r.slots)+len(r.idleSlots)+len(r.carrierSlots))
-	pids := make([]int, 0, len(r.slots)+len(r.idleSlots))
-	addSlotPID := func(slot *teamCarrierSlot) {
-		if slot == nil || slot.pid <= 0 || seen[slot.pid] {
-			return
-		}
-		seen[slot.pid] = true
-		pids = append(pids, slot.pid)
-	}
-	for _, slot := range r.slots {
-		addSlotPID(slot)
-	}
-	for _, slot := range r.idleSlots {
-		addSlotPID(slot)
-	}
-	for _, slot := range r.carrierSlots {
-		addSlotPID(slot)
-	}
-	return pids
-}
-
 // InspectBackendSlots returns active (busy) and warm-idle team carrier slots
 // matching the target backend.
 func (r *TeamCarrierRuntime) InspectBackendSlots(backend agentproto.Backend) (busy []teamBackendBusySlot, idle []teamBackendIdleSlot) {
 	if r == nil {
 		return nil, nil
 	}
-	target := normalizeTeamBackend(backend)
+	target := normalizeDaemonBackend(backend)
 
 	r.mu.Lock()
 	seenActive := make(map[*teamCarrierSlot]bool, len(r.slots))
@@ -84,7 +45,7 @@ func (r *TeamCarrierRuntime) InspectBackendSlots(backend agentproto.Backend) (bu
 			continue
 		}
 		seenActive[slot] = true
-		if normalizeTeamBackend(slot.backend) != target {
+		if normalizeDaemonBackend(slot.backend) != target {
 			continue
 		}
 		busy = append(busy, teamBackendBusySlot{
@@ -100,7 +61,7 @@ func (r *TeamCarrierRuntime) InspectBackendSlots(backend agentproto.Backend) (bu
 		})
 	}
 	for key, slot := range r.idleSlots {
-		if slot == nil || slot.stopping || normalizeTeamBackend(slot.backend) != target {
+		if slot == nil || slot.stopping || normalizeDaemonBackend(slot.backend) != target {
 			continue
 		}
 		idle = append(idle, teamBackendIdleSlot{
@@ -126,45 +87,22 @@ func (r *TeamCarrierRuntime) InspectBackendSlots(backend agentproto.Backend) (bu
 	return busy, idle
 }
 
-// StopIdleSlotsForBackend retires and terminates all warm-pooled team slots for
-// backend before running a CLI upgrade.
 func (r *TeamCarrierRuntime) StopIdleSlotsForBackend(backend agentproto.Backend, grace time.Duration) int {
-	if r == nil {
-		return 0
-	}
-	target := normalizeTeamBackend(backend)
-
-	type retiredTarget struct {
-		carrierID string
-		connID    uint64
-		pid       int
-	}
-	var targets []retiredTarget
-	r.mu.Lock()
-	for key, slot := range r.idleSlots {
-		if slot == nil || normalizeTeamBackend(slot.backend) != target {
-			continue
-		}
-		delete(r.idleSlots, key)
-		carrierID, connID, pid := r.retireSlotLocked(slot)
-		targets = append(targets, retiredTarget{
-			carrierID: carrierID,
-			connID:    connID,
-			pid:       pid,
-		})
-	}
-	r.mu.Unlock()
-
-	for _, t := range targets {
-		r.cleanupCarrierWithGrace(t.carrierID, t.connID, t.pid, grace)
-	}
-	return len(targets)
+	target := normalizeDaemonBackend(backend)
+	return r.stopIdleSlots(grace, func(slot *teamCarrierSlot) bool { return normalizeDaemonBackend(slot.backend) == target })
 }
 
 // StopStaleIdleSlots retires warm-pooled idle team slots whose recorded binary
 // fingerprint differs from the current expected fingerprint for their backend.
 func (r *TeamCarrierRuntime) StopStaleIdleSlots(expected map[agentproto.Backend]string, grace time.Duration) int {
-	if r == nil || len(expected) == 0 {
+	return r.stopIdleSlots(grace, func(slot *teamCarrierSlot) bool {
+		want := strings.TrimSpace(expected[normalizeDaemonBackend(slot.backend)])
+		return want != "" && slot.binaryFingerprint != "" && want != slot.binaryFingerprint
+	})
+}
+
+func (r *TeamCarrierRuntime) stopIdleSlots(grace time.Duration, matches func(*teamCarrierSlot) bool) int {
+	if r == nil {
 		return 0
 	}
 	type retiredTarget struct {
@@ -175,11 +113,7 @@ func (r *TeamCarrierRuntime) StopStaleIdleSlots(expected map[agentproto.Backend]
 	var targets []retiredTarget
 	r.mu.Lock()
 	for key, slot := range r.idleSlots {
-		if slot == nil || slot.binaryFingerprint == "" {
-			continue
-		}
-		want := strings.TrimSpace(expected[normalizeTeamBackend(slot.backend)])
-		if want == "" || slot.binaryFingerprint == want {
+		if slot == nil || slot.stopping || !matches(slot) {
 			continue
 		}
 		delete(r.idleSlots, key)
@@ -192,15 +126,18 @@ func (r *TeamCarrierRuntime) StopStaleIdleSlots(expected map[agentproto.Backend]
 	}
 	r.mu.Unlock()
 
+	stopped := 0
 	for _, t := range targets {
-		r.cleanupCarrierWithGrace(t.carrierID, t.connID, t.pid, grace)
+		if r.cleanupCarrierWithGrace(t.carrierID, t.connID, t.pid, grace) {
+			stopped++
+		}
 	}
-	return len(targets)
+	return stopped
 }
 
-func (r *TeamCarrierRuntime) cleanupCarrierWithGrace(instanceID string, connID uint64, pid int, grace time.Duration) {
+func (r *TeamCarrierRuntime) cleanupCarrierWithGrace(instanceID string, connID uint64, pid int, grace time.Duration) bool {
 	if r == nil || r.app == nil {
-		return
+		return false
 	}
 	if connID != 0 {
 		_ = r.app.SendCarrierCommand(instanceID, agentproto.Command{
@@ -214,6 +151,11 @@ func (r *TeamCarrierRuntime) cleanupCarrierWithGrace(instanceID string, connID u
 		if grace <= 0 {
 			grace = time.Second
 		}
-		_ = r.app.stopProcess(pid, grace)
+		if err := r.app.stopProcess(pid, grace); err != nil {
+			log.Printf("stop retired team carrier %s (pid %d): %v", instanceID, pid, err)
+			return false
+		}
+		return true
 	}
+	return false
 }

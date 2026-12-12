@@ -238,7 +238,7 @@ func TestSummaryCardOrderingAndRoleTieredGuardrails(t *testing.T) {
 	// 3. Leader final summary --card + --image via stdin reads stdin AND places verified image BEFORE bottom summary card.
 	leadRun, _ := store.CreateRun(ctx, AgentRun{ID: "run-lead-g", ProjectID: proj.ID, RoleID: lead.ID, CarrierInstanceID: "inst-l", Status: RunRunning})
 	leadTok := coord.Tokens().Issue(RunAuth{RunID: leadRun.ID, ProjectID: proj.ID, RoleID: lead.ID})
-	coord.ledger.RecordSeen(proj.ID, lead.ID, "#group", 10)
+	coord.ledger.RecordSeenForScope(proj.ID, lead.ID, "", "#group", 10)
 	finalImg := filepath.Join(t.TempDir(), "verified-candidate.png")
 	_ = os.WriteFile(finalImg, []byte("verified-png"), 0o644)
 

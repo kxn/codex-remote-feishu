@@ -274,53 +274,22 @@ func (a *App) handleAdminFeishuAppSingleChatConfigPut(w http.ResponseWriter, r *
 		return
 	}
 
-	if target.nodeID != team.LocalNodeID {
-		store, storeErr := a.openNodesStoreForAdmin()
-		if storeErr != nil {
-			writeAPIError(w, http.StatusInternalServerError, apiError{
-				Code:    "node_lookup_failed",
-				Message: "读取节点信息失败。",
-				Details: storeErr.Error(),
-			})
+	node, err := a.adminNodeOptions(ctx, target.nodeID)
+	if err != nil {
+		if errors.Is(err, team.ErrNotFound) {
+			writeAPIError(w, http.StatusBadRequest, apiError{Code: "node_not_found", Message: fmt.Sprintf("指定的执行节点 %q 不存在。", target.nodeID)})
 			return
 		}
-		if _, getErr := store.GetNode(ctx, target.nodeID); getErr != nil {
-			if errors.Is(getErr, team.ErrNotFound) {
-				writeAPIError(w, http.StatusBadRequest, apiError{
-					Code:    "node_not_found",
-					Message: fmt.Sprintf("指定的执行节点 %q 不存在。", target.nodeID),
-				})
-				return
-			}
-			writeAPIError(w, http.StatusInternalServerError, apiError{
-				Code:    "node_lookup_failed",
-				Message: "读取节点信息失败。",
-				Details: getErr.Error(),
-			})
-			return
-		}
-	}
-
-	if installed, reason, checkErr := a.isBackendInstalledOnNode(ctx, target.nodeID, string(target.backend)); checkErr != nil {
-		writeAPIError(w, http.StatusInternalServerError, apiError{
-			Code:    "node_capability_check_failed",
-			Message: "校验节点后端可用性失败。",
-			Details: checkErr.Error(),
-		})
-		return
-	} else if !installed {
-		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "node_backend_not_installed",
-			Message: reason,
-		})
+		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "node_lookup_failed", Message: "读取节点信息失败。", Details: err.Error()})
 		return
 	}
-
-	if target.nodeID != team.LocalNodeID && target.remoteModelSource == team.ModelSourceHubDispatch {
-		if code, msg := validateHubDispatchedProvider(loaded.Config, string(target.backend), target.remoteHubProviderID); code != "" {
-			writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg})
-			return
-		}
+	selection := node.ModelSelection(target.remoteModelSource, target.remoteLocalProfileName, target.remoteHubProviderID, func(id string) orchestrator.HubProviderCapabilities {
+		mp, _ := config.FindModelProvider(loaded.Config.ModelProviders, id)
+		return hubProviderCapabilities(mp)
+	})
+	if code, msg := selection.Validate(target.backend); code != "" {
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: code, Message: msg})
+		return
 	}
 
 	a.mu.Lock()

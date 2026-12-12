@@ -291,3 +291,29 @@ func TestAdminAntigravityModelsEndpointRefreshQueryBypassesCache(t *testing.T) {
 		t.Fatalf("expected refreshed models payload, got %#v", payload)
 	}
 }
+
+func TestAdminAntigravityInvalidationFencesRunningProbe(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	bin := filepath.Join(home, executableName("agy"))
+	writeExecutableFile(t, bin, "fake-agy")
+	app, _, _ := newVSCodeAdminTestApp(t, home, bin, false)
+	withRuntimeRequirementsAntigravityResolver(t, func([]string, string) (string, error) { return bin, nil })
+	calls := 0
+	app.admin.probeAntigravityModels = func(context.Context, string) (antigravityModelsResponse, error) {
+		calls++
+		if calls == 1 {
+			app.antigravityModels.invalidate()
+		}
+		return antigravityModelsResponse{Available: true}, nil
+	}
+	for range 3 {
+		resp := performAdminRequest(t, app, http.MethodGet, "/api/admin/antigravity/models", "")
+		if resp.Code != http.StatusOK {
+			t.Fatal(resp.Code)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("probes=%d, want invalidated probe, fresh probe and cache hit", calls)
+	}
+}

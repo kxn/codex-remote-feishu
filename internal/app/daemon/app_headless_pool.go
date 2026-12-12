@@ -35,23 +35,8 @@ func (a *App) syncManagedHeadlessLocked(now time.Time) {
 			if inst.PID > 0 {
 				managed.PID = inst.PID
 			}
-			if strings.TrimSpace(inst.DisplayName) != "" {
-				managed.DisplayName = inst.DisplayName
-			}
-			if strings.TrimSpace(inst.WorkspaceRoot) != "" {
-				managed.WorkspaceRoot = inst.WorkspaceRoot
-			}
-			if strings.TrimSpace(inst.BackendBinaryPath) != "" {
-				managed.BackendBinaryPath = inst.BackendBinaryPath
-			}
-			if strings.TrimSpace(inst.BackendBinarySource) != "" {
-				managed.BackendBinarySource = inst.BackendBinarySource
-			}
 			if strings.TrimSpace(inst.BackendBinaryFingerprint) != "" {
 				managed.BackendBinaryFingerprint = inst.BackendBinaryFingerprint
-			}
-			if strings.TrimSpace(inst.BackendBinaryVersion) != "" {
-				managed.BackendBinaryVersion = inst.BackendBinaryVersion
 			}
 		}
 		switch {
@@ -239,14 +224,12 @@ func (a *App) reservePoolManagedHeadlessLaunchLocked(now time.Time, seq int) hea
 		"CODEX_REMOTE_INSTANCE_DISPLAY_NAME=headless",
 	)
 	a.managedHeadlessRuntime.Processes[instanceID] = &headlessruntime.Process{
-		InstanceID:    instanceID,
-		Backend:       agentproto.BackendCodex,
-		RequestedAt:   now,
-		StartedAt:     now,
-		ThreadCWD:     workDir,
-		WorkspaceRoot: workDir,
-		DisplayName:   "headless",
-		Status:        headlessruntime.StatusStarting,
+		InstanceID:  instanceID,
+		Backend:     agentproto.BackendCodex,
+		RequestedAt: now,
+		StartedAt:   now,
+		ThreadCWD:   workDir,
+		Status:      headlessruntime.StatusStarting,
 	}
 	return headlessruntime.PrewarmLaunch{
 		InstanceID: instanceID,

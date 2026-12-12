@@ -183,10 +183,6 @@ func HeadlessOpenCodeLaunchContract(profileID string, runtimeAccessMode ...strin
 	}
 }
 
-func HeadlessAntigravityLaunchContract(runtimeAccessMode ...string) HeadlessLaunchContract {
-	return HeadlessAntigravityLaunchContractWithProfile("", runtimeAccessMode...)
-}
-
 func HeadlessAntigravityLaunchContractWithProfile(profileID string, runtimeAccessMode ...string) HeadlessLaunchContract {
 	accessMode := ""
 	if len(runtimeAccessMode) != 0 {
@@ -434,10 +430,6 @@ func NormalizeDeepSeekRuntimeAccessMode(value string) string {
 	}
 }
 
-func DeepSeekLaunchUsesFullAccess(value string) bool {
-	return NormalizeDeepSeekRuntimeAccessMode(value) == agentproto.AccessModeFullAccess
-}
-
 func EffectiveSurfaceCodexProfileID(contract SurfaceBackendContract) string {
 	contract = NormalizeSurfaceBackendContract(contract)
 	if !IsHeadlessProductMode(contract.ProductMode) || contract.Backend != agentproto.BackendCodex {
@@ -491,17 +483,6 @@ func EffectiveSurfaceDeepSeekProfileID(contract SurfaceBackendContract) string {
 		return DefaultDeepSeekProfileID
 	}
 	return NormalizeDeepSeekProfileID(contract.DeepSeekProfileID)
-}
-
-func EffectiveSurfaceBackend(surface *SurfaceConsoleRecord, inst *InstanceRecord) agentproto.Backend {
-	desired := SurfaceDesiredBackendContract(surface)
-	if !IsHeadlessProductMode(desired.ProductMode) {
-		return agentproto.BackendCodex
-	}
-	if inst != nil {
-		return NormalizeSurfaceBackend(desired.ProductMode, EffectiveInstanceBackend(inst))
-	}
-	return desired.Backend
 }
 
 func NormalizeDesiredCodexProfileID(profileID string) string {

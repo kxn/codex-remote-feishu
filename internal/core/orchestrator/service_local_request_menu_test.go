@@ -240,7 +240,7 @@ func TestMenuActionNormalSwitchTargetGroupUsesUnifiedPickerEntry(t *testing.T) {
 	}
 }
 
-func TestMenuActionVSCodeSwitchTargetGroupShowsFollow(t *testing.T) {
+func TestMenuActionLegacyVSCodeSwitchTargetOpensWorkspaceRoot(t *testing.T) {
 	now := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
 	svc := newServiceForTest(&now)
 	materializeVSCodeSurfaceForTest(svc, "surface-1")

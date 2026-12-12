@@ -1,7 +1,7 @@
 # 飞书 AI 团队协作抽象重构方案与 Raft 全套原则对标审计
 
 > Type: `inprogress`
-> Updated: `2026-12-10`
+> Updated: `2026-12-12`
 > Summary: 收敛精简为六条核心轨道的 `inprogress` 实施方案：取消新增数据库表与前端日志页及新按钮，定稿 15m 进展停滞检测、全链路 `turn/steer`、可逆 Task 与 2 轮仲裁、调度者按需 `enable-git` 与同机零硬链接 `exchange get`、四维开工自检与拍板契约及只读看板活动轨迹升级。
 
 ## 1. 背景与问题诊断（真实复杂研发复盘摘要）
@@ -109,9 +109,9 @@
 
 ### 轨道 2：全链路 Content-free `turn/steer`（人工 + Agent 间实时插话）
 - **关键文件**：
-  - `internal/app/team/carrier_pool.go` & `internal/app/daemon/team_runtime_pool.go`：新增 `TaskAwareSteerController`（按 `(projectID, roleID, taskID)` 精确定位并发槽位）与 `ErrCarrierCompacting`。
-  - `internal/app/team/coordinator_steer.go`（新文件）：实现统一 3 秒防抖聚合、Content-free 短提示注入、compaction 期间暂存并在压缩完成后自动 flush、`msg read`/`inbox check` 消费确认，以及“turn 在尚未消费 steer 时提前结束则自动补写 inbox 唤醒”的零丢信兜底。
-  - `internal/app/team/tool_api_raft.go`：工作间消息优先走 `ScheduleAgentSteer`，目标空闲或后端不支持 `turn/steer` 时回退 `EnqueueInbox` + `Wake`。
+  - `RunSteerController.SteerActiveTurn` 按当前 run 与角色、任务身份定位槽位。压缩期间暂存提醒，压缩结束后重新检查运行归属。
+  - [coordinator_steer.go](../../internal/app/team/coordinator_steer.go) 按运行与频道聚合提醒，用实际交付的消息序号确认正文读取。翻页只确认本页，查看上下文不推进未读。运行结束时仅对未确认的频道幂等补投。
+  - [inbox_routing.go](../../internal/app/team/inbox_routing.go) 区分工作间话题与接收者能领取的任务。飞书和工具入口均在确定最终接收角色后再决定执行绑定，协查不会占用其他角色的任务。
 
 ### 轨道 3：任务状态机可逆流转、调度解耦与去伪待办
 - **关键文件**：

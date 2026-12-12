@@ -322,7 +322,7 @@ func (a *App) handleModelProviderDelete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	a.syncAllProfileCatalogsAfterProviderChange(updatedCfg)
-	a.evictIdleDeepSeekRuntimes()
+	a.evictIdleBackend(agentproto.BackendDeepSeek)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -721,9 +721,9 @@ func (a *App) evictIdleRuntimesForProfiles(affected map[agentproto.Backend]map[s
 		}
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	idleTargets := a.collectIdleProviderTargetsLocked(affected)
-	a.mu.Unlock()
-	a.stopManagedHeadlessTargets(idleTargets, nil)
+	a.runManagedStopsLocked(a.reserveManagedStopsLocked(idleTargets, recycleIdle))
 }
 
 func (a *App) collectIdleProviderTargetsLocked(affected map[agentproto.Backend]map[string]bool) []managedHeadlessStopTarget {

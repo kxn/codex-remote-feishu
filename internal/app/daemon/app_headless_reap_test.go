@@ -28,8 +28,6 @@ func TestDaemonIdleHeadlessCleanupStopsOutsideAppLockAndKeepsStoppingState(t *te
 	app.managedHeadlessRuntime.Processes["inst-headless-2"] = &headlessruntime.Process{
 		InstanceID:       "inst-headless-2",
 		PID:              2468,
-		WorkspaceRoot:    "/data/dl/droid",
-		DisplayName:      "headless",
 		Status:           headlessruntime.StatusIdle,
 		IdleSince:        base,
 		RefreshInFlight:  true,
@@ -71,13 +69,6 @@ func TestDaemonIdleHeadlessCleanupStopsOutsideAppLockAndKeepsStoppingState(t *te
 	if managed := app.managedHeadlessRuntime.Processes["inst-headless-2"]; managed == nil || managed.Status != headlessruntime.StatusStopping {
 		t.Fatalf("sync must preserve stopping state, got %#v", managed)
 	}
-	summary, ok := app.adminManagedInstanceSummaryLocked("inst-headless-2")
-	if !ok {
-		t.Fatalf("expected admin summary while stop is in flight")
-	}
-	if summary.Status != headlessruntime.StatusStopping || summary.Online {
-		t.Fatalf("unexpected in-flight admin summary: %#v", summary)
-	}
 	if app.service.Instance("inst-headless-2") == nil {
 		t.Fatalf("service instance should remain until stop settles")
 	}
@@ -110,12 +101,10 @@ func TestDaemonIdleHeadlessCleanupRetriesImmediatelyAfterStopFailure(t *testing.
 		Threads:       map[string]*state.ThreadRecord{},
 	})
 	app.managedHeadlessRuntime.Processes["inst-headless-2"] = &headlessruntime.Process{
-		InstanceID:    "inst-headless-2",
-		PID:           2468,
-		WorkspaceRoot: "/data/dl/droid",
-		DisplayName:   "headless",
-		Status:        headlessruntime.StatusIdle,
-		IdleSince:     base,
+		InstanceID: "inst-headless-2",
+		PID:        2468,
+		Status:     headlessruntime.StatusIdle,
+		IdleSince:  base,
 	}
 
 	attempts := 0

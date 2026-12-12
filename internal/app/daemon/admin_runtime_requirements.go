@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -56,6 +55,7 @@ type runtimeRequirementsResponse struct {
 }
 
 type backendRuntimeInfo struct {
+	fingerprint         config.BinaryFingerprint
 	Backend             string `json:"backend"`
 	DisplayName         string `json:"displayName"`
 	Available           bool   `json:"available"`
@@ -232,25 +232,12 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		a.headlessRuntime.CodexRealBinary = strings.TrimSpace(loaded.Config.Wrapper.CodexRealBinary)
 		a.mu.Unlock()
 	} else if backend == agentproto.BackendAntigravity {
-		a.admin.antigravityModelsMu.Lock()
-		a.admin.antigravityModelsCache = nil
-		a.admin.antigravityModelsMu.Unlock()
+		a.antigravityModels.invalidate()
 	}
 	a.adminConfigMu.Unlock()
 
-	if tr := a.activeTeamRuntime(); tr != nil && tr.Carrier != nil {
-		tr.Carrier.StopIdleSlotsForBackend(backend, 2*time.Second)
-	}
-	a.mu.Lock()
-	var idleTargets []managedHeadlessStopTarget
-	if len(a.backendBusyReasonsLocked(backend)) == 0 {
-		idleTargets = a.collectManagedHeadlessForBackendLocked(backend)
-	}
-	a.mu.Unlock()
-	a.stopManagedHeadlessTargets(idleTargets, nil)
-
+	a.evictIdleBackend(backend)
 	a.refreshRuntimeEnvironmentState()
-	a.refreshExpectedBackendFingerprints(backend)
 	payload, err := a.buildRuntimeRequirementsResponseWithOptions(true)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
@@ -299,11 +286,8 @@ func resolveConfiguredBackendForValidation(backend agentproto.Backend, env []str
 	}
 }
 
-func (a *App) buildRuntimeRequirementsResponse() (runtimeRequirementsResponse, error) {
-	return a.buildRuntimeRequirementsResponseWithOptions(true)
-}
-
 func (a *App) buildRuntimeRequirementsResponseWithOptions(includeBackendVersions bool) (runtimeRequirementsResponse, error) {
+	generation := a.beginBackendProbe()
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
@@ -316,7 +300,7 @@ func (a *App) buildRuntimeRequirementsResponseWithOptions(includeBackendVersions
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
 	}
-	a.enrichBackendRuntimeInfosWithDrift(resp.Backends)
+	a.enrichBackendRuntimeInfosWithDrift(resp.Backends, generation)
 	return resp, nil
 }
 
@@ -324,33 +308,17 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
 	}
-	codexRealBinary, source := resolvedCodexRealBinarySettingWithEnv(loaded, baseEnv)
+	specs := resolveBackendRuntimeSpecs(loaded, baseEnv, "")
+	codex, claude := specs[agentproto.BackendCodex], specs[agentproto.BackendClaude]
+	openCode, antigravity, deepSeek := specs[agentproto.BackendOpenCode], specs[agentproto.BackendAntigravity], specs[agentproto.BackendDeepSeek]
+	codexRealBinary, source := codex.codexSetting, codex.codexSource
 	lookupMode := codexBinaryLookupMode(codexRealBinary)
-	codexDetailed, resolveErr := wrapper.ResolveNormalCodexBinaryPreviewWithEnv(baseEnv, codexRealBinary)
+	codexDetailed, resolveErr := codex.Resolved, codex.ResolveErr
 	resolvedRealBinary := ""
 	if resolveErr == nil && strings.TrimSpace(codexDetailed.Path) != "" {
 		resolvedRealBinary = canonicalSymlinkOrClean(codexDetailed.Path)
-		if strings.TrimSpace(codexDetailed.RealPath) != "" {
-			codexDetailed.RealPath = filepath.Clean(codexDetailed.RealPath)
-		} else {
-			codexDetailed.RealPath = resolvedRealBinary
-		}
 	}
-
-	claudeConfigured := strings.TrimSpace(loaded.Config.Claude.BinaryPath)
-	claudeDetailed, claudeResolveErr := resolveClaudeForRequirements(baseEnv, claudeConfigured)
-	openCodeBinary := strings.TrimSpace(loaded.Config.OpenCode.BinaryPath)
-	openCodeDetailed, openCodeResolveErr := resolveOpenCodeForRequirements(baseEnv, openCodeBinary)
-	antigravityBinary := strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
-	antigravityDetailed, antigravityResolveErr := resolveAntigravityForRequirements(baseEnv, antigravityBinary)
-	deepSeekBinary := strings.TrimSpace(loaded.Config.DeepSeek.BinaryPath)
-	deepSeekDetailed, deepSeekResolveErr := resolveDeepSeekForRequirements(baseEnv, deepSeekBinary)
 	deepSeekNodeVersion, deepSeekNodeSupported, deepSeekNodeErr := probeDeepSeekNodeForRuntime(baseEnv)
-
-	resolvedClaudeBinary := claudeDetailed.Path
-	resolvedOpenCodeBinary := openCodeDetailed.Path
-	resolvedAntigravityBinary := antigravityDetailed.Path
-	resolvedDeepSeekBinary := deepSeekDetailed.Path
 
 	checks := make([]runtimeRequirementCheck, 0, 9)
 	launcherReady := true
@@ -433,10 +401,10 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 	}
 	var claudeCheck, openCodeCheck, antigravityCheck, deepSeekBinaryCheck runtimeRequirementCheck
 	var deepSeekBinaryReady bool
-	claudeCheck, claudeReady = checkBackendBinaryRequirement("claude_binary", "Claude 可执行文件", "Claude", resolvedClaudeBinary, claudeResolveErr)
-	openCodeCheck, openCodeReady = checkBackendBinaryRequirement("opencode_binary", "OpenCode 可执行文件", "OpenCode", resolvedOpenCodeBinary, openCodeResolveErr)
-	antigravityCheck, antigravityReady = checkBackendBinaryRequirement("antigravity_binary", "Antigravity 可执行文件", "Antigravity (agy)", resolvedAntigravityBinary, antigravityResolveErr)
-	deepSeekBinaryCheck, deepSeekBinaryReady = checkBackendBinaryRequirement("deepseek_binary", "DeepSeek Harness 可执行文件", "DeepSeek Harness (dsh)", resolvedDeepSeekBinary, deepSeekResolveErr)
+	claudeCheck, claudeReady = checkBackendBinaryRequirement("claude_binary", "Claude 可执行文件", "Claude", claude.Resolved.Path, claude.ResolveErr)
+	openCodeCheck, openCodeReady = checkBackendBinaryRequirement("opencode_binary", "OpenCode 可执行文件", "OpenCode", openCode.Resolved.Path, openCode.ResolveErr)
+	antigravityCheck, antigravityReady = checkBackendBinaryRequirement("antigravity_binary", "Antigravity 可执行文件", "Antigravity (agy)", antigravity.Resolved.Path, antigravity.ResolveErr)
+	deepSeekBinaryCheck, deepSeekBinaryReady = checkBackendBinaryRequirement("deepseek_binary", "DeepSeek Harness 可执行文件", "DeepSeek Harness (dsh)", deepSeek.Resolved.Path, deepSeek.ResolveErr)
 	checks = append(checks, claudeCheck, openCodeCheck, antigravityCheck, deepSeekBinaryCheck)
 	if deepSeekBinaryReady {
 		if deepSeekNodeSupported {
@@ -495,56 +463,11 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		})
 	}
 
-	codexConfigured := codexRealBinary
-	if source == "default" ||
-		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex") ||
-		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.exe") ||
-		strings.EqualFold(strings.TrimSpace(codexConfigured), "codex.cmd") {
-		codexConfigured = ""
+	ordered := make([]backendRuntimeProbeSpec, 0, len(specs))
+	for _, b := range allLocalHarnessBackends() {
+		ordered = append(ordered, specs[b])
 	}
-	specs := []backendRuntimeProbeSpec{
-		{
-			Backend:        string(agentproto.BackendCodex),
-			DisplayName:    "Codex",
-			EnvOverrideKey: config.CodexRealBinaryEnv,
-			ConfiguredPath: codexConfigured,
-			Resolved:       codexDetailed,
-			ResolveErr:     resolveErr,
-		},
-		{
-			Backend:        string(agentproto.BackendClaude),
-			DisplayName:    "Claude",
-			EnvOverrideKey: config.ClaudeBinaryEnv,
-			ConfiguredPath: claudeConfigured,
-			Resolved:       claudeDetailed,
-			ResolveErr:     claudeResolveErr,
-		},
-		{
-			Backend:        string(agentproto.BackendOpenCode),
-			DisplayName:    "OpenCode",
-			EnvOverrideKey: config.OpenCodeBinaryEnv,
-			ConfiguredPath: openCodeBinary,
-			Resolved:       openCodeDetailed,
-			ResolveErr:     openCodeResolveErr,
-		},
-		{
-			Backend:        string(agentproto.BackendAntigravity),
-			DisplayName:    "Antigravity",
-			EnvOverrideKey: config.AntigravityBinaryEnv,
-			ConfiguredPath: antigravityBinary,
-			Resolved:       antigravityDetailed,
-			ResolveErr:     antigravityResolveErr,
-		},
-		{
-			Backend:        string(agentproto.BackendDeepSeek),
-			DisplayName:    "DeepSeek Harness",
-			EnvOverrideKey: config.DeepSeekConfiguredBinaryEnv,
-			ConfiguredPath: deepSeekBinary,
-			Resolved:       deepSeekDetailed,
-			ResolveErr:     deepSeekResolveErr,
-		},
-	}
-	backends := buildBackendRuntimeInfos(baseEnv, specs, includeBackendVersions)
+	backends := buildBackendRuntimeInfos(baseEnv, ordered, includeBackendVersions)
 	for i := range backends {
 		if backends[i].Backend == string(agentproto.BackendDeepSeek) && backends[i].Available && !deepSeekNodeSupported {
 			backends[i].Available = false
@@ -583,12 +506,12 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		CodexRealBinary:           codexRealBinary,
 		CodexRealBinarySource:     source,
 		ResolvedCodexRealBinary:   resolvedRealBinary,
-		OpenCodeBinary:            openCodeBinary,
-		ResolvedOpenCodeBinary:    resolvedOpenCodeBinary,
-		AntigravityBinary:         antigravityBinary,
-		ResolvedAntigravityBinary: resolvedAntigravityBinary,
-		DeepSeekBinary:            deepSeekBinary,
-		ResolvedDeepSeekBinary:    resolvedDeepSeekBinary,
+		OpenCodeBinary:            openCode.ConfiguredPath,
+		ResolvedOpenCodeBinary:    openCode.Resolved.Path,
+		AntigravityBinary:         antigravity.ConfiguredPath,
+		ResolvedAntigravityBinary: antigravity.Resolved.Path,
+		DeepSeekBinary:            deepSeek.ConfiguredPath,
+		ResolvedDeepSeekBinary:    deepSeek.Resolved.Path,
 		DeepSeekNodeVersion:       deepSeekNodeVersion,
 		DeepSeekNodeSupported:     deepSeekNodeSupported,
 		LookupMode:                lookupMode,
@@ -601,12 +524,74 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 }
 
 type backendRuntimeProbeSpec struct {
-	Backend        string
-	DisplayName    string
-	EnvOverrideKey string
-	ConfiguredPath string
-	Resolved       config.ResolvedBackendBinary
-	ResolveErr     error
+	codexSetting, codexSource string
+	Backend                   string
+	DisplayName               string
+	EnvOverrideKey            string
+	ConfiguredPath            string
+	Resolved                  config.ResolvedBackendBinary
+	ResolveErr                error
+}
+
+func (spec backendRuntimeProbeSpec) fingerprint() config.BinaryFingerprint {
+	if spec.ResolveErr != nil || strings.TrimSpace(spec.Resolved.Path) == "" {
+		return config.BinaryFingerprint{}
+	}
+	return config.ComputeBinaryFingerprint(spec.Resolved)
+}
+
+// Detection and rotation resolve the same binaries. A targeted refresh skips
+// other backends and never launches CLI version probes.
+func resolveBackendRuntimeSpecs(loaded config.LoadedAppConfig, env []string, target agentproto.Backend) map[agentproto.Backend]backendRuntimeProbeSpec {
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	backends := allLocalHarnessBackends()
+	if target != "" {
+		backends = []agentproto.Backend{normalizeDaemonBackend(target)}
+	}
+	specs := make(map[agentproto.Backend]backendRuntimeProbeSpec, len(backends))
+	for _, b := range backends {
+		spec := backendRuntimeProbeSpec{Backend: string(b)}
+		switch b {
+		case agentproto.BackendCodex:
+			spec.DisplayName, spec.EnvOverrideKey = "Codex", config.CodexRealBinaryEnv
+			spec.codexSetting, spec.codexSource = resolvedCodexRealBinarySettingWithEnv(loaded, env)
+			if spec.codexSource != "default" {
+				switch strings.ToLower(strings.TrimSpace(spec.codexSetting)) {
+				case "codex", "codex.exe", "codex.cmd":
+				default:
+					spec.ConfiguredPath = spec.codexSetting
+				}
+			}
+			spec.Resolved, spec.ResolveErr = wrapper.ResolveNormalCodexBinaryPreviewWithEnv(env, spec.codexSetting)
+			if spec.ResolveErr == nil && strings.TrimSpace(spec.Resolved.Path) != "" {
+				if strings.TrimSpace(spec.Resolved.RealPath) == "" {
+					spec.Resolved.RealPath = canonicalSymlinkOrClean(spec.Resolved.Path)
+				} else {
+					spec.Resolved.RealPath = filepath.Clean(spec.Resolved.RealPath)
+				}
+			}
+		case agentproto.BackendClaude:
+			spec.DisplayName, spec.EnvOverrideKey = "Claude", config.ClaudeBinaryEnv
+			spec.ConfiguredPath = strings.TrimSpace(loaded.Config.Claude.BinaryPath)
+			spec.Resolved, spec.ResolveErr = resolveClaudeForRequirements(env, spec.ConfiguredPath)
+		case agentproto.BackendOpenCode:
+			spec.DisplayName, spec.EnvOverrideKey = "OpenCode", config.OpenCodeBinaryEnv
+			spec.ConfiguredPath = strings.TrimSpace(loaded.Config.OpenCode.BinaryPath)
+			spec.Resolved, spec.ResolveErr = resolveOpenCodeForRequirements(env, spec.ConfiguredPath)
+		case agentproto.BackendAntigravity:
+			spec.DisplayName, spec.EnvOverrideKey = "Antigravity", config.AntigravityBinaryEnv
+			spec.ConfiguredPath = strings.TrimSpace(loaded.Config.Antigravity.BinaryPath)
+			spec.Resolved, spec.ResolveErr = resolveAntigravityForRequirements(env, spec.ConfiguredPath)
+		case agentproto.BackendDeepSeek:
+			spec.DisplayName, spec.EnvOverrideKey = "DeepSeek Harness", config.DeepSeekConfiguredBinaryEnv
+			spec.ConfiguredPath = strings.TrimSpace(loaded.Config.DeepSeek.BinaryPath)
+			spec.Resolved, spec.ResolveErr = resolveDeepSeekForRequirements(env, spec.ConfiguredPath)
+		}
+		specs[b] = spec
+	}
+	return specs
 }
 
 func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec, includeBackendVersions bool) []backendRuntimeInfo {
@@ -631,6 +616,9 @@ func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec,
 		}
 		if info.RealPath == "" && info.ResolvedPath != "" {
 			info.RealPath = canonicalSymlinkOrClean(info.ResolvedPath)
+		}
+		if info.Available {
+			info.fingerprint = spec.fingerprint()
 		}
 		out[i] = info
 		if info.Available && includeBackendVersions {
@@ -851,10 +839,6 @@ func errorDetail(err error) string {
 	return err.Error()
 }
 
-func resolvedCodexRealBinarySetting(loaded config.LoadedAppConfig) (string, string) {
-	return resolvedCodexRealBinarySettingWithEnv(loaded, os.Environ())
-}
-
 func resolvedCodexRealBinarySettingWithEnv(loaded config.LoadedAppConfig, baseEnv []string) (string, string) {
 	if value := strings.TrimSpace(lookupRuntimeEnv(baseEnv, config.CodexRealBinaryEnv)); value != "" {
 		return value, "env_override"
@@ -877,14 +861,6 @@ func codexBinaryLookupMode(value string) string {
 	default:
 		return "path_search"
 	}
-}
-
-func resolveExecutablePath(value string) (string, error) {
-	resolved, err := exec.LookPath(strings.TrimSpace(value))
-	if err != nil {
-		return "", err
-	}
-	return canonicalExecutablePath(resolved), nil
 }
 
 func canonicalSymlinkOrClean(path string) string {

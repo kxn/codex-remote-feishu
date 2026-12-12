@@ -212,7 +212,7 @@ func (a *App) collectBusyInstanceIDsLocked() map[string]bool {
 			busy[inst.InstanceID] = true
 		}
 	}
-	for _, pending := range a.service.PendingRemoteTurns() {
+	for _, pending := range append(a.service.PendingRemoteTurns(), a.service.ActiveRemoteTurns()...) {
 		if id := strings.TrimSpace(pending.InstanceID); id != "" {
 			busy[id] = true
 		}
@@ -248,15 +248,6 @@ func (a *App) collectBusyInstanceIDsLocked() map[string]bool {
 		}
 	}
 	return busy
-}
-
-func (a *App) managedInstanceIdleForRecycleLocked(instanceID string) bool {
-	instanceID = strings.TrimSpace(instanceID)
-	if instanceID == "" || a == nil {
-		return false
-	}
-	busy := a.collectBusyInstanceIDsLocked()
-	return !busy[instanceID]
 }
 
 func surfaceBusyReason(surface *state.SurfaceConsoleRecord) string {

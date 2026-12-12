@@ -74,10 +74,6 @@ func callerLedgerScopeTaskID(caller callerContext) string {
 	return ""
 }
 
-func (l *VisibleDeliveryLedger) GetSeen(projectID, roleID, target string) int64 {
-	return l.GetSeenForScope(projectID, roleID, "", target)
-}
-
 func (l *VisibleDeliveryLedger) GetSeenForScope(projectID, roleID, taskID, target string) int64 {
 	if l == nil {
 		return 0
@@ -89,10 +85,6 @@ func (l *VisibleDeliveryLedger) GetSeenForScope(projectID, roleID, taskID, targe
 		return 0
 	}
 	return targets[strings.TrimSpace(target)]
-}
-
-func (l *VisibleDeliveryLedger) RecordSeen(projectID, roleID, target string, maxSeq int64) {
-	l.RecordSeenForScope(projectID, roleID, "", target, maxSeq)
 }
 
 func (l *VisibleDeliveryLedger) RecordSeenForScope(projectID, roleID, taskID, target string, maxSeq int64) {
@@ -132,10 +124,6 @@ func (l *VisibleDeliveryLedger) ResetSessionForScope(projectID, roleID, taskID s
 	}
 	l.sessionFresh[roleKey] = true
 	l.mu.Unlock()
-}
-
-func (l *VisibleDeliveryLedger) IsSessionFresh(projectID, roleID string) bool {
-	return l.IsSessionFreshForScope(projectID, roleID, "")
 }
 
 func (l *VisibleDeliveryLedger) IsSessionFreshForScope(projectID, roleID, taskID string) bool {
@@ -198,10 +186,6 @@ func (l *VisibleDeliveryLedger) PopDraftOfKind(draftID, projectID, roleID, expec
 	}
 	delete(l.drafts, draftID)
 	return d, true, false
-}
-
-func listUnseenForRole(ctx context.Context, store *Store, ledger *VisibleDeliveryLedger, projectID, roleID, target string, chatOnly bool, minBaselineSeq int64) ([]TeamMessage, int64, error) {
-	return listUnseenForRoleInScope(ctx, store, ledger, projectID, roleID, "", target, chatOnly, minBaselineSeq)
 }
 
 func listUnseenForRoleInScope(ctx context.Context, store *Store, ledger *VisibleDeliveryLedger, projectID, roleID, scopeTaskID, target string, chatOnly bool, minBaselineSeq int64) ([]TeamMessage, int64, error) {

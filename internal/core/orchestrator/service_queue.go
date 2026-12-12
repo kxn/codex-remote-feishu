@@ -37,11 +37,7 @@ func (s *Service) maybeBindSurfaceForRemoteTurn(surface *state.SurfaceConsoleRec
 		item = surface.QueueItems[binding.QueueItemID]
 	}
 	s.materializeRemoteTurnThread(inst, targetThreadID, "", binding, item)
-	routeMode := surface.RouteMode
-	if routeMode != state.RouteModeFollowLocal {
-		routeMode = state.RouteModePinned
-	}
-	return s.bindSurfaceToThreadMode(surface, inst, targetThreadID, routeMode)
+	return s.bindSurfaceToThreadMode(surface, inst, targetThreadID, state.RouteModePinned)
 }
 
 func (s *Service) replyAnchorForTurn(instanceID, threadID, turnID string) (string, string) {
@@ -294,12 +290,6 @@ func freezeRoute(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord
 	switch {
 	case surface.RouteMode == state.RouteModeNewThreadReady && strings.TrimSpace(surface.PreparedThreadCWD) != "":
 		return "", surface.PreparedThreadCWD, state.RouteModeNewThreadReady, true
-	case surface.RouteMode == state.RouteModeFollowLocal && surface.SelectedThreadID != "":
-		threadID = surface.SelectedThreadID
-		if thread := inst.Threads[threadID]; threadVisible(thread) && (!headlessThreadWorkspaceMustMatch(inst) || threadBelongsToInstanceWorkspace(inst, thread)) {
-			cwd = thread.CWD
-			return threadID, cwd, state.RouteModeFollowLocal, false
-		}
 	case surface.RouteMode == state.RouteModePinned && surface.SelectedThreadID != "":
 		threadID = surface.SelectedThreadID
 		if thread := inst.Threads[threadID]; threadVisible(thread) && (!headlessThreadWorkspaceMustMatch(inst) || threadBelongsToInstanceWorkspace(inst, thread)) {

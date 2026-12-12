@@ -1589,13 +1589,13 @@ func TestSurfaceResumeRecoveryDueGateSkipsBackoffEntries(t *testing.T) {
 	}
 	recovery.NextAttemptAt = now.Add(time.Minute)
 
-	if app.hasDueHeadlessSurfaceRecoveryLocked(now) {
+	if app.hasRunnableHeadlessSurfaceRecoveryLocked(now, true) {
 		t.Fatal("expected no due headless recovery during backoff")
 	}
 	if events := app.maybeRecoverHeadlessSurfacesLocked(now); len(events) != 0 {
 		t.Fatalf("expected backoff recovery tick to stay silent, got %#v", events)
 	}
-	if !app.hasDueHeadlessSurfaceRecoveryLocked(now.Add(time.Minute)) {
+	if !app.hasRunnableHeadlessSurfaceRecoveryLocked(now.Add(time.Minute), true) {
 		t.Fatal("expected headless recovery to become due after backoff")
 	}
 }

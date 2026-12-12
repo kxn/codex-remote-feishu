@@ -166,15 +166,11 @@ type steerableFakeCarrierRuntime struct {
 	steers []string
 }
 
-func (f *steerableFakeCarrierRuntime) SteerActiveTurn(_ context.Context, _, _, prompt string) (bool, error) {
+func (f *steerableFakeCarrierRuntime) SteerActiveTurn(_ context.Context, _ AgentRun, prompt string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.steers = append(f.steers, prompt)
 	return true, nil
-}
-
-func (f *steerableFakeCarrierRuntime) SteerActiveTurnForTask(ctx context.Context, projID, roleID, _, prompt string) (bool, error) {
-	return f.SteerActiveTurn(ctx, projID, roleID, prompt)
 }
 
 func TestCoordinatorSpecChangeSteersActiveRunWithoutInterrupt(t *testing.T) {

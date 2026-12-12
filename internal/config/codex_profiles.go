@@ -133,12 +133,6 @@ func ResolveCodexProfileSecret(cfg AppConfig, profile CodexAPIProfileSecretConfi
 	return profile, &provider, ""
 }
 
-// CodexProfileStatusWithConfig returns the availability status code for profile resolved against cfg.
-func CodexProfileStatusWithConfig(cfg AppConfig, profile CodexAPIProfileSecretConfig) string {
-	_, _, status := ResolveCodexProfileSecret(cfg, profile)
-	return status
-}
-
 func PublicCodexAPIProfileBaseURL(profile CodexAPIProfileSecretConfig) string {
 	baseURL := strings.TrimSpace(profile.BaseURL)
 	if validateProfileBaseURL(baseURL) != nil {

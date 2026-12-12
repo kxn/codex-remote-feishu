@@ -510,13 +510,13 @@ func TestResetSingleChatGatewayStateStopsExclusiveManagedHeadlessProcesses(t *te
 		InstanceID: "inst-role-headless",
 		Backend:    agentproto.BackendAntigravity,
 		PID:        41001,
-		Status:     headlessruntime.StatusOnline,
+		Status:     headlessruntime.StatusBusy,
 	}
 	app.managedHeadlessRuntime.Processes["inst-other-headless"] = &headlessruntime.Process{
 		InstanceID: "inst-other-headless",
 		Backend:    agentproto.BackendAntigravity,
 		PID:        41002,
-		Status:     headlessruntime.StatusOnline,
+		Status:     headlessruntime.StatusBusy,
 	}
 	app.managedHeadlessRuntime.Processes["inst-pool"] = &headlessruntime.Process{
 		InstanceID: "inst-pool",

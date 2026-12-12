@@ -50,17 +50,13 @@ func (m *trackTaskAwareSteerMock) Stop(_ context.Context, _ string, _ int, _ tim
 	return nil
 }
 
-func (m *trackTaskAwareSteerMock) SteerActiveTurn(_ context.Context, projectID, roleID, prompt string) (bool, error) {
-	return m.SteerActiveTurnForTask(context.Background(), projectID, roleID, "", prompt)
-}
-
-func (m *trackTaskAwareSteerMock) SteerActiveTurnForTask(_ context.Context, projectID, roleID, taskID, prompt string) (bool, error) {
+func (m *trackTaskAwareSteerMock) SteerActiveTurn(_ context.Context, run AgentRun, prompt string) (bool, error) {
 	m.muSteer.Lock()
 	defer m.muSteer.Unlock()
 	if m.compacting {
 		return false, ErrCarrierCompacting
 	}
-	m.steered = append(m.steered, steerCallRecord{projectID: projectID, roleID: roleID, taskID: taskID, prompt: prompt})
+	m.steered = append(m.steered, steerCallRecord{projectID: run.ProjectID, roleID: run.RoleID, taskID: run.TaskID, prompt: prompt})
 	return true, nil
 }
 
@@ -193,16 +189,14 @@ func TestTrack1DeliveryConsumptionWatchRetryAndStop(t *testing.T) {
 	defer cancel()
 	now := coord.cfg.Now().UTC()
 	handle := &activeRunHandle{
-		run:                run,
-		backend:            "codex",
-		workspaceIdentity:  ProjectWorkspaceIdentity(proj),
-		startedAt:          now,
-		lastEventAt:        now,
-		lastSteerSentAt:    now,
-		pendingSteerTarget: "#group:#1",
-		pendingSteerText:   "[团队新消息提醒] retry text",
-		cancel:             cancel,
-		doneCh:             make(chan struct{}),
+		run:               run,
+		backend:           "codex",
+		workspaceIdentity: ProjectWorkspaceIdentity(proj),
+		startedAt:         now,
+		lastEventAt:       now,
+		pendingSteers:     map[string]*steerDelivery{"#group:#1": {sentAt: now, senders: []string{"Test"}, unread: map[int64]struct{}{1: {}}}},
+		cancel:            cancel,
+		doneCh:            make(chan struct{}),
 	}
 	coord.mu.Lock()
 	coord.activeRuns[run.ID] = handle
@@ -216,7 +210,7 @@ func TestTrack1DeliveryConsumptionWatchRetryAndStop(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if steers := rt.snapshotSteers(); len(steers) != 1 || !strings.Contains(steers[0].prompt, "retry text") {
+	if steers := rt.snapshotSteers(); len(steers) != 1 || !strings.Contains(steers[0].prompt, "#group:#1") {
 		t.Fatalf("expected 1 automatic steer retry without killing run, got %+v", steers)
 	}
 	// Even after another SteerConsumeTimeout window, active run must NOT be killed for unconsumed steer alone.
@@ -308,11 +302,19 @@ func TestTrack2ContentFreeAgentSteerDebounceCompactionAndZeroDrop(t *testing.T) 
 	coord.mu.Unlock()
 
 	// Coalesce two rapid messages while compacting -> held until compaction ends, then injected ONCE.
-	coord.RecordRunCompacting(run1.ID, true)
-	if !coord.ScheduleAgentSteer(ctx, proj.ID, eng.ID, t1.ID, "#group:#1", "统筹官") {
-		t.Fatal("expected ScheduleAgentSteer to accept active steerable handle")
+	send := func(sender string) bool {
+		t.Helper()
+		msg, _, err := store.AppendMessage(ctx, TeamMessage{ProjectID: proj.ID, Target: "#group:#1", SenderID: lead.ID, SenderType: "role", Body: "new"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return coord.scheduleAgentSteer(eng.ID, t1.ID, msg, sender)
 	}
-	if !coord.ScheduleAgentSteer(ctx, proj.ID, eng.ID, t1.ID, "#group:#1", "测试验收") {
+	coord.RecordRunCompacting(run1.ID, true)
+	if !send("统筹官") {
+		t.Fatal("expected scheduler to accept active steerable handle")
+	}
+	if !send("测试验收") {
 		t.Fatal("expected second rapid steer coalesced cleanly")
 	}
 	time.Sleep(80 * time.Millisecond)
@@ -349,10 +351,13 @@ func TestTrack2ContentFreeAgentSteerDebounceCompactionAndZeroDrop(t *testing.T) 
 	}
 
 	// Zero-drop guarantee: if a new steer is pending consumption when run finishes, fallback inbox is queued.
-	coord.ScheduleAgentSteer(ctx, proj.ID, eng.ID, t1.ID, "#group:#1", "统筹官")
+	before := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID)
+	if !send("统筹官") {
+		t.Fatal("expected accepted steer")
+	}
 	coord.finalizeActiveRun(ctx, run1, handle, runFinalizeOptions{Status: RunDone, Reason: "completed", SkipGuards: true, SkipCrashBreaker: true})
-	if cnt := store.CountPendingInboxForRole(ctx, proj.ID, eng.ID); cnt == 0 {
-		t.Fatal("expected zero-drop fallback inbox queued when run finished before debounced steer delivered")
+	if pending := listTestPendingInboxForRole(t, store, proj.ID, eng.ID); len(pending) != before+1 || pending[before].FromActor != "system:steer-fallback" || !strings.Contains(pending[before].Content, "#group:#1") {
+		t.Fatalf("missing fallback for #group:#1 after finalization: %+v", pending)
 	}
 }
 
@@ -389,8 +394,12 @@ func TestTrack2StartupWindowSteerBuffering(t *testing.T) {
 	coord.activeRuns[run1.ID] = handle
 	coord.mu.Unlock()
 
-	if !coord.ScheduleAgentSteer(ctx, proj.ID, eng.ID, t1.ID, "#group:#1", "统筹官") {
-		t.Fatal("expected ScheduleAgentSteer to buffer message while run is RunStarting")
+	msg, _, err := store.AppendMessage(ctx, TeamMessage{ProjectID: proj.ID, Target: "#group:#1", SenderID: lead.ID, SenderType: "role", Body: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !coord.scheduleAgentSteer(eng.ID, t1.ID, msg, "统筹官") {
+		t.Fatal("expected steer to buffer message while run is RunStarting")
 	}
 	if got := rt.snapshotSteers(); len(got) != 0 {
 		t.Fatalf("expected 0 immediate steers before turn starts, got %+v", got)

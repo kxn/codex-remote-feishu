@@ -1,22 +1,10 @@
 package control
 
-import (
-	"strings"
-
-	"github.com/kxn/codex-remote-feishu/internal/core/state"
-)
+import "github.com/kxn/codex-remote-feishu/internal/core/state"
 
 func normalizeFeishuCommandProductMode(productMode string) string {
 	_ = productMode
 	return string(state.ProductModeNormal)
-}
-
-func FeishuCommandDefinitionForDisplayContext(def FeishuCommandDefinition, interactive bool, ctx CatalogContext) (FeishuCommandDefinition, bool) {
-	resolved, ok := ResolveFeishuCommandDisplayFamily(strings.TrimSpace(def.ID), interactive, ctx)
-	if !ok {
-		return FeishuCommandDefinition{}, false
-	}
-	return resolved.Definition, true
 }
 
 func projectFeishuCommandDefinitionForDisplay(def FeishuCommandDefinition, interactive bool, ctx CatalogContext) (FeishuCommandDefinition, bool) {

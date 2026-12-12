@@ -165,10 +165,6 @@ func bytesContainsSentinelPair(data, startMarker, endMarker []byte) bool {
 	return bytes.Contains(data[startIdx+len(startMarker):], endMarker)
 }
 
-func readUntilShellSentinel(r io.Reader, limit int) ([]byte, error) {
-	return readUntilShellSentinelForTokens(r, limit, codexShellLookupValueStart, codexShellLookupValueEnd)
-}
-
 func readUntilShellSentinelForTokens(r io.Reader, limit int, startToken, endToken string) ([]byte, error) {
 	reader := bufio.NewReader(io.LimitReader(r, int64(limit)))
 	var collected bytes.Buffer

@@ -32,7 +32,6 @@ type Manager struct {
 	inFlightByBackend map[agentproto.Backend]int
 	ttl               time.Duration
 	failureBackoff    time.Duration
-	probeTimeout      time.Duration
 	now               func() time.Time
 }
 
@@ -70,15 +69,6 @@ func WithFailureBackoff(backoff time.Duration) Option {
 	}
 }
 
-// WithProbeTimeout overrides the timeout applied to each active probe.
-func WithProbeTimeout(timeout time.Duration) Option {
-	return func(m *Manager) {
-		if timeout > 0 {
-			m.probeTimeout = timeout
-		}
-	}
-}
-
 // WithClock overrides the clock used for TTL, backoff, and expiration checks.
 func WithClock(now func() time.Time) Option {
 	return func(m *Manager) {
@@ -96,7 +86,6 @@ func NewManager(opts ...Option) *Manager {
 		inFlightByBackend: make(map[agentproto.Backend]int),
 		ttl:               DefaultTTL,
 		failureBackoff:    DefaultFailureBackoff,
-		probeTimeout:      DefaultProbeTimeout,
 		now:               func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
@@ -290,7 +279,7 @@ func (m *Manager) maybeStartRefreshLocked(
 	if ctx != nil {
 		baseCtx = context.WithoutCancel(ctx)
 	}
-	probeCtx, cancel := context.WithTimeout(baseCtx, m.probeTimeout)
+	probeCtx, cancel := context.WithTimeout(baseCtx, DefaultProbeTimeout)
 
 	go func() {
 		defer cancel()

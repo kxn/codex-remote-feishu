@@ -234,7 +234,6 @@ export function ClaudeProfileSection(props: ClaudeProfileSectionProps) {
     <>
       <ConfigSectionShell
         sectionTitle="Claude"
-        sectionDescription="管理 Claude 连接与上下文偏好"
         emptyLoadErrorTitle="当前还不能读取 Claude 配置"
         loadError={loadError}
         onReload={onReload}
