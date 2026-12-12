@@ -12,6 +12,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/app/backendquota"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -56,6 +57,11 @@ func TestDaemonStatusShowsOfficialCodexAndClaudePassiveQuotaAndInlineMenuReplace
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{
 		PID:       42,
 		StartedAt: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC),
+	})
+	app.updateLocalNodeCapabilitiesCache(team.NodeCapabilitySummary{
+		NodeID:   team.LocalNodeID,
+		Online:   true,
+		Backends: []string{"codex", "claude", "opencode", "antigravity", "deepseek"},
 	})
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -262,6 +268,11 @@ func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing
 		PID:       43,
 		StartedAt: now,
 	})
+	app.updateLocalNodeCapabilitiesCache(team.NodeCapabilitySummary{
+		NodeID:   team.LocalNodeID,
+		Online:   true,
+		Backends: []string{"codex", "claude", "opencode", "antigravity", "deepseek"},
+	})
 	ctx := context.Background()
 
 	var clockMu sync.Mutex
@@ -327,6 +338,16 @@ func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing
 	app.SetAccountQuotaManager(mgr)
 
 	agySurface := "feishu:app-1:user:ou_agy"
+	lastOpForChat := func(ops []feishu.Operation, chatID string) feishu.Operation {
+		t.Helper()
+		for i := len(ops) - 1; i >= 0; i-- {
+			if ops[i].ChatID == chatID {
+				return ops[i]
+			}
+		}
+		t.Fatalf("no gateway operation found for chatID %q (total ops=%d)", chatID, len(ops))
+		return feishu.Operation{}
+	}
 	app.HandleAction(ctx, control.Action{
 		Kind:             control.ActionModeCommand,
 		GatewayID:        "app-1",
@@ -365,7 +386,7 @@ func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing
 		ActorUserID:      "ou_agy",
 	})
 	sent := gateway.snapshotOperations()
-	if gotText := cardOpsText(t, sent[len(sent)-1]); !strings.Contains(gotText, "套餐余量：Gemini 5h 剩 85%") {
+	if gotText := cardOpsText(t, lastOpForChat(sent, "oc_agy")); !strings.Contains(gotText, "套餐余量：Gemini 5h 剩 85%") {
 		t.Fatalf("expected cached antigravity quota 85%%, got %s", gotText)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -411,7 +432,7 @@ func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing
 		ActorUserID:      "ou_oc",
 	})
 	sent = gateway.snapshotOperations()
-	if ocText := cardOpsText(t, sent[len(sent)-1]); strings.Contains(ocText, "套餐余量") || strings.Contains(ocText, "不支持") {
+	if ocText := cardOpsText(t, lastOpForChat(sent, "oc_oc")); strings.Contains(ocText, "套餐余量") || strings.Contains(ocText, "不支持") {
 		t.Fatalf("expected opencode /status to omit quota, got %s", ocText)
 	}
 
@@ -443,7 +464,7 @@ func TestDaemonStatusActiveQuota5MinuteTTLFetchAndUnsupportedOmission(t *testing
 		t.Fatalf("expected Codex API profile never to trigger quota probe, got %d", codexCalls.Load())
 	}
 	sent = gateway.snapshotOperations()
-	if apiText := cardOpsText(t, sent[len(sent)-1]); strings.Contains(apiText, "套餐余量") || strings.Contains(apiText, "不支持") {
+	if apiText := cardOpsText(t, lastOpForChat(sent, "oc_api")); strings.Contains(apiText, "套餐余量") || strings.Contains(apiText, "不支持") {
 		t.Fatalf("expected Codex API profile /status to omit quota, got %s", apiText)
 	}
 }
