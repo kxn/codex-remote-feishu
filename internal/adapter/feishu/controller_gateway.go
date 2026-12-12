@@ -296,6 +296,7 @@ func (c *MultiGatewayController) ensureWorkerRunningLocked(gatewayID string) err
 	worker.previewer = c.newPreviewer(runtime, worker.config)
 	worker.previewer.SetWebPreviewPublisher(c.webPreviewPublisher)
 	worker.previewer.SetExternalBlobOpener(c.externalBlobOpener)
+	worker.previewer.SetRemotePreviewSnapshotter(c.remotePreviewSnapshot)
 	worker.status.Disabled = false
 	worker.status.State = GatewayStateConnecting
 	worker.status.LastError = ""

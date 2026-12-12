@@ -79,14 +79,15 @@ type gatewayWorker struct {
 }
 
 type MultiGatewayController struct {
-	lifecycleMu         sync.Mutex
-	mu                  sync.RWMutex
-	workers             map[string]*gatewayWorker
-	started             bool
-	startCtx            context.Context
-	actionHandler       ActionHandler
-	webPreviewPublisher previewpkg.WebPreviewPublisher
-	externalBlobOpener  previewpkg.ExternalBlobOpener
+	lifecycleMu           sync.Mutex
+	mu                    sync.RWMutex
+	workers               map[string]*gatewayWorker
+	started               bool
+	startCtx              context.Context
+	actionHandler         ActionHandler
+	webPreviewPublisher   previewpkg.WebPreviewPublisher
+	externalBlobOpener    previewpkg.ExternalBlobOpener
+	remotePreviewSnapshot previewpkg.RemotePreviewSnapshotter
 
 	newGateway   func(GatewayAppConfig) gatewayRuntime
 	newPreviewer func(gatewayRuntime, GatewayAppConfig) gatewayPreviewRuntime

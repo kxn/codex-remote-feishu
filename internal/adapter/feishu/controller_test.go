@@ -220,8 +220,9 @@ func TestMultiGatewayControllerForwardsExternalPreviewAndOpener(t *testing.T) {
 	controller.SetExternalBlobOpener(func(_ context.Context, _ string) (io.ReadCloser, error) {
 		return nil, io.EOF
 	})
+	controller.SetRemotePreviewSnapshotter(fakeControllerSnapshotter{})
 
-	// Add app-2 AFTER SetExternalBlobOpener to verify newly started workers inherit it.
+	// Add app-2 AFTER SetExternalBlobOpener/SetRemotePreviewSnapshotter to verify newly started workers inherit both.
 	if err := controller.UpsertApp(ctx, GatewayAppConfig{
 		GatewayID: "app-2",
 		AppID:     "cli_app-2",
@@ -236,10 +237,23 @@ func TestMultiGatewayControllerForwardsExternalPreviewAndOpener(t *testing.T) {
 		p := previewers.get(t, id)
 		p.mu.Lock()
 		hasOpener := p.externalBlobOpener != nil
+		hasSnapshotter := p.remotePreviewSnapshot != nil
 		p.mu.Unlock()
 		if !hasOpener {
 			t.Fatalf("expected externalBlobOpener propagated to %s", id)
 		}
+		if !hasSnapshotter {
+			t.Fatalf("expected remotePreviewSnapshot propagated to %s", id)
+		}
+	}
+
+	status, err := controller.WebPreviewCacheStatus()
+	if err != nil || status.FileCount != 2 || status.TotalBytes != 200 || status.RootDir == "" {
+		t.Fatalf("unexpected aggregated WebPreviewCacheStatus: %+v err=%v", status, err)
+	}
+	cleanupRes, err := controller.CleanupWebPreviewCache(time.Now(), 0, true)
+	if err != nil || cleanupRes.DeletedFiles != 2 || cleanupRes.DeletedBytes != 200 || cleanupRes.RemainingFileCount != 0 {
+		t.Fatalf("unexpected aggregated CleanupWebPreviewCache: %+v err=%v", cleanupRes, err)
 	}
 
 	pubRes, err := controller.PublishPreparedPreview(ctx, previewpkg.FinalBlockPreviewRequest{
@@ -974,13 +988,20 @@ func (f *fakeGatewayRuntime) emitState(state GatewayState, err error) {
 }
 
 type fakePreviewer struct {
-	mu                 sync.Mutex
-	gatewayID          string
-	calls              int
-	externalBlobOpener previewpkg.ExternalBlobOpener
-	preparedCalls      int
-	maintenanceStarted chan struct{}
-	maintenanceStopped chan struct{}
+	mu                    sync.Mutex
+	gatewayID             string
+	calls                 int
+	externalBlobOpener    previewpkg.ExternalBlobOpener
+	remotePreviewSnapshot previewpkg.RemotePreviewSnapshotter
+	preparedCalls         int
+	maintenanceStarted    chan struct{}
+	maintenanceStopped    chan struct{}
+}
+
+type fakeControllerSnapshotter struct{}
+
+func (fakeControllerSnapshotter) SnapshotRemotePreview(context.Context, previewpkg.RemotePreviewSnapshotRequest) (previewpkg.RemotePreviewSnapshotResult, error) {
+	return previewpkg.RemotePreviewSnapshotResult{}, nil
 }
 
 type fakePreviewerRegistry struct {
@@ -1035,6 +1056,37 @@ func (f *fakePreviewer) SetExternalBlobOpener(opener previewpkg.ExternalBlobOpen
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.externalBlobOpener = opener
+}
+
+func (f *fakePreviewer) SetRemotePreviewSnapshotter(snapshotter previewpkg.RemotePreviewSnapshotter) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.remotePreviewSnapshot = snapshotter
+}
+
+func (f *fakePreviewer) WebPreviewCacheStatus() (previewpkg.WebPreviewCacheStatus, error) {
+	f.mu.Lock()
+	id := f.gatewayID
+	f.mu.Unlock()
+	return previewpkg.WebPreviewCacheStatus{
+		RootDir:     filepath.Join("/tmp/preview-cache", id),
+		FileCount:   1,
+		RecordCount: 1,
+		TotalBytes:  100,
+		MaxBytes:    1024,
+		TTLHours:    336,
+	}, nil
+}
+
+func (f *fakePreviewer) CleanupWebPreviewCache(time.Time, int, bool) (previewpkg.WebPreviewCacheCleanupResult, error) {
+	f.mu.Lock()
+	id := f.gatewayID
+	f.mu.Unlock()
+	return previewpkg.WebPreviewCacheCleanupResult{
+		RootDir:      filepath.Join("/tmp/preview-cache", id),
+		DeletedFiles: 1,
+		DeletedBytes: 100,
+	}, nil
 }
 
 func (f *fakePreviewer) PublishPreparedPreview(_ context.Context, req previewpkg.FinalBlockPreviewRequest, artifact previewpkg.PreparedPreviewArtifact) (previewpkg.PreviewPublishResult, error) {
