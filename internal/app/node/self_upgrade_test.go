@@ -336,3 +336,93 @@ func TestApplyUpgradeSwapAndRollbackOnServiceFailure(t *testing.T) {
 		t.Fatalf("unexpected detached relaunch opts: %+v", relaunched)
 	}
 }
+
+func TestRunSelfUpgradeRoutesThroughSupervisorHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script smoke check fixture runs on Unix")
+	}
+
+	origExeFn := selfUpgradeExecutableFn
+	origInspectFn := selfUpgradeInspectServiceFn
+	origHelperFn := selfUpgradeLaunchHelperFn
+	origDetachedFn := selfUpgradeLaunchDetachedFn
+	origDelay := selfUpgradeExitDelay
+	t.Cleanup(func() {
+		selfUpgradeExecutableFn = origExeFn
+		selfUpgradeInspectServiceFn = origInspectFn
+		selfUpgradeLaunchHelperFn = origHelperFn
+		selfUpgradeLaunchDetachedFn = origDetachedFn
+		selfUpgradeExitDelay = origDelay
+	})
+	selfUpgradeExitDelay = 10 * time.Millisecond
+
+	stateDir := t.TempDir()
+	targetExe := filepath.Join(t.TempDir(), "codex-remote")
+	if err := os.WriteFile(targetExe, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfUpgradeExecutableFn = func() (string, error) { return targetExe, nil }
+	selfUpgradeInspectServiceFn = func(context.Context) (install.NodeServiceStatus, error) {
+		return install.NodeServiceStatus{
+			Installed:   true,
+			Running:     true,
+			ServiceName: install.NodeLinuxSystemdUnitName,
+			Platform:    "linux",
+			Detail:      "systemd user (active=active mainPID=1234)",
+		}, nil
+	}
+
+	goodBin := []byte("#!/bin/sh\necho v2.0.0\n")
+	sum := sha256.Sum256(goodBin)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(nodehub.HeaderBinarySHA256, hex.EncodeToString(sum[:]))
+		_, _ = w.Write(goodBin)
+	}))
+	defer srv.Close()
+
+	var helperOpts install.NodeUpgradeHelperLaunchOptions
+	selfUpgradeLaunchHelperFn = func(_ context.Context, opts install.NodeUpgradeHelperLaunchOptions) (install.NodeUpgradeHelperLaunchResult, error) {
+		helperOpts = opts
+		return install.NodeUpgradeHelperLaunchResult{UnitName: "codex-remote-node-upgrade-helper-test.service"}, nil
+	}
+	selfUpgradeLaunchDetachedFn = func(relayruntime.DetachedCommandOptions) (int, error) {
+		t.Fatal("expected supervisor helper launcher instead of raw detached spawn")
+		return 0, nil
+	}
+
+	cfg := NodeConfig{
+		NodeID:     "edge-supervisor-1",
+		HubBaseURL: srv.URL,
+		NodeSecret: "node-secret-xyz",
+		StateDir:   stateDir,
+	}.Normalized("")
+
+	exited := make(chan int, 1)
+	resp, rpcErr := RunSelfUpgrade(context.Background(), SelfUpgradeOptions{
+		Config: cfg,
+		OnExit: func(code int) { exited <- code },
+	}, nodehub.NodeSelfUpgradeRequest{
+		TargetVersion: "v2.0.0",
+		DownloadURL:   "/api/node/v1/binary/linux/amd64",
+	})
+	if rpcErr != nil {
+		t.Fatalf("RunSelfUpgrade failed: %+v", rpcErr)
+	}
+	if !resp.Accepted {
+		t.Fatalf("expected Accepted=true, got %+v", resp)
+	}
+	if !helperOpts.ServiceStatus.Installed || !strings.Contains(helperOpts.ServiceStatus.Detail, "systemd user") {
+		t.Fatalf("expected ServiceStatus passed to helper launcher, got %+v", helperOpts.ServiceStatus)
+	}
+	if !strings.Contains(strings.Join(helperOpts.Args, " "), "--service-managed=true") {
+		t.Fatalf("expected --service-managed=true in args: %#v", helperOpts.Args)
+	}
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Fatalf("expected exit code 0, got %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for scheduled exit callback")
+	}
+}

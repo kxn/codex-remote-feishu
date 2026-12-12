@@ -28,6 +28,7 @@ const (
 var (
 	systemctlSystemRunner    = runSystemctlSystem
 	scRunner                 = runSCCommand
+	nodeServiceCurrentUser   = serviceCurrentUser
 	nodeLinuxSystemUnitDir   = "/etc/systemd/system"
 	nodeDarwinSystemPlistDir = "/Library/LaunchDaemons"
 	nodeServicePollInterval  = 100 * time.Millisecond
@@ -125,6 +126,7 @@ After=network-online.target
 
 [Service]
 Type=simple
+KillMode=process
 ExecStart=%s
 Restart=on-failure
 RestartSec=5
@@ -191,14 +193,44 @@ WantedBy=default.target
 		if err := serviceMkdirAll(filepath.Dir(xmlPath), 0o755); err != nil {
 			return NodeServiceResult{}, err
 		}
-		cmdArgs := strings.Join(quoteWindowsArgs(args), " ")
+		conhostArgs := append([]string{"--headless", binPath}, args...)
+		cmdArgs := windowsCommandLineArgs(conhostArgs...)
+		workDir := filepath.Dir(binPath)
+		currentUser, _ := nodeServiceCurrentUser()
+		currentUser = strings.TrimSpace(currentUser)
+		logonUserXML := ""
+		principalsXML := ""
+		if currentUser != "" {
+			logonUserXML = "\n      <UserId>" + xmlEscape(currentUser) + "</UserId>"
+			principalsXML = fmt.Sprintf(`  <Principals>
+    <Principal id="Author">
+      <UserId>%s</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+`, xmlEscape(currentUser))
+		}
 		xmlBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Codex Remote Edge Node Agent</Description>
+  </RegistrationInfo>
   <Triggers>
-    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    <LogonTrigger>
+      <Enabled>true</Enabled>%s
+    </LogonTrigger>
   </Triggers>
-  <Settings>
+%s  <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <RestartOnFailure>
       <Interval>PT1M</Interval>
       <Count>5</Count>
@@ -206,12 +238,13 @@ WantedBy=default.target
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>%s</Command>
+      <Command>conhost.exe</Command>
       <Arguments>%s</Arguments>
+      <WorkingDirectory>%s</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
-`, xmlEscape(binPath), xmlEscape(cmdArgs))
+`, logonUserXML, principalsXML, xmlEscape(cmdArgs), xmlEscape(workDir))
 		if err := serviceWriteFile(xmlPath, encodeUTF16LEWithBOM(xmlBody), 0o644); err != nil {
 			return NodeServiceResult{}, err
 		}
@@ -267,18 +300,6 @@ func quoteSystemdExecArgs(parts []string) string {
 		quoted = append(quoted, `"`+escaped+`"`)
 	}
 	return strings.Join(quoted, " ")
-}
-
-func quoteWindowsArgs(parts []string) []string {
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if strings.ContainsAny(p, " \t\"") {
-			out = append(out, `"`+strings.ReplaceAll(p, `"`, `\"`)+`"`)
-		} else {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func encodeUTF16LEWithBOM(s string) []byte {

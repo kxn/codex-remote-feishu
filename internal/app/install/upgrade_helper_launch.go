@@ -2,8 +2,10 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -36,8 +38,28 @@ type UpgradeHelperLaunchResult struct {
 	UnitName string
 }
 
-var upgradeHelperStartDetachedCommandFunc = relayruntime.StartDetachedCommand
-var upgradeHelperStartSystemdUserTransientFunc = startSystemdUserTransientCommand
+// NodeUpgradeHelperLaunchOptions configures supervisor-escaped execution of `node apply-upgrade`.
+type NodeUpgradeHelperLaunchOptions struct {
+	BinaryPath    string
+	Args          []string
+	Env           []string
+	WorkDir       string
+	LogPath       string
+	ServiceStatus NodeServiceStatus
+	TaskName      string
+}
+
+// NodeUpgradeHelperLaunchResult identifies the transient OS supervisor unit/task launched for node upgrade.
+type NodeUpgradeHelperLaunchResult struct {
+	UnitName        string
+	WindowsTaskName string
+}
+
+var (
+	upgradeHelperStartDetachedCommandFunc      = relayruntime.StartDetachedCommand
+	upgradeHelperStartSystemdUserTransientFunc = startSystemdUserTransientCommand
+	upgradeHelperStartSystemdSysTransientFunc  = startSystemdSystemTransientCommand
+)
 
 func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOptions) (UpgradeHelperLaunchResult, error) {
 	helperBinary := normalizeUpgradeHelperLaunchPath(opts.HelperBinary)
@@ -104,18 +126,119 @@ func StartUpgradeHelperProcess(ctx context.Context, opts UpgradeHelperLaunchOpti
 	return UpgradeHelperLaunchResult{}, nil
 }
 
-func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+// StartNodeUpgradeHelperProcess launches `node apply-upgrade` outside the managed node service
+// cgroup / Task Scheduler job so stopping `codex-remote-node` does not terminate the upgrader itself.
+func StartNodeUpgradeHelperProcess(ctx context.Context, opts NodeUpgradeHelperLaunchOptions) (NodeUpgradeHelperLaunchResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	helperBinary := normalizeUpgradeHelperLaunchPath(opts.BinaryPath)
+	if helperBinary == "" {
+		return NodeUpgradeHelperLaunchResult{}, fmt.Errorf("helper binary path is required")
+	}
 	workDir := normalizeUpgradeHelperLaunchPath(opts.WorkDir)
 	logPath := normalizeUpgradeHelperLaunchPath(opts.LogPath)
-	args := []string{
-		"--user",
+	detailLower := strings.ToLower(strings.TrimSpace(opts.ServiceStatus.Detail))
+
+	if serviceRuntimeGOOS == "linux" && opts.ServiceStatus.Installed {
+		unitName := fmt.Sprintf("codex-remote-node-upgrade-helper-%d.service", time.Now().UTC().UnixNano())
+		transientOpts := systemdUserTransientCommandOptions{
+			UnitName:   unitName,
+			BinaryPath: helperBinary,
+			Args:       opts.Args,
+			Env:        sanitizeUpgradeHelperEnv(opts.Env, false),
+			WorkDir:    workDir,
+			LogPath:    logPath,
+		}
+		if strings.Contains(detailLower, "systemd system") {
+			if _, err := upgradeHelperStartSystemdSysTransientFunc(ctx, transientOpts); err == nil {
+				return NodeUpgradeHelperLaunchResult{UnitName: unitName}, nil
+			} else if !errors.Is(err, exec.ErrNotFound) {
+				return NodeUpgradeHelperLaunchResult{}, err
+			}
+		} else if strings.Contains(detailLower, "systemd user") {
+			if _, err := upgradeHelperStartSystemdUserTransientFunc(ctx, transientOpts); err == nil {
+				return NodeUpgradeHelperLaunchResult{UnitName: unitName}, nil
+			} else if !errors.Is(err, exec.ErrNotFound) {
+				return NodeUpgradeHelperLaunchResult{}, err
+			}
+		}
+	}
+
+	if serviceRuntimeGOOS == "windows" && opts.ServiceStatus.Installed && strings.Contains(detailLower, "scheduled task") {
+		taskName := strings.TrimSpace(opts.TaskName)
+		if taskName == "" {
+			taskName = UniqueWindowsNodeUpgradeHelperTaskName()
+		}
+		if _, err := upgradeHelperStartWindowsTaskTransientFunc(ctx, windowsTaskTransientCommandOptions{
+			TaskName:   taskName,
+			BinaryPath: helperBinary,
+			Args:       opts.Args,
+			Env:        sanitizeUpgradeHelperEnv(opts.Env, true),
+			WorkDir:    workDir,
+		}); err != nil {
+			return NodeUpgradeHelperLaunchResult{}, err
+		}
+		return NodeUpgradeHelperLaunchResult{WindowsTaskName: taskName}, nil
+	}
+
+	_, err := upgradeHelperStartDetachedCommandFunc(relayruntime.DetachedCommandOptions{
+		BinaryPath: helperBinary,
+		Args:       opts.Args,
+		Env:        sanitizeUpgradeHelperEnv(opts.Env, serviceRuntimeGOOS == "windows"),
+		WorkDir:    workDir,
+		StdoutPath: logPath,
+		StderrPath: logPath,
+	})
+	if err != nil {
+		return NodeUpgradeHelperLaunchResult{}, err
+	}
+	return NodeUpgradeHelperLaunchResult{}, nil
+}
+
+// UniqueWindowsNodeUpgradeHelperTaskName returns a unique transient Scheduled Task path for node OTA upgrades.
+func UniqueWindowsNodeUpgradeHelperTaskName() string {
+	return fmt.Sprintf(`\CodexRemoteFeishu\node-upgrade-helper-%d`, time.Now().UTC().UnixNano())
+}
+
+// DeleteWindowsNodeUpgradeHelperTask cleans up a transient Windows Scheduled Task left by node OTA upgrade.
+func DeleteWindowsNodeUpgradeHelperTask(ctx context.Context, taskName string) error {
+	if serviceRuntimeGOOS != "windows" {
+		return nil
+	}
+	taskName = strings.TrimSpace(taskName)
+	if taskName == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return upgradeHelperCleanupWindowsTaskFunc(ctx, taskName)
+}
+
+func startSystemdUserTransientCommand(ctx context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+	return startSystemdTransientCommand(ctx, true, "codex-remote upgrade helper", opts)
+}
+
+func startSystemdSystemTransientCommand(ctx context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+	return startSystemdTransientCommand(ctx, false, "codex-remote node upgrade helper", opts)
+}
+
+func startSystemdTransientCommand(ctx context.Context, userScope bool, description string, opts systemdUserTransientCommandOptions) (string, error) {
+	workDir := normalizeUpgradeHelperLaunchPath(opts.WorkDir)
+	logPath := normalizeUpgradeHelperLaunchPath(opts.LogPath)
+	var args []string
+	if userScope {
+		args = append(args, "--user")
+	}
+	args = append(args,
 		"--no-block",
 		"--collect",
 		"--quiet",
 		"--service-type=exec",
 		"--unit", strings.TrimSpace(opts.UnitName),
-		"--description", "codex-remote upgrade helper",
-	}
+		"--description", description,
+	)
 	if workDir != "" {
 		args = append(args, "--working-directory", workDir)
 	}

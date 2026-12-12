@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
 
 func TestInstallAndUninstallNodeServiceLinuxIsolated(t *testing.T) {
@@ -54,6 +56,9 @@ func TestInstallAndUninstallNodeServiceLinuxIsolated(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"node" "run"`) || !strings.Contains(string(raw), `"--config"`) {
 		t.Fatalf("unexpected unit content:\n%s", raw)
+	}
+	if !strings.Contains(string(raw), "KillMode=process") {
+		t.Fatalf("expected KillMode=process in linux node unit:\n%s", raw)
 	}
 	if len(calls) != 3 || calls[1] != "enable codex-remote-node.service" || calls[2] != "restart codex-remote-node.service" {
 		t.Fatalf("unexpected systemctl calls: %v", calls)
@@ -443,4 +448,181 @@ func TestFetchReleaseBinaryForPlatform(t *testing.T) {
 	if err != nil || !bytes.Equal(gotContent, payload) {
 		t.Fatalf("dest content mismatch: err=%v len=%d", err, len(gotContent))
 	}
+}
+
+func TestInstallNodeServiceWindowsHeadlessAndNoTimeLimit(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origPS := taskSchedulerPowerShellRunner
+	origSchtasks := taskSchedulerRunner
+	origUser := nodeServiceCurrentUser
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		taskSchedulerPowerShellRunner = origPS
+		taskSchedulerRunner = origSchtasks
+		nodeServiceCurrentUser = origUser
+	})
+	serviceRuntimeGOOS = "windows"
+	nodeServiceCurrentUser = func() (string, error) { return `AGENTBOX\kxn`, nil }
+
+	var registeredScript string
+	taskSchedulerPowerShellRunner = func(_ context.Context, script string) (string, error) {
+		registeredScript = script
+		return "", nil
+	}
+	taskSchedulerRunner = func(_ context.Context, _ ...string) (string, error) {
+		return "", nil
+	}
+
+	baseDir := t.TempDir()
+	res, err := InstallNodeService(NodeServiceOptions{
+		BaseDir:    baseDir,
+		BinaryPath: `C:\Users\kxn\codex-remote-node\bin\codex-remote.exe`,
+		ConfigPath: `C:\Users\kxn\AppData\Roaming\codex-remote-node\node-config.json`,
+	})
+	if err != nil {
+		t.Fatalf("InstallNodeService windows: %v", err)
+	}
+	if res.Manager != ServiceManagerTaskSchedulerLogon {
+		t.Fatalf("expected manager %q, got %q", ServiceManagerTaskSchedulerLogon, res.Manager)
+	}
+	if !strings.Contains(registeredScript, "Register-ScheduledTask") {
+		t.Fatalf("unexpected powershell register script: %s", registeredScript)
+	}
+	raw, err := os.ReadFile(res.UnitPath)
+	if err != nil {
+		t.Fatalf("read written XML: %v", err)
+	}
+	decoded := decodeTaskSchedulerOutput(raw)
+	for _, want := range []string{
+		`<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
+		`<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>`,
+		`<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>`,
+		`<Hidden>true</Hidden>`,
+		`<Command>conhost.exe</Command>`,
+		`--headless`,
+		`codex-remote.exe`,
+		`<UserId>AGENTBOX\kxn</UserId>`,
+	} {
+		if !strings.Contains(decoded, want) {
+			t.Fatalf("windows task XML missing %q:\n%s", want, decoded)
+		}
+	}
+}
+
+func TestStartNodeUpgradeHelperProcessRouting(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origUser := upgradeHelperStartSystemdUserTransientFunc
+	origSys := upgradeHelperStartSystemdSysTransientFunc
+	origWin := upgradeHelperStartWindowsTaskTransientFunc
+	origDetached := upgradeHelperStartDetachedCommandFunc
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		upgradeHelperStartSystemdUserTransientFunc = origUser
+		upgradeHelperStartSystemdSysTransientFunc = origSys
+		upgradeHelperStartWindowsTaskTransientFunc = origWin
+		upgradeHelperStartDetachedCommandFunc = origDetached
+	})
+
+	t.Run("linux_user_unit", func(t *testing.T) {
+		serviceRuntimeGOOS = "linux"
+		called := ""
+		upgradeHelperStartSystemdUserTransientFunc = func(_ context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+			called = opts.UnitName
+			return opts.UnitName, nil
+		}
+		upgradeHelperStartSystemdSysTransientFunc = func(context.Context, systemdUserTransientCommandOptions) (string, error) {
+			t.Fatal("unexpected system transient call")
+			return "", nil
+		}
+		upgradeHelperStartDetachedCommandFunc = func(relayruntime.DetachedCommandOptions) (int, error) {
+			t.Fatal("unexpected detached fallback")
+			return 0, nil
+		}
+		res, err := StartNodeUpgradeHelperProcess(context.Background(), NodeUpgradeHelperLaunchOptions{
+			BinaryPath:    "/tmp/staged",
+			Args:          []string{"node", "apply-upgrade"},
+			WorkDir:       "/tmp",
+			LogPath:       "/tmp/node-upgrade.log",
+			ServiceStatus: NodeServiceStatus{Installed: true, Detail: "systemd user (active=active mainPID=10)"},
+		})
+		if err != nil {
+			t.Fatalf("StartNodeUpgradeHelperProcess: %v", err)
+		}
+		if !strings.HasPrefix(called, "codex-remote-node-upgrade-helper-") || res.UnitName != called {
+			t.Fatalf("unexpected user unit routing: called=%q res=%+v", called, res)
+		}
+	})
+
+	t.Run("linux_system_unit", func(t *testing.T) {
+		serviceRuntimeGOOS = "linux"
+		called := ""
+		upgradeHelperStartSystemdUserTransientFunc = func(context.Context, systemdUserTransientCommandOptions) (string, error) {
+			t.Fatal("unexpected user transient call")
+			return "", nil
+		}
+		upgradeHelperStartSystemdSysTransientFunc = func(_ context.Context, opts systemdUserTransientCommandOptions) (string, error) {
+			called = opts.UnitName
+			return opts.UnitName, nil
+		}
+		upgradeHelperStartDetachedCommandFunc = func(relayruntime.DetachedCommandOptions) (int, error) {
+			t.Fatal("unexpected detached fallback")
+			return 0, nil
+		}
+		res, err := StartNodeUpgradeHelperProcess(context.Background(), NodeUpgradeHelperLaunchOptions{
+			BinaryPath:    "/tmp/staged",
+			Args:          []string{"node", "apply-upgrade"},
+			WorkDir:       "/tmp",
+			ServiceStatus: NodeServiceStatus{Installed: true, Detail: "systemd system (active=active mainPID=10)"},
+		})
+		if err != nil {
+			t.Fatalf("StartNodeUpgradeHelperProcess: %v", err)
+		}
+		if !strings.HasPrefix(called, "codex-remote-node-upgrade-helper-") || res.UnitName != called {
+			t.Fatalf("unexpected system unit routing: called=%q res=%+v", called, res)
+		}
+	})
+
+	t.Run("windows_scheduled_task", func(t *testing.T) {
+		serviceRuntimeGOOS = "windows"
+		var gotOpts windowsTaskTransientCommandOptions
+		upgradeHelperStartWindowsTaskTransientFunc = func(_ context.Context, opts windowsTaskTransientCommandOptions) (string, error) {
+			gotOpts = opts
+			return opts.TaskName, nil
+		}
+		upgradeHelperStartDetachedCommandFunc = func(relayruntime.DetachedCommandOptions) (int, error) {
+			t.Fatal("unexpected detached fallback")
+			return 0, nil
+		}
+		res, err := StartNodeUpgradeHelperProcess(context.Background(), NodeUpgradeHelperLaunchOptions{
+			BinaryPath:    `C:\temp\staged.exe`,
+			Args:          []string{"node", "apply-upgrade"},
+			WorkDir:       `C:\temp`,
+			ServiceStatus: NodeServiceStatus{Installed: true, Detail: "windows scheduled task"},
+			TaskName:      `\CodexRemoteFeishu\node-upgrade-helper-123`,
+		})
+		if err != nil {
+			t.Fatalf("StartNodeUpgradeHelperProcess windows: %v", err)
+		}
+		if res.WindowsTaskName != `\CodexRemoteFeishu\node-upgrade-helper-123` || gotOpts.TaskName != res.WindowsTaskName {
+			t.Fatalf("unexpected windows task routing: gotOpts=%+v res=%+v", gotOpts, res)
+		}
+	})
+
+	t.Run("unmanaged_detached", func(t *testing.T) {
+		serviceRuntimeGOOS = "linux"
+		detachedCalled := false
+		upgradeHelperStartDetachedCommandFunc = func(opts relayruntime.DetachedCommandOptions) (int, error) {
+			detachedCalled = true
+			return 42, nil
+		}
+		res, err := StartNodeUpgradeHelperProcess(context.Background(), NodeUpgradeHelperLaunchOptions{
+			BinaryPath:    "/tmp/staged",
+			Args:          []string{"node", "apply-upgrade"},
+			WorkDir:       "/tmp",
+			ServiceStatus: NodeServiceStatus{Installed: false, Detail: "not installed"},
+		})
+		if err != nil || !detachedCalled || res.UnitName != "" || res.WindowsTaskName != "" {
+			t.Fatalf("unexpected unmanaged routing: err=%v detached=%v res=%+v", err, detachedCalled, res)
+		}
+	})
 }

@@ -36,6 +36,7 @@ var (
 	selfUpgradeInspectServiceFn = install.InspectNodeService
 	selfUpgradeStopServiceFn    = install.StopNodeService
 	selfUpgradeStartServiceFn   = install.StartNodeService
+	selfUpgradeLaunchHelperFn   = install.StartNodeUpgradeHelperProcess
 	selfUpgradeLaunchDetachedFn = relayruntime.StartDetachedCommand
 	selfUpgradeProcessAliveFn   = defaultNodeProcessAlive
 	selfUpgradeExitFn           = os.Exit
@@ -57,12 +58,13 @@ type SelfUpgradeOptions struct {
 }
 
 type ApplyUpgradeOptions struct {
-	TargetPath     string
-	BackupPath     string
-	ServiceManaged bool
-	OldPID         int
-	StagedPath     string
-	ConfigPath     string
+	TargetPath      string
+	BackupPath      string
+	ServiceManaged  bool
+	OldPID          int
+	StagedPath      string
+	ConfigPath      string
+	CleanupTaskName string
 }
 
 // handleSelfUpgradeRPC adapts nodehub.MethodNodeSelfUpgrade envelopes for Agent.handleRPCRequest.
@@ -182,8 +184,10 @@ func RunSelfUpgrade(ctx context.Context, opts SelfUpgradeOptions, req nodehub.No
 	backupPath := targetExe + ".bak"
 
 	serviceManaged := false
-	if svcStatus, inspectErr := selfUpgradeInspectServiceFn(ctx); inspectErr == nil && svcStatus.Installed {
+	var svcStatus install.NodeServiceStatus
+	if inspected, inspectErr := selfUpgradeInspectServiceFn(ctx); inspectErr == nil && inspected.Installed {
 		serviceManaged = true
+		svcStatus = inspected
 	}
 
 	configPath := strings.TrimSpace(opts.ConfigPath)
@@ -207,20 +211,39 @@ func RunSelfUpgrade(ctx context.Context, opts SelfUpgradeOptions, req nodehub.No
 	if configPath != "" {
 		applyArgs = append(applyArgs, "--config", configPath)
 	}
+	cleanupTaskName := ""
+	if runtime.GOOS == "windows" && serviceManaged && strings.Contains(strings.ToLower(svcStatus.Detail), "scheduled task") {
+		cleanupTaskName = install.UniqueWindowsNodeUpgradeHelperTaskName()
+		applyArgs = append(applyArgs, "--cleanup-task", cleanupTaskName)
+	}
 	upgradeLogPath := filepath.Join(cfg.StateDir, "logs", "node-upgrade.log")
-	if _, err := selfUpgradeLaunchDetachedFn(relayruntime.DetachedCommandOptions{
-		BinaryPath: stagedPath,
-		Args:       applyArgs,
-		Env:        os.Environ(),
-		WorkDir:    filepath.Dir(targetExe),
-		StdoutPath: upgradeLogPath,
-		StderrPath: upgradeLogPath,
-	}); err != nil {
+	var launchErr error
+	if shouldUseSupervisorUpgradeHelper(svcStatus) {
+		_, launchErr = selfUpgradeLaunchHelperFn(ctx, install.NodeUpgradeHelperLaunchOptions{
+			BinaryPath:    stagedPath,
+			Args:          applyArgs,
+			Env:           os.Environ(),
+			WorkDir:       filepath.Dir(targetExe),
+			LogPath:       upgradeLogPath,
+			ServiceStatus: svcStatus,
+			TaskName:      cleanupTaskName,
+		})
+	} else {
+		_, launchErr = selfUpgradeLaunchDetachedFn(relayruntime.DetachedCommandOptions{
+			BinaryPath: stagedPath,
+			Args:       applyArgs,
+			Env:        os.Environ(),
+			WorkDir:    filepath.Dir(targetExe),
+			StdoutPath: upgradeLogPath,
+			StderrPath: upgradeLogPath,
+		})
+	}
+	if launchErr != nil {
 		_ = os.RemoveAll(stagedDir)
 		releaseActive()
 		return nil, &nodehub.RPCError{
 			Code:    "SPAWN_APPLY_FAILED",
-			Message: fmt.Sprintf("spawn detached apply-upgrade helper: %v", err),
+			Message: fmt.Sprintf("spawn detached apply-upgrade helper: %v", launchErr),
 		}
 	}
 
@@ -342,6 +365,13 @@ func downloadAndVerifyNodeBinary(ctx context.Context, client *http.Client, cfg N
 func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if taskName := strings.TrimSpace(opts.CleanupTaskName); taskName != "" {
+		defer func() {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = install.DeleteWindowsNodeUpgradeHelperTask(cleanCtx, taskName)
+		}()
 	}
 	targetPath := strings.TrimSpace(opts.TargetPath)
 	if targetPath == "" {
@@ -608,6 +638,21 @@ func defaultNodeProcessAlive(pid int) bool {
 	}
 	sigErr := proc.Signal(syscall.Signal(0))
 	return sigErr == nil || errors.Is(sigErr, syscall.EPERM)
+}
+
+func shouldUseSupervisorUpgradeHelper(svc install.NodeServiceStatus) bool {
+	if !svc.Installed {
+		return false
+	}
+	detail := strings.ToLower(strings.TrimSpace(svc.Detail))
+	switch runtime.GOOS {
+	case "linux":
+		return strings.Contains(detail, "systemd user") || strings.Contains(detail, "systemd system")
+	case "windows":
+		return strings.Contains(detail, "scheduled task")
+	default:
+		return false
+	}
 }
 
 func isValidHexSHA256(s string) bool {

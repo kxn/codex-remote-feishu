@@ -174,16 +174,18 @@ func runApplyUpgradeCLI(ctx context.Context, args []string, stdout io.Writer) er
 	pid := fs.Int("pid", 0, "Old agent PID to wait for before swapping")
 	staged := fs.String("staged", "", "Staged binary path (defaults to current executable)")
 	cfgPath := fs.String("config", "", "Node config path for detached re-exec when not service-managed")
+	cleanupTask := fs.String("cleanup-task", "", "Transient Windows Scheduled Task name to delete after upgrade")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := ApplyUpgrade(ctx, ApplyUpgradeOptions{
-		TargetPath:     *target,
-		BackupPath:     *backup,
-		ServiceManaged: *serviceManaged,
-		OldPID:         *pid,
-		StagedPath:     *staged,
-		ConfigPath:     *cfgPath,
+		TargetPath:      *target,
+		BackupPath:      *backup,
+		ServiceManaged:  *serviceManaged,
+		OldPID:          *pid,
+		StagedPath:      *staged,
+		ConfigPath:      *cfgPath,
+		CleanupTaskName: *cleanupTask,
 	}); err != nil {
 		return err
 	}
@@ -199,6 +201,6 @@ func nodeUsageText() string {
   codex-remote node doctor [--config <path>]
   codex-remote node install [--config <path>] [--binary <path>]
   codex-remote node uninstall
-  codex-remote node apply-upgrade --target <path> [--backup <path>] [--service-managed] [--pid <pid>] [--staged <path>] [--config <path>]
+  codex-remote node apply-upgrade --target <path> [--backup <path>] [--service-managed] [--pid <pid>] [--staged <path>] [--config <path>] [--cleanup-task <task>]
 `
 }
