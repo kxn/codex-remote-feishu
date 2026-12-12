@@ -266,6 +266,9 @@ func validateModelDispatchPolicy(backend, modelSource string, provider *team.Dis
 	if strings.EqualFold(strings.TrimSpace(backend), "antigravity") {
 		return fmt.Errorf("%w: antigravity forbids hub credential dispatch (node_local only)", ErrOAuthDispatchForbidden)
 	}
+	if strings.EqualFold(strings.TrimSpace(backend), "codex-live") {
+		return fmt.Errorf("%w: codex-live forbids hub credential dispatch (node_local only)", ErrOAuthDispatchForbidden)
+	}
 	if provider == nil || strings.TrimSpace(provider.APIKey) == "" {
 		return fmt.Errorf("%w: hub_dispatch requires a configured API-key provider (OAuth dispatch forbidden)", ErrOAuthDispatchForbidden)
 	}

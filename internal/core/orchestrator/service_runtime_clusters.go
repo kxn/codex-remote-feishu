@@ -582,24 +582,56 @@ func (r *serviceTurnRuntime) purgeSurface(surfaceID string) {
 }
 
 type serviceProgressRuntime struct {
-	service             *Service
-	turnPlanSnapshots   map[string]*turnPlanSnapshotRecord
-	mcpToolCallProgress map[string]*mcpToolCallProgressRecord
-	pendingTurnText     map[string]*completedTextItem
-	pendingPlanProposal map[string]*completedTextItem
-	turnFileChanges     map[string]*turnFileChangeSummary
-	turnDiffSnapshots   map[string]*control.TurnDiffSnapshot
+	service               *Service
+	turnPlanSnapshots     map[string]*turnPlanSnapshotRecord
+	mcpToolCallProgress   map[string]*mcpToolCallProgressRecord
+	pendingTurnText       map[string]*completedTextItem
+	pendingPlanProposal   map[string]*completedTextItem
+	turnFileChanges       map[string]*turnFileChangeSummary
+	turnDiffSnapshots     map[string]*control.TurnDiffSnapshot
+	seenExternalUserItems map[string]struct{}
 }
 
 func newServiceProgressRuntime(service *Service) *serviceProgressRuntime {
 	return &serviceProgressRuntime{
-		service:             service,
-		turnPlanSnapshots:   map[string]*turnPlanSnapshotRecord{},
-		mcpToolCallProgress: map[string]*mcpToolCallProgressRecord{},
-		pendingTurnText:     map[string]*completedTextItem{},
-		pendingPlanProposal: map[string]*completedTextItem{},
-		turnFileChanges:     map[string]*turnFileChangeSummary{},
-		turnDiffSnapshots:   map[string]*control.TurnDiffSnapshot{},
+		service:               service,
+		turnPlanSnapshots:     map[string]*turnPlanSnapshotRecord{},
+		mcpToolCallProgress:   map[string]*mcpToolCallProgressRecord{},
+		pendingTurnText:       map[string]*completedTextItem{},
+		pendingPlanProposal:   map[string]*completedTextItem{},
+		turnFileChanges:       map[string]*turnFileChangeSummary{},
+		turnDiffSnapshots:     map[string]*control.TurnDiffSnapshot{},
+		seenExternalUserItems: map[string]struct{}{},
+	}
+}
+
+func (r *serviceProgressRuntime) markExternalUserItemSeen(instanceID, threadID, turnID, itemID string) bool {
+	if r == nil {
+		return false
+	}
+	if r.seenExternalUserItems == nil {
+		r.seenExternalUserItems = map[string]struct{}{}
+	}
+	key := strings.Join([]string{strings.TrimSpace(instanceID), strings.TrimSpace(threadID), strings.TrimSpace(turnID), strings.TrimSpace(itemID)}, "|")
+	if _, exists := r.seenExternalUserItems[key]; exists {
+		return false
+	}
+	r.seenExternalUserItems[key] = struct{}{}
+	return true
+}
+
+func (r *serviceProgressRuntime) clearExternalUserItemsForTurn(instanceID, threadID, turnID string) {
+	if r == nil || len(r.seenExternalUserItems) == 0 {
+		return
+	}
+	prefix := strings.TrimSpace(instanceID) + "|" + strings.TrimSpace(threadID) + "|"
+	if strings.TrimSpace(turnID) != "" {
+		prefix += strings.TrimSpace(turnID) + "|"
+	}
+	for key := range r.seenExternalUserItems {
+		if strings.HasPrefix(key, prefix) {
+			delete(r.seenExternalUserItems, key)
+		}
 	}
 }
 

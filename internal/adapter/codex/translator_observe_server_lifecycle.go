@@ -116,21 +116,25 @@ func (t *Translator) observeThreadStatusChanged(message map[string]any) Result {
 	if runtimeStatus.Type == agentproto.ThreadRuntimeStatusTypeNotLoaded {
 		t.closeIndependentReviewThread(threadID)
 	}
+	outbound := t.maybeDeferredSubscribeOutbound(threadID, runtimeStatus)
 	trafficClass := agentproto.TrafficClassPrimary
 	initiator := agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface}
 	if t.internalThreadIDs[threadID] {
 		trafficClass = agentproto.TrafficClassInternalHelper
 		initiator = agentproto.Initiator{Kind: agentproto.InitiatorInternalHelper}
 	}
-	return Result{Events: []agentproto.Event{{
-		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
-		ThreadID:      threadID,
-		Status:        runtimeStatus.LegacyState(),
-		Loaded:        runtimeStatus.IsLoaded(),
-		TrafficClass:  trafficClass,
-		Initiator:     initiator,
-		RuntimeStatus: runtimeStatus,
-	}}}
+	return Result{
+		OutboundToCodex: outbound,
+		Events: []agentproto.Event{{
+			Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+			ThreadID:      threadID,
+			Status:        runtimeStatus.LegacyState(),
+			Loaded:        runtimeStatus.IsLoaded(),
+			TrafficClass:  trafficClass,
+			Initiator:     initiator,
+			RuntimeStatus: runtimeStatus,
+		}},
+	}
 }
 
 func (t *Translator) observeTurnStarted(message map[string]any) Result {

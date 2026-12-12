@@ -80,6 +80,7 @@ func (s *Service) prepareNewThreadWithOverlayCleanup(surface *state.SurfaceConso
 	clearIdleReviewSession(surface)
 	clearAutoContinueRuntime(surface)
 	events = append(events, s.discardDrafts(surface)...)
+	prevInstanceID := surface.AttachedInstanceID
 	prevThreadID := surface.SelectedThreadID
 	prevRouteMode := surface.RouteMode
 	if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
@@ -90,6 +91,7 @@ func (s *Service) prepareNewThreadWithOverlayCleanup(surface *state.SurfaceConso
 	}) {
 		return append(events, notice(surface, "new_thread_cwd_missing", "当前无法获取新会话的工作目录，请先重新 /use 一个有工作目录的会话。")...)
 	}
+	events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, "", "")...)
 	events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已变化", cleanup)...)
 	events = append(events, s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, "", state.RouteModeNewThreadReady)...)
 	events = append(events, s.threadSelectionEvents(surface, "", string(state.RouteModeNewThreadReady), preparedNewThreadSelectionTitle())...)

@@ -627,3 +627,74 @@ func TestStartNodeUpgradeHelperProcessRouting(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowsScheduledTaskInspectionPowerShellAndOutputParsing(t *testing.T) {
+	origGOOS := serviceRuntimeGOOS
+	origHome := serviceUserHomeDir
+	origSC := scRunner
+	origTask := taskSchedulerRunner
+	origPS := taskSchedulerPowerShellRunner
+	t.Cleanup(func() {
+		serviceRuntimeGOOS = origGOOS
+		serviceUserHomeDir = origHome
+		scRunner = origSC
+		taskSchedulerRunner = origTask
+		taskSchedulerPowerShellRunner = origPS
+	})
+
+	serviceRuntimeGOOS = "windows"
+	homeDir := t.TempDir()
+	serviceUserHomeDir = func() (string, error) { return homeDir, nil }
+	scRunner = func(_ context.Context, _ ...string) (string, error) {
+		return "", errors.New("OpenService FAILED 1060: The specified service does not exist")
+	}
+	taskSchedulerRunner = func(_ context.Context, _ ...string) (string, error) {
+		t.Fatal("unexpected schtasks fallback when PowerShell Get-ScheduledTask succeeds")
+		return "", nil
+	}
+
+	for _, tc := range []struct {
+		name          string
+		psOut         string
+		wantInstalled bool
+		wantRunning   bool
+	}{
+		{name: "running_text", psOut: "Running\r\n", wantInstalled: true, wantRunning: true},
+		{name: "running_numeric", psOut: "4\n", wantInstalled: true, wantRunning: true},
+		{name: "ready_text", psOut: "Ready\n", wantInstalled: true, wantRunning: false},
+		{name: "missing", psOut: "MISSING\n", wantInstalled: false, wantRunning: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taskSchedulerPowerShellRunner = func(_ context.Context, script string) (string, error) {
+				if !strings.Contains(script, "Get-ScheduledTask") || !strings.Contains(script, NodeWindowsTaskName) {
+					t.Fatalf("unexpected PowerShell query script: %q", script)
+				}
+				return tc.psOut, nil
+			}
+			st, err := InspectNodeService(context.Background())
+			if err != nil {
+				t.Fatalf("InspectNodeService: %v", err)
+			}
+			if st.Installed != tc.wantInstalled || st.Running != tc.wantRunning {
+				t.Fatalf("got Installed=%v Running=%v, want Installed=%v Running=%v (st=%+v)", st.Installed, st.Running, tc.wantInstalled, tc.wantRunning, st)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{name: "english_running", out: "TaskName: \\CodexRemoteNode\nStatus: Running\n", want: true},
+		{name: "chinese_zz_running", out: "任务名: \\CodexRemoteNode\n状态: 正在运行\n", want: true},
+		{name: "chinese_fullwidth_running", out: "任务名：\\CodexRemoteNode\n状态：运行中\n", want: true},
+		{name: "chinese_ready", out: "任务名: \\CodexRemoteNode\n状态: 就绪\n", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := windowsTaskOutputRunning(tc.out); got != tc.want {
+				t.Fatalf("windowsTaskOutputRunning(%q) = %v, want %v", tc.out, got, tc.want)
+			}
+		})
+	}
+}

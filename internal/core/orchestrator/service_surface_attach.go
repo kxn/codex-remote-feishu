@@ -157,6 +157,8 @@ func (s *Service) attachInstance(surface *state.SurfaceConsoleRecord, instanceID
 	}
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
 
+	prevInstanceID := surface.AttachedInstanceID
+	prevThreadID := surface.SelectedThreadID
 	events := s.prepareSurfaceForExecutionReattachWithOverlayCleanup(surface, surfaceOverlayRouteCleanupOptions{})
 	if blocked := s.restoreCurrentClaudeWorkspaceProfileSnapshot(surface); len(blocked) != 0 {
 		return append(events, blocked...)
@@ -180,6 +182,7 @@ func (s *Service) attachInstance(surface *state.SurfaceConsoleRecord, instanceID
 		}
 		return append(events, notice(surface, "instance_busy", fmt.Sprintf("%s 当前已被其他飞书会话接管，请等待对方 /detach。", inst.DisplayName))...)
 	}
+	events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, surface.SelectedThreadID, "")...)
 	s.syncFeishuRoomWorkspaceBinding(surface, workspaceKey)
 	lastTitle := ""
 	lastPreview := ""
@@ -242,6 +245,8 @@ func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, in
 	if pending.Purpose == state.HeadlessLaunchPurposeFreshWorkspace {
 		pendingContract := state.HeadlessLaunchContractFromPending(pending)
 		switch pendingContract.Backend {
+		case agentproto.BackendCodexLive:
+			s.setSurfaceDesiredContract(surface, state.HeadlessCodexLiveSurfaceBackendContract())
 		case agentproto.BackendClaude:
 			s.setSurfaceDesiredContract(surface, state.HeadlessClaudeSurfaceBackendContract(pendingContract.ClaudeProfileID))
 		case agentproto.BackendOpenCode:
@@ -319,6 +324,8 @@ func (s *Service) attachHeadlessWorkspaceRouteRestart(surface *state.SurfaceCons
 	}
 	pendingContract := state.HeadlessLaunchContractFromPending(pending)
 	switch pendingContract.Backend {
+	case agentproto.BackendCodexLive:
+		s.setSurfaceDesiredContract(surface, state.HeadlessCodexLiveSurfaceBackendContract())
 	case agentproto.BackendClaude:
 		s.setSurfaceDesiredContract(surface, state.HeadlessClaudeSurfaceBackendContract(pendingContract.ClaudeProfileID))
 	case agentproto.BackendOpenCode:
@@ -483,6 +490,8 @@ func (s *Service) attachHeadlessPromptDispatchRestart(surface *state.SurfaceCons
 	if workspaceKey == "" {
 		workspaceKey = state.ResolveHeadlessResumeWorkspaceKey(instanceWorkspaceClaimKey(inst), pending.ThreadCWD)
 	}
+	prevInstanceID := surface.AttachedInstanceID
+	prevThreadID := surface.SelectedThreadID
 	next := promptDispatchRestartRouteState(inst.InstanceID, workspaceKey, pending)
 	if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
 		AttachedInstanceID:   next.AttachedInstanceID,
@@ -495,13 +504,14 @@ func (s *Service) attachHeadlessPromptDispatchRestart(surface *state.SurfaceCons
 	}) {
 		return attachSurfaceToKnownThreadInstanceBusyNotice(surface, inst, attachSurfaceToKnownThreadDefault)
 	}
+	subEvents := s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, surface.SelectedThreadID, pending.ThreadCWD)
 	surface.Backend = state.EffectiveInstanceBackend(inst)
 	s.resetSurfaceExecutionGates(surface)
 	s.consumeSurfacePendingHeadlessLaunch(surface, pending.InstanceID)
 	if isHeadlessInstance(inst) && workspaceKey != "" {
 		s.retargetManagedHeadlessInstance(inst, workspaceKey)
 	}
-	return nil
+	return subEvents
 }
 
 func promptDispatchRestartRouteState(instanceID, workspaceKey string, pending *state.HeadlessLaunchRecord) surfaceRouteCoreState {

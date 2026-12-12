@@ -79,6 +79,8 @@ func newBackendRuntime(cfg Config) backendRuntime {
 		return &unsupportedBackendRuntime{backend: agentproto.Backend(strings.TrimSpace(string(cfg.Backend)))}
 	}
 	switch backend {
+	case agentproto.BackendCodexLive:
+		return newCodexLiveBackendRuntime(cfg)
 	case agentproto.BackendClaude:
 		return newClaudeBackendRuntime(cfg)
 	case agentproto.BackendOpenCode:

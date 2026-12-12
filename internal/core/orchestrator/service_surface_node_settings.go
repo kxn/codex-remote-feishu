@@ -158,6 +158,7 @@ func (s *Service) instanceMatchesSurfaceNode(surface *state.SurfaceConsoleRecord
 func orderedSupportedBackends() []agentproto.Backend {
 	return []agentproto.Backend{
 		agentproto.BackendCodex,
+		agentproto.BackendCodexLive,
 		agentproto.BackendClaude,
 		agentproto.BackendOpenCode,
 		agentproto.BackendAntigravity,
@@ -167,6 +168,8 @@ func orderedSupportedBackends() []agentproto.Backend {
 
 func backendDisplayLabel(backend agentproto.Backend) string {
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return "Codex Live"
 	case agentproto.BackendClaude:
 		return "Claude Code"
 	case agentproto.BackendOpenCode:

@@ -32,16 +32,18 @@ const (
 )
 
 var (
-	selfUpgradeExecutableFn     = defaultSelfExecutablePath
-	selfUpgradeInspectServiceFn = install.InspectNodeService
-	selfUpgradeStopServiceFn    = install.StopNodeService
-	selfUpgradeStartServiceFn   = install.StartNodeService
-	selfUpgradeLaunchHelperFn   = install.StartNodeUpgradeHelperProcess
-	selfUpgradeLaunchDetachedFn = relayruntime.StartDetachedCommand
-	selfUpgradeProcessAliveFn   = defaultNodeProcessAlive
-	selfUpgradeExitFn           = os.Exit
-	selfUpgradeExitDelay        = defaultExitDelay
-	selfUpgradeSleepFn          = time.Sleep
+	selfUpgradeExecutableFn        = defaultSelfExecutablePath
+	selfUpgradeInspectServiceFn    = install.InspectNodeService
+	selfUpgradeStopServiceFn       = install.StopNodeService
+	selfUpgradeStartServiceFn      = install.StartNodeService
+	selfUpgradeLaunchHelperFn      = install.StartNodeUpgradeHelperProcess
+	selfUpgradeLaunchDetachedFn    = relayruntime.StartDetachedCommand
+	selfUpgradeProcessAliveFn      = defaultNodeProcessAlive
+	selfUpgradeExitFn              = os.Exit
+	selfUpgradeExitDelay           = defaultExitDelay
+	selfUpgradeSleepFn             = time.Sleep
+	selfUpgradeVerifyHealthTimeout = defaultVerifyHealthTimeout()
+	selfUpgradeTargetRunningFn     = defaultNodeTargetProcessRunning
 
 	selfUpgradeMu     sync.Mutex
 	selfUpgradeActive bool
@@ -406,23 +408,60 @@ func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 		return fmt.Errorf("staged binary %q unavailable: %v", stagedPath, err)
 	}
 
+	appendApplyUpgradeLog(opts.ConfigPath, "start target=%s staged=%s serviceManaged=%t oldPID=%d cleanupTask=%q", targetPath, stagedPath, opts.ServiceManaged, opts.OldPID, opts.CleanupTaskName)
+
+	if runtime.GOOS == "windows" && opts.ServiceManaged && strings.TrimSpace(opts.CleanupTaskName) == "" {
+		if svcStatus, inspectErr := selfUpgradeInspectServiceFn(ctx); inspectErr == nil && shouldUseSupervisorUpgradeHelper(svcStatus) {
+			cleanupTask := install.UniqueWindowsNodeUpgradeHelperTaskName()
+			applyArgs := []string{
+				"node", "apply-upgrade",
+				"--target", targetPath,
+				"--backup", backupPath,
+				"--service-managed=true",
+				"--pid", strconv.Itoa(opts.OldPID),
+				"--staged", stagedPath,
+			}
+			if trimmedCfg := strings.TrimSpace(opts.ConfigPath); trimmedCfg != "" {
+				applyArgs = append(applyArgs, "--config", trimmedCfg)
+			}
+			applyArgs = append(applyArgs, "--cleanup-task", cleanupTask)
+			upgradeLogPath := applyUpgradeLogPath(opts.ConfigPath)
+			if _, launchErr := selfUpgradeLaunchHelperFn(ctx, install.NodeUpgradeHelperLaunchOptions{
+				BinaryPath:    stagedPath,
+				Args:          applyArgs,
+				Env:           os.Environ(),
+				WorkDir:       filepath.Dir(targetPath),
+				LogPath:       upgradeLogPath,
+				ServiceStatus: svcStatus,
+				TaskName:      cleanupTask,
+			}); launchErr == nil {
+				appendApplyUpgradeLog(opts.ConfigPath, "relaunch-isolated cleanupTask=%s", cleanupTask)
+				return nil
+			}
+		}
+	}
+
 	if opts.OldPID > 0 && opts.OldPID != os.Getpid() {
 		waitGrace := 10 * time.Second
 		if opts.ServiceManaged {
-			waitGrace = 5 * time.Second
+			waitGrace = 15 * time.Second
 		}
 		waitForProcessExit(opts.OldPID, waitGrace)
+		appendApplyUpgradeLog(opts.ConfigPath, "old-pid-exited pid=%d", opts.OldPID)
 	}
 
 	if opts.ServiceManaged {
 		if err := selfUpgradeStopServiceFn(ctx); err != nil {
+			appendApplyUpgradeLog(opts.ConfigPath, "error stop-service: %v", err)
 			return fmt.Errorf("stop node service before upgrade: %w", err)
 		}
+		appendApplyUpgradeLog(opts.ConfigPath, "stopped service")
 	}
 
 	hasBackup := false
 	if _, statErr := os.Stat(targetPath); statErr == nil {
 		if err := backupTargetBinaryWithRetry(targetPath, backupPath); err != nil {
+			appendApplyUpgradeLog(opts.ConfigPath, "error backup: %v", err)
 			if opts.ServiceManaged {
 				_ = selfUpgradeStartServiceFn(ctx)
 			}
@@ -432,6 +471,7 @@ func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 	}
 
 	if err := copyBinaryAtomically(stagedPath, targetPath); err != nil {
+		appendApplyUpgradeLog(opts.ConfigPath, "error swap: %v", err)
 		if hasBackup {
 			_ = restoreTargetBinary(backupPath, targetPath)
 		}
@@ -440,10 +480,13 @@ func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 		}
 		return fmt.Errorf("install staged binary %s -> %s: %w", stagedPath, targetPath, err)
 	}
+	appendApplyUpgradeLog(opts.ConfigPath, "swapped target=%s", targetPath)
 
 	rollbackAndRestart := func(cause error) error {
+		appendApplyUpgradeLog(opts.ConfigPath, "rollback reason=%v", cause)
 		if hasBackup {
 			if rErr := restoreTargetBinary(backupPath, targetPath); rErr != nil {
+				appendApplyUpgradeLog(opts.ConfigPath, "error rollback-restore: %v", rErr)
 				return fmt.Errorf("%w (rollback failed: %v)", cause, rErr)
 			}
 		}
@@ -459,10 +502,12 @@ func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 		if err := selfUpgradeStartServiceFn(ctx); err != nil {
 			return rollbackAndRestart(fmt.Errorf("start upgraded node service: %w", err))
 		}
-		if err := verifyNodeServiceHealthy(ctx); err != nil {
+		appendApplyUpgradeLog(opts.ConfigPath, "started service")
+		if err := verifyNodeServiceHealthy(ctx, targetPath, opts.OldPID); err != nil {
 			_ = selfUpgradeStopServiceFn(ctx)
 			return rollbackAndRestart(fmt.Errorf("upgraded node service failed health verification: %w", err))
 		}
+		appendApplyUpgradeLog(opts.ConfigPath, "healthy")
 		return nil
 	}
 
@@ -474,6 +519,7 @@ func ApplyUpgrade(ctx context.Context, opts ApplyUpgradeOptions) error {
 	if pid > 0 && !selfUpgradeProcessAliveFn(pid) {
 		return rollbackAndRestart(fmt.Errorf("upgraded node agent pid %d exited immediately after launch", pid))
 	}
+	appendApplyUpgradeLog(opts.ConfigPath, "healthy detached pid=%d", pid)
 	return nil
 }
 
@@ -500,14 +546,92 @@ func launchDetachedNodeAgent(targetPath, configPath string) (int, error) {
 	})
 }
 
-func verifyNodeServiceHealthy(ctx context.Context) error {
-	deadline := time.Now().Add(5 * time.Second)
+func defaultVerifyHealthTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 12 * time.Second
+	}
+	return 5 * time.Second
+}
+
+func applyUpgradeLogPath(configPath string) string {
+	stateDir := DefaultNodeStateDir()
+	if trimmedCfg := strings.TrimSpace(configPath); trimmedCfg != "" {
+		stateDir = filepath.Dir(trimmedCfg)
+	}
+	return filepath.Join(stateDir, "logs", "node-upgrade.log")
+}
+
+func appendApplyUpgradeLog(configPath, format string, args ...any) {
+	logPath := applyUpgradeLogPath(configPath)
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	line := fmt.Sprintf("[%s] apply-upgrade: %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), fmt.Sprintf(format, args...))
+	_, _ = f.WriteString(line)
+}
+
+func defaultNodeTargetProcessRunning(targetPath string, excludePIDs ...int) bool {
+	cleanedTarget := filepath.Clean(strings.TrimSpace(targetPath))
+	if cleanedTarget == "" || cleanedTarget == "." {
+		return false
+	}
+	excluded := make(map[int]struct{}, len(excludePIDs))
+	for _, pid := range excludePIDs {
+		if pid > 0 {
+			excluded[pid] = struct{}{}
+		}
+	}
+	procs, err := relayruntime.ListCurrentUserProcesses()
+	if err != nil {
+		return false
+	}
+	matchesTarget := func(candidate string) bool {
+		cleaned := filepath.Clean(strings.TrimSpace(candidate))
+		if cleaned == "" || cleaned == "." {
+			return false
+		}
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(cleaned, cleanedTarget)
+		}
+		return cleaned == cleanedTarget
+	}
+	for _, p := range procs {
+		if p.PID <= 0 {
+			continue
+		}
+		if _, skip := excluded[p.PID]; skip {
+			continue
+		}
+		if matchesTarget(p.ExePath) || matchesTarget(p.RealExe) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyNodeServiceHealthy(ctx context.Context, targetPath string, oldPID int) error {
+	timeout := selfUpgradeVerifyHealthTimeout
+	if timeout <= 0 {
+		timeout = defaultVerifyHealthTimeout()
+	}
+	deadline := time.Now().Add(timeout)
 	var lastStatus install.NodeServiceStatus
 	var lastErr error
 	for {
 		lastStatus, lastErr = selfUpgradeInspectServiceFn(ctx)
 		if lastErr == nil && lastStatus.Running {
 			return nil
+		}
+		if targetPath != "" && selfUpgradeTargetRunningFn != nil && selfUpgradeTargetRunningFn(targetPath, oldPID, os.Getpid()) {
+			selfUpgradeSleepFn(600 * time.Millisecond)
+			if selfUpgradeTargetRunningFn(targetPath, oldPID, os.Getpid()) {
+				return nil
+			}
 		}
 		if time.Now().After(deadline) {
 			if lastErr != nil {

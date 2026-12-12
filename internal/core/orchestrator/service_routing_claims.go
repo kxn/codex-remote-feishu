@@ -418,6 +418,13 @@ func (s *Service) claimWorkspace(surface *state.SurfaceConsoleRecord, workspaceK
 		return true
 	}
 	workspaceKey = normalizeWorkspaceClaimKey(workspaceKey)
+	if !s.surfaceUsesExclusiveClaims(surface) {
+		if workspaceKey == "" {
+			return false
+		}
+		surface.ClaimedWorkspaceKey = workspaceKey
+		return true
+	}
 	if workspaceKey == "" {
 		return false
 	}
@@ -468,7 +475,7 @@ func (s *Service) releaseSurfaceWorkspaceClaim(surface *state.SurfaceConsoleReco
 }
 
 func (s *Service) workspaceBusyOwnerForSurface(surface *state.SurfaceConsoleRecord, workspaceKey string) *state.SurfaceConsoleRecord {
-	if surface == nil || !s.surfaceUsesWorkspaceClaims(surface) {
+	if surface == nil || !s.surfaceUsesExclusiveClaims(surface) {
 		return nil
 	}
 	workspaceKey = normalizeWorkspaceClaimKey(workspaceKey)
@@ -616,6 +623,10 @@ func (s *Service) surfaceOwnsThread(surface *state.SurfaceConsoleRecord, threadI
 	if surface == nil || strings.TrimSpace(threadID) == "" {
 		return false
 	}
+	if s.isCodexLiveSurface(surface) {
+		return strings.TrimSpace(surface.AttachedInstanceID) != "" &&
+			strings.TrimSpace(surface.SelectedThreadID) == strings.TrimSpace(threadID)
+	}
 	claim := s.threadClaims[threadID]
 	return claim != nil && claim.SurfaceSessionID == surface.SurfaceSessionID
 }
@@ -627,6 +638,9 @@ func (s *Service) claimThread(surface *state.SurfaceConsoleRecord, inst *state.I
 	if !threadVisible(inst.Threads[threadID]) {
 		return false
 	}
+	if !s.surfaceUsesExclusiveClaims(surface) {
+		return true
+	}
 	if owner := s.threadClaimSurface(threadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
 		return false
 	}
@@ -637,6 +651,9 @@ func (s *Service) claimThread(surface *state.SurfaceConsoleRecord, inst *state.I
 func (s *Service) claimKnownThread(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, threadID string) bool {
 	if surface == nil || inst == nil || strings.TrimSpace(threadID) == "" {
 		return false
+	}
+	if !s.surfaceUsesExclusiveClaims(surface) {
+		return true
 	}
 	if owner := s.threadClaimSurface(threadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
 		return false

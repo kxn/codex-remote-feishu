@@ -658,6 +658,22 @@ func inspectWindowsNodeService(ctx context.Context) (NodeServiceStatus, error) {
 		return status, err
 	}
 
+	if installed, running, ok := queryWindowsScheduledTaskState(ctx, NodeWindowsTaskName); ok {
+		if installed {
+			status.Installed = true
+			status.Running = running
+			status.Detail = "windows scheduled task"
+			return status, nil
+		}
+		if baseDir, bErr := resolveNodeBaseDir(""); bErr == nil && nodeRegularFileExists(nodeWindowsTaskXMLPath(baseDir)) {
+			status.Installed = true
+			status.Detail = "windows scheduled task xml present"
+			return status, nil
+		}
+		status.Detail = "not installed"
+		return status, nil
+	}
+
 	taskOut, tErr := taskSchedulerRunner(ctx, "/Query", "/TN", NodeWindowsTaskName, "/FO", "LIST", "/V")
 	if tErr == nil {
 		status.Installed = true
@@ -701,6 +717,12 @@ func stopWindowsNodeService(ctx context.Context) error {
 		return tErr
 	}
 	return pollUntilServiceStopped(ctx, nodeServiceStopTimeout, nodeServicePollInterval, func() (bool, string, error) {
+		if installed, running, ok := queryWindowsScheduledTaskState(ctx, NodeWindowsTaskName); ok {
+			if !installed {
+				return true, "", nil
+			}
+			return !running, fmt.Sprintf("windows scheduled task %s still running", NodeWindowsTaskName), nil
+		}
 		qOut, qErr := taskSchedulerRunner(ctx, "/Query", "/TN", NodeWindowsTaskName, "/FO", "LIST", "/V")
 		if qErr != nil {
 			if isTaskSchedulerMissingErr(qErr) {
@@ -710,6 +732,32 @@ func stopWindowsNodeService(ctx context.Context) error {
 		}
 		return !windowsTaskOutputRunning(qOut), fmt.Sprintf("windows scheduled task %s still running", NodeWindowsTaskName), nil
 	})
+}
+
+func queryWindowsScheduledTaskState(ctx context.Context, taskName string) (installed bool, running bool, ok bool) {
+	trimmedName := strings.TrimPrefix(strings.TrimSpace(taskName), `\`)
+	if trimmedName == "" {
+		return false, false, false
+	}
+	script := fmt.Sprintf(
+		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; "+
+			"$t = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue; if ($null -eq $t) { 'MISSING' } else { [string]$t.State }",
+		psSingleQuote(trimmedName),
+	)
+	out, psErr := taskSchedulerPowerShellRunner(ctx, script)
+	if psErr != nil {
+		return false, false, false
+	}
+	switch strings.ToLower(strings.TrimSpace(out)) {
+	case "running", "4":
+		return true, true, true
+	case "ready", "disabled", "queued", "unknown", "0", "1", "2", "3":
+		return true, false, true
+	case "missing":
+		return false, false, true
+	default:
+		return false, false, false
+	}
 }
 
 func startWindowsNodeService(ctx context.Context) error {
@@ -768,16 +816,20 @@ func windowsSCOutputStopped(output string) bool {
 
 func windowsTaskOutputRunning(output string) bool {
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
+		idx := strings.IndexAny(line, ":：")
+		if idx < 0 {
 			continue
 		}
-		k := strings.TrimSpace(strings.ToLower(key))
+		sepWidth := 1
+		if strings.HasPrefix(line[idx:], "：") {
+			sepWidth = len("：")
+		}
+		k := strings.TrimSpace(strings.ToLower(line[:idx]))
 		if k != "status" && k != "状态" && k != "狀態" {
 			continue
 		}
-		v := strings.TrimSpace(value)
-		return strings.EqualFold(v, "running") || strings.Contains(v, "正在运行") || strings.Contains(v, "執行中")
+		v := strings.TrimSpace(line[idx+sepWidth:])
+		return strings.EqualFold(v, "running") || strings.Contains(v, "正在运行") || strings.Contains(v, "运行中") || strings.Contains(v, "執行中")
 	}
 	return false
 }

@@ -387,6 +387,8 @@ func compactSnapshotStatusText(text string, limit int) string {
 func displaySnapshotMode(mode string, backend agentproto.Backend) string {
 	_ = mode
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return string(agentproto.BackendCodexLive)
 	case agentproto.BackendClaude:
 		return string(agentproto.BackendClaude)
 	case agentproto.BackendOpenCode:

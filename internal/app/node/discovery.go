@@ -16,6 +16,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/buildinfo"
+	"github.com/kxn/codex-remote-feishu/internal/codexdaemon"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	defaultDiscoveryCacheTTL = 30 * time.Second
+	defaultDiscoveryCacheTTL = 5 * time.Minute
 	versionProbeTimeout      = 1500 * time.Millisecond
 )
 
@@ -153,6 +154,9 @@ func probeNodeCapabilities(ctx context.Context, nodeID, effectiveVersion, defaul
 	if codexCfgPath := codexConfigTomlPath(); codexCfgPath != "" {
 		watchedFiles = append(watchedFiles, codexCfgPath)
 	}
+	if sockPath := codexdaemon.DefaultControlSocketPath(); sockPath != "" {
+		watchedFiles = append(watchedFiles, sockPath)
+	}
 
 	installedMap := make(map[string]team.NodeBackendCapability, len(backendsOrder))
 	if loadErr == nil {
@@ -204,6 +208,26 @@ func probeNodeCapabilities(ctx context.Context, nodeID, effectiveVersion, defaul
 		if entry.Installed {
 			backends = append(backends, entry.Backend)
 		}
+	}
+
+	probeEnv := config.SupplementDetachedPATH(os.Environ())
+	liveCtx, liveCancel := context.WithTimeout(ctx, versionProbeTimeout)
+	liveInfo, liveErr := codexdaemon.Probe(liveCtx, installedMap["codex"].BinaryPath, probeEnv)
+	liveCancel()
+	liveCap := team.NodeBackendCapability{
+		Backend:    "codex-live",
+		Installed:  liveInfo.Running,
+		Version:    xutil.FirstNonEmpty(strings.TrimSpace(liveInfo.AppServerVersion), strings.TrimSpace(liveInfo.CLIVersion)),
+		BinaryPath: strings.TrimSpace(liveInfo.SocketPath),
+		Reason:     strings.TrimSpace(liveInfo.Reason),
+	}
+	if !liveCap.Installed && liveCap.Reason == "" && liveErr != nil {
+		liveCap.Reason = liveErr.Error()
+	}
+	backendsDetail = append(backendsDetail, liveCap)
+	installedMap[liveCap.Backend] = liveCap
+	if liveCap.Installed {
+		backends = append(backends, liveCap.Backend)
 	}
 
 	codexProfs, codexModels := discoverCodexProfilesSafe()
@@ -601,15 +625,16 @@ func RunDoctor(ctx context.Context, cfg NodeConfig, agentVersion string) team.No
 		DefaultWorkspaceRoot: cfg.WorkspaceRootDir,
 	})
 	rep := team.NodeDoctorReport{
-		NodeID:        cfg.NodeID,
-		OS:            caps.OS,
-		Arch:          caps.Arch,
-		Hostname:      caps.Hostname,
-		AgentVersion:  caps.AgentVersion,
-		StateDir:      cfg.StateDir,
-		Backends:      caps.Backends,
-		LocalProfiles: caps.LocalProfiles,
-		CheckedAt:     time.Now().UTC(),
+		NodeID:           cfg.NodeID,
+		OS:               caps.OS,
+		Arch:             caps.Arch,
+		Hostname:         caps.Hostname,
+		AgentVersion:     caps.AgentVersion,
+		StateDir:         cfg.StateDir,
+		Backends:         caps.Backends,
+		LocalProfiles:    caps.LocalProfiles,
+		CodexWriterLocks: inspectCodexThreadWriterLocks(),
+		CheckedAt:        time.Now().UTC(),
 	}
 	if out, err := runCmdOutput(ctx, "", "git", "--version"); err == nil {
 		rep.GitVersion = strings.TrimSpace(out)

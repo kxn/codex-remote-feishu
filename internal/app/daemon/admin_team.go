@@ -556,7 +556,11 @@ func normalizeTeamRoleBackend(backend string) (agentproto.Backend, bool) {
 	if strings.TrimSpace(backend) == "" {
 		return "", false
 	}
-	return agentproto.ParseBackend(agentproto.Backend(backend))
+	parsed, ok := agentproto.ParseBackend(agentproto.Backend(backend))
+	if !ok || parsed == agentproto.BackendCodexLive {
+		return "", false
+	}
+	return parsed, true
 }
 
 func buildAdminTeamProjectSummary(ctx context.Context, store *team.Store, proj team.Project) (adminTeamProjectSummary, error) {

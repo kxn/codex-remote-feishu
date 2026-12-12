@@ -16,6 +16,8 @@ func (s *Service) finalizeDetachedSurfaceWithOverlayCleanup(surface *state.Surfa
 	if surface == nil {
 		return nil
 	}
+	prevInstanceID := surface.AttachedInstanceID
+	prevThreadID := surface.SelectedThreadID
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
 	events := s.maybeSealPlanProposalForRouteChange(surface, "当前工作目标已断开，当前提案计划已失效。")
 	clearAutoContinueRuntime(surface)
@@ -23,6 +25,7 @@ func (s *Service) finalizeDetachedSurfaceWithOverlayCleanup(surface *state.Surfa
 	s.clearCompactTurnsForSurface(surface.SurfaceSessionID)
 	s.revokeGoalInterlockForSurface(surface.SurfaceSessionID)
 	s.transitionSurfaceRouteCore(surface, nil, surfaceRouteCoreState{})
+	events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, "", "")...)
 	events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已断开", surfaceOverlayRouteCleanupOptions{
 		PreserveTargetPicker:  cleanup.PreserveTargetPicker,
 		ForceClearReviewState: true,

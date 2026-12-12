@@ -7,6 +7,7 @@ import (
 
 const (
 	HeadlessLaunchModeAppServer       = "app-server"
+	HeadlessLaunchModeCodexLive       = "codex-live"
 	HeadlessLaunchModeClaudeAppServer = "claude-app-server"
 	HeadlessLaunchModeOpenCodeACP     = "opencode-acp"
 	HeadlessLaunchModeAntigravityACP  = "antigravity-acp"
@@ -50,6 +51,8 @@ func buildHeadlessWrapperArgs(opts HeadlessLaunchOptions) []string {
 
 func normalizeHeadlessLaunchMode(mode string) string {
 	switch strings.TrimSpace(mode) {
+	case HeadlessLaunchModeCodexLive:
+		return HeadlessLaunchModeCodexLive
 	case HeadlessLaunchModeClaudeAppServer:
 		return HeadlessLaunchModeClaudeAppServer
 	case HeadlessLaunchModeOpenCodeACP:

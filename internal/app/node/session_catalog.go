@@ -11,6 +11,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/antigravitystate"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/claudestate"
+	"github.com/kxn/codex-remote-feishu/internal/codexdaemon"
 	"github.com/kxn/codex-remote-feishu/internal/codexstate"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -31,9 +32,10 @@ const (
 // CatalogService exposes read-only persisted workspace and thread catalogs
 // across the Edge Node's installed agent backends.
 type CatalogService struct {
-	logf      func(string, ...any)
-	mu        sync.RWMutex
-	overrides map[agentproto.Backend]threadcatalogcontract.PersistedThreadCatalog
+	logf        func(string, ...any)
+	mu          sync.RWMutex
+	overrides   map[agentproto.Backend]threadcatalogcontract.PersistedThreadCatalog
+	liveCatalog *codexdaemon.LiveCatalog
 }
 
 // NewCatalogService constructs a CatalogService backed by the repo's 5 persisted
@@ -206,6 +208,39 @@ func (s *CatalogService) openCatalog(backend agentproto.Backend) (threadcatalogc
 			return nil, err
 		}
 		return cat, nil
+	case agentproto.BackendCodexLive:
+		if s != nil {
+			s.mu.RLock()
+			cached := s.liveCatalog
+			s.mu.RUnlock()
+			if cached != nil {
+				return cached, nil
+			}
+		}
+		fallback, err := codexstate.NewDefaultSQLiteThreadCatalog(codexstate.SQLiteThreadCatalogOptions{Logf: logf})
+		if err != nil {
+			fallback = nil
+		}
+		live := codexdaemon.NewLiveCatalog(func() (string, []string) {
+			env := config.SupplementDetachedPATH(nil)
+			if loaded, loadErr := config.LoadAppConfig(); loadErr == nil {
+				if resolved, resErr := resolveNodeCodexBinary(env, loaded); resErr == nil && resolved != "" {
+					return resolved, env
+				}
+				return loaded.Config.Wrapper.CodexRealBinary, env
+			}
+			return "", env
+		}, fallback, logf)
+		if s != nil {
+			s.mu.Lock()
+			if s.liveCatalog == nil {
+				s.liveCatalog = live
+			} else {
+				live = s.liveCatalog
+			}
+			s.mu.Unlock()
+		}
+		return live, nil
 	case agentproto.BackendClaude:
 		cat := claudestate.NewSessionCatalog(claudestate.SessionCatalogOptions{Logf: logf})
 		if cat == nil {
@@ -244,7 +279,8 @@ func (s *CatalogService) openCatalog(backend agentproto.Backend) (threadcatalogc
 }
 
 func hydrateExplicitCodexNames(backend agentproto.Backend, catalog threadcatalogcontract.PersistedThreadCatalog, records []state.ThreadRecord) {
-	if agentproto.NormalizeBackend(backend) != agentproto.BackendCodex || len(records) == 0 {
+	norm := agentproto.NormalizeBackend(backend)
+	if (norm != agentproto.BackendCodex && norm != agentproto.BackendCodexLive) || len(records) == 0 {
 		return
 	}
 	expCat, ok := catalog.(threadcatalogcontract.ExplicitThreadNameCatalog)
@@ -304,5 +340,6 @@ func threadRecordToCatalogEntry(rec state.ThreadRecord) nodehub.CatalogThreadEnt
 		ExplicitModel:        rec.ExplicitModel,
 		ExplicitReasoning:    rec.ExplicitReasoningEffort,
 		LastUsedAt:           rec.LastUsedAt,
+		Loaded:               rec.Loaded,
 	}
 }

@@ -140,6 +140,10 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 			return nil, err
 		}
 		return [][]byte{append(bytes, '\n')}, nil
+	case agentproto.CommandThreadSubscribe:
+		return t.translateThreadSubscribe(command)
+	case agentproto.CommandThreadUnsubscribe:
+		return t.translateThreadUnsubscribe(command)
 	case agentproto.CommandThreadsRefresh:
 		query := defaultThreadListQuery()
 		if owner, ok := t.threadListBroker.LookupOwner(query); ok {
@@ -178,7 +182,23 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 		if err != nil {
 			return nil, err
 		}
-		return [][]byte{append(bytes, '\n')}, nil
+		frames := [][]byte{append(bytes, '\n')}
+		if t.sharedDaemon {
+			loadedID := t.NextRequest("threads-loaded")
+			t.pendingLoadedList[loadedID] = true
+			if t.threadListRefresh != nil {
+				t.threadListRefresh.waitingForLoaded = true
+			}
+			loadedPayload := map[string]any{
+				"id":     loadedID,
+				"method": "thread/loaded/list",
+				"params": map[string]any{},
+			}
+			if loadedBytes, mErr := json.Marshal(loadedPayload); mErr == nil {
+				frames = append(frames, append(loadedBytes, '\n'))
+			}
+		}
+		return frames, nil
 	case agentproto.CommandThreadHistoryRead:
 		requestID := t.NextRequest("thread-history-read")
 		t.pendingThreadHistoryReads[requestID] = pendingThreadHistoryRead{
@@ -405,6 +425,22 @@ func (t *Translator) translatePromptSendResumeOrDirect(command agentproto.Comman
 		return [][]byte{payload}, nil
 	}
 	delete(t.pendingLocalTurnByThread, command.Target.ThreadID)
+	if t.sharedDaemon && t.subscribedThreads[command.Target.ThreadID] {
+		t.currentThreadID = command.Target.ThreadID
+		payload, requestID, err := t.directTurnStart(command.Target.ThreadID, command, false)
+		if err != nil {
+			return nil, err
+		}
+		t.Debugf(
+			"translate shared remote prompt: command=%s action=turn/start request=%s targetThread=%s surface=%s inputs=%d",
+			command.CommandID,
+			requestID,
+			command.Target.ThreadID,
+			choose(command.Origin.Surface, command.Origin.ChatID),
+			len(command.Prompt.Inputs),
+		)
+		return [][]byte{payload}, nil
+	}
 	if t.currentThreadID == "" || command.Target.ThreadID != t.currentThreadID {
 		requestID := t.NextRequest("thread-resume")
 		t.pendingThreadResume[requestID] = pendingThreadResume{
@@ -425,10 +461,14 @@ func (t *Translator) translatePromptSendResumeOrDirect(command agentproto.Comman
 		)
 		params := map[string]any{
 			"threadId": command.Target.ThreadID,
-			"cwd":      pathcanon.Native(choose(command.Target.CWD, t.knownThreadCWD[command.Target.ThreadID])),
 		}
-		applyCodexResumePolicyToThreadParams(params, command.CodexResume)
-		t.recordCodexPolicyForThread(command.Target.ThreadID, command.CodexResume)
+		if t.sharedDaemon {
+			params["excludeTurns"] = true
+		} else {
+			params["cwd"] = pathcanon.Native(choose(command.Target.CWD, t.knownThreadCWD[command.Target.ThreadID]))
+			applyCodexResumePolicyToThreadParams(params, command.CodexResume)
+			t.recordCodexPolicyForThread(command.Target.ThreadID, command.CodexResume)
+		}
 		payload := map[string]any{
 			"id":     requestID,
 			"method": "thread/resume",
@@ -510,10 +550,15 @@ func (t *Translator) buildThreadStartParams(cwd string, overrides agentproto.Pro
 	setDefault(params, "model", nil)
 	setDefault(params, "modelProvider", nil)
 	setDefault(params, "config", map[string]any{})
-	setDefault(params, "approvalPolicy", "on-request")
+	if t.sharedDaemon {
+		setDefault(params, "approvalPolicy", nil)
+		setDefault(params, "sandbox", nil)
+	} else {
+		setDefault(params, "approvalPolicy", "on-request")
+		setDefault(params, "sandbox", "read-only")
+	}
 	setDefault(params, "baseInstructions", nil)
 	setDefault(params, "developerInstructions", nil)
-	setDefault(params, "sandbox", "read-only")
 	setDefault(params, "personality", nil)
 	setDefault(params, "experimentalRawEvents", false)
 	setDefault(params, "dynamicTools", nil)

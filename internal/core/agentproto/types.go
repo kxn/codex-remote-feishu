@@ -224,6 +224,8 @@ const (
 	CommandThreadGoalGet           CommandKind = "thread.goal.get"
 	CommandThreadGoalClear         CommandKind = "thread.goal.clear"
 	CommandThreadRead              CommandKind = "thread.read"
+	CommandThreadSubscribe         CommandKind = "thread.subscribe"
+	CommandThreadUnsubscribe       CommandKind = "thread.unsubscribe"
 	CommandThreadPredictionRequest CommandKind = "thread.prediction.request"
 	CommandThreadPredictionCancel  CommandKind = "thread.prediction.cancel"
 )

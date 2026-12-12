@@ -405,7 +405,7 @@ func resolveBotSingleChatMutationTarget(
 			if !ok {
 				return botSingleChatMutationTarget{}, &apiError{
 					Code:    "invalid_backend",
-					Message: "请选择受支持的对话后端（codex / claude / opencode / antigravity / deepseek）。",
+					Message: "请选择受支持的对话后端（codex / codex-live / claude / opencode / antigravity / deepseek）。",
 					Details: rawBackend,
 				}
 			}
@@ -424,17 +424,22 @@ func resolveBotSingleChatMutationTarget(
 		}
 		target.remoteModelSource = team.NormalizeModelSource(rawSource)
 	}
-	if target.nodeID == team.LocalNodeID {
+	if target.nodeID == team.LocalNodeID || target.backend == agentproto.BackendCodexLive {
 		target.remoteModelSource = team.ModelSourceNodeLocal
 	}
+	if target.backend == agentproto.BackendCodexLive {
+		target.remoteLocalProfileName = ""
+		target.remoteHubProviderID = ""
+		target.remoteHubModel = ""
+	}
 
-	if req.RemoteLocalProfileName != nil {
+	if req.RemoteLocalProfileName != nil && target.backend != agentproto.BackendCodexLive {
 		target.remoteLocalProfileName = strings.TrimSpace(*req.RemoteLocalProfileName)
 	}
-	if req.RemoteHubProviderID != nil {
+	if req.RemoteHubProviderID != nil && target.backend != agentproto.BackendCodexLive {
 		target.remoteHubProviderID = strings.TrimSpace(*req.RemoteHubProviderID)
 	}
-	if req.RemoteHubModel != nil {
+	if req.RemoteHubModel != nil && target.backend != agentproto.BackendCodexLive {
 		target.remoteHubModel = strings.TrimSpace(*req.RemoteHubModel)
 	}
 
@@ -505,13 +510,13 @@ func applyBotSingleChatMutationTarget(
 		rec.DeepSeekProfileID = state.NormalizeDesiredDeepSeekProfileID(*req.DeepSeekProfileID)
 	}
 	rec.RemoteModelSource = target.remoteModelSource
-	if req.RemoteLocalProfileName != nil {
+	if req.RemoteLocalProfileName != nil || target.backend == agentproto.BackendCodexLive {
 		rec.RemoteLocalProfileName = target.remoteLocalProfileName
 	}
-	if req.RemoteHubProviderID != nil {
+	if req.RemoteHubProviderID != nil || target.backend == agentproto.BackendCodexLive {
 		rec.RemoteHubProviderID = target.remoteHubProviderID
 	}
-	if req.RemoteHubModel != nil {
+	if req.RemoteHubModel != nil || target.backend == agentproto.BackendCodexLive {
 		rec.RemoteHubModel = target.remoteHubModel
 	}
 	// Never clear DesiredAccessMode / DesiredReasoningEffort unless explicitly updated.
@@ -713,7 +718,7 @@ func (a *App) buildBotSingleChatConfigView(gatewayID string, cfg config.AppConfi
 	remoteLocalProfileName := ""
 	remoteHubProviderID := ""
 	remoteHubModel := ""
-	if nodeID == team.LocalNodeID {
+	if nodeID == team.LocalNodeID || backend == agentproto.BackendCodexLive {
 		remoteModelSource = team.ModelSourceNodeLocal
 	} else {
 		if remoteModelSource == team.ModelSourceHubDispatch {
@@ -795,6 +800,10 @@ func (a *App) resolveSingleChatBotModelName(
 	}
 
 	switch backend {
+	case agentproto.BackendCodexLive:
+		if model := strings.TrimSpace(rec.CodexLivePromptOverride.Model); model != "" {
+			return model
+		}
 	case agentproto.BackendCodex:
 		profileID := state.NormalizeCodexProfileID(rec.CodexProfileID)
 		for _, record := range config.NormalizeCodexAPIProfileRecords(cfg.Codex.Profiles) {

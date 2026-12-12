@@ -74,8 +74,14 @@ func (s *Service) threadSelectionStatus(surface *state.SurfaceConsoleRecord, vie
 	target := s.resolveThreadTargetWithScope(surface, view.ThreadID, allowCrossWorkspace)
 	switch target.Mode {
 	case threadAttachCurrentVisible:
+		if badge := codexLiveThreadStatusBadge(view.Thread); surface != nil && s.isCodexLiveSurface(surface) && badge != "" {
+			return badge, false
+		}
 		return "可接管", false
 	case threadAttachFreeVisible:
+		if badge := codexLiveThreadStatusBadge(view.Thread); surface != nil && s.isCodexLiveSurface(surface) && badge != "" {
+			return badge, false
+		}
 		if surface != nil &&
 			s.surfaceIsHeadless(surface) &&
 			strings.TrimSpace(surface.AttachedInstanceID) != "" &&

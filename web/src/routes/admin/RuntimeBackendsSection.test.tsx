@@ -277,4 +277,44 @@ describe("RuntimeBackendsSection", () => {
     expect(await screen.findByText("已恢复跟随当前 Shell 环境。")).toBeInTheDocument();
     expect(calls.some((c) => c.path === "/api/admin/runtime-requirements/backends/codex" && c.method === "PUT")).toBe(true);
   });
+
+  it("renders codex-live shared daemon status without binary path editor", async () => {
+    installMockFetch({
+      "/api/admin/runtime-requirements/detect": () => ({
+        body: {
+          ready: true,
+          summary: "就绪",
+          backends: [
+            {
+              backend: "codex",
+              displayName: "Codex",
+              available: true,
+              mode: "follow_shell",
+              resolvedPath: "/usr/local/bin/codex",
+              version: "0.177.3",
+            },
+            {
+              backend: "codex-live",
+              displayName: "Codex Live",
+              available: true,
+              mode: "shared_daemon",
+              source: "codex_daemon",
+              resolvedPath: "/tmp/codex-live.sock",
+              version: "0.177.3",
+            },
+          ],
+          checks: [],
+        },
+      }),
+    });
+
+    render(<RuntimeBackendsSection />);
+
+    expect(await screen.findByText("Codex Live")).toBeInTheDocument();
+    expect(screen.getByText("共享 Daemon")).toBeInTheDocument();
+    expect(screen.getByText("本地 Codex Daemon")).toBeInTheDocument();
+    expect(screen.getByText(/Socket 路径：/)).toBeInTheDocument();
+    // Only the single binary-backed `codex` row should render a path edit button.
+    expect(screen.getAllByRole("button", { name: "自定义路径" })).toHaveLength(1);
+  });
 });

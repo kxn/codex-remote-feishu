@@ -81,22 +81,22 @@ func (s *Service) transitionSurfaceRouteCore(surface *state.SurfaceConsoleRecord
 		surface.PreparedAt = s.now()
 	}
 
-	switch {
-	case next.AttachedInstanceID != "" && surfaceUsesWorkspaceClaimsRaw(surface):
+	exclusiveClaims := s.surfaceUsesExclusiveClaims(surface)
+	if next.AttachedInstanceID != "" && surfaceUsesWorkspaceClaimsRaw(surface) {
 		surface.ClaimedWorkspaceKey = next.WorkspaceKey
-		if !sameWorkspaceClaim {
+		if exclusiveClaims && !sameWorkspaceClaim {
 			s.bindWorkspaceClaim(surface, next.WorkspaceKey)
 		}
-	case next.WorkspaceKey != "":
+	} else if next.WorkspaceKey != "" {
 		surface.ClaimedWorkspaceKey = next.WorkspaceKey
-	default:
+	} else {
 		surface.ClaimedWorkspaceKey = ""
 	}
 
 	if next.AttachedInstanceID != "" && !sameAttachment {
 		s.bindInstanceClaim(surface, next.AttachedInstanceID)
 	}
-	if next.SelectedThreadID != "" {
+	if exclusiveClaims && next.SelectedThreadID != "" {
 		s.bindThreadClaim(surface, next.AttachedInstanceID, next.SelectedThreadID)
 	}
 	if prevSelectedThreadID != "" &&
@@ -219,7 +219,8 @@ func (s *Service) canTransitionSurfaceRouteCore(surface *state.SurfaceConsoleRec
 	}
 	currentAttachedInstanceID := strings.TrimSpace(surface.AttachedInstanceID)
 	sameAttachment := currentAttachedInstanceID != "" && currentAttachedInstanceID == next.AttachedInstanceID
-	if surfaceUsesWorkspaceClaimsRaw(surface) && !sameAttachment {
+	exclusiveClaims := s.surfaceUsesExclusiveClaims(surface)
+	if exclusiveClaims && surfaceUsesWorkspaceClaimsRaw(surface) && !sameAttachment {
 		claimOwner := s.workspaceClaimOwner(next.WorkspaceKey)
 		if claimOwner.valid() && !claimOwner.same(s.workspaceClaimOwnerForSurface(surface)) {
 			return false
@@ -238,8 +239,10 @@ func (s *Service) canTransitionSurfaceRouteCore(surface *state.SurfaceConsoleRec
 			return false
 		}
 	}
-	if owner := s.threadClaimSurface(next.SelectedThreadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
-		return false
+	if exclusiveClaims {
+		if owner := s.threadClaimSurface(next.SelectedThreadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
+			return false
+		}
 	}
 	switch next.ThreadClaimPolicy {
 	case surfaceRouteThreadClaimKnown:

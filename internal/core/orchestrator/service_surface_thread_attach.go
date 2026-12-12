@@ -76,18 +76,21 @@ func (s *Service) useAttachedVisibleThreadModeWithOverlayCleanup(surface *state.
 		}
 		return append(events, s.executeResolvedThreadTargetWithOverlayCleanup(surface, threadID, fallback, cleanup)...)
 	}
-	if owner := s.threadClaimSurface(threadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
-		switch s.threadKickStatus(inst, owner, threadID) {
-		case threadKickIdle:
-			return append(events, s.presentKickThreadPrompt(surface, inst, threadID, owner)...)
-		case threadKickQueued:
-			return append(events, notice(surface, "thread_busy_queued", "目标会话当前还有排队任务，暂时不能强踢。请等待对方队列清空，或切换到其他会话。")...)
-		case threadKickRunning:
-			return append(events, notice(surface, "thread_busy_running", "目标会话当前正在执行，暂时不能强踢。请等待执行完成，或切换到其他会话。")...)
-		default:
-			return append(events, notice(surface, "thread_busy", "目标会话当前已被其他飞书会话占用。")...)
+	if s.surfaceUsesExclusiveClaims(surface) {
+		if owner := s.threadClaimSurface(threadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
+			switch s.threadKickStatus(inst, owner, threadID) {
+			case threadKickIdle:
+				return append(events, s.presentKickThreadPrompt(surface, inst, threadID, owner)...)
+			case threadKickQueued:
+				return append(events, notice(surface, "thread_busy_queued", "目标会话当前还有排队任务，暂时不能强踢。请等待对方队列清空，或切换到其他会话。")...)
+			case threadKickRunning:
+				return append(events, notice(surface, "thread_busy_running", "目标会话当前正在执行，暂时不能强踢。请等待执行完成，或切换到其他会话。")...)
+			default:
+				return append(events, notice(surface, "thread_busy", "目标会话当前已被其他飞书会话占用。")...)
+			}
 		}
 	}
+	prevInstanceID := surface.AttachedInstanceID
 	prevThreadID := surface.SelectedThreadID
 	prevRouteMode := surface.RouteMode
 	if prevThreadID != threadID || prevRouteMode != routeMode {
@@ -101,6 +104,7 @@ func (s *Service) useAttachedVisibleThreadModeWithOverlayCleanup(surface *state.
 	}) {
 		return append(events, notice(surface, "thread_busy", "目标会话当前已被其他飞书会话占用。")...)
 	}
+	events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, surface.SelectedThreadID, "")...)
 	events = append(events, s.maybeSealPlanProposalForRouteChange(surface, "当前工作目标已切换到其他会话，之前的提案计划已失效。")...)
 	events = append(events, s.cleanupContextBoundSurfaceOverlays(surface, "当前工作目标已变化", cleanup)...)
 	events = append(events, s.discardStagedInputsForRouteChange(surface, prevThreadID, prevRouteMode, threadID, routeMode)...)
@@ -167,8 +171,10 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 	if owner := s.instanceClaimSurface(inst.InstanceID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
 		return attachSurfaceToKnownThreadInstanceBusyNotice(surface, inst, mode)
 	}
-	if owner := s.threadClaimSurface(view.ThreadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
-		return attachSurfaceToKnownThreadThreadBusyNotice(surface, mode)
+	if s.surfaceUsesExclusiveClaims(surface) {
+		if owner := s.threadClaimSurface(view.ThreadID); owner != nil && owner.SurfaceSessionID != surface.SurfaceSessionID {
+			return attachSurfaceToKnownThreadThreadBusyNotice(surface, mode)
+		}
 	}
 	if blocked := s.prepareFeishuRoomWorkspaceChange(surface, workspaceKey); blocked != nil {
 		return blocked
@@ -222,6 +228,8 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 		s.adoptThreadReplay(inst, view.ThreadID)
 	}
 	s.touchThread(thread)
+	prevInstanceID := surface.AttachedInstanceID
+	prevThreadID := surface.SelectedThreadID
 	if !s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
 		AttachedInstanceID: inst.InstanceID,
 		WorkspaceKey:       workspaceKey,
@@ -232,6 +240,7 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 		events = append(events, s.finalizeDetachedSurface(surface)...)
 		return append(events, attachSurfaceToKnownThreadThreadBusyNotice(surface, mode)...)
 	}
+	events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, prevInstanceID, prevThreadID, surface.SelectedThreadID, thread.CWD)...)
 	s.syncFeishuRoomWorkspaceBinding(surface, workspaceKey)
 
 	title := displayThreadTitle(inst, thread)

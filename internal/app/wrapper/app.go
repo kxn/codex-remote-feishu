@@ -438,6 +438,8 @@ func (a *App) relayHello() agentproto.Hello {
 		PID:                      os.Getpid(),
 	}
 	switch instance.Backend {
+	case agentproto.BackendCodexLive:
+		// Codex Live shares the host's ~/.codex daemon and carries no isolated profile.
 	case agentproto.BackendClaude:
 		instance.ClaudeProfileID = strings.TrimSpace(a.config.ClaudeProfileID)
 		instance.ClaudeReasoningEffort = strings.TrimSpace(a.config.ClaudeReasoningEffort)

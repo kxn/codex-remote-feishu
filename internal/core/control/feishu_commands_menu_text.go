@@ -52,6 +52,8 @@ func normalizeModeMenuArgument(value string) (string, bool) {
 	switch mode {
 	case "normal", "codex", "claude", "opencode":
 		return mode, true
+	case "codex-live", "codex_live", "codexlive", "live":
+		return "codex-live", true
 	case "antigravity", "agy":
 		return "antigravity", true
 	case "deepseek", "dsh":

@@ -54,8 +54,30 @@ func TestParseBackendDistinguishesEmptyLegacyDefaultFromUnknown(t *testing.T) {
 	if got, ok := ParseBackend(" dsh "); got != BackendDeepSeek || !ok {
 		t.Fatalf("ParseBackend(dsh) = %q/%v, want deepseek/true", got, ok)
 	}
+	if got, ok := ParseBackend(" codex-live "); got != BackendCodexLive || !ok {
+		t.Fatalf("ParseBackend(codex-live) = %q/%v, want codex-live/true", got, ok)
+	}
+	if got, ok := ParseBackend(" live "); got != BackendCodexLive || !ok {
+		t.Fatalf("ParseBackend(live) = %q/%v, want codex-live/true", got, ok)
+	}
 	if got, ok := ParseBackend("mystery"); got != "" || ok {
 		t.Fatalf("ParseBackend(unknown) = %q/%v, want empty/false", got, ok)
+	}
+}
+
+func TestCodexLiveBackendIdentityAndCapabilities(t *testing.T) {
+	if got := NormalizeBackend("codex_live"); got != BackendCodexLive {
+		t.Fatalf("NormalizeBackend(codex_live) = %q, want %q", got, BackendCodexLive)
+	}
+	if got := BackendDisplayName(BackendCodexLive); got != "Codex Live" {
+		t.Fatalf("BackendDisplayName(codex-live) = %q", got)
+	}
+	caps := DefaultCapabilitiesForBackend(BackendCodexLive)
+	if !caps.ThreadsRefresh || !caps.TurnSteer || !caps.ThreadShellCommand || !caps.RequestRespond || !caps.SessionCatalog || !caps.ModelCatalog || !caps.ResumeByThreadID || !caps.PromptPrediction {
+		t.Fatalf("codex-live required capabilities missing: %#v", caps)
+	}
+	if caps.VSCodeMode {
+		t.Fatalf("codex-live should not set legacy VSCodeMode: %#v", caps)
 	}
 }
 

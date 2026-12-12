@@ -41,8 +41,8 @@ type FeishuCommandSupport struct {
 	Note            string
 }
 
-var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
-	"codex": newFeishuCommandDisplayProfile("codex", true,
+func newCodexFeishuCommandDisplayProfile(visibleMode string, extra ...FeishuCommandDisplayFamilyProfile) FeishuCommandDisplayProfile {
+	return newFeishuCommandDisplayProfile(visibleMode, true,
 		commandSupportVisible(FeishuCommandStop),
 		commandSupportVisible(FeishuCommandCompact),
 		commandSupportVisible(FeishuCommandSteerAll),
@@ -81,6 +81,13 @@ var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
 		commandSupportHiddenReject(FeishuCommandOpenCodeProfile, FeishuCommandSupportReject, "当前不在 OpenCode 模式，暂时不能切换 OpenCode Profile。请先 `/mode opencode`。"),
 		commandSupportHiddenReject(FeishuCommandAntigravityProfile, FeishuCommandSupportReject, "当前不在 Antigravity 模式，暂时不能切换 Antigravity Profile。请先 `/mode antigravity`。"),
 		commandSupportHiddenReject(FeishuCommandDeepSeekProfile, FeishuCommandSupportReject, "当前不在 DeepSeek 模式，暂时不能切换 DeepSeek Profile。请先 `/mode deepseek`。"),
+	).withAdditionalFamilies(extra...)
+}
+
+var feishuCommandDisplayProfiles = map[string]FeishuCommandDisplayProfile{
+	"codex": newCodexFeishuCommandDisplayProfile("codex"),
+	"codex-live": newCodexFeishuCommandDisplayProfile("codex-live",
+		commandSupportHiddenReject(FeishuCommandCodexProfile, FeishuCommandSupportReject, "Codex Live 直接接入本机共享 Codex Daemon，跟随宿主机 `~/.codex` 环境，不支持切换独立 Profile。"),
 	),
 	"claude": newFeishuCommandDisplayProfile("claude", false,
 		commandSupportVisible(FeishuCommandStop),

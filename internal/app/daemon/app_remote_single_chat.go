@@ -23,7 +23,7 @@ const (
 	remoteSessionStartTimeout   = 30 * time.Second
 	remoteSessionCommandTimeout = 30 * time.Second
 	remoteSessionKillTimeout    = 5 * time.Second
-	remoteSessionShutdownGrace  = 2 * time.Second
+	remoteSessionShutdownGrace  = 6 * time.Second
 )
 
 type remoteSingleChatSession struct {
@@ -430,6 +430,9 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 		}, now)
 	}
 	modelSource := team.NormalizeModelSource(command.RemoteModelSource)
+	if backend == agentproto.BackendCodexLive {
+		modelSource = team.ModelSourceNodeLocal
+	}
 	launchAuthorization := a.captureHeadlessLaunchAuthorizationLocked(command)
 	if !a.headlessLaunchStillAuthorizedLocked(launchAuthorization) {
 		return nil
@@ -494,7 +497,7 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 
 	if modelSource == team.ModelSourceHubDispatch {
 		req.Model = strings.TrimSpace(command.RemoteHubModel)
-	} else {
+	} else if backend != agentproto.BackendCodexLive {
 		req.LocalProfileName = strings.TrimSpace(command.RemoteLocalProfileName)
 	}
 	log.Printf(
@@ -782,10 +785,12 @@ func (a *App) shutdownRemoteSingleChatSessions() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_ = nh.Registry().KillSession(ctx, s.NodeID, nodehub.SessionKillRequest{
+				if err := nh.Registry().KillSession(ctx, s.NodeID, nodehub.SessionKillRequest{
 					InstanceID: s.InstanceID,
 					Reason:     "hub_shutdown",
-				})
+				}); err != nil {
+					log.Printf("daemon shutdown: remote kill session failed: node=%s session=%s err=%v", s.NodeID, s.InstanceID, err)
+				}
 			}()
 		}
 		wg.Wait()

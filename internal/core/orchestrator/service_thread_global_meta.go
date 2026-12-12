@@ -28,6 +28,14 @@ func (s *Service) threadSelectionMetaText(surface *state.SurfaceConsoleRecord, v
 	if status != "" && (strings.Contains(status, "其他飞书会话接管") || strings.Contains(status, "不可接管") || strings.Contains(status, "不存在") || strings.Contains(status, "切换工作区")) {
 		return status
 	}
+	if surface != nil && s.isCodexLiveSurface(surface) {
+		if badge := codexLiveThreadStatusBadge(view.Thread); badge != "" {
+			if age != "" {
+				return badge + " · " + age
+			}
+			return badge
+		}
+	}
 	if age != "" {
 		return age
 	}

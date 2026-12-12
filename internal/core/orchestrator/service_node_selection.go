@@ -23,6 +23,9 @@ func (p HubProviderCapabilities) Validate(backend agentproto.Backend) (code, mes
 	if backend == agentproto.BackendAntigravity {
 		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "Antigravity 仅支持节点本地账号（node_local），请先在管理页调整模型来源。"
 	}
+	if backend == agentproto.BackendCodexLive {
+		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "Codex Live 仅支持节点共享 Codex Daemon（node_local），禁止跨机下发凭据。"
+	}
 	if p.ID == "" || !p.HasAPIKey {
 		return "ERR_OAUTH_DISPATCH_FORBIDDEN", "请在管理页选择已配置 API Key 的 Hub ModelProvider，禁止下发本机或 OAuth 凭据。"
 	}
@@ -92,7 +95,7 @@ func (m NodeModelSelection) Validate(backend agentproto.Backend) (code, message 
 	if m.provider != nil {
 		return m.provider.Validate(backend)
 	}
-	if m.localProfile != "" && m.localProfile != "default" && m.node.LocalProfiles != nil && !m.node.LocalProfiles[string(backend)][m.localProfile] {
+	if backend != agentproto.BackendCodexLive && m.localProfile != "" && m.localProfile != "default" && m.node.LocalProfiles != nil && !m.node.LocalProfiles[string(backend)][m.localProfile] {
 		return "node_profile_unavailable", fmt.Sprintf("节点 %s 的 %s 配置 %q 不可用，请在管理页选择该节点的可用配置。", m.node.ID, backendDisplayLabel(backend), m.localProfile)
 	}
 	return "", ""

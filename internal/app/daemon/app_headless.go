@@ -442,6 +442,8 @@ func (a *App) handleManagedHeadlessLaunchFailure(command control.DaemonCommand, 
 
 func headlessLaunchModeForBackend(backend agentproto.Backend) string {
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return relayruntime.HeadlessLaunchModeCodexLive
 	case agentproto.BackendClaude:
 		return relayruntime.HeadlessLaunchModeClaudeAppServer
 	case agentproto.BackendOpenCode:

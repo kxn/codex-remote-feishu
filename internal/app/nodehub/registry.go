@@ -21,6 +21,8 @@ const (
 	DefaultHeartbeatTimeout = 45 * time.Second
 	DefaultReapInterval     = 10 * time.Second
 	DefaultRPCTimeout       = 30 * time.Second
+	defaultWSWriteTimeout   = 10 * time.Second
+	defaultWSPingInterval   = 20 * time.Second
 )
 
 var (
@@ -45,7 +47,14 @@ type nodeConn struct {
 func (c *nodeConn) writeJSON(v any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	_ = c.conn.SetWriteDeadline(time.Now().Add(defaultWSWriteTimeout))
 	return c.conn.WriteJSON(v)
+}
+
+func (c *nodeConn) writeControlPing(deadline time.Time) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.conn.WriteControl(websocket.PingMessage, nil, deadline)
 }
 
 func (c *nodeConn) closeConn() {
@@ -689,6 +698,7 @@ func (r *Registry) ReapStale(ctx context.Context) []string {
 	r.mu.RUnlock()
 
 	for _, nc := range expired {
+		log.Printf("nodehub: reaping stale node=%s conn=%d lastSeen=%s cutoff=%s", nc.nodeID, nc.id, nc.lastSeen.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339))
 		nc.closeConn()
 	}
 	if r.store == nil {

@@ -20,6 +20,15 @@ export const EXECUTION_BACKENDS = [
   { value: "deepseek", label: "DeepSeek Harness" },
 ] as const;
 
+export const SINGLE_CHAT_EXECUTION_BACKENDS = [
+  { value: "codex", label: "Codex" },
+  { value: "codex-live", label: "Codex Live" },
+  { value: "claude", label: "Claude Code" },
+  { value: "opencode", label: "OpenCode" },
+  { value: "antigravity", label: "Antigravity (agy)" },
+  { value: "deepseek", label: "DeepSeek Harness" },
+] as const;
+
 export const SINGLE_CHAT_ACCESS_MODES = [
   { value: "confirm", label: "确认执行 (confirm)" },
   { value: "accept_edits", label: "自动接受编辑 (accept_edits)" },
@@ -56,6 +65,8 @@ export type ResolvedBackendCapability = {
 
 export function backendDisplayLabel(backend: string): string {
   switch (backend) {
+    case "codex-live":
+      return "Codex Live";
     case "claude":
       return "Claude Code";
     case "opencode":

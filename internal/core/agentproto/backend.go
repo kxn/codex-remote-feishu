@@ -6,6 +6,7 @@ type Backend string
 
 const (
 	BackendCodex       Backend = "codex"
+	BackendCodexLive   Backend = "codex-live"
 	BackendClaude      Backend = "claude"
 	BackendOpenCode    Backend = "opencode"
 	BackendAntigravity Backend = "antigravity"
@@ -14,6 +15,8 @@ const (
 
 func NormalizeBackend(value Backend) Backend {
 	switch strings.ToLower(strings.TrimSpace(string(value))) {
+	case string(BackendCodexLive), "codex_live", "codexlive", "live":
+		return BackendCodexLive
 	case string(BackendClaude):
 		return BackendClaude
 	case string(BackendOpenCode):
@@ -33,6 +36,8 @@ func ParseBackend(value Backend) (Backend, bool) {
 		return BackendCodex, true
 	case string(BackendCodex):
 		return BackendCodex, true
+	case string(BackendCodexLive), "codex_live", "codexlive", "live":
+		return BackendCodexLive, true
 	case string(BackendClaude):
 		return BackendClaude, true
 	case string(BackendOpenCode):
@@ -48,6 +53,8 @@ func ParseBackend(value Backend) (Backend, bool) {
 
 func BackendDisplayName(backend Backend) string {
 	switch NormalizeBackend(backend) {
+	case BackendCodexLive:
+		return "Codex Live"
 	case BackendClaude:
 		return "Claude"
 	case BackendOpenCode:
@@ -63,6 +70,17 @@ func BackendDisplayName(backend Backend) string {
 
 func DefaultCapabilitiesForBackend(backend Backend) Capabilities {
 	switch NormalizeBackend(backend) {
+	case BackendCodexLive:
+		return Capabilities{
+			ThreadsRefresh:     true,
+			TurnSteer:          true,
+			ThreadShellCommand: true,
+			RequestRespond:     true,
+			SessionCatalog:     true,
+			ModelCatalog:       true,
+			ResumeByThreadID:   true,
+			PromptPrediction:   true,
+		}
 	case BackendClaude:
 		return Capabilities{
 			ThreadsRefresh:       true,

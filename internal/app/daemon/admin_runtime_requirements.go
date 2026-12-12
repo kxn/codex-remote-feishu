@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
+	"github.com/kxn/codex-remote-feishu/internal/codexdaemon"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/envutil"
@@ -147,10 +148,14 @@ type runtimeRequirementsBackendUpdateRequest struct {
 func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *http.Request) {
 	rawBackend := strings.TrimSpace(r.PathValue("backend"))
 	backend, ok := normalizeRuntimeRequirementBackend(rawBackend)
-	if !ok {
+	if !ok || backend == agentproto.BackendCodexLive {
+		msg := "unsupported backend"
+		if backend == agentproto.BackendCodexLive {
+			msg = "Codex Live 直连本机共享 Codex Daemon，不支持单独修改 CLI 路径"
+		}
 		writeAPIError(w, http.StatusBadRequest, apiError{
 			Code:    "backend_invalid",
-			Message: "unsupported backend",
+			Message: msg,
 			Details: rawBackend,
 		})
 		return
@@ -474,6 +479,8 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			backends[i].Error = xutil.FirstNonEmpty(deepSeekNodeErr, fmt.Sprintf("DeepSeek Harness 需要 Node.js >= %s。", config.DeepSeekMinimumNodeRequirement))
 		}
 	}
+	codexLiveInfo := probeCodexLiveBackendRuntimeInfo(baseEnv, resolvedRealBinary, includeBackendVersions)
+	backends = append(backends, codexLiveInfo)
 	for _, info := range backends {
 		if !info.Available || (strings.TrimSpace(info.StaleConfiguredPath) == "" && strings.TrimSpace(info.Warning) == "") {
 			continue
@@ -488,12 +495,12 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 		})
 	}
 
-	ready := launcherReady && (codexReady || claudeReady || openCodeReady || antigravityReady || deepSeekReady)
+	ready := launcherReady && (codexReady || codexLiveInfo.Available || claudeReady || openCodeReady || antigravityReady || deepSeekReady)
 	summary := "当前机器已满足基础运行条件，可以继续后面的可选配置。"
 	switch {
 	case !launcherReady:
 		summary = "当前服务缺少可用启动器，请先修复后再继续。"
-	case !codexReady && !claudeReady && !openCodeReady && !antigravityReady && !deepSeekReady:
+	case !codexReady && !codexLiveInfo.Available && !claudeReady && !openCodeReady && !antigravityReady && !deepSeekReady:
 		summary = "当前机器还不满足基础运行条件，请先保证 Claude、Codex、OpenCode、Antigravity 或 DeepSeek Harness 至少一个可用。"
 	case hasWarn:
 		summary = "当前机器已满足基础运行条件，但仍有需要注意的配置风险。"
@@ -883,4 +890,40 @@ func sameExecutablePath(left, right string) bool {
 	left = canonicalExecutablePath(left)
 	right = canonicalExecutablePath(right)
 	return pathcompare.SameCleanPlatformPath(left, right)
+}
+
+func probeCodexLiveBackendRuntimeInfo(baseEnv []string, codexBinary string, allowSubprocess bool) backendRuntimeInfo {
+	info := backendRuntimeInfo{
+		Backend:     string(agentproto.BackendCodexLive),
+		DisplayName: "Codex Live",
+		Mode:        "shared_daemon",
+		Source:      "codex_daemon",
+		UpdateHint:  "直连本机共享 Codex Daemon（复用 Codex CLI 二进制与宿主机 ~/.codex，无需单独配置路径）。",
+	}
+	var (
+		res codexdaemon.DaemonInfo
+		err error
+	)
+	if allowSubprocess {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		res, err = codexdaemon.Probe(ctx, codexBinary, baseEnv)
+	} else if sock := strings.TrimSpace(lookupRuntimeEnv(baseEnv, codexdaemon.SocketOverrideEnv)); sock != "" {
+		res = codexdaemon.DaemonInfo{Running: true, SocketPath: sock}
+	}
+	info.Available = res.Running
+	info.ResolvedPath = strings.TrimSpace(res.SocketPath)
+	info.Version = xutil.FirstNonEmpty(strings.TrimSpace(res.AppServerVersion), strings.TrimSpace(res.CLIVersion))
+	if !info.Available {
+		errText := ""
+		if err != nil {
+			errText = err.Error()
+		}
+		info.Error = xutil.FirstNonEmpty(
+			strings.TrimSpace(res.Reason),
+			strings.TrimSpace(errText),
+			"未检测到运行中的 Codex Daemon，请先启动 Codex Desktop / VS Code 或运行 `codex app-server daemon start`。",
+		)
+	}
+	return info
 }

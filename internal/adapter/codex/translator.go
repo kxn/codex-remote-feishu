@@ -8,7 +8,12 @@ import (
 type Translator struct {
 	adapterkit.TranslatorBase
 	instanceID                 string
+	sharedDaemon               bool
 	currentThreadID            string
+	subscribedThreads          map[string]bool
+	pendingDeferredSubscribe   map[string]bool
+	pendingThreadSubscribe     map[string]string
+	pendingLoadedList          map[string]bool
 	activeTurnByThread         map[string]string
 	knownThreadCWD             map[string]string
 	observedThreads            map[string]codexObservedThread
@@ -162,6 +167,10 @@ type Result struct {
 func NewTranslator(instanceID string) *Translator {
 	return &Translator{
 		instanceID:                 instanceID,
+		subscribedThreads:          map[string]bool{},
+		pendingDeferredSubscribe:   map[string]bool{},
+		pendingThreadSubscribe:     map[string]string{},
+		pendingLoadedList:          map[string]bool{},
 		knownThreadCWD:             map[string]string{},
 		activeTurnByThread:         map[string]string{},
 		observedThreads:            map[string]codexObservedThread{},

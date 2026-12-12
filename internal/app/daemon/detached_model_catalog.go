@@ -25,7 +25,10 @@ const detachedModelCatalogProbeTTL = 60 * time.Second
 
 func detachedProbeKey(backend agentproto.Backend, profileID string) string {
 	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendCodex:
+	case agentproto.BackendCodex, agentproto.BackendCodexLive:
+		if agentproto.NormalizeBackend(backend) == agentproto.BackendCodexLive {
+			return "codex:default"
+		}
 		return "codex:" + state.NormalizeDesiredCodexProfileID(profileID)
 	case agentproto.BackendAntigravity:
 		return "antigravity"
@@ -116,7 +119,10 @@ func (a *App) runDetachedModelCatalogProbe(
 
 func (a *App) probeHostDetachedModelCatalog(ctx context.Context, backend agentproto.Backend, profileID string) (*agentproto.ModelCatalogSnapshot, error) {
 	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendCodex:
+	case agentproto.BackendCodex, agentproto.BackendCodexLive:
+		if agentproto.NormalizeBackend(backend) == agentproto.BackendCodexLive {
+			profileID = ""
+		}
 		return a.probeCodexDetachedModelCatalog(ctx, profileID)
 	case agentproto.BackendAntigravity:
 		return a.probeAntigravityDetachedModelCatalog(ctx)

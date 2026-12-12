@@ -41,7 +41,10 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			if event.Command.CommandID == "" {
 				event.Command.CommandID = a.nextCommandID()
 			}
-			instanceID := a.service.AttachedInstanceID(event.SurfaceSessionID)
+			instanceID := strings.TrimSpace(event.TargetInstanceID)
+			if instanceID == "" {
+				instanceID = a.service.AttachedInstanceID(event.SurfaceSessionID)
+			}
 			snapshot := a.service.SurfaceSnapshot(event.SurfaceSessionID)
 			a.debugf(
 				"dispatch prepare: surface=%s instance=%s command=%s kind=%s selectedThread=%s route=%s promptThread=%s promptCreate=%t pending=%s active=%s sourceMessage=%s",

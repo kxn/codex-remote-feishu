@@ -8,11 +8,13 @@ import (
 )
 
 type threadListRefreshSession struct {
-	ownerRequestID string
-	ownerVisible   bool
-	pendingReads   map[string]string
-	records        map[string]agentproto.ThreadSnapshotRecord
-	order          []string
+	ownerRequestID   string
+	ownerVisible     bool
+	waitingForLoaded bool
+	loadedIDs        map[string]bool
+	pendingReads     map[string]string
+	records          map[string]agentproto.ThreadSnapshotRecord
+	order            []string
 }
 
 func newThreadListRefreshSession(ownerRequestID string, ownerVisible bool) *threadListRefreshSession {

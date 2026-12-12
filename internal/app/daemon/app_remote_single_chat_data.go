@@ -432,6 +432,7 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteThreads(nodeID string, b
 					ExplicitModel:           item.ExplicitModel,
 					ExplicitReasoningEffort: item.ExplicitReasoning,
 					LastUsedAt:              item.LastUsedAt,
+					Loaded:                  item.Loaded,
 				},
 			})
 		}

@@ -38,6 +38,8 @@ func (s *Service) setSurfaceDesiredContract(surface *state.SurfaceConsoleRecord,
 	case !state.IsHeadlessProductMode(contract.ProductMode):
 		// VS Code does not activate a headless provider/profile binding. Keep any
 		// remembered headless selections untouched so mode switches can reuse them.
+	case contract.Backend == agentproto.BackendCodexLive:
+		// Codex Live shares the host's ~/.codex daemon and carries no profile ID.
 	case contract.Backend == agentproto.BackendClaude:
 		surface.ClaudeProfileID = contract.ClaudeProfileID
 	case contract.Backend == agentproto.BackendOpenCode:
@@ -56,6 +58,8 @@ func (s *Service) headlessLaunchContract(surface *state.SurfaceConsoleRecord) st
 	contract := state.NormalizeSurfaceBackendContract(settings.Contract)
 	var launch state.HeadlessLaunchContract
 	switch contract.Backend {
+	case agentproto.BackendCodexLive:
+		launch = state.HeadlessCodexLiveLaunchContract()
 	case agentproto.BackendClaude:
 		launch = state.HeadlessClaudeLaunchContract(state.EffectiveSurfaceClaudeProfileID(contract), settings.PromptOverride.ReasoningEffort)
 	case agentproto.BackendOpenCode:
@@ -207,6 +211,8 @@ func (s *Service) surfaceWorkspaceDefaultsContract(surface *state.SurfaceConsole
 	if surface != nil {
 		desired := s.surfaceDesiredContract(surface)
 		switch backend {
+		case agentproto.BackendCodexLive:
+			return state.CodexLiveInstanceBackendContract()
 		case agentproto.BackendClaude:
 			if desired.Backend == agentproto.BackendClaude && state.EffectiveSurfaceClaudeProfileID(desired) != "" {
 				return state.ClaudeInstanceBackendContract(state.EffectiveSurfaceClaudeProfileID(desired))

@@ -75,6 +75,8 @@ func (s *Service) validateSurfaceProfileForBackend(surface *state.SurfaceConsole
 	}
 	backend = state.NormalizeHeadlessBackend(backend)
 	switch backend {
+	case agentproto.BackendCodexLive:
+		return surfaceProfileDriftIssue{}, true
 	case agentproto.BackendClaude:
 		// Only validate once the profile catalog has been materialized; unit tests
 		// that omit profile materialization must remain unaffected.

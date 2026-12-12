@@ -66,7 +66,10 @@ func (t *Translator) observeThreadGoalCleared(message map[string]any) Result {
 
 func (t *Translator) observeThreadSettingsUpdated(message map[string]any) Result {
 	params := lookupMap(message, "params")
-	settings := lookupMap(params, "settings")
+	settings := lookupMap(params, "threadSettings")
+	if len(settings) == 0 {
+		settings = lookupMap(params, "settings")
+	}
 	if len(settings) == 0 {
 		settings = params
 	}

@@ -101,10 +101,13 @@ func (r *Registry) ServeWSConn(ctx context.Context, nodeID string, conn *websock
 	r.mu.Unlock()
 
 	if prev != nil {
+		log.Printf("nodehub: replacing connection for node=%s oldConn=%d newConn=%d", nodeID, prev.id, nc.id)
 		prev.closeConn()
 		if offlineHook != nil {
 			go offlineHook(nodeID, prevRuns)
 		}
+	} else {
+		log.Printf("nodehub: node=%s WS connected conn=%d", nodeID, nc.id)
 	}
 
 	defer func() {
@@ -112,19 +115,58 @@ func (r *Registry) ServeWSConn(ctx context.Context, nodeID string, conn *websock
 		nc.closeConn()
 	}()
 
+	readTimeout := time.Duration(0)
+	if r.heartbeatTimeout > 0 {
+		readTimeout = r.heartbeatTimeout + 15*time.Second
+	}
+	refreshReadDeadline := func() {
+		if readTimeout > 0 {
+			_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
+		}
+	}
+	refreshReadDeadline()
+	conn.SetPongHandler(func(string) error {
+		r.touchLastSeen(nodeID, nc.id)
+		refreshReadDeadline()
+		return nil
+	})
+	prevPingHandler := conn.PingHandler()
+	conn.SetPingHandler(func(appData string) error {
+		r.touchLastSeen(nodeID, nc.id)
+		refreshReadDeadline()
+		if prevPingHandler != nil {
+			return prevPingHandler(appData)
+		}
+		return nil
+	})
+
 	go func() {
-		select {
-		case <-ctx.Done():
-			nc.closeConn()
-		case <-nc.disconnected:
+		pingTicker := time.NewTicker(defaultWSPingInterval)
+		defer pingTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				nc.closeConn()
+				return
+			case <-nc.disconnected:
+				return
+			case <-pingTicker.C:
+				if err := nc.writeControlPing(time.Now().Add(defaultWSWriteTimeout)); err != nil {
+					log.Printf("nodehub: node=%s ping failed conn=%d: %v", nodeID, nc.id, err)
+					nc.closeConn()
+					return
+				}
+			}
 		}
 	}()
 
 	for {
 		var env Envelope
 		if err := conn.ReadJSON(&env); err != nil {
+			log.Printf("nodehub: node=%s WS disconnected conn=%d: %v", nodeID, nc.id, err)
 			return
 		}
+		refreshReadDeadline()
 		r.touchLastSeen(nodeID, nc.id)
 		r.handleInboundEnvelope(ctx, nc, env)
 	}

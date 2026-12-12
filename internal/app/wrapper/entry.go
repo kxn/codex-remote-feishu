@@ -32,15 +32,17 @@ func RunMain(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 func wrapperBackendFromArgs(args []string) (agentproto.Backend, error) {
 	mode, ok := appserverargs.Find(args)
 	if len(args) == 0 {
-		return "", fmt.Errorf("wrapper role requires app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode")
+		return "", fmt.Errorf("wrapper role requires app-server, codex-live, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode")
 	}
 	if !ok {
-		return "", fmt.Errorf("wrapper role only supports app-server, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode")
+		return "", fmt.Errorf("wrapper role only supports app-server, codex-live, claude-app-server, opencode-acp, antigravity-acp, or deepseek-acp mode")
 	}
 	if _, err := appserverargs.PrivateStdioArgs(args); err != nil {
 		return "", err
 	}
 	switch mode.Mode {
+	case appserverargs.ModeCodexLive:
+		return agentproto.BackendCodexLive, nil
 	case appserverargs.ModeClaude:
 		return agentproto.BackendClaude, nil
 	case appserverargs.ModeOpenCode:

@@ -221,6 +221,7 @@ type BotCapabilitySettingsRecord struct {
 	DesiredReasoningEffort    string `json:",omitempty"`
 	PromptOverride            ModelConfigRecord
 	CodexPromptOverride       ModelConfigRecord
+	CodexLivePromptOverride   ModelConfigRecord
 	ClaudePromptOverride      ModelConfigRecord
 	OpenCodePromptOverride    ModelConfigRecord
 	AntigravityPromptOverride ModelConfigRecord

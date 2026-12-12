@@ -122,9 +122,12 @@ func TestBuildFeishuCommandConfigPageViewResolvesFromCatalogFamily(t *testing.T)
 func TestBuildFeishuModeConfigPageIncludesOpenCodeAndAntigravityOptions(t *testing.T) {
 	page := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{CommandID: FeishuCommandMode})
 	got := commandTextsForFirstButtonRow(page)
-	want := []string{"/mode codex", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek"}
+	want := []string{"/mode codex", "/mode codex-live", "/mode claude", "/mode opencode", "/mode antigravity", "/mode deepseek"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("mode options = %#v, want %#v", got, want)
+	}
+	if action, ok := ParseFeishuMenuActionWithoutCatalog("mode_live"); !ok || action.Text != "/mode codex-live" {
+		t.Fatalf("ParseFeishuMenuActionWithoutCatalog(mode_live) = %#v/%v", action, ok)
 	}
 	if action, ok := ParseFeishuMenuActionWithoutCatalog("mode_agy"); !ok || action.Text != "/mode antigravity" {
 		t.Fatalf("ParseFeishuMenuActionWithoutCatalog(mode_agy) = %#v/%v", action, ok)

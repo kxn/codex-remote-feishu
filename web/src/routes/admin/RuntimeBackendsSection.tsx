@@ -8,6 +8,7 @@ import type {
 
 const DEFAULT_BACKENDS: Array<{ backend: string; displayName: string }> = [
   { backend: "codex", displayName: "Codex" },
+  { backend: "codex-live", displayName: "Codex Live" },
   { backend: "claude", displayName: "Claude Code" },
   { backend: "opencode", displayName: "OpenCode" },
   { backend: "antigravity", displayName: "Antigravity (agy)" },
@@ -32,6 +33,8 @@ function modeLabel(mode?: string): string {
       return "自定义路径";
     case "env_override":
       return "环境变量覆盖";
+    case "shared_daemon":
+      return "共享 Daemon";
     default:
       return "跟随 Shell";
   }
@@ -41,6 +44,8 @@ function sourceLabel(source?: string): string | null {
   switch (source) {
     case "managed_daemon":
       return "Codex 自动更新托管包";
+    case "codex_daemon":
+      return "本地 Codex Daemon";
     default:
       return null;
   }
@@ -218,7 +223,8 @@ export function RuntimeBackendsSection({
       ) : (
         <div className="req-group">
           {backends.map((item) => {
-            const isEditing = editingBackend === item.backend;
+            const isCodexLive = item.backend === "codex-live";
+            const isEditing = !isCodexLive && editingBackend === item.backend;
             const resolvedSource = sourceLabel(item.source);
             return (
               <div key={item.backend} className="req-item" style={{ flexDirection: "column", alignItems: "stretch" }}>
@@ -258,7 +264,7 @@ export function RuntimeBackendsSection({
                     </div>
                     {item.resolvedPath ? (
                       <div className="detail" style={{ overflowWrap: "anywhere", marginTop: "4px" }}>
-                        解析路径：<code>{item.resolvedPath}</code>
+                        {isCodexLive ? "Socket 路径：" : "解析路径："}<code>{item.resolvedPath}</code>
                         {item.realPath && item.realPath !== item.resolvedPath ? (
                           <span>
                             {" "}
@@ -296,33 +302,35 @@ export function RuntimeBackendsSection({
                       </div>
                     ) : null}
                   </div>
-                  <div className="button-row" style={{ margin: 0, flexWrap: "wrap" }}>
-                    {item.mode === "manual_config" ? (
+                  {!isCodexLive ? (
+                    <div className="button-row" style={{ margin: 0, flexWrap: "wrap" }}>
+                      {item.mode === "manual_config" ? (
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          disabled={savingBackend === item.backend}
+                          onClick={() => void updateBackendPath(item.backend, "")}
+                        >
+                          恢复跟随 Shell
+                        </button>
+                      ) : null}
                       <button
                         className="secondary-button"
                         type="button"
                         disabled={savingBackend === item.backend}
-                        onClick={() => void updateBackendPath(item.backend, "")}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingBackend(null);
+                          } else {
+                            setEditingBackend(item.backend);
+                            setDraftPath(item.configuredPath || "");
+                          }
+                        }}
                       >
-                        恢复跟随 Shell
+                        自定义路径
                       </button>
-                    ) : null}
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      disabled={savingBackend === item.backend}
-                      onClick={() => {
-                        if (isEditing) {
-                          setEditingBackend(null);
-                        } else {
-                          setEditingBackend(item.backend);
-                          setDraftPath(item.configuredPath || "");
-                        }
-                      }}
-                    >
-                      自定义路径
-                    </button>
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
 
                 {isEditing ? (

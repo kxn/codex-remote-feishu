@@ -45,14 +45,29 @@ type SessionCallbacks struct {
 type NativeSessionStarter func(ctx context.Context, cfg wrapper.Config, opts wrapper.NativeSessionOptions) (*wrapper.NativeSession, error)
 
 type managedInteractiveSession struct {
-	id         string
-	backend    string
-	workDir    string
-	tempDir    string
-	cancel     context.CancelFunc
-	session    *wrapper.NativeSession
-	mu         sync.Mutex
-	killReason string
+	id               string
+	backend          string
+	surfaceSessionID string
+	threadID         string
+	workDir          string
+	tempDir          string
+	cancel           context.CancelFunc
+	session          *wrapper.NativeSession
+	pid              int
+	startedAt        time.Time
+	doneCh           chan struct{}
+	doneOnce         sync.Once
+	mu               sync.Mutex
+	killReason       string
+}
+
+func (s *managedInteractiveSession) markDone() {
+	if s == nil || s.doneCh == nil {
+		return
+	}
+	s.doneOnce.Do(func() {
+		close(s.doneCh)
+	})
 }
 
 // SessionManager owns active headless interactive single-chat sessions on an Edge Node.
@@ -63,9 +78,10 @@ type SessionManager struct {
 	callbacksMu sync.RWMutex
 	callbacks   SessionCallbacks
 
-	mu       sync.Mutex
-	sessions map[string]*managedInteractiveSession
-	wg       sync.WaitGroup
+	mu          sync.Mutex
+	pidLedgerMu sync.Mutex
+	sessions    map[string]*managedInteractiveSession
+	wg          sync.WaitGroup
 }
 
 // NewSessionManager creates an interactive SessionManager optionally sharing
@@ -181,11 +197,65 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 		return nodehub.SessionStartResponse{}, err
 	}
 
+	surfaceSessionID := strings.TrimSpace(req.SurfaceSessionID)
+	threadID := strings.TrimSpace(req.ThreadID)
+
+	if backend != string(agentproto.BackendCodexLive) && (surfaceSessionID != "" || threadID != "") {
+		m.mu.Lock()
+		var conflicts []*managedInteractiveSession
+		for id, s := range m.sessions {
+			if s == nil || id == sessionID {
+				continue
+			}
+			sameSurface := surfaceSessionID != "" && s.surfaceSessionID == surfaceSessionID
+			sameThread := threadID != "" && s.threadID == threadID && s.backend == backend
+			if sameSurface || sameThread {
+				s.mu.Lock()
+				if s.killReason == "" {
+					s.killReason = "superseded_by_new_session"
+				}
+				s.mu.Unlock()
+				conflicts = append(conflicts, s)
+				delete(m.sessions, id)
+			}
+		}
+		m.mu.Unlock()
+
+		for _, prev := range conflicts {
+			prev.mu.Lock()
+			prevNative := prev.session
+			prevCancel := prev.cancel
+			prev.mu.Unlock()
+			if prevCancel != nil {
+				prevCancel()
+			}
+			if prevNative != nil {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = prevNative.Close(closeCtx)
+				closeCancel()
+			}
+			if prev.doneCh != nil {
+				waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
+				select {
+				case <-prev.doneCh:
+				case <-waitCtx.Done():
+				}
+				waitCancel()
+			}
+		}
+	}
+
+	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	entry := &managedInteractiveSession{
-		id:      sessionID,
-		backend: backend,
-		workDir: workDir,
-		tempDir: tempDir,
+		id:               sessionID,
+		backend:          backend,
+		surfaceSessionID: surfaceSessionID,
+		threadID:         threadID,
+		workDir:          workDir,
+		tempDir:          tempDir,
+		startedAt:        time.Now().UTC(),
+		cancel:           sessionCancel,
+		doneCh:           make(chan struct{}),
 	}
 
 	m.mu.Lock()
@@ -194,6 +264,8 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 	}
 	if _, exists := m.sessions[sessionID]; exists {
 		m.mu.Unlock()
+		sessionCancel()
+		entry.markDone()
 		return nodehub.SessionStartResponse{}, fmt.Errorf("%w: session %s is already active", ErrSessionExists, sessionID)
 	}
 	starter := m.starter
@@ -201,10 +273,8 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 		starter = wrapper.StartNativeSession
 	}
 	m.sessions[sessionID] = entry
+	m.wg.Add(1)
 	m.mu.Unlock()
-
-	sessionCtx, sessionCancel := context.WithCancel(context.Background())
-	entry.cancel = sessionCancel
 
 	sink := &interactiveSessionSink{
 		mgr:       m,
@@ -214,11 +284,15 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 		Events: sink,
 		OnProcess: func(pid int) {
 			observeNodeProcess(ctx, pid)
+			m.recordSessionPID(entry, pid)
 		},
 	})
 	if startErr != nil {
 		sessionCancel()
 		m.removeSessionIfSame(sessionID, entry)
+		m.removeSessionPID(sessionID)
+		entry.markDone()
+		m.wg.Done()
 		return nodehub.SessionStartResponse{}, startErr
 	}
 
@@ -228,12 +302,20 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 	if cur != entry {
 		m.mu.Unlock()
 		sessionCancel()
-		_ = native.Close(context.Background())
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = native.Close(closeCtx)
+		closeCancel()
+		m.removeSessionPID(sessionID)
+		_ = os.RemoveAll(tempDir)
+		cleanupTemp = false
+		entry.markDone()
+		m.wg.Done()
 		return nodehub.SessionStartResponse{}, fmt.Errorf("%w: session %s closed during startup", ErrSessionNotFound, sessionID)
 	}
+	entry.mu.Lock()
 	entry.session = native
+	entry.mu.Unlock()
 	cleanupTemp = false
-	m.wg.Add(1)
 	m.mu.Unlock()
 
 	go m.watchSessionExit(entry, native)
@@ -386,26 +468,38 @@ func (m *SessionManager) CloseAllWithReason(reason string) {
 	}
 	m.mu.Unlock()
 
+	var closeWG sync.WaitGroup
 	for _, entry := range entries {
-		entry.mu.Lock()
-		if entry.killReason == "" {
-			entry.killReason = reason
-		}
-		entry.mu.Unlock()
-		if entry.session != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = entry.session.Close(closeCtx)
-			cancel()
-		}
-		if entry.cancel != nil {
-			entry.cancel()
-		}
+		entry := entry
+		closeWG.Add(1)
+		go func() {
+			defer closeWG.Done()
+			entry.mu.Lock()
+			if entry.killReason == "" {
+				entry.killReason = reason
+			}
+			native := entry.session
+			cancel := entry.cancel
+			entry.mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			if native != nil {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = native.Close(closeCtx)
+				closeCancel()
+			}
+		}()
 	}
+	closeWG.Wait()
 	m.wg.Wait()
 }
 
 func (m *SessionManager) watchSessionExit(entry *managedInteractiveSession, native *wrapper.NativeSession) {
-	defer m.wg.Done()
+	defer func() {
+		entry.markDone()
+		m.wg.Done()
+	}()
 	<-native.Done()
 	exitErr := native.Err()
 
@@ -413,6 +507,7 @@ func (m *SessionManager) watchSessionExit(entry *managedInteractiveSession, nati
 		entry.cancel()
 	}
 	m.removeSessionIfSame(entry.id, entry)
+	m.removeSessionPID(entry.id)
 	_ = os.RemoveAll(entry.tempDir)
 
 	entry.mu.Lock()
@@ -544,6 +639,10 @@ func buildInteractiveWrapperConfig(tempDir string, nodeCfg NodeConfig, req nodeh
 	}
 
 	switch backend {
+	case "codex-live":
+		cfg.CodexRealBinary = loaded.Config.Wrapper.CodexRealBinary
+		cfg.Args = []string{"codex-live"}
+
 	case "codex":
 		cfg.CodexRealBinary = loaded.Config.Wrapper.CodexRealBinary
 		cfg.CodexTargetPolicyFromConfig = true

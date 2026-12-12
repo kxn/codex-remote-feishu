@@ -90,8 +90,8 @@ func (a *App) probeLocalNodeCapabilities(_ context.Context) team.NodeCapabilityS
 	currentBinary, _ := a.currentBinaryPath()
 	baseEnv := a.effectiveHeadlessBaseEnv()
 
-	backendsDetail := make([]team.NodeBackendCapability, 0, 5)
-	installedBackends := make([]string, 0, 5)
+	backendsDetail := make([]team.NodeBackendCapability, 0, 6)
+	installedBackends := make([]string, 0, 6)
 
 	reqResp, reqErr := buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, baseEnv, true)
 	if reqErr == nil && len(reqResp.Backends) > 0 {

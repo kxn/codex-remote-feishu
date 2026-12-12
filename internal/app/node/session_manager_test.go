@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
+	"github.com/kxn/codex-remote-feishu/internal/app/wrapper"
+	"github.com/kxn/codex-remote-feishu/internal/codexdaemon"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -361,6 +365,219 @@ func TestAgentConnectAndServeOnceClosesSessionsOnDisconnect(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("expected NativeSession process to exit after WS disconnect")
 	}
+}
+
+func TestStartSessionFencesSupersededSurfaceAndThreadWriters(t *testing.T) {
+	exe := copyNodeBackendFixture(t)
+	t.Setenv("NODE_CLI_HELPER", "1")
+	t.Setenv("NODE_CLI_BACKEND", "codex")
+	t.Setenv("NODE_CLI_SCENARIO", "success")
+	t.Setenv(config.UnifiedConfigEnvPath, filepath.Join(t.TempDir(), "absent.json"))
+	t.Setenv(config.CodexRealBinaryEnv, exe)
+
+	mgr := NewSessionManager(NodeConfig{NodeID: "node-fence", StateDir: t.TempDir()}, nil, SessionCallbacks{})
+	defer mgr.CloseAll()
+
+	workDir := evalNodePath(t, t.TempDir())
+	var mu sync.Mutex
+	active := 0
+	maxConcurrent := 0
+	var closedOrder []string
+
+	// Wrap real wrapper.StartNativeSession to track exact active child lifetime across fencing.
+	mgr.SetStarter(func(ctx context.Context, cfg wrapper.Config, opts wrapper.NativeSessionOptions) (*wrapper.NativeSession, error) {
+		mu.Lock()
+		active++
+		if active > maxConcurrent {
+			maxConcurrent = active
+		}
+		mu.Unlock()
+		native, err := wrapper.StartNativeSession(ctx, cfg, opts)
+		if err != nil {
+			mu.Lock()
+			active--
+			mu.Unlock()
+			return nil, err
+		}
+		go func() {
+			<-native.Done()
+			mu.Lock()
+			active--
+			closedOrder = append(closedOrder, cfg.InstanceID)
+			mu.Unlock()
+		}()
+		return native, nil
+	})
+
+	// 1. Start first codex session for surface+thread.
+	if _, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+		InstanceID:       "sess-codex-1",
+		SurfaceSessionID: "surface-1",
+		Backend:          "codex",
+		WorkDir:          workDir,
+		ThreadID:         "thr-exclusive-1",
+	}); err != nil {
+		t.Fatalf("StartSession(sess-codex-1): %v", err)
+	}
+
+	// 2. Starting a replacement codex session on the same thread must synchronously close
+	// sess-codex-1 BEFORE launching sess-codex-2 (maxConcurrent stays 1).
+	if _, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+		InstanceID:       "sess-codex-2",
+		SurfaceSessionID: "surface-2",
+		Backend:          "codex",
+		WorkDir:          workDir,
+		ThreadID:         "thr-exclusive-1",
+	}); err != nil {
+		t.Fatalf("StartSession(sess-codex-2): %v", err)
+	}
+
+	// Allow Done watcher goroutine a tick to record closedOrder.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		doneLen := len(closedOrder)
+		mu.Unlock()
+		if doneLen >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotMax := maxConcurrent
+	gotClosed := append([]string(nil), closedOrder...)
+	mu.Unlock()
+	if gotMax != 1 || len(gotClosed) != 1 || gotClosed[0] != "sess-codex-1" {
+		t.Fatalf("expected sess-codex-1 synchronously closed before sess-codex-2 started: max=%d closed=%v", gotMax, gotClosed)
+	}
+
+	// 3. Spin up a minimal mock codex-live Unix socket to verify codex-live sessions are NOT evicted.
+	sock := filepath.Join(t.TempDir(), "codex-live.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	upgrader := websocket.Upgrader{}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = ws.Close() }()
+			for {
+				_, raw, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				var msg map[string]any
+				if json.Unmarshal(raw, &msg) == nil && msg["method"] == "initialize" {
+					resp, _ := json.Marshal(map[string]any{
+						"id":     msg["id"],
+						"result": map[string]any{"userAgent": "mock-codex-live"},
+					})
+					_ = ws.WriteMessage(websocket.TextMessage, resp)
+				}
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	t.Setenv(codexdaemon.SocketOverrideEnv, sock)
+
+	if _, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+		InstanceID:       "sess-live-1",
+		SurfaceSessionID: "surface-live-1",
+		Backend:          "codex-live",
+		WorkDir:          workDir,
+		ThreadID:         "thr-shared-live",
+	}); err != nil {
+		t.Fatalf("StartSession(sess-live-1): %v", err)
+	}
+	if _, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+		InstanceID:       "sess-live-2",
+		SurfaceSessionID: "surface-live-2",
+		Backend:          "codex-live",
+		WorkDir:          workDir,
+		ThreadID:         "thr-shared-live",
+	}); err != nil {
+		t.Fatalf("StartSession(sess-live-2): %v", err)
+	}
+	if got := mgr.ActiveCount(); got != 3 {
+		t.Fatalf("expected sess-codex-2 + 2 codex-live sessions active, got %d", got)
+	}
+}
+
+func TestCloseAllWithReasonWaitsForInFlightStartSession(t *testing.T) {
+	mgr := NewSessionManager(NodeConfig{NodeID: "node-inflight", StateDir: t.TempDir()}, nil, SessionCallbacks{})
+	workDir := evalNodePath(t, t.TempDir())
+
+	startedCh := make(chan struct{})
+	canceledCh := make(chan struct{})
+	releaseStarter := make(chan struct{})
+
+	mgr.SetStarter(func(ctx context.Context, cfg wrapper.Config, opts wrapper.NativeSessionOptions) (*wrapper.NativeSession, error) {
+		close(startedCh)
+		<-ctx.Done()
+		close(canceledCh)
+		<-releaseStarter
+		return nil, ctx.Err()
+	})
+
+	startDone := make(chan error, 1)
+	go func() {
+		_, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+			InstanceID: "sess-inflight-1",
+			Backend:    "codex",
+			WorkDir:    workDir,
+		})
+		startDone <- err
+	}()
+
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight starter")
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		mgr.CloseAllWithReason("hub_disconnected")
+		close(closeDone)
+	}()
+
+	select {
+	case <-canceledCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected CloseAllWithReason to cancel in-flight StartSession ctx")
+	}
+
+	// CloseAllWithReason must still wait until starter releases and cleans up.
+	select {
+	case <-closeDone:
+		t.Fatal("CloseAllWithReason returned before in-flight StartSession finished cleanup")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseStarter)
+	select {
+	case <-closeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for CloseAllWithReason after starter exited")
+	}
+	if err := <-startDone; err == nil {
+		t.Fatal("expected canceled in-flight StartSession to return error")
+	}
+}
+
+func evalNodePath(t *testing.T, p string) string {
+	t.Helper()
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != "" {
+		return resolved
+	}
+	return p
 }
 
 func mustMarshalJSON(t *testing.T, v any) json.RawMessage {

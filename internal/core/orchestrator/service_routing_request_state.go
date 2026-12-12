@@ -123,6 +123,7 @@ func (s *Service) clearTurnArtifacts(instanceID, threadID, turnID string) {
 	s.clearItemBuffers(instanceID, threadID, turnID)
 	s.clearTurnPlanSnapshots(instanceID, threadID, turnID)
 	s.clearMCPToolCallProgress(instanceID, threadID, turnID)
+	s.progress.clearExternalUserItemsForTurn(instanceID, threadID, turnID)
 	if turnID == "" {
 		return
 	}
@@ -139,6 +140,11 @@ func (s *Service) turnSurface(instanceID, threadID, turnID string) *state.Surfac
 	if surface, _ := s.reviewSessionSurface(instanceID, threadID); surface != nil {
 		return surface
 	}
+	if inst := s.root.Instances[instanceID]; isCodexLiveInstance(inst) {
+		if liveSurface := s.codexLiveTurnSurface(instanceID, threadID); liveSurface != nil {
+			return liveSurface
+		}
+	}
 	return s.threadClaimSurface(threadID)
 }
 
@@ -152,9 +158,11 @@ func (s *Service) surfaceForInitiator(instanceID string, event agentproto.Event)
 }
 
 func (s *Service) pauseForLocal(instanceID string) []eventcontract.Event {
+	inst := s.root.Instances[instanceID]
+	suppressNotice := isCodexLiveInstance(inst)
 	var events []eventcontract.Event
 	for _, surface := range s.findAttachedSurfaces(instanceID) {
-		if s.pauseSurfaceDispatchForLocal(surface, s.now().Add(s.config.LocalPauseMaxWait)) {
+		if s.pauseSurfaceDispatchForLocal(surface, s.now().Add(s.config.LocalPauseMaxWait)) && !suppressNotice {
 			events = append(events, notice(surface, "local_activity_detected", "检测到本地 VS Code 正在使用，飞书消息将继续排队。")...)
 		}
 	}

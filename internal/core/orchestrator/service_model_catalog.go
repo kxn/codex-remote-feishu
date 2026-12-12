@@ -548,7 +548,9 @@ func NonTurnAgentCommand(kind agentproto.CommandKind) bool {
 	switch kind {
 	case agentproto.CommandModelList,
 		agentproto.CommandThreadPredictionRequest,
-		agentproto.CommandThreadPredictionCancel:
+		agentproto.CommandThreadPredictionCancel,
+		agentproto.CommandThreadSubscribe,
+		agentproto.CommandThreadUnsubscribe:
 		return true
 	default:
 		return false

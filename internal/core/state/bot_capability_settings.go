@@ -73,6 +73,7 @@ func NormalizeBotCapabilitySettingsRecord(record BotCapabilitySettingsRecord) (B
 	record.DesiredAccessMode = NormalizeDesiredAccessMode(record.DesiredAccessMode)
 	record.DesiredReasoningEffort = NormalizePreferredReasoningEffort(record.DesiredReasoningEffort)
 	record.CodexPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodex, record.CodexPromptOverride)
+	record.CodexLivePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendCodexLive, record.CodexLivePromptOverride)
 	record.ClaudePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	record.OpenCodePromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendOpenCode, record.OpenCodePromptOverride)
 	record.AntigravityPromptOverride = NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, record.AntigravityPromptOverride)
@@ -109,6 +110,8 @@ func NormalizeModelConfigRecord(record ModelConfigRecord) ModelConfigRecord {
 
 func BotBackendPromptOverride(record BotCapabilitySettingsRecord, backend agentproto.Backend) ModelConfigRecord {
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return NormalizePromptOverrideForBackend(agentproto.BackendCodexLive, record.CodexLivePromptOverride)
 	case agentproto.BackendClaude:
 		return NormalizePromptOverrideForBackend(agentproto.BackendClaude, record.ClaudePromptOverride)
 	case agentproto.BackendOpenCode:
@@ -129,6 +132,8 @@ func SetBotBackendPromptOverride(record *BotCapabilitySettingsRecord, backend ag
 	normalizedBackend := agentproto.NormalizeBackend(backend)
 	normalizedOverride := NormalizePromptOverrideForBackend(normalizedBackend, override)
 	switch normalizedBackend {
+	case agentproto.BackendCodexLive:
+		record.CodexLivePromptOverride = normalizedOverride
 	case agentproto.BackendClaude:
 		record.ClaudePromptOverride = normalizedOverride
 	case agentproto.BackendOpenCode:
@@ -156,7 +161,7 @@ func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {
 
 func DefaultEffectiveAccessModeForBackend(backend agentproto.Backend) string {
 	switch agentproto.NormalizeBackend(backend) {
-	case agentproto.BackendOpenCode, agentproto.BackendAntigravity, agentproto.BackendDeepSeek:
+	case agentproto.BackendCodexLive, agentproto.BackendOpenCode, agentproto.BackendAntigravity, agentproto.BackendDeepSeek:
 		return ""
 	default:
 		return agentproto.AccessModeFullAccess

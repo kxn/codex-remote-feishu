@@ -266,20 +266,29 @@ type GitVerifyResult struct {
 	Summary  string `json:"summary,omitempty"`
 }
 
+type CodexWriterLockInfo struct {
+	ThreadID        string `json:"thread_id"`
+	PID             int    `json:"pid"`
+	PPID            int    `json:"ppid,omitempty"`
+	CmdLine         string `json:"cmd_line,omitempty"`
+	IsManagedDaemon bool   `json:"is_managed_daemon,omitempty"`
+}
+
 type NodeDoctorReport struct {
-	NodeID        string              `json:"node_id"`
-	OS            string              `json:"os"`
-	Arch          string              `json:"arch"`
-	Hostname      string              `json:"hostname"`
-	AgentVersion  string              `json:"agent_version"`
-	GitVersion    string              `json:"git_version,omitempty"`
-	GitExecPath   string              `json:"git_exec_path,omitempty"`
-	StateDir      string              `json:"state_dir"`
-	StateWritable bool                `json:"state_writable"`
-	Backends      []string            `json:"backends"`
-	LocalProfiles map[string][]string `json:"local_profiles"`
-	Warnings      []string            `json:"warnings,omitempty"`
-	CheckedAt     time.Time           `json:"checked_at"`
+	NodeID           string                `json:"node_id"`
+	OS               string                `json:"os"`
+	Arch             string                `json:"arch"`
+	Hostname         string                `json:"hostname"`
+	AgentVersion     string                `json:"agent_version"`
+	GitVersion       string                `json:"git_version,omitempty"`
+	GitExecPath      string                `json:"git_exec_path,omitempty"`
+	StateDir         string                `json:"state_dir"`
+	StateWritable    bool                  `json:"state_writable"`
+	Backends         []string              `json:"backends"`
+	LocalProfiles    map[string][]string   `json:"local_profiles"`
+	Warnings         []string              `json:"warnings,omitempty"`
+	CodexWriterLocks []CodexWriterLockInfo `json:"codex_writer_locks,omitempty"`
+	CheckedAt        time.Time             `json:"checked_at"`
 }
 
 type LogTailRequest struct {

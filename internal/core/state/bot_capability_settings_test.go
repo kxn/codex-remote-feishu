@@ -422,6 +422,9 @@ func TestPhase2BackendDefaultsModelCatalogAndProfileIDNormalization(t *testing.T
 	if got := DefaultEffectiveAccessModeForBackend(agentproto.BackendCodex); got != agentproto.AccessModeFullAccess {
 		t.Fatalf("DefaultEffectiveAccessModeForBackend(codex) = %q, want %q", got, agentproto.AccessModeFullAccess)
 	}
+	if got := DefaultEffectiveAccessModeForBackend(agentproto.BackendCodexLive); got != "" {
+		t.Fatalf("DefaultEffectiveAccessModeForBackend(codex-live) = %q, want empty", got)
+	}
 
 	agyPlan := NormalizePromptOverrideForBackend(agentproto.BackendAntigravity, ModelConfigRecord{
 		AccessMode: "PLAN",

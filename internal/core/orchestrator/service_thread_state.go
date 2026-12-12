@@ -117,6 +117,17 @@ func (s *Service) applyThreadSettingsUpdate(instanceID string, event agentproto.
 	}
 	thread := s.ensureThread(inst, update.ThreadID)
 	thread.ThreadSettings = agentproto.CloneThreadSettingsUpdate(update)
+	if update.Model != "" {
+		thread.ExplicitModel = update.Model
+	}
+	if update.ReasoningEffort != "" {
+		thread.ExplicitReasoningEffort = update.ReasoningEffort
+	}
+	if update.ApprovalPolicy != "" {
+		if access := agentproto.NormalizeAccessMode(update.ApprovalPolicy); access != "" {
+			thread.ObservedAccessMode = access
+		}
+	}
 	if strings.TrimSpace(event.PlanMode) != "" {
 		applyObservedPlanMode(thread, event.PlanMode)
 	}

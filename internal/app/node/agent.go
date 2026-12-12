@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -98,16 +99,24 @@ func Pair(ctx context.Context, opts PairOptions) (NodeConfig, error) {
 }
 
 type Agent struct {
-	cfg           NodeConfig
-	agentVersion  string
-	runMgr        *RunManager
-	sessionMgr    *SessionManager
-	catalogSvc    *CatalogService
-	fsSvc         *FSService
-	previewStore  *PreviewStore
-	portAllowlist *PortAllowlist
-	writeMu       sync.Mutex
+	cfg                NodeConfig
+	agentVersion       string
+	runMgr             *RunManager
+	sessionMgr         *SessionManager
+	catalogSvc         *CatalogService
+	fsSvc              *FSService
+	previewStore       *PreviewStore
+	portAllowlist      *PortAllowlist
+	writeMu            sync.Mutex
+	discoverFn         func(context.Context, string, string, DiscoverOptions) team.NodeCapabilitySummary
+	capRefreshInterval time.Duration
 }
+
+const (
+	wsWriteTimeout           = 10 * time.Second
+	minWSReadTimeout         = 45 * time.Second
+	defaultCapRefreshSeconds = 120
+)
 
 func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
 	normalized := cfg.Normalized("")
@@ -186,16 +195,23 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.runMgr.WaitAll()
 		}
 	}()
+	if a != nil && a.sessionMgr != nil {
+		a.sessionMgr.ReapOrphanedSessions()
+	}
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := a.connectAndServeOnce(ctx)
+		err := a.connectAndServeOnceWithHooks(ctx, func() {
+			backoff = time.Second
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		_ = err
+		if err != nil {
+			log.Printf("node %s reconnecting in %s after error: %v", a.cfg.NodeID, backoff, err)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -210,10 +226,26 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
+func (a *Agent) discoverCapabilities(ctx context.Context, opts DiscoverOptions) team.NodeCapabilitySummary {
+	if a != nil && a.discoverFn != nil {
+		return a.discoverFn(ctx, a.cfg.NodeID, a.agentVersion, opts)
+	}
+	return DiscoverCapabilitiesWithOptions(ctx, a.cfg.NodeID, a.agentVersion, opts)
+}
+
 func (a *Agent) connectAndServeOnce(ctx context.Context) error {
+	return a.connectAndServeOnceWithHooks(ctx, nil)
+}
+
+func (a *Agent) connectAndServeOnceWithHooks(ctx context.Context, onHealthy func()) error {
 	wsURL := hubWSURL(a.cfg.HubBaseURL) + nodehub.WSPath
+	netDialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 15 * time.Second,
+	}
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 15 * time.Second,
+		NetDialContext:   netDialer.DialContext,
 	}
 	if a.cfg.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
@@ -235,6 +267,32 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 		<-connCtx.Done()
 		_ = conn.Close()
 	}()
+
+	hbSec := a.cfg.HeartbeatIntervalSec
+	if hbSec <= 0 {
+		hbSec = DefaultHeartbeatSec
+	}
+	hbInterval := time.Duration(hbSec) * time.Second
+	readTimeout := 3 * hbInterval
+	if readTimeout < minWSReadTimeout {
+		readTimeout = minWSReadTimeout
+	}
+	refreshReadDeadline := func() {
+		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
+	}
+	refreshReadDeadline()
+	conn.SetPongHandler(func(string) error {
+		refreshReadDeadline()
+		return nil
+	})
+	prevPingHandler := conn.PingHandler()
+	conn.SetPingHandler(func(appData string) error {
+		refreshReadDeadline()
+		if prevPingHandler != nil {
+			return prevPingHandler(appData)
+		}
+		return nil
+	})
 
 	if a.sessionMgr != nil {
 		a.sessionMgr.SetCallbacks(SessionCallbacks{
@@ -270,10 +328,39 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 		}()
 	}
 
-	caps := DiscoverCapabilitiesWithOptions(connCtx, a.cfg.NodeID, a.agentVersion, DiscoverOptions{
+	caps := a.discoverCapabilities(connCtx, DiscoverOptions{
 		ForceProbe:           true,
 		DefaultWorkspaceRoot: a.cfg.WorkspaceRootDir,
 	})
+	var capsMu sync.RWMutex
+	latestCaps := caps
+	readCaps := func() team.NodeCapabilitySummary {
+		capsMu.RLock()
+		defer capsMu.RUnlock()
+		return latestCaps
+	}
+	refreshInterval := a.capRefreshInterval
+	if refreshInterval <= 0 {
+		refreshInterval = defaultCapRefreshSeconds * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(refreshInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case <-ticker.C:
+				refreshed := a.discoverCapabilities(connCtx, DiscoverOptions{
+					DefaultWorkspaceRoot: a.cfg.WorkspaceRootDir,
+				})
+				capsMu.Lock()
+				latestCaps = refreshed
+				capsMu.Unlock()
+			}
+		}
+	}()
+
 	regEnv, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, "reg-initial", nodehub.MethodNodeRegister, a.cfg.NodeID, nodehub.RegisterPayload{
 		OS:                   caps.OS,
 		Arch:                 caps.Arch,
@@ -297,17 +384,19 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 	if err := a.writeJSON(conn, regEnv); err != nil {
 		return err
 	}
+	log.Printf("node %s connected to %s (heartbeat=%s readTimeout=%s)", a.cfg.NodeID, wsURL, hbInterval, readTimeout)
 
-	hbSec := a.cfg.HeartbeatIntervalSec
-	if hbSec <= 0 {
-		hbSec = DefaultHeartbeatSec
-	}
-	go a.heartbeatLoop(connCtx, conn, time.Duration(hbSec)*time.Second)
+	go a.heartbeatLoop(connCtx, cancelConn, conn, hbInterval, readCaps)
 
+	var healthyOnce sync.Once
 	for {
 		var env nodehub.Envelope
 		if err := conn.ReadJSON(&env); err != nil {
 			return err
+		}
+		refreshReadDeadline()
+		if onHealthy != nil && (env.Type != nodehub.EnvelopeResp || env.Error == nil) {
+			healthyOnce.Do(onHealthy)
 		}
 		switch env.Type {
 		case nodehub.EnvelopePing:
@@ -320,7 +409,13 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 	}
 }
 
-func (a *Agent) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interval time.Duration) {
+func (a *Agent) heartbeatLoop(
+	ctx context.Context,
+	cancelConn context.CancelFunc,
+	conn *websocket.Conn,
+	interval time.Duration,
+	readCaps func() team.NodeCapabilitySummary,
+) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var seq int64
@@ -330,9 +425,7 @@ func (a *Agent) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interva
 			return
 		case <-ticker.C:
 			seq++
-			caps := DiscoverCapabilitiesWithOptions(ctx, a.cfg.NodeID, a.agentVersion, DiscoverOptions{
-				DefaultWorkspaceRoot: a.cfg.WorkspaceRootDir,
-			})
+			caps := readCaps()
 			env, err := nodehub.NewEnvelope(nodehub.EnvelopeReq, fmt.Sprintf("hb-%d", seq), nodehub.MethodNodeHeartbeat, a.cfg.NodeID, nodehub.HeartbeatPayload{
 				AgentVersion:         caps.AgentVersion,
 				BootID:               BootID(),
@@ -352,6 +445,10 @@ func (a *Agent) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interva
 				continue
 			}
 			if err := a.writeJSON(conn, env); err != nil {
+				log.Printf("node %s heartbeat write failed, closing connection: %v", a.cfg.NodeID, err)
+				if cancelConn != nil {
+					cancelConn()
+				}
 				return
 			}
 		}
@@ -383,7 +480,11 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 			}
 		}
 	case nodehub.MethodProcs:
-		respPayload = a.runMgr.ListProcs()
+		procs := a.runMgr.ListProcs()
+		if a.sessionMgr != nil {
+			procs = append(procs, a.sessionMgr.ListProcs()...)
+		}
+		respPayload = procs
 	case nodehub.MethodRunPrepare:
 		var req team.PrepareRunRequest
 		if err := json.Unmarshal(env.Payload, &req); err != nil {
@@ -565,6 +666,7 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 func (a *Agent) writeJSON(conn *websocket.Conn, v any) error {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 	return conn.WriteJSON(v)
 }
 

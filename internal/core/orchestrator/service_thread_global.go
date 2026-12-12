@@ -89,17 +89,27 @@ func (s *Service) mergedThreadViews(surface *state.SurfaceConsoleRecord) []*merg
 	}
 
 	views := make([]*mergedThreadView, 0, len(viewsByID))
+	codexLive := surface != nil && s.isCodexLiveSurface(surface)
 	for _, view := range viewsByID {
 		if view == nil {
 			continue
 		}
 		s.refreshMergedThreadVisibility(surface, view, instances)
-		if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
-			view.BusyOwner = owner
+		if !codexLive {
+			if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
+				view.BusyOwner = owner
+			}
 		}
 		views = append(views, view)
 	}
 	sortMergedThreadViews(views)
+	if targetBackend == agentproto.BackendCodexLive {
+		sort.SliceStable(views, func(i, j int) bool {
+			li := views[i] != nil && views[i].Thread != nil && views[i].Thread.Loaded
+			lj := views[j] != nil && views[j].Thread != nil && views[j].Thread.Loaded
+			return li && !lj
+		})
+	}
 	return views
 }
 
@@ -236,8 +246,10 @@ func (s *Service) mergedThreadViewForBackend(surface *state.SurfaceConsoleRecord
 		return nil
 	}
 	s.refreshMergedThreadVisibility(surface, view, instances)
-	if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
-		view.BusyOwner = owner
+	if surface == nil || !s.isCodexLiveSurface(surface) {
+		if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
+			view.BusyOwner = owner
+		}
 	}
 	return view
 }
@@ -246,19 +258,25 @@ func (s *Service) persistedThreadView(surface *state.SurfaceConsoleRecord, threa
 	if s == nil || isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) || !s.catalog.hasPersistedThreads() {
 		return nil
 	}
-	thread, err := s.catalog.persistedThreadByIDForBackend(agentproto.BackendCodex, strings.TrimSpace(threadID))
+	lookupBackend := agentproto.BackendCodex
+	if s.isCodexLiveSurface(surface) {
+		lookupBackend = agentproto.BackendCodexLive
+	}
+	thread, err := s.catalog.persistedThreadByIDForBackend(lookupBackend, strings.TrimSpace(threadID))
 	if err != nil || !ordinaryThreadVisible(thread) {
 		return nil
 	}
-	thread = s.mergePersistedThreadMetadata(nil, thread, agentproto.BackendCodex)
+	thread = s.mergePersistedThreadMetadata(nil, thread, lookupBackend)
 	view := &mergedThreadView{
 		ThreadID: thread.ThreadID,
-		Backend:  agentproto.BackendCodex,
-		Inst:     syntheticPersistedThreadInstance(thread, agentproto.BackendCodex),
+		Backend:  lookupBackend,
+		Inst:     syntheticPersistedThreadInstance(thread, lookupBackend),
 		Thread:   cloneThreadRecord(thread),
 	}
-	if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
-		view.BusyOwner = owner
+	if surface == nil || !s.isCodexLiveSurface(surface) {
+		if owner := s.threadClaimSurface(view.ThreadID); owner != nil && (surface == nil || owner.SurfaceSessionID != surface.SurfaceSessionID) {
+			view.BusyOwner = owner
+		}
 	}
 	return view
 }

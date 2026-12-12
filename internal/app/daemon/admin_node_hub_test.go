@@ -151,7 +151,7 @@ func TestAdminNodeLocalProbeCompatibilityAndRoleValidation(t *testing.T) {
 	if err := json.Unmarshal(recProbe.Body.Bytes(), &probeResp); err != nil {
 		t.Fatal(err)
 	}
-	if !probeResp.OK || len(probeResp.Node.BackendsDetail) != 5 || probeResp.Node.Compatibility != team.NodeCompatibilityCompatible {
+	if !probeResp.OK || len(probeResp.Node.BackendsDetail) != 6 || probeResp.Node.Compatibility != team.NodeCompatibilityCompatible {
 		t.Fatalf("unexpected local probe response: %+v", probeResp)
 	}
 

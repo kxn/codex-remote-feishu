@@ -152,8 +152,8 @@ api_key = "sk-super-secret-must-not-leak"
 	if caps.ExecutablePath == "" || caps.DefaultWorkspaceRoot == "" || caps.InstallMode == "" {
 		t.Fatalf("missing runtime metadata: exe=%q ws=%q mode=%q", caps.ExecutablePath, caps.DefaultWorkspaceRoot, caps.InstallMode)
 	}
-	if len(caps.BackendsDetail) != 5 {
-		t.Fatalf("BackendsDetail len = %d, want 5", len(caps.BackendsDetail))
+	if len(caps.BackendsDetail) != 6 {
+		t.Fatalf("BackendsDetail len = %d, want 6", len(caps.BackendsDetail))
 	}
 
 	var codexDetail, claudeDetail *teamBackendCheck

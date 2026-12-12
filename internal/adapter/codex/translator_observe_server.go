@@ -94,6 +94,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				}, nil
 			}
 			t.currentThreadID = pending.ThreadID
+			if t.sharedDaemon && pending.ThreadID != "" {
+				t.subscribedThreads[pending.ThreadID] = true
+				delete(t.pendingDeferredSubscribe, pending.ThreadID)
+			}
 			if pending.CWD != "" {
 				t.knownThreadCWD[pending.ThreadID] = pathcanon.Native(pending.CWD)
 			}
@@ -193,6 +197,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				}
 			}
 			t.currentThreadID = threadID
+			if t.sharedDaemon && threadID != "" {
+				t.subscribedThreads[threadID] = true
+				delete(t.pendingDeferredSubscribe, threadID)
+			}
 			if pending.Command.Target.CWD != "" {
 				t.knownThreadCWD[threadID] = pathcanon.Native(pending.Command.Target.CWD)
 			}
@@ -220,6 +228,13 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 			}
 			return Result{}, nil
 		}
+		if subThreadID, exists := t.pendingThreadSubscribe[requestID]; exists {
+			delete(t.pendingThreadSubscribe, requestID)
+			return t.handleThreadSubscribeResponse(requestID, subThreadID, message), nil
+		}
+		if result, handled := t.handleSharedLoadedListResponse(requestID, message); handled {
+			return result, nil
+		}
 		if pending, exists := t.pendingThreadResume[requestID]; exists {
 			delete(t.pendingThreadResume, requestID)
 			if errMsg := jsonrpcutil.ExtractErrorMessage(message); errMsg != "" {
@@ -244,6 +259,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				)}}, nil
 			}
 			t.currentThreadID = pending.ThreadID
+			if t.sharedDaemon && pending.ThreadID != "" {
+				t.subscribedThreads[pending.ThreadID] = true
+				delete(t.pendingDeferredSubscribe, pending.ThreadID)
+			}
 			if pending.Command.Target.CWD != "" {
 				t.knownThreadCWD[pending.ThreadID] = pathcanon.Native(pending.Command.Target.CWD)
 			}
@@ -356,7 +375,13 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 					borrowed,
 					len(threads),
 				)
-				result := t.finishThreadListRefresh(!borrowed)
+				if refresh.waitingForLoaded {
+					return Result{Suppress: !borrowed, OutboundToParent: threadListAliasResponses}, nil
+				}
+				if extra := t.enqueueMissingLoadedReads(); len(extra) != 0 {
+					return Result{Suppress: !borrowed, OutboundToCodex: extra, OutboundToParent: threadListAliasResponses}, nil
+				}
+				result := t.finishSharedThreadListRefresh(!borrowed)
 				result.OutboundToParent = threadListAliasResponses
 				return result, nil
 			}
@@ -400,7 +425,10 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				t.threadListRefresh.records[threadID] = record
 				delete(t.threadListRefresh.pendingReads, requestID)
 				if len(t.threadListRefresh.pendingReads) == 0 {
-					result := t.finishThreadListRefresh(true)
+					if t.threadListRefresh.waitingForLoaded {
+						return Result{Suppress: true}, nil
+					}
+					result := t.finishSharedThreadListRefresh(true)
 					t.Debugf(
 						"observe server thread refresh completed: request=%s records=%d currentThread=%s",
 						requestID,

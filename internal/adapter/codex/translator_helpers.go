@@ -117,6 +117,22 @@ func extractItemMetadata(itemKind string, item map[string]any) map[string]any {
 		metadata["text"] = text
 	}
 	switch itemKind {
+	case "user_message":
+		if text, _ := metadata["text"].(string); strings.TrimSpace(text) == "" {
+			if rawEntries := contentArrayValues(item["content"]); len(rawEntries) > 0 {
+				var hasImage bool
+				for _, entry := range rawEntries {
+					if m, ok := entry.(map[string]any); ok {
+						if normalizeStructuredContentType(xutil.LookupStringFromAny(m["type"])) == "image" || strings.EqualFold(xutil.LookupStringFromAny(m["type"]), "localimage") {
+							hasImage = true
+						}
+					}
+				}
+				if hasImage {
+					metadata["text"] = "[图片]"
+				}
+			}
+		}
 	case "agent_message":
 		if phase, ok := item["phase"].(string); ok {
 			metadata["phase"] = phase

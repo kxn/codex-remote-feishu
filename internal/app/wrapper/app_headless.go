@@ -58,7 +58,7 @@ func (a *App) bootstrapHeadlessCodex(childStdin io.Writer, childStdout io.Reader
 				if err := writeChildFrameForRuntime(childStdin, initializedFrame, a.runtime, a.debugf, rawLogger, reportProblem); err != nil {
 					return nil, err
 				}
-				if a.config.CodexTargetPolicyFromConfig {
+				if a.config.CodexTargetPolicyFromConfig && a.config.Backend != agentproto.BackendCodexLive {
 					if err := a.captureNativeCodexTarget(reader, childStdin, &replay); err != nil {
 						return nil, err
 					}
@@ -82,6 +82,8 @@ func (a *App) needsSyntheticBootstrap() bool {
 	// Daemon-launched hidden clients must complete initialize/initialized
 	// themselves before the first thread/start reaches Codex app-server.
 	switch {
+	case a.config.Backend == agentproto.BackendCodexLive:
+		return true
 	case state.IsInstanceSource(a.config.Source, state.InstanceSourceHeadless):
 		return true
 	case strings.EqualFold(strings.TrimSpace(a.config.Source), "cron"):
@@ -95,13 +97,17 @@ func (a *App) syntheticInitializeFrame() ([]byte, error) {
 	if !a.needsSyntheticBootstrap() {
 		return nil, nil
 	}
+	clientName := "Codex Remote Headless"
+	if a.config.Backend == agentproto.BackendCodexLive {
+		clientName = "Codex Remote Live"
+	}
 	payload := map[string]any{
 		"id":     relayBootstrapInitializeID,
 		"method": "initialize",
 		"params": map[string]any{
 			"clientInfo": map[string]any{
-				"name":    "Codex Remote Headless",
-				"title":   "Codex Remote Headless",
+				"name":    clientName,
+				"title":   clientName,
 				"version": xutil.FirstNonEmpty(a.config.Version, "dev"),
 			},
 			"capabilities": map[string]any{

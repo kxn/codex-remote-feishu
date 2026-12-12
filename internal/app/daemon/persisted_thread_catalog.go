@@ -6,7 +6,9 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/antigravitystate"
 	"github.com/kxn/codex-remote-feishu/internal/claudestate"
+	"github.com/kxn/codex-remote-feishu/internal/codexdaemon"
 	"github.com/kxn/codex-remote-feishu/internal/codexstate"
+	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/core/threadcatalogcontract"
@@ -17,6 +19,7 @@ import (
 type daemonPersistedThreadCatalog struct {
 	mu          sync.RWMutex
 	codex       *codexstate.SQLiteThreadCatalog
+	codexLive   *codexdaemon.LiveCatalog
 	claude      *claudestate.SessionCatalog
 	opencode    *opencodestate.SQLiteThreadCatalog
 	antigravity *antigravitystate.SQLiteThreadCatalog
@@ -126,8 +129,21 @@ func newDaemonPersistedThreadCatalog(antigravityStateDBPath string, logf func(st
 	if err != nil {
 		return nil, err
 	}
+	codexLive := codexdaemon.NewLiveCatalog(func() (string, []string) {
+		loaded, loadErr := config.LoadAppConfig()
+		baseEnv := config.EnsureLoopbackNoProxy(config.SupplementDetachedPATH(nil))
+		configured := ""
+		if loadErr == nil {
+			configured = loaded.Config.Wrapper.CodexRealBinary
+		}
+		if resolved, resErr := config.ResolveCodexBinaryWithStaleFallback(baseEnv, configured, nil); resErr == nil && resolved.Path != "" {
+			return resolved.Path, baseEnv
+		}
+		return configured, baseEnv
+	}, codexCatalog, logf)
 	return &daemonPersistedThreadCatalog{
 		codex:       codexCatalog,
+		codexLive:   codexLive,
 		claude:      claudestate.NewSessionCatalog(claudestate.SessionCatalogOptions{Logf: logf}),
 		opencode:    opencodeCatalog,
 		antigravity: antigravityCatalog,
@@ -159,6 +175,14 @@ func (c *daemonPersistedThreadCatalog) catalogForBackend(backend agentproto.Back
 		return nil
 	}
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		if c.codexLive != nil {
+			return c.codexLive
+		}
+		if c.codex != nil {
+			return c.codex
+		}
+		return nil
 	case agentproto.BackendClaude:
 		if c.claude == nil {
 			return nil

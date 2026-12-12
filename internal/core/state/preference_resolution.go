@@ -79,6 +79,8 @@ func isUnsetPreferenceToken(raw string) bool {
 
 func backendDisplayNameForPreferenceNote(backend agentproto.Backend) string {
 	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return "Codex Live"
 	case agentproto.BackendClaude:
 		return "Claude Code"
 	case agentproto.BackendOpenCode:

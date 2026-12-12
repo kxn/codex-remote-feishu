@@ -250,6 +250,7 @@ type CatalogThreadEntry struct {
 	ExplicitModel        string    `json:"explicit_model,omitempty"`
 	ExplicitReasoning    string    `json:"explicit_reasoning,omitempty"`
 	LastUsedAt           time.Time `json:"last_used_at,omitempty"`
+	Loaded               bool      `json:"loaded,omitempty"`
 }
 
 type CatalogThreadsResponse struct {

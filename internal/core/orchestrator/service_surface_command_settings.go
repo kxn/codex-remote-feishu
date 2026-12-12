@@ -31,6 +31,11 @@ func parseSurfaceModeSelection(value string) (surfaceModeSelection, bool) {
 			ProductMode: state.ProductModeNormal,
 			Backend:     agentproto.BackendCodex,
 		}, true
+	case string(agentproto.BackendCodexLive), "codex_live", "codexlive", "live":
+		return surfaceModeSelection{
+			ProductMode: state.ProductModeNormal,
+			Backend:     agentproto.BackendCodexLive,
+		}, true
 	case string(agentproto.BackendClaude):
 		return surfaceModeSelection{
 			ProductMode: state.ProductModeNormal,
@@ -187,12 +192,12 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek（`agy`/`dsh`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|codex-live|claude|opencode|antigravity|deepseek（`live`/`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
 	if state.IsVSCodeProductModeToken(parts[1]) {
-		const retiredText = "VS Code 接管模式已下线。请使用 /mode 选择托管 Agent（codex / claude / opencode / antigravity / deepseek）。"
+		const retiredText = "VS Code 接管模式已下线。请使用 /mode 选择托管 Agent（codex / codex-live / claude / opencode / antigravity / deepseek）。"
 		if commandCardOwnsInlineResult(action) {
 			return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 				StatusKind:       "error",
@@ -206,7 +211,7 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 	if !ok {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：/mode 查看当前状态；/mode codex|claude|opencode|antigravity|deepseek（`agy`/`dsh`/`normal` 仍兼容）。",
+			StatusText:       "用法：/mode 查看当前状态；/mode codex|codex-live|claude|opencode|antigravity|deepseek（`live`/`agy`/`dsh`/`normal` 仍兼容）。",
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -264,6 +269,13 @@ func (s *Service) handleModeCommand(surface *state.SurfaceConsoleRecord, action 
 		})
 	}
 	switch {
+	case target.Backend == agentproto.BackendCodexLive:
+		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
+			record.ProductMode = state.ProductModeNormal
+			record.Backend = agentproto.BackendCodexLive
+		}, func(local *state.SurfaceConsoleRecord) {
+			s.setSurfaceDesiredContract(local, state.HeadlessCodexLiveSurfaceBackendContract())
+		})
 	case target.Backend == agentproto.BackendClaude:
 		s.applySurfaceCapabilitySettingsMutation(surface, func(record *state.BotCapabilitySettingsRecord) {
 			record.ProductMode = state.ProductModeNormal

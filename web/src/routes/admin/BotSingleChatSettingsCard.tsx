@@ -25,7 +25,6 @@ import { ModelComboInput } from "./ModelComboInput";
 import {
   backendDisplayLabel,
   compatibilityBadgeInfo,
-  EXECUTION_BACKENDS,
   firstInstalledBackendForNode,
   formatSingleChatAccessModeLabel,
   formatSingleChatReasoningLabel,
@@ -36,6 +35,7 @@ import {
   localProfilesForBackend,
   nodeDisplayTitle,
   SINGLE_CHAT_ACCESS_MODES,
+  SINGLE_CHAT_EXECUTION_BACKENDS,
   SINGLE_CHAT_REASONING_EFFORTS,
   withFallbackLocalNode,
 } from "./NodeExecutionShared";
@@ -186,8 +186,12 @@ export function BotSingleChatSettingsCard({
   const isLegacyUninstalledBackend =
     selectedBackendCap.known && !selectedBackendCap.installed;
 
+  const isCodexLive = draft.backend === "codex-live";
+  const isNodeLocalOnlyBackend =
+    draft.backend === "antigravity" || isCodexLive;
+
   const effectiveRemoteModelSource: "node_local" | "hub_dispatch" =
-    draft.backend === "antigravity"
+    isNodeLocalOnlyBackend
       ? "node_local"
       : draft.remoteModelSource === "hub_dispatch"
         ? "hub_dispatch"
@@ -257,11 +261,15 @@ export function BotSingleChatSettingsCard({
       nodeId: nextNodeID,
       backend: nextBackend,
       remoteModelSource:
-        nextIsLocal || nextBackend === "antigravity"
+        nextIsLocal ||
+        nextBackend === "antigravity" ||
+        nextBackend === "codex-live"
           ? "node_local"
           : prev.remoteModelSource,
       remoteLocalProfileName: "",
-      ...(backendChanged ? { remoteHubProviderId: "", remoteHubModel: "" } : {}),
+      ...(backendChanged || nextBackend === "codex-live"
+        ? { remoteHubProviderId: "", remoteHubModel: "" }
+        : {}),
     }));
   }
 
@@ -273,7 +281,9 @@ export function BotSingleChatSettingsCard({
       remoteHubProviderId: "",
       remoteHubModel: "",
       remoteModelSource:
-        nextBackend === "antigravity" ? "node_local" : prev.remoteModelSource,
+        nextBackend === "antigravity" || nextBackend === "codex-live"
+          ? "node_local"
+          : prev.remoteModelSource,
     }));
   }
 
@@ -457,7 +467,7 @@ export function BotSingleChatSettingsCard({
                 value={draft.backend}
                 onChange={(event) => handleBackendChange(event.target.value)}
               >
-                {EXECUTION_BACKENDS.map((item) => {
+                {SINGLE_CHAT_EXECUTION_BACKENDS.map((item) => {
                   const cap = getNodeBackendCapability(selectedNode, item.value);
                   const uninstalled = cap.known && !cap.installed;
                   return (
@@ -494,7 +504,7 @@ export function BotSingleChatSettingsCard({
                   <span>模型来源</span>
                   <select
                     aria-label="单聊模型来源"
-                    disabled={saving || draft.backend === "antigravity"}
+                    disabled={saving || isNodeLocalOnlyBackend}
                     value={effectiveRemoteModelSource}
                     onChange={(event) =>
                       setDraft((prev) => ({
@@ -510,7 +520,7 @@ export function BotSingleChatSettingsCard({
                     }
                   >
                     <option value="node_local">使用节点本地配置 (node_local)</option>
-                    {draft.backend !== "antigravity" ? (
+                    {!isNodeLocalOnlyBackend ? (
                       <option value="hub_dispatch">
                         Hub API-Key 跨机下发 (hub_dispatch)
                       </option>
@@ -521,46 +531,61 @@ export function BotSingleChatSettingsCard({
                       Antigravity 仅支持节点本机登录，禁止跨机下发凭据。
                     </small>
                   ) : null}
+                  {isCodexLive ? (
+                    <small className="field-hint">
+                      Codex Live 直连节点共享 Codex Daemon（~/.codex），仅支持节点本地环境，不支持 Hub 跨机下发。
+                    </small>
+                  ) : null}
                 </label>
 
                 {effectiveRemoteModelSource === "node_local" ? (
-                  <label className="field">
-                    <span>节点本地配置</span>
-                    <select
-                      aria-label="节点本地配置"
-                      disabled={saving}
-                      value={draft.remoteLocalProfileName ?? ""}
-                      onChange={(event) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          remoteLocalProfileName: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">使用节点默认配置</option>
-                      {hasDanglingRemoteProfile ? (
-                        <option value={draft.remoteLocalProfileName}>
-                          {draft.remoteLocalProfileName}（节点未上报该配置）
-                        </option>
-                      ) : null}
-                      {remoteLocalProfiles.map((prof) => {
-                        const value = prof.id || prof.name;
-                        const label = prof.model?.trim()
-                          ? `${prof.name}（${prof.model.trim()}）`
-                          : prof.name;
-                        return (
-                          <option
-                            key={value}
-                            disabled={prof.available === false}
-                            value={value}
-                          >
-                            {label}
-                            {prof.available === false ? "（不可用）" : ""}
+                  isCodexLive ? (
+                    <div className="field">
+                      <span>节点本地配置</span>
+                      <div className="detail">跟随节点 ~/.codex 共享 Daemon</div>
+                      <small className="field-hint">
+                        Codex Live 直接接入节点正在运行的共享 Codex Daemon，无需也不支持选择独立 Profile。
+                      </small>
+                    </div>
+                  ) : (
+                    <label className="field">
+                      <span>节点本地配置</span>
+                      <select
+                        aria-label="节点本地配置"
+                        disabled={saving}
+                        value={draft.remoteLocalProfileName ?? ""}
+                        onChange={(event) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            remoteLocalProfileName: event.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">使用节点默认配置</option>
+                        {hasDanglingRemoteProfile ? (
+                          <option value={draft.remoteLocalProfileName}>
+                            {draft.remoteLocalProfileName}（节点未上报该配置）
                           </option>
-                        );
-                      })}
-                    </select>
-                  </label>
+                        ) : null}
+                        {remoteLocalProfiles.map((prof) => {
+                          const value = prof.id || prof.name;
+                          const label = prof.model?.trim()
+                            ? `${prof.name}（${prof.model.trim()}）`
+                            : prof.name;
+                          return (
+                            <option
+                              key={value}
+                              disabled={prof.available === false}
+                              value={value}
+                            >
+                              {label}
+                              {prof.available === false ? "（不可用）" : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                  )
                 ) : (
                   <>
                     <label className="field">
@@ -623,6 +648,14 @@ export function BotSingleChatSettingsCard({
                   </>
                 )}
               </>
+            ) : isCodexLive ? (
+              <div className="field">
+                <span>本地模型配置</span>
+                <div className="detail">跟随宿主机 ~/.codex 共享 Daemon</div>
+                <small className="field-hint">
+                  Codex Live 直接接入本机共享 Codex Daemon，跟随宿主机 `~/.codex` 环境，不支持切换独立 Profile。
+                </small>
+              </div>
             ) : (
               <label className="field">
                 <span>本地模型配置</span>

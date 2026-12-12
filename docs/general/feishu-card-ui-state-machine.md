@@ -62,6 +62,8 @@ Goal 当前的回显约束：
 
 2026-12-09 补充（执行节点卡片、按节点过滤 `/mode` 与下线 VS Code / `/follow`）：新增 `FeishuCommandNode`（`/node`）配置页（`FeishuUIIntentShowNodeCatalog`）与 `/status` 快照 `执行节点` 状态行；`/mode` 目录按目标节点已安装后端动态过滤并保留切换前后 Desired `access` / `reasoning`；`VS Code` 与 `/follow` 已从命令菜单目录与卡片选项移除（手工输入 `/mode vscode` / `/follow` 仅返回 fail-closed 提示）。
 
+2026-12-12 补充（`Codex Live` 菜单、Profile 隔离与活跃会话标记）：`/mode` 新增 `codex-live`（`Codex Live`，支持 `/mode live` 菜单参数与 `mode_live` 别名）；`codex-live` 沿用 Codex 交互命令面板但将 `FeishuCommandCodexProfile` 设为 hidden + reject（提示直接跟随宿主机 `~/.codex` 共享 Daemon）；工作区/会话目录在 `codex-live` 下优先按 `thread/loaded/list` 返回的 `Loaded` 状态置顶排序并在会话展示名标记 `🟢`。
+
 ## 2. 双 Guardrail 规则
 
 ### 2.1 什么时候只回看本文

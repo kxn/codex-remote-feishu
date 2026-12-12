@@ -221,4 +221,62 @@ describe("BotSingleChatSettingsCard", () => {
       await screen.findByText("该机器人当前有正在运行的单聊回合，请稍后再试。"),
     ).toBeInTheDocument();
   });
+
+  it("supports Codex Live in single-chat selector, hides profile picker, and locks remote source to node_local", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMockFetch({
+      "/api/admin/feishu/apps/bot-free/single-chat-config": (call) => {
+        if (call.method === "PUT") {
+          return {
+            body: {
+              config: JSON.parse(String(call.init?.body ?? "{}")),
+            },
+          };
+        }
+        return {
+          body: {
+            config: {
+              nodeId: "node:local",
+              nodeLockMode: "flexible",
+              backend: "codex",
+            },
+          },
+        };
+      },
+    });
+
+    const props = makeProps();
+    props.nodes[0].backendsDetail!.push({
+      backend: "codex-live",
+      installed: true,
+      version: "0.177.3",
+    });
+    props.nodes[1].backends!.push("codex-live");
+    props.nodes[1].backendsDetail!.push({
+      backend: "codex-live",
+      installed: true,
+      version: "0.177.3",
+    });
+
+    render(<BotSingleChatSettingsCard {...props} />);
+
+    const backendSelect = await screen.findByLabelText("单聊对话后端");
+    await user.selectOptions(backendSelect, "codex-live");
+
+    expect(screen.queryByLabelText("本地模型配置")).not.toBeInTheDocument();
+    expect(screen.getByText(/Codex Live 直接接入本机共享 Codex Daemon/)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("执行节点"), "mac-studio");
+    const sourceSelect = screen.getByLabelText("单聊模型来源") as HTMLSelectElement;
+    expect(sourceSelect).toBeDisabled();
+    expect(sourceSelect.value).toBe("node_local");
+    expect(screen.queryByLabelText("节点本地配置")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "保存单聊配置" }));
+    const putCall = calls.find((c) => c.method === "PUT");
+    expect(putCall).toBeTruthy();
+    const body = JSON.parse(String(putCall!.init?.body ?? "{}"));
+    expect(body.backend).toBe("codex-live");
+    expect(body.remoteModelSource).toBe("node_local");
+  });
 });

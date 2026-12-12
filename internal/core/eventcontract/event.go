@@ -39,6 +39,7 @@ type Event struct {
 	Kind                     Kind
 	GatewayID                string
 	SurfaceSessionID         string
+	TargetInstanceID         string
 	DaemonLifecycleID        string
 	SourceMessageID          string
 	SourceMessagePreview     string
@@ -78,6 +79,7 @@ type Event struct {
 func (event Event) Normalized() Event {
 	event.GatewayID = strings.TrimSpace(event.GatewayID)
 	event.SurfaceSessionID = strings.TrimSpace(event.SurfaceSessionID)
+	event.TargetInstanceID = strings.TrimSpace(event.TargetInstanceID)
 	event.DaemonLifecycleID = strings.TrimSpace(event.DaemonLifecycleID)
 	event.SourceMessageID = strings.TrimSpace(event.SourceMessageID)
 	event.SourceMessagePreview = strings.TrimSpace(event.SourceMessagePreview)

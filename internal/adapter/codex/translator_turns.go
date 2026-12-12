@@ -29,6 +29,9 @@ func (t *Translator) resolveTurnInitiator(threadID, turnID string, trafficClass 
 			return initiator
 		}
 	}
+	if t.sharedDaemon {
+		return agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}
+	}
 	return agentproto.Initiator{Kind: agentproto.InitiatorUnknown}
 }
 

@@ -426,3 +426,139 @@ func TestRunSelfUpgradeRoutesThroughSupervisorHelper(t *testing.T) {
 		t.Fatal("timed out waiting for scheduled exit callback")
 	}
 }
+
+func TestApplyUpgradeHealthyViaTargetProcessWhenServiceInspectLags(t *testing.T) {
+	origStopFn := selfUpgradeStopServiceFn
+	origStartFn := selfUpgradeStartServiceFn
+	origInspectFn := selfUpgradeInspectServiceFn
+	origSleepFn := selfUpgradeSleepFn
+	origTimeout := selfUpgradeVerifyHealthTimeout
+	origTargetRunningFn := selfUpgradeTargetRunningFn
+	t.Cleanup(func() {
+		selfUpgradeStopServiceFn = origStopFn
+		selfUpgradeStartServiceFn = origStartFn
+		selfUpgradeInspectServiceFn = origInspectFn
+		selfUpgradeSleepFn = origSleepFn
+		selfUpgradeVerifyHealthTimeout = origTimeout
+		selfUpgradeTargetRunningFn = origTargetRunningFn
+	})
+
+	selfUpgradeSleepFn = func(time.Duration) {}
+	selfUpgradeVerifyHealthTimeout = 100 * time.Millisecond
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "codex-remote.exe")
+	backup := filepath.Join(dir, "codex-remote.exe.bak")
+	staged := filepath.Join(dir, "staged-codex-remote.exe")
+	if err := os.WriteFile(target, []byte("v1-old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("v2-new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var stopCalls, startCalls int32
+	selfUpgradeStopServiceFn = func(context.Context) error {
+		atomic.AddInt32(&stopCalls, 1)
+		return nil
+	}
+	selfUpgradeStartServiceFn = func(context.Context) error {
+		atomic.AddInt32(&startCalls, 1)
+		return nil
+	}
+	selfUpgradeInspectServiceFn = func(context.Context) (install.NodeServiceStatus, error) {
+		return install.NodeServiceStatus{Installed: true, Running: false, ServiceName: install.NodeWindowsTaskName, Detail: "windows scheduled task"}, nil
+	}
+	var targetChecks int32
+	selfUpgradeTargetRunningFn = func(path string, excludePIDs ...int) bool {
+		atomic.AddInt32(&targetChecks, 1)
+		return path == target && len(excludePIDs) >= 2 && excludePIDs[0] == 4321
+	}
+
+	if err := ApplyUpgrade(context.Background(), ApplyUpgradeOptions{
+		TargetPath:     target,
+		BackupPath:     backup,
+		ServiceManaged: true,
+		OldPID:         4321,
+		StagedPath:     staged,
+		ConfigPath:     filepath.Join(dir, "node-config.json"),
+	}); err != nil {
+		t.Fatalf("expected ApplyUpgrade to succeed via stable target process check, got: %v", err)
+	}
+	gotTarget, _ := os.ReadFile(target)
+	if string(gotTarget) != "v2-new" {
+		t.Fatalf("expected v2-new preserved without rollback, got %q", gotTarget)
+	}
+	if atomic.LoadInt32(&stopCalls) != 1 || atomic.LoadInt32(&startCalls) != 1 {
+		t.Fatalf("expected 1 stop and 1 start (no rollback), got stop=%d start=%d", stopCalls, startCalls)
+	}
+	if atomic.LoadInt32(&targetChecks) < 2 {
+		t.Fatalf("expected stability re-check on target process, got %d call(s)", targetChecks)
+	}
+}
+
+func TestApplyUpgradeRollsBackWhenServiceAndTargetProcessBothAbsent(t *testing.T) {
+	origStopFn := selfUpgradeStopServiceFn
+	origStartFn := selfUpgradeStartServiceFn
+	origInspectFn := selfUpgradeInspectServiceFn
+	origSleepFn := selfUpgradeSleepFn
+	origTimeout := selfUpgradeVerifyHealthTimeout
+	origTargetRunningFn := selfUpgradeTargetRunningFn
+	t.Cleanup(func() {
+		selfUpgradeStopServiceFn = origStopFn
+		selfUpgradeStartServiceFn = origStartFn
+		selfUpgradeInspectServiceFn = origInspectFn
+		selfUpgradeSleepFn = origSleepFn
+		selfUpgradeVerifyHealthTimeout = origTimeout
+		selfUpgradeTargetRunningFn = origTargetRunningFn
+	})
+
+	selfUpgradeSleepFn = func(time.Duration) {}
+	selfUpgradeVerifyHealthTimeout = 30 * time.Millisecond
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "codex-remote.exe")
+	backup := filepath.Join(dir, "codex-remote.exe.bak")
+	staged := filepath.Join(dir, "staged-codex-remote.exe")
+	if err := os.WriteFile(target, []byte("v1-old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("v2-broken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var stopCalls, startCalls int32
+	selfUpgradeStopServiceFn = func(context.Context) error {
+		atomic.AddInt32(&stopCalls, 1)
+		return nil
+	}
+	selfUpgradeStartServiceFn = func(context.Context) error {
+		atomic.AddInt32(&startCalls, 1)
+		return nil
+	}
+	selfUpgradeInspectServiceFn = func(context.Context) (install.NodeServiceStatus, error) {
+		return install.NodeServiceStatus{Installed: true, Running: false, ServiceName: install.NodeWindowsTaskName, Detail: "windows scheduled task"}, nil
+	}
+	selfUpgradeTargetRunningFn = func(string, ...int) bool {
+		return false
+	}
+
+	err := ApplyUpgrade(context.Background(), ApplyUpgradeOptions{
+		TargetPath:     target,
+		BackupPath:     backup,
+		ServiceManaged: true,
+		OldPID:         4321,
+		StagedPath:     staged,
+		ConfigPath:     filepath.Join(dir, "node-config.json"),
+	})
+	if err == nil {
+		t.Fatal("expected rollback error when both service inspection and target process report not running")
+	}
+	restored, _ := os.ReadFile(target)
+	if string(restored) != "v1-old" {
+		t.Fatalf("expected rollback to restore v1-old, got %q", restored)
+	}
+	if atomic.LoadInt32(&stopCalls) != 2 || atomic.LoadInt32(&startCalls) != 2 {
+		t.Fatalf("expected stop+start before health fail AND stop+start rollback, got stop=%d start=%d", stopCalls, startCalls)
+	}
+}

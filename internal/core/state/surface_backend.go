@@ -50,6 +50,13 @@ func HeadlessCodexSurfaceBackendContract(profileID string) SurfaceBackendContrac
 	}
 }
 
+func HeadlessCodexLiveSurfaceBackendContract() SurfaceBackendContract {
+	return SurfaceBackendContract{
+		ProductMode: ProductModeNormal,
+		Backend:     agentproto.BackendCodexLive,
+	}
+}
+
 func HeadlessClaudeSurfaceBackendContract(profileID string) SurfaceBackendContract {
 	return SurfaceBackendContract{
 		ProductMode:     ProductModeNormal,
@@ -124,6 +131,12 @@ func CodexInstanceBackendContract(profileID string) InstanceBackendContract {
 	}
 }
 
+func CodexLiveInstanceBackendContract() InstanceBackendContract {
+	return InstanceBackendContract{
+		Backend: agentproto.BackendCodexLive,
+	}
+}
+
 func ClaudeInstanceBackendContract(profileID string) InstanceBackendContract {
 	return InstanceBackendContract{
 		Backend:         agentproto.BackendClaude,
@@ -160,6 +173,12 @@ func HeadlessCodexLaunchContract(profileID string) HeadlessLaunchContract {
 	return HeadlessLaunchContract{
 		Backend:        agentproto.BackendCodex,
 		CodexProfileID: NormalizeCodexProfileID(profileID),
+	}
+}
+
+func HeadlessCodexLiveLaunchContract() HeadlessLaunchContract {
+	return HeadlessLaunchContract{
+		Backend: agentproto.BackendCodexLive,
 	}
 }
 
@@ -221,6 +240,8 @@ func NormalizeSurfaceBackend(mode ProductMode, backend agentproto.Backend) agent
 func NormalizeSurfaceBackendContract(contract SurfaceBackendContract) SurfaceBackendContract {
 	contract.ProductMode = NormalizeProductMode(contract.ProductMode)
 	switch NormalizeHeadlessBackend(contract.Backend) {
+	case agentproto.BackendCodexLive:
+		return HeadlessCodexLiveSurfaceBackendContract()
 	case agentproto.BackendClaude:
 		return HeadlessClaudeSurfaceBackendContract(contract.ClaudeProfileID)
 	case agentproto.BackendOpenCode:
@@ -252,6 +273,8 @@ func SurfaceDesiredBackendContract(surface *SurfaceConsoleRecord) SurfaceBackend
 func NormalizeObservedInstanceBackendContract(contract InstanceBackendContract) InstanceBackendContract {
 	contract.Backend = NormalizeHeadlessBackend(contract.Backend)
 	switch contract.Backend {
+	case agentproto.BackendCodexLive:
+		return CodexLiveInstanceBackendContract()
 	case agentproto.BackendClaude:
 		return ClaudeInstanceBackendContract(contract.ClaudeProfileID)
 	case agentproto.BackendOpenCode:
@@ -282,6 +305,8 @@ func ObservedInstanceBackendContract(inst *InstanceRecord) InstanceBackendContra
 func NormalizeHeadlessLaunchContract(contract HeadlessLaunchContract) HeadlessLaunchContract {
 	contract.Backend = NormalizeHeadlessBackend(contract.Backend)
 	switch contract.Backend {
+	case agentproto.BackendCodexLive:
+		return HeadlessCodexLiveLaunchContract()
 	case agentproto.BackendClaude:
 		return HeadlessClaudeLaunchContract(contract.ClaudeProfileID, contract.ClaudeReasoningEffort)
 	case agentproto.BackendOpenCode:
@@ -334,6 +359,9 @@ func HeadlessLaunchContractFromSurface(surface *SurfaceConsoleRecord) HeadlessLa
 			accessMode = surface.PromptOverride.AccessMode
 		}
 		return HeadlessDeepSeekLaunchContract(EffectiveSurfaceDeepSeekProfileID(desired), accessMode)
+	}
+	if desired.Backend == agentproto.BackendCodexLive {
+		return HeadlessCodexLiveLaunchContract()
 	}
 	return HeadlessCodexLaunchContract(EffectiveSurfaceCodexProfileID(desired))
 }
@@ -582,6 +610,8 @@ func IsTeamSurfaceID(surfaceID string) bool {
 func SurfaceModeAlias(mode ProductMode, backend agentproto.Backend) string {
 	_ = mode
 	switch NormalizeHeadlessBackend(backend) {
+	case agentproto.BackendCodexLive:
+		return "codex-live"
 	case agentproto.BackendClaude:
 		return "claude"
 	case agentproto.BackendOpenCode:

@@ -862,13 +862,25 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		events = append(events, s.finalizeExecCommandProgressForTurn(instanceID, event.ThreadID, event.TurnID, event.Status, finalText)...)
 		s.clearTurnPlanSnapshots(instanceID, event.ThreadID, event.TurnID)
 		s.clearMCPToolCallProgress(instanceID, event.ThreadID, event.TurnID)
+		s.progress.clearExternalUserItemsForTurn(instanceID, event.ThreadID, event.TurnID)
 		compactEvents := s.completeCompactTurn(instanceID, event)
 		if event.Initiator.Kind == agentproto.InitiatorLocalUI {
-			events = append(events, s.enterHandoff(instanceID)...)
+			if isCodexLiveInstance(inst) {
+				for _, attached := range s.findAttachedSurfaces(instanceID) {
+					if attached != nil && attached.DispatchMode == state.DispatchModePausedForLocal {
+						s.restoreSurfaceDispatchNormal(attached)
+					}
+				}
+			} else {
+				events = append(events, s.enterHandoff(instanceID)...)
+			}
 			events = append(events, s.maybePresentCompletedPlanProposal(instanceID, event.ThreadID, event.TurnID, nil)...)
 			events = append(events, compactEvents...)
 			if surface != nil {
 				events = append(events, s.finishSurfaceAfterWork(surface)...)
+				if isCodexLiveInstance(inst) && !surface.Abandoning {
+					events = append(events, s.dispatchNext(surface)...)
+				}
 			}
 			completedNormally := len(compactEvents) == 0 && turnCompletedSuccessfully(event)
 			targetSurface := s.promptSuggestionTurnTargetSurface(instanceID, event.ThreadID, event.TurnID, surface)
@@ -903,6 +915,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		if s.maybeApplyReviewLifecycleItem(instanceID, event) {
 			return s.filterEventsForSurfaceVisibility(preface)
 		}
+		if echo := s.codexLiveExternalUserEchoEvents(instanceID, event); len(echo) != 0 {
+			preface = append(preface, echo...)
+		}
 		s.trackItemStart(instanceID, event)
 		return s.filterEventsForSurfaceVisibility(append(preface, s.handleProcessProgressItemStarted(instanceID, event)...))
 	case agentproto.EventItemDelta:
@@ -919,6 +934,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 	case agentproto.EventItemCompleted:
 		if s.maybeApplyReviewLifecycleItem(instanceID, event) {
 			return s.filterEventsForSurfaceVisibility(preface)
+		}
+		if echo := s.codexLiveExternalUserEchoEvents(instanceID, event); len(echo) != 0 {
+			preface = append(preface, echo...)
 		}
 		events := append(preface, s.handleProcessProgressItemCompleted(instanceID, event)...)
 		events = append(events, s.completeItem(instanceID, event)...)

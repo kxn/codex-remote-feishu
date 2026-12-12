@@ -4,6 +4,7 @@ type Mode string
 
 const (
 	ModeCodex       Mode = "app-server"
+	ModeCodexLive   Mode = "codex-live"
 	ModeClaude      Mode = "claude-app-server"
 	ModeOpenCode    Mode = "opencode-acp"
 	ModeAntigravity Mode = "antigravity-acp"
@@ -17,7 +18,7 @@ type Match struct {
 
 func IsMode(arg string) bool {
 	switch Mode(arg) {
-	case ModeCodex, ModeClaude, ModeOpenCode, ModeAntigravity, ModeDeepSeek:
+	case ModeCodex, ModeCodexLive, ModeClaude, ModeOpenCode, ModeAntigravity, ModeDeepSeek:
 		return true
 	default:
 		return false

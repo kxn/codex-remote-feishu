@@ -15,6 +15,12 @@
 
 ## 1. 文档定位
 
+2026-12-12 补充（`Codex Live` 共享 Daemon 单聊接入）：新增单聊专用后端 `codex-live`（展示名 `Codex Live`，alias `codex_live` / `codexlive` / `live`；Team 角色校验与 Web 角色选择显式排除）。核心状态机语义如下：
+
+1. **连接与互斥边界**：`codex-live` wrapper 不启动独立子进程也不篡改二进制，而是经 Unix Domain Socket RFC 6455 WebSocket（或 `codex app-server proxy` 回退）直接连入目标节点共享 Codex Daemon（支持 `node:local` 与已配对 Edge Node，远端节点强制 `node_local` 并禁止 `hub_dispatch`）。每个活跃 `codex-live` surface 持有各自轻量 WS 连接，orchestrator 跳过 workspace/thread 互斥 claim，允许并发共驾 IDE / CLI / Desktop 会话，也允许 `/new` 正常开启新会话。
+2. **订阅生命周期与设置继承**：选定已有线程时发出非覆盖式 `thread.subscribe`（调用 `thread/resume` 时不覆盖 `model` / `reasoning` / `sandbox` / `approvalPolicy` / `developerInstructions`，并处理 0-turn 线程尚未生成 rollout 时通过 `thread/status/changed` 自动延迟重订）；切换/detach/清理时先发 `thread.unsubscribe`（`thread/unsubscribe`）再关闭 WS。服务端下发的 `thread/settings/updated`（含 `params.threadSettings`）同步更新当前 thread 观测设置，仅当飞书用户显式设置过 `/model` / `/reasoning` / `/access` / `/plan` 时才在下一轮 `turn/start` 覆盖。
+3. **协同并发、双端回显与审批**：外部客户端发起的 turn 触发非 owner `TurnStarted` 时，orchestrator 对当前 surface 新到达的飞书消息**自动入队等待**（不主动 `steer`，不再发送旧 VS Code 占用拒绝提示），并在外部 turn 结束后自动恢复正常派发且派发队列头项；外部 `user_message` item 按 item 去重回显到飞书（`💻 客户端提问：`）；外部或飞书 turn 触发的 approval / `request_user_input` / elicitation 在飞书展示交互卡，任一端完成审批并收到 `serverRequest/resolved` 时自动封口飞书卡片。
+
 2026-12-12 状态归属更新。执行节点、后端和模型来源的候选由 `NodeModelSelection` 统一校验。手动切换、自动选择、Web 和运行前检查复用同一规则。自动选择跳过不合法组合，拒绝时保留原绑定、工作区与草稿。节点注册、目录和 RPC 共享 `ComputeNodeCompatibility`，部分重注册以存储返回的有效元数据为准。低于最低协议的节点禁止普通派发，高于当前协议仅提示升级。跨系统或架构不直接比较构建指纹。离线或待维护节点仍可配置，实际执行受在线和兼容性限制。
 
 团队消息的话题与执行任务分别解析。工作间协查发给非负责人时保留原话题，执行绑定按最终接收者重算。运行中的提醒按 run、频道与消息序号记录，只有实际返回正文的读取才确认对应消息。结束时对未读频道幂等补投。详见[实施与验收](../implemented/runtime-ssot-and-retirement.md)。

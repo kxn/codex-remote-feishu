@@ -399,7 +399,7 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	recycleReason := execCtx.recycleReason
 
 	backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
-	if !ok {
+	if !ok || backend == agentproto.BackendCodexLive {
 		backend = agentproto.BackendCodex
 	}
 
