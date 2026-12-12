@@ -15,12 +15,13 @@ import (
 )
 
 type Config struct {
-	TurnHandoffWait             time.Duration
-	HeadlessLaunchWait          time.Duration
-	LocalPauseMaxWait           time.Duration
-	DetachAbandonWait           time.Duration
-	GitAvailable                bool
-	PrimaryBotPermissionChecker PrimaryBotPermissionChecker
+	TurnHandoffWait               time.Duration
+	HeadlessLaunchWait            time.Duration
+	HeadlessLaunchSlowNoticeDelay time.Duration
+	LocalPauseMaxWait             time.Duration
+	DetachAbandonWait             time.Duration
+	GitAvailable                  bool
+	PrimaryBotPermissionChecker   PrimaryBotPermissionChecker
 }
 
 type PrimaryBotPermissionChecker interface {
@@ -252,6 +253,9 @@ func NewService(now func() time.Time, cfg Config, planner *renderer.Planner) *Se
 	}
 	if cfg.HeadlessLaunchWait <= 0 {
 		cfg.HeadlessLaunchWait = 45 * time.Second
+	}
+	if cfg.HeadlessLaunchSlowNoticeDelay <= 0 {
+		cfg.HeadlessLaunchSlowNoticeDelay = 8 * time.Second
 	}
 	if cfg.LocalPauseMaxWait <= 0 {
 		cfg.LocalPauseMaxWait = 15 * time.Second

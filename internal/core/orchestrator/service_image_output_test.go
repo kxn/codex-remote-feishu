@@ -266,8 +266,10 @@ func TestManagedHeadlessResumeBranchPrefersHeadlessOverVisibleVSCode(t *testing.
 	if snapshot == nil || snapshot.Attachment.InstanceID != "inst-headless-1" || snapshot.Attachment.SelectedThreadID != "thread-1" {
 		t.Fatalf("expected auto restore to bind idle headless instead of vscode, got %#v", snapshot)
 	}
-	if len(events) != 1 || events[0].Notice == nil || events[0].Notice.Code != "headless_restore_attached" {
-		t.Fatalf("expected single recovery success notice, got %#v", events)
+	for _, event := range events {
+		if event.Notice != nil && (event.Notice.Code == "headless_restore_attached" || event.Notice.Code == "surface_resume_attached") {
+			t.Fatalf("expected silent auto-restore without success takeover notice, got %#v", events)
+		}
 	}
 }
 
@@ -349,8 +351,8 @@ func TestTryAutoResumeHeadlessSurfaceManagedHeadlessTargetSkipsVSCodeSurface(t *
 	if snapshot == nil || snapshot.ProductMode != "normal" || snapshot.Attachment.InstanceID != "inst-vscode-1" || snapshot.Attachment.SelectedThreadID != "thread-1" {
 		t.Fatalf("expected normalized surface to attach thread-1, got %#v", snapshot)
 	}
-	if len(events) == 0 {
-		t.Fatalf("expected attach events when normalized surface resumes, got %#v", events)
+	if len(events) != 0 {
+		t.Fatalf("expected silent resume without takeover notice, got %#v", events)
 	}
 }
 
@@ -415,8 +417,8 @@ func TestApplyInstanceConnectedAutoRestoreHeadlessSuppressesReplayAndSelectionNo
 	if snapshot == nil || snapshot.Attachment.InstanceID != pending.InstanceID || snapshot.Attachment.SelectedThreadID != "thread-1" || snapshot.PendingHeadless.InstanceID != "" {
 		t.Fatalf("expected auto-restore headless connect to attach restored thread, got %#v", snapshot)
 	}
-	if len(connectEvents) != 2 || connectEvents[0].Notice == nil || connectEvents[0].Notice.Code != "headless_restore_attached" || connectEvents[1].Command == nil {
-		t.Fatalf("expected recovery success notice followed by a target-instance thread refresh, got %#v", connectEvents)
+	if len(connectEvents) != 1 || connectEvents[0].Command == nil {
+		t.Fatalf("expected silent auto-restore attach with target-instance thread refresh only, got %#v", connectEvents)
 	}
 	for _, event := range connectEvents {
 		if event.ThreadSelection != nil {

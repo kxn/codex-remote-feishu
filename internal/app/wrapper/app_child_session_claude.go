@@ -27,6 +27,7 @@ func (a *App) launchClaudeChildSession(ctx context.Context, rawLogger *debuglog.
 	if resolved.FallbackWarning != "" {
 		log.Printf("wrapper: %s", resolved.FallbackWarning)
 	}
+	a.recordResolvedBackendBinary(resolved)
 	claudeBinary := resolved.Path
 	log.Printf("wrapper: launching backend=claude binary=%s realpath=%s source=%s", claudeBinary, resolved.RealPath, resolved.Source)
 	enablePromptSuggestions := a.claudePromptSuggestionsEligible(resume) && claudeSupportsPromptSuggestionsWithEnv(claudeBinary, childEnv)

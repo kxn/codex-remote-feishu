@@ -561,6 +561,12 @@ func (a *App) syncSurfaceResumeRecoveryStateLocked() {
 	for surfaceID := range a.surfaceResumeRuntime.recovery {
 		if entry, ok := entries[surfaceID]; !ok || !surfaceResumeEntryNeedsRecovery(entry) || !surfaceResumeEntryAllowsBackgroundRecovery(entry) {
 			delete(a.surfaceResumeRuntime.recovery, surfaceID)
+			continue
+		}
+		if a.service != nil {
+			if surface := a.service.Surface(surfaceID); surface != nil && strings.TrimSpace(surface.AttachedInstanceID) != "" && surface.PendingHeadless == nil {
+				a.clearSurfaceResumeBackoffLocked(surfaceID)
+			}
 		}
 	}
 }
@@ -672,9 +678,6 @@ func (a *App) maybeRecoverHeadlessSurfacesLocked(now time.Time) []eventcontract.
 		if a.surfaceResumeRemoteNodeBlockedLocked(recovery.Entry) {
 			continue
 		}
-		if a.isBackendUpgradeActiveLocked(normalizeDaemonBackend(agentproto.Backend(recovery.Entry.Backend))) {
-			continue
-		}
 		if !surfaceResumeRecoveryDue(recovery, now) {
 			continue
 		}
@@ -746,6 +749,22 @@ func (a *App) clearSurfaceResumeBackoffLocked(surfaceID string) {
 	recovery.StickyFailureCode = ""
 	recovery.LastNoticeCode = ""
 	recovery.TerminalFailureCode = ""
+}
+
+func (a *App) clearAttachedSurfaceResumeBackoffForInstanceLocked(instanceID string) {
+	if a == nil || a.service == nil {
+		return
+	}
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return
+	}
+	for _, surface := range a.service.Surfaces() {
+		if surface == nil || strings.TrimSpace(surface.AttachedInstanceID) != instanceID || surface.PendingHeadless != nil {
+			continue
+		}
+		a.clearSurfaceResumeBackoffLocked(surface.SurfaceSessionID)
+	}
 }
 
 func (a *App) clearSurfaceResumeAttemptProgressLocked(surfaceID string) {

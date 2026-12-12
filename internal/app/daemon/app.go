@@ -17,7 +17,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/adminauth"
 	"github.com/kxn/codex-remote-feishu/internal/app/backendquota"
 	"github.com/kxn/codex-remote-feishu/internal/app/codexprofile"
-	codexupgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/goalinterlockstore"
 	headlessruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/headlessruntime"
 	toolruntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/toolruntime"
@@ -213,7 +212,7 @@ type App struct {
 	desktopSession             desktopSessionRuntimeState
 	webPreviewGrants           map[string]*previewGrantRecord
 	surfaceResumeRuntime       surfaceResumeRuntimeState
-	codexUpgradeRuntime        codexupgraderuntime.State
+	backendDriftRuntime        backendDriftRuntimeState
 	upgradeRuntime             upgraderuntime.State
 
 	relayListener          net.Listener
@@ -261,8 +260,8 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		managedHeadlessRuntime:      headlessruntime.NewState(),
 		claudeWorkspaceProfileState: claudeWorkspaceProfileRuntimeState{},
 		surfaceResumeRuntime:        newSurfaceResumeRuntimeState(),
+		backendDriftRuntime:         newBackendDriftRuntimeState(daemonStartedAt),
 		childRestartWaiters:         map[string]*childRestartWaiter{},
-		codexUpgradeRuntime:         codexupgraderuntime.NewState(),
 		upgradeRuntime:              upgraderuntime.NewState(),
 		feishuRuntime:               newFeishuRuntimeState(),
 		pendingThreadHistoryReads:   map[string]pendingThreadHistoryRead{},

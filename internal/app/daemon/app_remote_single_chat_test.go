@@ -1132,21 +1132,21 @@ func TestRemoteAuditGuardsPreviewUpgradeAndFirstMessageContext(t *testing.T) {
 	localInst := app.service.Instance("inst-local-prev")
 	remoteSurf := app.service.Surface(remoteSurfaceID)
 	localSurf := app.service.Surface(localSurfaceID)
-	if backendUpgradeAffectsInstance(agentproto.BackendCodex, remoteInst) {
+	if backendAffectsInstance(agentproto.BackendCodex, remoteInst) {
 		app.mu.Unlock()
-		t.Fatal("expected backendUpgradeAffectsInstance=false for remote node instance")
+		t.Fatal("expected backendAffectsInstance=false for remote node instance")
 	}
-	if !backendUpgradeAffectsInstance(agentproto.BackendCodex, localInst) {
+	if !backendAffectsInstance(agentproto.BackendCodex, localInst) {
 		app.mu.Unlock()
-		t.Fatal("expected backendUpgradeAffectsInstance=true for local headless codex instance")
+		t.Fatal("expected backendAffectsInstance=true for local headless codex instance")
 	}
-	if app.backendUpgradeAffectsSurfaceLocked(agentproto.BackendCodex, remoteSurf) {
+	if app.backendAffectsSurfaceLocked(agentproto.BackendCodex, remoteSurf) {
 		app.mu.Unlock()
-		t.Fatal("expected backendUpgradeAffectsSurfaceLocked=false for remote-targeting surface")
+		t.Fatal("expected backendAffectsSurfaceLocked=false for remote-targeting surface")
 	}
-	if !app.backendUpgradeAffectsSurfaceLocked(agentproto.BackendCodex, localSurf) {
+	if !app.backendAffectsSurfaceLocked(agentproto.BackendCodex, localSurf) {
 		app.mu.Unlock()
-		t.Fatal("expected backendUpgradeAffectsSurfaceLocked=true for local codex surface")
+		t.Fatal("expected backendAffectsSurfaceLocked=true for local codex surface")
 	}
 	app.mu.Unlock()
 }

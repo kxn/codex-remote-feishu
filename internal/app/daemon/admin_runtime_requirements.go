@@ -69,6 +69,10 @@ type backendRuntimeInfo struct {
 	Version             string `json:"version,omitempty"`
 	Warning             string `json:"warning,omitempty"`
 	Error               string `json:"error,omitempty"`
+	RunningManagedCount int    `json:"runningManagedCount,omitempty"`
+	StaleIdleCount      int    `json:"staleIdleCount,omitempty"`
+	StaleBusyCount      int    `json:"staleBusyCount,omitempty"`
+	UpdateHint          string `json:"updateHint,omitempty"`
 }
 
 type runtimeRequirementCheck struct {
@@ -105,7 +109,6 @@ func (a *App) refreshRuntimeEnvironmentState() {
 	loaded, err := a.loadAdminConfig()
 	if err != nil {
 		a.mu.Lock()
-		a.codexUpgradeRuntime.VisibilityCache = nil
 		if !a.codexRuntimeCapability.checking {
 			a.codexRuntimeCapability.checked = false
 			a.codexRuntimeCapability.failedAt = time.Time{}
@@ -118,7 +121,6 @@ func (a *App) refreshRuntimeEnvironmentState() {
 		return
 	}
 	a.mu.Lock()
-	a.codexUpgradeRuntime.VisibilityCache = nil
 	if !a.codexRuntimeCapability.checking {
 		a.codexRuntimeCapability.checked = false
 		a.codexRuntimeCapability.failedAt = time.Time{}
@@ -177,14 +179,7 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 		return
 	}
 
-	if a.isBackendUpgradeActive(backend) {
-		writeAPIError(w, http.StatusConflict, apiError{
-			Code:    "backend_busy",
-			Message: fmt.Sprintf("正在升级 %s，暂时不能修改 CLI 路径", backend),
-		})
-		return
-	}
-	if busyReasons := a.collectBackendUpgradeBusyReasons(backend); len(busyReasons) > 0 {
+	if busyReasons := a.collectBackendBusyReasons(backend); len(busyReasons) > 0 {
 		writeAPIError(w, http.StatusConflict, apiError{
 			Code:    "backend_busy",
 			Message: fmt.Sprintf("%s 当前有活动会话或后台任务正在运行，请等待空闲后再修改 CLI 路径", backend),
@@ -248,13 +243,14 @@ func (a *App) handleRuntimeRequirementsBackendUpdate(w http.ResponseWriter, r *h
 	}
 	a.mu.Lock()
 	var idleTargets []managedHeadlessStopTarget
-	if len(a.backendUpgradeBusyReasonsLocked(backend, "")) == 0 {
+	if len(a.backendBusyReasonsLocked(backend)) == 0 {
 		idleTargets = a.collectManagedHeadlessForBackendLocked(backend)
 	}
 	a.mu.Unlock()
 	a.stopManagedHeadlessTargets(idleTargets, nil)
 
 	a.refreshRuntimeEnvironmentState()
+	a.refreshExpectedBackendFingerprints(backend)
 	payload, err := a.buildRuntimeRequirementsResponseWithOptions(true)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, apiError{
@@ -316,7 +312,12 @@ func (a *App) buildRuntimeRequirementsResponseWithOptions(includeBackendVersions
 	if err != nil {
 		return runtimeRequirementsResponse{}, err
 	}
-	return buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, a.effectiveHeadlessBaseEnv(), includeBackendVersions)
+	resp, err := buildRuntimeRequirementsResponseForLoaded(loaded, currentBinary, a.effectiveHeadlessBaseEnv(), includeBackendVersions)
+	if err != nil {
+		return runtimeRequirementsResponse{}, err
+	}
+	a.enrichBackendRuntimeInfosWithDrift(resp.Backends)
+	return resp, nil
 }
 
 func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, currentBinary string, baseEnv []string, includeBackendVersions bool) (runtimeRequirementsResponse, error) {
@@ -618,6 +619,7 @@ func buildBackendRuntimeInfos(baseEnv []string, specs []backendRuntimeProbeSpec,
 			Source:              string(spec.Resolved.Source),
 			Warning:             strings.TrimSpace(spec.Resolved.FallbackWarning),
 			Error:               errorDetail(spec.ResolveErr),
+			UpdateHint:          backendUpdateHint(spec.Backend),
 		}
 		if info.RealPath == "" && info.ResolvedPath != "" {
 			info.RealPath = canonicalSymlinkOrClean(info.ResolvedPath)

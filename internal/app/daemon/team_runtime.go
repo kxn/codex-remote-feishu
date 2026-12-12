@@ -92,13 +92,6 @@ func (r *TeamCarrierRuntime) effectiveRelayURL() string {
 	return ""
 }
 
-func (r *TeamCarrierRuntime) IsBackendUpgradeActive(backend agentproto.Backend) bool {
-	if r == nil || r.app == nil {
-		return false
-	}
-	return r.app.isBackendUpgradeActive(backend)
-}
-
 func (r *TeamCarrierRuntime) OwnsInstance(instanceID string) bool {
 	return strings.HasPrefix(strings.TrimSpace(instanceID), "team-")
 }
@@ -125,9 +118,6 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	if team.NormalizeNodeID(req.NodeID) != team.LocalNodeID {
 		return r.launchRemoteSlot(ctx, req, backend, sink)
 	}
-	if r.app.isBackendUpgradeActive(backend) {
-		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
-	}
 
 	if warmPID, reused := r.tryAcquireWarmSlot(req, backend, sink); reused {
 		return warmPID, nil
@@ -144,6 +134,7 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		backend:            backend,
 		modelProfile:       req.ModelProfile,
 		profileFingerprint: teamProfileFingerprint(r.app, backend, req.ModelProfile),
+		binaryFingerprint:  r.app.currentBackendExpectedFingerprint(backend),
 		worktreePath:       req.WorktreePath,
 		worktreeInfo:       statOptionalDir(req.WorktreePath),
 		sessionID:          strings.TrimSpace(req.SessionID),
@@ -275,11 +266,6 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 		env = preparedEnv
 	}
 
-	if r.app.isBackendUpgradeActive(backend) {
-		cleanupSlot()
-		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
-	}
-
 	pid, err := r.app.startHeadless(relayruntime.HeadlessLaunchOptions{
 		BinaryPath: cfg.BinaryPath,
 		ConfigPath: cfg.ConfigPath,
@@ -293,13 +279,6 @@ func (r *TeamCarrierRuntime) LaunchWithSink(ctx context.Context, req team.Carrie
 	if err != nil {
 		cleanupSlot()
 		return 0, err
-	}
-	if r.app.isBackendUpgradeActive(backend) {
-		cleanupSlot()
-		if pid > 0 && r.app.stopProcess != nil {
-			_ = r.app.stopProcess(pid, cfg.KillGrace)
-		}
-		return 0, fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, backend)
 	}
 
 	r.mu.Lock()
@@ -514,6 +493,9 @@ func (r *TeamCarrierRuntime) OnCarrierHello(_ context.Context, meta relayws.Conn
 	if slot != nil {
 		slot.connID = meta.ConnectionID
 		slot.relayBacked = relayBacked
+		if fp := strings.TrimSpace(hello.Instance.BackendBinaryFingerprint); fp != "" {
+			slot.binaryFingerprint = fp
+		}
 		slot.helloOnce.Do(func() { close(slot.helloCh) })
 	}
 	r.mu.Unlock()
@@ -717,7 +699,7 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	}
 	delete(r.slots, slot.instanceID)
 	ttl := r.warmTTLForBackendLocked(slot.backend)
-	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0 && (r.app == nil || !r.app.isBackendUpgradeActive(slot.backend))
+	canWarm := status == team.RunDone && !slot.stopping && (slot.tokenFilePath != "" || slot.isDirectChat) && savedConnID != 0 && ttl > 0
 	if !canWarm {
 		delete(r.carrierSlots, carrierID)
 	}
@@ -734,7 +716,6 @@ func (r *TeamCarrierRuntime) finishSlotFromEvent(ctx context.Context, connID uin
 	if canWarm {
 		r.mu.Lock()
 		stillEligible := !slot.stopping && !slot.idle &&
-			(r.app == nil || !r.app.isBackendUpgradeActive(slot.backend)) &&
 			(!slot.relayBacked || r.app == nil || r.app.hasCarrierConnection(carrierID, savedConnID))
 		if stillEligible {
 			evicted = r.parkSlotLocked(slot, ttl)

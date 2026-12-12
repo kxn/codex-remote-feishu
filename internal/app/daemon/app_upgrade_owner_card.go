@@ -286,9 +286,6 @@ func (a *App) openUpgradeLatestOwnerConfirmLocked(command control.DaemonCommand,
 }
 
 func (a *App) handleUpgradeOwnerFlowCommandLocked(command control.DaemonCommand) []eventcontract.Event {
-	if isCodexUpgradeOwnerFlowID(command.PickerID) {
-		return a.handleCodexUpgradeOwnerFlowCommandLocked(command)
-	}
 	switch strings.TrimSpace(command.OptionID) {
 	case upgradeOwnerActionCheck:
 		return a.startUpgradeOwnerCheckLocked(command)
@@ -310,9 +307,6 @@ func (a *App) startUpgradeOwnerCheckLocked(command control.DaemonCommand) []even
 	if strings.TrimSpace(flow.MessageID) == "" {
 		a.clearUpgradeOwnerFlowLocked()
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_owner_expired", "升级卡片状态未就绪，请重新发送 `/upgrade latest`。")}
-	}
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
 	}
 	if a.upgradeRuntime.StartInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_busy", "当前升级准备已经开始，服务会短暂重启，请稍后查看结果。")}
@@ -348,9 +342,6 @@ func (a *App) confirmUpgradeOwnerFlowLocked(command control.DaemonCommand) []eve
 	flow, blocked := a.requireUpgradeOwnerFlowLocked(command.SurfaceSessionID, command.PickerID, a.service.SurfaceActorUserID(command.SurfaceSessionID))
 	if blocked != nil {
 		return blocked
-	}
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
 	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前正在检查更新，请稍后再确认升级。")}

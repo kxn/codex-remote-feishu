@@ -193,9 +193,6 @@ func (a *App) setTrackEvents(surfaceID string, stateValue install.InstallState, 
 		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_unsupported", unsupportedTrackMessage(nextTrack))}
 	}
 	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(surfaceID)
-	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(surfaceID, "upgrade_track_busy", "当前正在检查升级，暂时不能切换 track。")}
 	}

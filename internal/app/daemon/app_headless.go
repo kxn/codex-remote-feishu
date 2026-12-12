@@ -127,18 +127,6 @@ func (a *App) startManagedHeadlessLocked(command control.DaemonCommand) []eventc
 		}
 		return a.handleManagedHeadlessLaunchFailure(command, errInfo, now)
 	}
-	if a.isBackendUpgradeActiveLocked(backend) {
-		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfo{
-			Code:             "backend_upgrade_in_progress",
-			Layer:            "daemon",
-			Stage:            "headless_start",
-			Operation:        "start_headless",
-			Message:          fmt.Sprintf("正在升级 %s，暂时不能启动新的托管实例，请稍后重试。", backend),
-			SurfaceSessionID: command.SurfaceSessionID,
-			ThreadID:         command.ThreadID,
-			Retryable:        true,
-		}, now)
-	}
 	if backend == agentproto.BackendCodex && a.profileCatalogMigrationErr != nil {
 		return a.handleManagedHeadlessLaunchFailure(command, agentproto.ErrorInfoFromError(a.profileCatalogMigrationErr, agentproto.ErrorInfo{
 			Code:             "profile_catalog_degraded",

@@ -361,7 +361,11 @@ func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt Surface
 		resolution := s.resolveWorkspaceContract(surface, workspaceKey, targetBackend)
 		switch resolution.Mode {
 		case contractResolutionAttachVisible, contractResolutionReuseManaged:
-			options := attachWorkspaceOptions{ResumeNotice: !prepareNewThread, PrepareNewThread: prepareNewThread}
+			options := attachWorkspaceOptions{
+				ResumeNotice:     !prepareNewThread && threadID != "",
+				PrepareNewThread: prepareNewThread,
+				SilentSuccess:    threadID == "",
+			}
 			return s.attachWorkspaceWithOptions(surface, workspaceKey, options), SurfaceResumeResult{Status: SurfaceResumeStatusWorkspaceAttached}
 		case contractResolutionRestartManaged, contractResolutionCreateHeadless:
 			if !allowMissingTargetFailure {
@@ -376,8 +380,9 @@ func (s *Service) TryAutoResumeHeadlessSurface(surfaceID string, attempt Surface
 				}
 			}
 			events := s.executeResolvedWorkspaceContinuation(surface, continuation, resolution, attachWorkspaceOptions{
-				ResumeNotice:     !prepareNewThread,
+				ResumeNotice:     !prepareNewThread && threadID != "",
 				PrepareNewThread: workspacePrepareNewThread,
+				SilentSuccess:    threadID == "",
 			})
 			if surface.PendingHeadless == nil {
 				if attempt.ReserveRoomSlot {

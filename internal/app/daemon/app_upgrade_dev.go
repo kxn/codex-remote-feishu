@@ -30,9 +30,6 @@ func (a *App) defaultDevManifestLookup(ctx context.Context) (install.DevManifest
 
 func (a *App) handleUpgradeDevCommand(command control.DaemonCommand, stateValue install.InstallState) []eventcontract.Event {
 	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
-	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前已经有一个升级检查在进行中，请稍后再试。")}
 	}

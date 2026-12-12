@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kxn/codex-remote-feishu/internal/app/daemon/codexupgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -697,19 +696,7 @@ func TestAdminRuntimeRequirementsBackendUpdateValidationAndBusyGuards(t *testing
 		Threads:       map[string]*state.ThreadRecord{},
 	})
 
-	// 5. Active upgrade transaction on same backend rejects PUT with 409 backend_busy.
-	app.mu.Lock()
-	app.codexUpgradeRuntime.Active = &codexupgraderuntime.Transaction{ID: "up-1", Backend: agentproto.BackendCodex}
-	app.mu.Unlock()
-	upBusyRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, validCodex))
-	if upBusyRec.Code != http.StatusConflict || !strings.Contains(upBusyRec.Body.String(), "backend_busy") {
-		t.Fatalf("expected 409 backend_busy during upgrade, got %d body=%s", upBusyRec.Code, upBusyRec.Body.String())
-	}
-	app.mu.Lock()
-	app.codexUpgradeRuntime.Active = nil
-	app.mu.Unlock()
-
-	// 6. Surrounding quotes are trimmed before saving cleanly.
+	// 5. Surrounding quotes are trimmed before saving cleanly.
 	quoted := `"` + validCodex + `"`
 	quoteRec := performAdminRequest(t, app, http.MethodPut, "/api/admin/runtime-requirements/backends/codex", fmt.Sprintf(`{"binaryPath":%q}`, quoted))
 	if quoteRec.Code != http.StatusOK {

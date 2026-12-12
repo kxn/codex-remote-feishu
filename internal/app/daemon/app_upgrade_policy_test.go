@@ -27,7 +27,7 @@ func TestBuildUpgradeStatusCatalogHidesShippingOnlyOptions(t *testing.T) {
 	catalog := buildUpgradeRootPageView(install.InstallState{
 		CurrentTrack:   install.ReleaseTrackProduction,
 		CurrentVersion: "v1.0.0",
-	}, false, "", "", "")
+	}, "", "", "")
 	assertCatalogUsesPlainTextContracts(t, &catalog)
 	summary := catalogSummaryText(&catalog)
 	if got := len(catalog.Sections[0].Entries[0].Buttons); got != 2 {
@@ -101,7 +101,7 @@ func TestBuildUpgradeStatusCatalogExposesAlphaPolicyOptions(t *testing.T) {
 	catalog := buildUpgradeRootPageView(install.InstallState{
 		CurrentTrack:   install.ReleaseTrackAlpha,
 		CurrentVersion: "v1.0.0-alpha.1",
-	}, false, "", "", "")
+	}, "", "", "")
 	assertCatalogUsesPlainTextContracts(t, &catalog)
 	buttons := catalog.Sections[0].Entries[0].Buttons
 	if got := len(buttons); got != 3 {
@@ -142,7 +142,7 @@ func TestBuildUpgradeRootButtonsMirrorRuntimeDefinition(t *testing.T) {
 			if !ok {
 				t.Fatal("missing upgrade command definition")
 			}
-			got := buttonCommandTexts(buildUpgradeRootButtons(false))
+			got := buttonCommandTexts(buildUpgradeRootButtons())
 			want := directCommandOptionTexts(def, def.CanonicalSlash)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("upgrade root buttons = %#v, want %#v", got, want)

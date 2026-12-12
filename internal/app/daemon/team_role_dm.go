@@ -579,15 +579,6 @@ func (c *RoleDMController) drainQueue(roleID, sessionKey string) {
 		if err != nil {
 			continue
 		}
-		backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
-		if !ok {
-			backend = agentproto.BackendCodex
-		}
-		if team.NormalizeNodeID(role.NodeID) == team.LocalNodeID && c.app != nil && c.app.isBackendUpgradeActive(backend) {
-			c.requeueDeferredItem(qKey, item)
-			time.Sleep(500 * time.Millisecond)
-			continue
-		}
 		if requeue := c.executeTurn(role, sessionKey, item); requeue {
 			c.requeueDeferredItem(qKey, item)
 			time.Sleep(500 * time.Millisecond)
@@ -612,9 +603,6 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 		backend = agentproto.BackendCodex
 	}
 	isRemote := team.NormalizeNodeID(role.NodeID) != team.LocalNodeID
-	if !isRemote && c.app != nil && c.app.isBackendUpgradeActive(backend) {
-		return true
-	}
 	stateDir := c.resolveStateDir()
 	roleHome := ""
 	if !isRemote {

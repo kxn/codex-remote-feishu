@@ -63,6 +63,7 @@ func (a *App) launchCodexChildSession(ctx context.Context, rawLogger *debuglog.R
 	if err != nil {
 		return nil, err
 	}
+	a.recordResolvedBackendBinary(resolved)
 	log.Printf("wrapper: launching backend=codex binary=%s realpath=%s source=%s", resolved.Path, resolved.RealPath, resolved.Source)
 	return a.spawnBootstrappedChildSession(ctx, "child", resolved.Path, childArgs, childEnv, func(childStdin io.WriteCloser, childStdout io.Reader) (io.Reader, error) {
 		return a.bootstrapHeadlessCodex(childStdin, childStdout, rawLogger, reportProblem)

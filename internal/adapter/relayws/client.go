@@ -75,6 +75,25 @@ func NewClient(url string, hello agentproto.Hello, callbacks ClientCallbacks) *C
 	return newClientWithQueueSizes(url, hello, callbacks, defaultControlOutboxCapacity, defaultDataOutboxCapacity)
 }
 
+func (c *Client) SetHello(hello agentproto.Hello) {
+	if c == nil {
+		return
+	}
+	if hello.Protocol == "" {
+		hello.Protocol = agentproto.WireProtocol
+	}
+	c.mu.Lock()
+	c.hello = hello
+	c.mu.Unlock()
+}
+
+func (c *Client) currentHello() agentproto.Hello {
+	c.mu.RLock()
+	hello := c.hello
+	c.mu.RUnlock()
+	return hello
+}
+
 func newClientWithQueueSizes(url string, hello agentproto.Hello, callbacks ClientCallbacks, controlCapacity, dataCapacity int) *Client {
 	if hello.Protocol == "" {
 		hello.Protocol = agentproto.WireProtocol
@@ -170,7 +189,7 @@ func (c *Client) SendEvents(events []agentproto.Event) error {
 		envelope: agentproto.Envelope{
 			Type: agentproto.EnvelopeEventBatch,
 			EventBatch: &agentproto.EventBatch{
-				InstanceID: c.hello.Instance.InstanceID,
+				InstanceID: c.currentHello().Instance.InstanceID,
 				Events:     events,
 			},
 		},
@@ -179,7 +198,7 @@ func (c *Client) SendEvents(events []agentproto.Event) error {
 
 func (c *Client) SendCommandAck(ack agentproto.CommandAck) error {
 	if ack.InstanceID == "" {
-		ack.InstanceID = c.hello.Instance.InstanceID
+		ack.InstanceID = c.currentHello().Instance.InstanceID
 	}
 	return c.enqueue(&c.controlOutbox, c.controlMax, queuedEnvelope{
 		// Command ack is a transport control-plane reply for a command that was
@@ -255,9 +274,10 @@ func (c *Client) RunOnce(ctx context.Context) error {
 		c.mu.Unlock()
 	}()
 
+	hello := c.currentHello()
 	helloBytes, err := agentproto.MarshalEnvelope(agentproto.Envelope{
 		Type:  agentproto.EnvelopeHello,
-		Hello: &c.hello,
+		Hello: &hello,
 	})
 	if err != nil {
 		return err
@@ -265,7 +285,7 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	if err := conn.WriteMessage(websocket.TextMessage, helloBytes); err != nil {
 		return err
 	}
-	c.logRaw("out", helloBytes, agentproto.EnvelopeHello, c.hello.Instance.InstanceID, "")
+	c.logRaw("out", helloBytes, agentproto.EnvelopeHello, hello.Instance.InstanceID, "")
 
 	writeErr := make(chan error, 1)
 	welcomed := false
@@ -288,7 +308,7 @@ func (c *Client) RunOnce(ctx context.Context) error {
 				writeErr <- err
 				return
 			}
-			c.logRaw("out", payload, item.envelope.Type, envelopeInstanceID(item.envelope, c.hello.Instance.InstanceID), envelopeCommandID(item.envelope))
+			c.logRaw("out", payload, item.envelope.Type, envelopeInstanceID(item.envelope, hello.Instance.InstanceID), envelopeCommandID(item.envelope))
 			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 				if item.envelope.Type == agentproto.EnvelopeCommandAck {
 					// Command ack must remain pending until it is actually written.
@@ -321,11 +341,11 @@ func (c *Client) RunOnce(ctx context.Context) error {
 		}
 		envelope, err := agentproto.UnmarshalEnvelope(raw)
 		envelopeType := envelope.Type
-		instanceID := envelopeInstanceID(envelope, c.hello.Instance.InstanceID)
+		instanceID := envelopeInstanceID(envelope, hello.Instance.InstanceID)
 		commandID := envelopeCommandID(envelope)
 		if err != nil {
 			envelopeType = ""
-			instanceID = c.hello.Instance.InstanceID
+			instanceID = hello.Instance.InstanceID
 			commandID = ""
 		}
 		c.logRaw("in", raw, envelopeType, instanceID, commandID)

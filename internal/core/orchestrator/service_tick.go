@@ -111,8 +111,21 @@ func (s *Service) Tick(now time.Time) []eventcontract.Event {
 	}
 	for _, surface := range s.root.Surfaces {
 		pruneAsyncUserInputs(s.surfaceUIRuntimeState(surface), now)
-		if pending := surface.PendingHeadless; pending != nil && !pending.ExpiresAt.IsZero() && !now.Before(pending.ExpiresAt) {
-			events = append(events, s.expirePendingHeadless(surface, pending)...)
+		if pending := surface.PendingHeadless; pending != nil {
+			if !pending.ExpiresAt.IsZero() && !now.Before(pending.ExpiresAt) {
+				events = append(events, s.expirePendingHeadless(surface, pending)...)
+			} else if !pending.SlowNoticeSent &&
+				s.config.HeadlessLaunchSlowNoticeDelay > 0 &&
+				(s.config.HeadlessLaunchWait <= 0 || s.config.HeadlessLaunchSlowNoticeDelay < s.config.HeadlessLaunchWait) &&
+				!pending.RequestedAt.IsZero() &&
+				!now.Before(pending.RequestedAt.Add(s.config.HeadlessLaunchSlowNoticeDelay)) {
+				pending.SlowNoticeSent = true
+				events = append(events, eventcontract.Event{
+					Kind:             eventcontract.KindNotice,
+					SurfaceSessionID: surface.SurfaceSessionID,
+					Notice:           pendingHeadlessSlowNotice(pending),
+				})
+			}
 		}
 		if requestCaptureExpired(now, surface.ActiveRequestCapture) {
 			clearSurfaceRequestCapture(surface)

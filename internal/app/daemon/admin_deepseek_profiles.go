@@ -144,14 +144,7 @@ func (a *App) handleDeepSeekSettingsPut(w http.ResponseWriter, r *http.Request) 
 	changingRuntime := nextHome != prevHome || nextBinary != prevBinary
 	if changingRuntime {
 		a.adminConfigMu.Unlock()
-		if a.isBackendUpgradeActive(agentproto.BackendDeepSeek) {
-			writeAPIError(w, http.StatusConflict, apiError{
-				Code:    "backend_busy",
-				Message: "正在升级 deepseek，暂时不能修改 CLI 路径或 DSH 主目录",
-			})
-			return
-		}
-		if busyReasons := a.collectBackendUpgradeBusyReasons(agentproto.BackendDeepSeek); len(busyReasons) > 0 {
+		if busyReasons := a.collectBackendBusyReasons(agentproto.BackendDeepSeek); len(busyReasons) > 0 {
 			writeAPIError(w, http.StatusConflict, apiError{
 				Code:    "backend_busy",
 				Message: "deepseek 当前有活动会话或后台任务正在运行，请等待空闲后再修改 CLI 路径或 DSH 主目录",
@@ -217,7 +210,7 @@ func (a *App) evictIdleDeepSeekRuntimes() {
 	}
 	a.mu.Lock()
 	var idleTargets []managedHeadlessStopTarget
-	if len(a.backendUpgradeBusyReasonsLocked(agentproto.BackendDeepSeek, "")) == 0 {
+	if len(a.backendBusyReasonsLocked(agentproto.BackendDeepSeek)) == 0 {
 		idleTargets = a.collectManagedHeadlessForBackendLocked(agentproto.BackendDeepSeek)
 	}
 	a.mu.Unlock()

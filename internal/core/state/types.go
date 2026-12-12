@@ -268,6 +268,10 @@ type InstanceRecord struct {
 	DeepSeekProfileID            string
 	DeepSeekRuntimeAccessMode    string
 	Source                       string
+	BackendBinaryPath            string
+	BackendBinarySource          string
+	BackendBinaryFingerprint     string
+	BackendBinaryVersion         string
 	Capabilities                 agentproto.Capabilities
 	CapabilitiesDeclared         bool
 	Managed                      bool
@@ -695,6 +699,7 @@ type HeadlessLaunchRecord struct {
 	PID                          int
 	SourceInstanceID             string
 	AutoRestore                  bool
+	SlowNoticeSent               bool
 }
 
 type SelectionAnnouncementRecord struct {

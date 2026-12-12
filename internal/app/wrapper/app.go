@@ -25,6 +25,8 @@ type App struct {
 	runtime           backendRuntime
 	policyMu          sync.RWMutex
 	nativeCodexPolicy *agentproto.CodexResumePolicy
+	backendBinaryMu   sync.RWMutex
+	backendBinary     config.BinaryFingerprint
 }
 
 const (
@@ -346,6 +348,7 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 		return 1, err
 	}
 	defer native.Close(context.Background())
+	client.SetHello(a.relayHello())
 
 	go func() {
 		if err := runRelayClient(ctx, a.config.RelayServerURL, client, manager, func() bool { return connectedOnce }); err != nil && err != context.Canceled {
@@ -393,21 +396,46 @@ func (a *App) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 }
 
+func (a *App) recordResolvedBackendBinary(resolved config.ResolvedBackendBinary) {
+	if a == nil {
+		return
+	}
+	fp := config.ComputeBinaryFingerprint(resolved)
+	a.backendBinaryMu.Lock()
+	a.backendBinary = fp
+	a.backendBinaryMu.Unlock()
+}
+
+func (a *App) currentBackendBinary() config.BinaryFingerprint {
+	if a == nil {
+		return config.BinaryFingerprint{}
+	}
+	a.backendBinaryMu.RLock()
+	fp := a.backendBinary
+	a.backendBinaryMu.RUnlock()
+	return fp
+}
+
 func (a *App) relayHello() agentproto.Hello {
+	backendBinary := a.currentBackendBinary()
 	instance := agentproto.InstanceHello{
-		InstanceID:       a.config.InstanceID,
-		DisplayName:      a.config.DisplayName,
-		WorkspaceRoot:    a.config.WorkspaceRoot,
-		WorkspaceKey:     a.config.WorkspaceKey,
-		ShortName:        a.config.ShortName,
-		Backend:          a.runtime.Backend(),
-		Source:           a.config.Source,
-		Managed:          a.config.Managed,
-		Version:          a.config.Version,
-		Branch:           a.config.Branch,
-		BuildFingerprint: a.config.BuildFingerprint,
-		BinaryPath:       a.config.BinaryPath,
-		PID:              os.Getpid(),
+		InstanceID:               a.config.InstanceID,
+		DisplayName:              a.config.DisplayName,
+		WorkspaceRoot:            a.config.WorkspaceRoot,
+		WorkspaceKey:             a.config.WorkspaceKey,
+		ShortName:                a.config.ShortName,
+		Backend:                  a.runtime.Backend(),
+		Source:                   a.config.Source,
+		Managed:                  a.config.Managed,
+		Version:                  a.config.Version,
+		Branch:                   a.config.Branch,
+		BuildFingerprint:         a.config.BuildFingerprint,
+		BinaryPath:               a.config.BinaryPath,
+		BackendBinaryPath:        xutil.FirstNonEmpty(backendBinary.RealPath, backendBinary.ResolvedPath),
+		BackendBinarySource:      string(backendBinary.Source),
+		BackendBinaryFingerprint: backendBinary.Key(),
+		BackendBinaryVersion:     backendBinary.Version,
+		PID:                      os.Getpid(),
 	}
 	switch instance.Backend {
 	case agentproto.BackendClaude:

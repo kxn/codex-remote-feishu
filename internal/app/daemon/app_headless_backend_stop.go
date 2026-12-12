@@ -25,26 +25,6 @@ func normalizeDaemonBackend(raw agentproto.Backend) agentproto.Backend {
 	return agentproto.BackendCodex
 }
 
-func (a *App) isBackendUpgradeActive(backend agentproto.Backend) bool {
-	if a == nil {
-		return false
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.isBackendUpgradeActiveLocked(backend)
-}
-
-func (a *App) isBackendUpgradeActiveLocked(backend agentproto.Backend) bool {
-	if a == nil || a.codexUpgradeRuntime.Active == nil {
-		return false
-	}
-	activeBackend := a.codexUpgradeRuntime.Active.Backend
-	if activeBackend == "" {
-		activeBackend = agentproto.BackendCodex
-	}
-	return activeBackend == normalizeDaemonBackend(backend)
-}
-
 func (a *App) allManagedDaemonPIDs() []int {
 	if a == nil {
 		return nil

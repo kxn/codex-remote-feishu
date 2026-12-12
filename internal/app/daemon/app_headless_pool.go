@@ -41,6 +41,18 @@ func (a *App) syncManagedHeadlessLocked(now time.Time) {
 			if strings.TrimSpace(inst.WorkspaceRoot) != "" {
 				managed.WorkspaceRoot = inst.WorkspaceRoot
 			}
+			if strings.TrimSpace(inst.BackendBinaryPath) != "" {
+				managed.BackendBinaryPath = inst.BackendBinaryPath
+			}
+			if strings.TrimSpace(inst.BackendBinarySource) != "" {
+				managed.BackendBinarySource = inst.BackendBinarySource
+			}
+			if strings.TrimSpace(inst.BackendBinaryFingerprint) != "" {
+				managed.BackendBinaryFingerprint = inst.BackendBinaryFingerprint
+			}
+			if strings.TrimSpace(inst.BackendBinaryVersion) != "" {
+				managed.BackendBinaryVersion = inst.BackendBinaryVersion
+			}
 		}
 		switch {
 		case strings.TrimSpace(managed.Status) == headlessruntime.StatusStopping:
@@ -172,9 +184,6 @@ func (a *App) ensureMinIdleManagedHeadlessLocked(now time.Time) {
 	if a.headlessRuntime.MinIdle <= 0 || strings.TrimSpace(a.headlessRuntime.BinaryPath) == "" {
 		return
 	}
-	if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
-		return
-	}
 	launches := a.reserveMinIdleManagedHeadlessLocked(now)
 	for _, launch := range launches {
 		if err := a.startReservedPoolManagedHeadlessLocked(launch); err != nil {
@@ -246,10 +255,6 @@ func (a *App) reservePoolManagedHeadlessLaunchLocked(now time.Time, seq int) hea
 }
 
 func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.PrewarmLaunch) error {
-	if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
-		delete(a.managedHeadlessRuntime.Processes, launch.InstanceID)
-		return fmt.Errorf("backend %s upgrade is in progress", agentproto.BackendCodex)
-	}
 	killGrace := a.headlessRuntime.KillGrace
 	a.mu.Unlock()
 	if a.dynamicShellEnvEnabled() {
@@ -264,7 +269,7 @@ func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.Prew
 		return err
 	}
 	managed := a.managedHeadlessRuntime.Processes[launch.InstanceID]
-	if managed == nil || a.shuttingDown || a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
+	if managed == nil || a.shuttingDown {
 		delete(a.managedHeadlessRuntime.Processes, launch.InstanceID)
 		a.mu.Unlock()
 		stopErr := a.stopProcess(pid, killGrace)
@@ -274,9 +279,6 @@ func (a *App) startReservedPoolManagedHeadlessLocked(launch headlessruntime.Prew
 		}
 		if a.shuttingDown {
 			return fmt.Errorf("daemon is shutting down during prewarm launch")
-		}
-		if a.isBackendUpgradeActiveLocked(agentproto.BackendCodex) {
-			return fmt.Errorf("backend %s upgrade started during prewarm launch", agentproto.BackendCodex)
 		}
 		return fmt.Errorf("prewarm reservation missing after launch: %s", launch.InstanceID)
 	}

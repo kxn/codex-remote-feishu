@@ -1,8 +1,8 @@
 # 新 Backend 接入评估 Playbook
 
 > Type: `general`
-> Updated: `2026-12-08`
-> Summary: 同步 Codex Profile-only 代码载体：评估清单不再引用已移除的 Provider API/文件。
+> Updated: `2026-12-12`
+> Summary: 将已移除的第三方 CLI 在线升级载体（`app/codexupgrade`）替换为二进制指纹漂移与空闲轮换评估项（`config/binary_fingerprint*.go`、`app_backend_drift.go`）。
 
 ## 1. 文档定位
 
@@ -675,7 +675,7 @@ backend 接入容易把 secret、代理、路径、权限做错。
 | MCP publication / OAuth | `app_child_mcp.go`、`translator_mcp_oauth*`、`service_mcp*` | MCP config 注入和 OAuth 是否同协议可复用 | injection、bearer redaction、oauth URL/completion |
 | Feishu command/menu branding | `feishu_command_*`、`service_feishu_command_view*`、`service_command_support*` | backend-specific command 是否隐藏、改文案、改 catalog backend | menu visibility、catalog backend、unsupported reject |
 | admin/config APIs | `admin_codex_profiles*`、`admin_claude_profiles*` | profile CRUD、context preference、redaction、ETag 是否需要新 API | CRUD/redaction/ETag/migration |
-| upgrade lifecycle | `app/codexupgrade/*`、`app_codex_upgrade*` | backend binary 是否纳入 self-upgrade 或明确不支持 | upgrade entry hidden/visible、unsupported status |
+| binary drift / idle rotation | `internal/config/binary_fingerprint*.go`、`app_backend_drift.go` | 是否已提供路径解析/指纹生成与 60s 空闲实例静默轮换、`/api/admin/runtime-requirements/reload` | drift detect、idle recycle、busy defer |
 | media/final output | `service_image_output*`、`app_final_card*` | image/file/final block 依赖哪些 typed fields | image lifecycle、final card、file summary |
 
 审计结论必须进入候选报告，不能只作为开发者脑内 checklist。每个特化面要给出 `supported`、`best_effort`、`unsupported`、`deferred` 或 `不适用`，并写明证据和测试位置。
@@ -1138,6 +1138,6 @@ production candidate 的 required 能力必须同时有 local black-box 或等�
 - `config/codex_profiles.go`、`config/claude_profiles.go`、`config/claude_runtime_settings.go`：profile 字段、runtime settings、context preference 是否有新 backend 对应。
 - `adapter/codex/*`、`adapter/claude/*`：raw-to-canonical fixture 是否覆盖所有 canonical event 和命令。
 - `claudesessionstore/*`、`claudestate/*`、`codexstate/*`：local session/history/catalog/turn patch 是否需要新 backend 实现或显式 unsupported。
-- `app/codexprofile/*probe*.go`、`app/codexupgrade/*`：probe、capability gate、upgrade lifecycle 是否适用。
+- `app/codexprofile/*probe*.go`、`config/binary_fingerprint*.go`、`app_backend_drift.go`：probe、capability gate、二进制指纹与空闲漂移轮换是否已接入。
 
 如果报告里没有覆盖某个载体，必须说明“不适用”的理由。没有理由就是漏项。

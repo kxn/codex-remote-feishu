@@ -90,9 +90,6 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 	if sessionID == "" || question == "" {
 		return "", errSideAskSkipped
 	}
-	if e.app != nil && e.app.isBackendUpgradeActive(agentproto.BackendClaude) {
-		return "", fmt.Errorf("%w: claude upgrade in progress", errSideAskSkipped)
-	}
 	if e.coord != nil && e.coord.Guards() != nil {
 		if pct := e.coord.Guards().ContextUtilization(req.Project.ID, req.Role.ID); pct >= maxSideAskContextPct {
 			return "", fmt.Errorf("%w: context utilization %d%% >= %d%%", errSideAskSkipped, pct, maxSideAskContextPct)
@@ -120,9 +117,6 @@ func (e *ClaudeForkSideAskExecutor) RunReadOnlySideAsk(ctx context.Context, req 
 		delete(e.running, roleKey)
 		e.mu.Unlock()
 	}()
-	if e.app != nil && e.app.isBackendUpgradeActive(agentproto.BackendClaude) {
-		return "", fmt.Errorf("%w: claude upgrade in progress", errSideAskSkipped)
-	}
 
 	env, err := e.buildForkEnv(req.Role.ModelProfile)
 	if err != nil {

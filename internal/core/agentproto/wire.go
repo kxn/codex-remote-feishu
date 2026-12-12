@@ -66,6 +66,10 @@ type InstanceHello struct {
 	Branch                       string  `json:"branch,omitempty"`
 	BuildFingerprint             string  `json:"buildFingerprint,omitempty"`
 	BinaryPath                   string  `json:"binaryPath,omitempty"`
+	BackendBinaryPath            string  `json:"backendBinaryPath,omitempty"`
+	BackendBinarySource          string  `json:"backendBinarySource,omitempty"`
+	BackendBinaryFingerprint     string  `json:"backendBinaryFingerprint,omitempty"`
+	BackendBinaryVersion         string  `json:"backendBinaryVersion,omitempty"`
 	PID                          int     `json:"pid,omitempty"`
 }
 

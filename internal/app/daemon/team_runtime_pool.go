@@ -114,6 +114,10 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		wantPromptMode = r.app.effectiveAntigravityPromptInjectionMode(r.app.effectiveHeadlessBaseEnv())
 	}
 	wantFingerprint := teamProfileFingerprint(r.app, backend, req.ModelProfile)
+	wantBinaryFingerprint := ""
+	if r.app != nil {
+		wantBinaryFingerprint = r.app.currentBackendExpectedFingerprint(backend)
+	}
 
 	r.mu.Lock()
 	if r.idleSlots == nil {
@@ -140,6 +144,7 @@ func (r *TeamCarrierRuntime) tryAcquireWarmSlot(req team.CarrierLaunchRequest, b
 		slot.backend == backend &&
 		state.NormalizeBackendProfileID(backend, slot.modelProfile) == state.NormalizeBackendProfileID(backend, req.ModelProfile) &&
 		slot.profileFingerprint == wantFingerprint &&
+		(wantBinaryFingerprint == "" || slot.binaryFingerprint == "" || slot.binaryFingerprint == wantBinaryFingerprint) &&
 		sameWorktreeDir(slot.worktreePath, slot.worktreeInfo, req.WorktreePath) &&
 		slot.standingPrompt == req.StandingPrompt &&
 		(backend != agentproto.BackendAntigravity || slot.promptInjectionMode == wantPromptMode) &&

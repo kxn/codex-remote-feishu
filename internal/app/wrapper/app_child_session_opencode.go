@@ -129,6 +129,7 @@ func (a *App) resolveACPBinary(
 	if resolved.FallbackWarning != "" {
 		log.Printf("wrapper: %s", resolved.FallbackWarning)
 	}
+	a.recordResolvedBackendBinary(resolved)
 	log.Printf("wrapper: launching backend=%s binary=%s realpath=%s source=%s", label, resolved.Path, resolved.RealPath, resolved.Source)
 	return resolved.Path, nil
 }

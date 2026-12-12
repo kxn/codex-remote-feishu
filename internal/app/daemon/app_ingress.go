@@ -288,9 +288,6 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action) *fe
 		}})
 		return nil
 	}
-	if a.maybeHandleStandaloneCodexUpgradeActionLocked(ctx, action) {
-		return nil
-	}
 	if a.upgradeOwnerFlowBlocksInputLocked() && !upgradeOwnerFlowAllowsAction(action) {
 		a.ensureSurfaceRouteForNotice(action)
 		a.handleUIEventsLocked(ctx, upgradeOwnerFlowBlockedEvents(action.SurfaceSessionID))
@@ -601,6 +598,10 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		inst.DeepSeekRuntimeAccessMode = ""
 	}
 	inst.Source = xutil.FirstNonEmpty(strings.TrimSpace(hello.Instance.Source), string(state.InstanceSourceVSCode))
+	inst.BackendBinaryPath = strings.TrimSpace(hello.Instance.BackendBinaryPath)
+	inst.BackendBinarySource = strings.TrimSpace(hello.Instance.BackendBinarySource)
+	inst.BackendBinaryFingerprint = strings.TrimSpace(hello.Instance.BackendBinaryFingerprint)
+	inst.BackendBinaryVersion = strings.TrimSpace(hello.Instance.BackendBinaryVersion)
 	inst.Capabilities = capabilities
 	inst.CapabilitiesDeclared = hello.CapabilitiesDeclared
 	inst.Managed = hello.Instance.Managed
@@ -620,6 +621,7 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		inst.PID,
 	)
 	connectEvents := a.service.ApplyInstanceConnected(inst.InstanceID)
+	a.clearAttachedSurfaceResumeBackoffForInstanceLocked(inst.InstanceID)
 	connectEvents = a.gateUngatedManagedHeadlessResumeOutcomeEventsLocked(connectEvents, now)
 	a.handleUIEventsLocked(ctx, connectEvents)
 
@@ -898,10 +900,9 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 		})
 		return
 	}
-	suppressUpgradeOfflineNotice := (managed != nil && managed.Status == headlessruntime.StatusStopping) ||
-		(inst.Managed && a.isBackendUpgradeActiveLocked(inst.Backend))
+	suppressPlannedOfflineNotice := managed != nil && managed.Status == headlessruntime.StatusStopping
 	uiEvents := a.service.ApplyInstanceDisconnectedWithOptions(instanceID, orchestrator.InstanceDisconnectOptions{
-		SuppressOfflineNotice: suppressUpgradeOfflineNotice,
+		SuppressOfflineNotice: suppressPlannedOfflineNotice,
 	})
 	a.failChildRestartWaitersForInstanceLocked(instanceID, agentproto.ErrorInfo{
 		Layer:     "daemon",
@@ -921,7 +922,7 @@ func (a *App) onDisconnect(ctx context.Context, instanceID string) {
 	)
 	a.handleUIEventsLocked(ctx, uiEvents)
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
-		RunHeadlessRecovery:              !suppressUpgradeOfflineNotice,
+		RunHeadlessRecovery:              !suppressPlannedOfflineNotice,
 		HandleEvents:                     true,
 		SyncAllSurfaceResumeState:        true,
 		SyncWorkspaceSurfaceContextFiles: true,
@@ -957,6 +958,7 @@ func (a *App) onTick(ctx context.Context, now time.Time) {
 	})
 	a.maybeStartFeishuFactsRefreshLocked(now)
 	a.maybeShutdownExternalAccessIdleLocked(now)
+	a.maybeScheduleBackendDriftCheckLocked(now)
 	a.persistGoalInterlockStateLocked(now)
 	if now.Unix()%2 == 0 {
 		a.handleUIEventsLocked(ctx, a.service.ReconcileGoalInterlocks())

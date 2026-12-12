@@ -10,7 +10,6 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/app/daemon/profilecontextstate"
 	"github.com/kxn/codex-remote-feishu/internal/config"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
-	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
@@ -728,47 +727,7 @@ func (a *App) evictIdleRuntimesForProfiles(affected map[agentproto.Backend]map[s
 }
 
 func (a *App) collectIdleProviderTargetsLocked(affected map[agentproto.Backend]map[string]bool) []managedHeadlessStopTarget {
-	busyInstances := map[string]bool{}
-	for _, inst := range a.service.Instances() {
-		if inst != nil && strings.TrimSpace(inst.ActiveTurnID) != "" {
-			busyInstances[inst.InstanceID] = true
-		}
-	}
-	for _, pending := range a.service.PendingRemoteTurns() {
-		if id := strings.TrimSpace(pending.InstanceID); id != "" {
-			busyInstances[id] = true
-		}
-	}
-	for _, lease := range a.service.GoalInterlockLeases() {
-		if lease.Phase != orchestrator.GoalInterlockNone {
-			if id := strings.TrimSpace(lease.InstanceID); id != "" {
-				busyInstances[id] = true
-			}
-		}
-	}
-	for _, readReq := range a.pendingThreadHistoryReads {
-		if id := strings.TrimSpace(readReq.InstanceID); id != "" {
-			busyInstances[id] = true
-		}
-	}
-	for _, oauthReq := range a.pendingMCPOAuthLogins {
-		if id := strings.TrimSpace(oauthReq.InstanceID); id != "" {
-			busyInstances[id] = true
-		}
-	}
-	for _, surface := range a.service.Surfaces() {
-		if surface == nil || backendUpgradeSurfaceBusyReason(a.service, surface) == "" {
-			continue
-		}
-		if id := strings.TrimSpace(surface.AttachedInstanceID); id != "" {
-			busyInstances[id] = true
-		}
-		if surface.PendingHeadless != nil {
-			if id := strings.TrimSpace(surface.PendingHeadless.InstanceID); id != "" {
-				busyInstances[id] = true
-			}
-		}
-	}
+	busyInstances := a.collectBusyInstanceIDsLocked()
 
 	var targets []managedHeadlessStopTarget
 	for _, inst := range a.service.Instances() {

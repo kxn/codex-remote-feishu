@@ -243,15 +243,6 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 			Title:     title,
 			Preview:   preview,
 		}
-		events = append(events, eventcontract.Event{
-			Kind:             eventcontract.KindNotice,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			Notice: &control.Notice{
-				Code:  "headless_restore_attached",
-				Title: "会话已恢复",
-				Text:  fmt.Sprintf("重连成功，已恢复到之前会话：%s", title),
-			},
-		})
 	} else if mode == attachSurfaceToKnownThreadSurfaceResume {
 		s.clearThreadReplay(inst, view.ThreadID)
 		surface.LastSelection = &state.SelectionAnnouncementRecord{
@@ -260,15 +251,6 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 			Title:     title,
 			Preview:   preview,
 		}
-		events = append(events, eventcontract.Event{
-			Kind:             eventcontract.KindNotice,
-			SurfaceSessionID: surface.SurfaceSessionID,
-			Notice: &control.Notice{
-				Code:  "surface_resume_attached",
-				Title: "会话已恢复",
-				Text:  fmt.Sprintf("已恢复到之前会话：%s", title),
-			},
-		})
 	} else {
 		attachLead := s.attachedLeadText(surface, inst)
 		events = append(events, eventcontract.Event{

@@ -68,17 +68,12 @@ func (p CapabilityPolicy) AllowsReleaseTrack(track ReleaseTrack) bool {
 type CommandMode string
 
 const (
-	CommandShowStatus  CommandMode = "status"
-	CommandShowTrack   CommandMode = "track_show"
-	CommandSetTrack    CommandMode = "track_set"
-	CommandLatest      CommandMode = "latest"
-	CommandCodex       CommandMode = "codex"
-	CommandClaude      CommandMode = "claude"
-	CommandOpenCode    CommandMode = "opencode"
-	CommandAntigravity CommandMode = "antigravity"
-	CommandDeepSeek    CommandMode = "deepseek"
-	CommandDev         CommandMode = "dev"
-	CommandLocal       CommandMode = "local"
+	CommandShowStatus CommandMode = "status"
+	CommandShowTrack  CommandMode = "track_show"
+	CommandSetTrack   CommandMode = "track_set"
+	CommandLatest     CommandMode = "latest"
+	CommandDev        CommandMode = "dev"
+	CommandLocal      CommandMode = "local"
 )
 
 type ParsedCommand struct {
@@ -136,16 +131,6 @@ func ParseCommandText(text string) (ParsedCommand, error) {
 			return ParsedCommand{Mode: CommandShowTrack}, nil
 		case "latest":
 			return ParsedCommand{Mode: CommandLatest}, nil
-		case "codex":
-			return ParsedCommand{Mode: CommandCodex}, nil
-		case "claude":
-			return ParsedCommand{Mode: CommandClaude}, nil
-		case "opencode":
-			return ParsedCommand{Mode: CommandOpenCode}, nil
-		case "agy", "antigravity":
-			return ParsedCommand{Mode: CommandAntigravity}, nil
-		case "dsh", "deepseek":
-			return ParsedCommand{Mode: CommandDeepSeek}, nil
 		case "dev":
 			return ParsedCommand{Mode: CommandDev}, nil
 		case "local":
@@ -171,7 +156,7 @@ func PresentationForParsed(parsed ParsedCommand) (Presentation, bool) {
 	switch parsed.Mode {
 	case CommandShowStatus, CommandShowTrack:
 		return PresentationPage, true
-	case CommandSetTrack, CommandLatest, CommandCodex, CommandClaude, CommandOpenCode, CommandAntigravity, CommandDeepSeek, CommandDev, CommandLocal:
+	case CommandSetTrack, CommandLatest, CommandDev, CommandLocal:
 		return PresentationExecute, true
 	default:
 		return "", false
@@ -194,7 +179,7 @@ func RunsImmediately(text string) bool {
 func NormalizeMenuArgument(value string) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(value))
 	switch mode {
-	case "latest", "local", "dev", "track", "codex", "claude", "opencode", "agy", "antigravity", "dsh", "deepseek":
+	case "latest", "local", "dev", "track":
 		return mode, true
 	}
 	for _, prefix := range []string{"track_", "track-", "track "} {
@@ -228,8 +213,8 @@ type Definition struct {
 
 func BuildDefinition(policy CapabilityPolicy) Definition {
 	policy = NormalizeCapabilityPolicy(policy)
-	formHints := []string{"track", "latest", "codex", "claude", "opencode", "agy", "dsh"}
-	examples := []string{"/upgrade", "/upgrade latest", "/upgrade codex", "/upgrade claude", "/upgrade opencode", "/upgrade agy", "/upgrade dsh"}
+	formHints := []string{"track", "latest"}
+	examples := []string{"/upgrade", "/upgrade latest"}
 	options := []Option{
 		{
 			CommandText: "/upgrade track",
@@ -252,7 +237,7 @@ func BuildDefinition(policy CapabilityPolicy) Definition {
 	for _, track := range policy.AllowedReleaseTracks {
 		options = append(options, trackOption(track))
 	}
-	description := "查看升级状态、查看或切换当前 release track；`/upgrade latest` 检查或继续 release 升级；`/upgrade [codex|claude|opencode|agy|dsh]` 升级本机后台 CLI。"
+	description := "查看升级状态、查看或切换当前 release track；`/upgrade latest` 检查或继续 release 升级。"
 	if policy.AllowDevUpgrade {
 		formHints = append(formHints, "dev")
 		examples = append(examples, "/upgrade dev")
@@ -288,7 +273,7 @@ func BuildDefinition(policy CapabilityPolicy) Definition {
 
 func UsageSummary(policy CapabilityPolicy) string {
 	policy = NormalizeCapabilityPolicy(policy)
-	parts := []string{"`track`", "`latest`", "`codex`", "`claude`", "`opencode`", "`agy`", "`dsh`"}
+	parts := []string{"`track`", "`latest`"}
 	if policy.AllowDevUpgrade {
 		parts = append(parts, "`dev`")
 	}
@@ -304,7 +289,7 @@ func UsageSyntax(policy CapabilityPolicy) string {
 	if len(policy.AllowedReleaseTracks) > 0 {
 		segments = append(segments, fmt.Sprintf("`/upgrade track [%s]`", strings.Join(trackStrings(policy.AllowedReleaseTracks), "|")))
 	}
-	segments = append(segments, "`/upgrade latest`", "`/upgrade [codex|claude|opencode|agy|dsh]`")
+	segments = append(segments, "`/upgrade latest`")
 	if policy.AllowDevUpgrade {
 		segments = append(segments, "`/upgrade dev`")
 	}

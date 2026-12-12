@@ -20,6 +20,7 @@ type teamCarrierSlot struct {
 	backend                  agentproto.Backend
 	modelProfile             string
 	profileFingerprint       string
+	binaryFingerprint        string
 	worktreePath             string
 	worktreeBranch           string
 	worktreeInfo             os.FileInfo

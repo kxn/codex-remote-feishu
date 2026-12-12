@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
@@ -142,6 +143,43 @@ func (r *TeamCarrierRuntime) StopIdleSlotsForBackend(backend agentproto.Backend,
 	r.mu.Lock()
 	for key, slot := range r.idleSlots {
 		if slot == nil || normalizeTeamBackend(slot.backend) != target {
+			continue
+		}
+		delete(r.idleSlots, key)
+		carrierID, connID, pid := r.retireSlotLocked(slot)
+		targets = append(targets, retiredTarget{
+			carrierID: carrierID,
+			connID:    connID,
+			pid:       pid,
+		})
+	}
+	r.mu.Unlock()
+
+	for _, t := range targets {
+		r.cleanupCarrierWithGrace(t.carrierID, t.connID, t.pid, grace)
+	}
+	return len(targets)
+}
+
+// StopStaleIdleSlots retires warm-pooled idle team slots whose recorded binary
+// fingerprint differs from the current expected fingerprint for their backend.
+func (r *TeamCarrierRuntime) StopStaleIdleSlots(expected map[agentproto.Backend]string, grace time.Duration) int {
+	if r == nil || len(expected) == 0 {
+		return 0
+	}
+	type retiredTarget struct {
+		carrierID string
+		connID    uint64
+		pid       int
+	}
+	var targets []retiredTarget
+	r.mu.Lock()
+	for key, slot := range r.idleSlots {
+		if slot == nil || slot.binaryFingerprint == "" {
+			continue
+		}
+		want := strings.TrimSpace(expected[normalizeTeamBackend(slot.backend)])
+		if want == "" || slot.binaryFingerprint == want {
 			continue
 		}
 		delete(r.idleSlots, key)

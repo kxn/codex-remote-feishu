@@ -74,7 +74,14 @@ func (s *Service) attachWorkspaceWithOptions(surface *state.SurfaceConsoleRecord
 		return append(events, blocked...)
 	}
 	if options.PrepareNewThread {
-		return s.prepareNewThreadWithOverlayCleanup(surface, options.OverlayCleanup)
+		events = append(events, s.prepareNewThreadWithOverlayCleanup(surface, options.OverlayCleanup)...)
+		if options.SilentSuccess {
+			return filterOutNoticeCode(events, "new_thread_ready")
+		}
+		return events
+	}
+	if options.SilentSuccess && !options.ResumeNotice {
+		return events
 	}
 
 	noticeCode := "workspace_attached"
@@ -249,10 +256,12 @@ func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, in
 		if pending.PrepareNewThread {
 			return s.attachWorkspaceWithOptions(surface, workspaceKey, attachWorkspaceOptions{
 				PrepareNewThread: true,
+				SilentSuccess:    pending.AutoRestore,
 				OverlayCleanup:   cleanup,
 			})
 		}
 		return s.attachWorkspaceWithOptions(surface, workspaceKey, attachWorkspaceOptions{
+			SilentSuccess:  pending.AutoRestore,
 			OverlayCleanup: cleanup,
 		})
 	}
@@ -361,9 +370,15 @@ func (s *Service) attachHeadlessWorkspaceRouteRestart(surface *state.SurfaceCons
 		s.retargetManagedHeadlessInstance(inst, workspaceKey)
 	}
 	if !pending.PrepareNewThread {
+		if pending.AutoRestore {
+			return nil
+		}
 		return notice(surface, "workspace_route_restarted", "当前工作区已重新准备完成。")
 	}
 	events := s.threadSelectionEvents(surface, "", string(state.RouteModeNewThreadReady), preparedNewThreadSelectionTitle())
+	if pending.AutoRestore {
+		return events
+	}
 	return append(events, notice(surface, "new_thread_ready", "当前工作区已重新准备完成。下一条文本会创建新会话。")...)
 }
 

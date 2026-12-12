@@ -120,13 +120,28 @@ export function installMockFetch(routes: Record<string, MockHandler>) {
         },
       });
     }
-    if (!handler && url.pathname.endsWith("/api/admin/backends/upgrade/status")) {
-      return new Response(JSON.stringify({ active: null, last: null }), {
-        status: 200,
-        headers: {
-          "Content-Type": "application/json",
+    if (!handler && url.pathname.endsWith("/api/admin/runtime-requirements/reload")) {
+      return new Response(
+        JSON.stringify({
+          reload: {
+            reloadedManagedCount: 0,
+            reloadedTeamCount: 0,
+            deferredBusyCount: 0,
+          },
+          detect: {
+            ready: true,
+            summary: "就绪",
+            backends: [],
+            checks: [],
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+          },
         },
-      });
+      );
     }
     if (!handler && url.pathname.endsWith("/api/admin/deepseek/profiles")) {
       return new Response(

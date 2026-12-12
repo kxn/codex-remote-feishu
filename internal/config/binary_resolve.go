@@ -22,6 +22,7 @@ const (
 	BinarySourceUserShellPATH  BinaryResolveSource = "user_shell_path"
 	BinarySourceProcessPATH    BinaryResolveSource = "process_path"
 	BinarySourceFallbackDir    BinaryResolveSource = "fallback_dir"
+	BinarySourceManagedDaemon  BinaryResolveSource = "managed_daemon"
 	BinarySourceVSCodeBundle   BinaryResolveSource = "vscode_bundle"
 )
 

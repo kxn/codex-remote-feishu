@@ -50,19 +50,23 @@ func StatusOnlineState(status string) OnlineState {
 }
 
 type Process struct {
-	InstanceID    string
-	Backend       agentproto.Backend
-	PID           int
-	RequestedAt   time.Time
-	StartedAt     time.Time
-	IdleSince     time.Time
-	ThreadID      string
-	ThreadCWD     string
-	WorkspaceRoot string
-	DisplayName   string
-	Status        string
-	LastError     string
-	LastHelloAt   time.Time
+	InstanceID               string
+	Backend                  agentproto.Backend
+	PID                      int
+	RequestedAt              time.Time
+	StartedAt                time.Time
+	IdleSince                time.Time
+	ThreadID                 string
+	ThreadCWD                string
+	WorkspaceRoot            string
+	DisplayName              string
+	Status                   string
+	BackendBinaryPath        string
+	BackendBinarySource      string
+	BackendBinaryFingerprint string
+	BackendBinaryVersion     string
+	LastError                string
+	LastHelloAt              time.Time
 
 	RefreshCommandID       string
 	RefreshInFlight        bool

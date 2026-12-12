@@ -1296,61 +1296,19 @@ export interface BackendRuntimeInfo {
   version?: string;
   warning?: string;
   error?: string;
+  runningManagedCount?: number;
+  staleIdleCount?: number;
+  staleBusyCount?: number;
+  updateHint?: string;
 }
 
-export interface ExternalProcessInfo {
-  pid: number;
-  ppid?: number;
-  startTime: string;
-  exePath?: string;
-  realExe?: string;
-  cmdLine?: string;
-  cwd?: string;
+export interface BackendReloadStats {
+  reloadedManagedCount: number;
+  reloadedTeamCount: number;
+  deferredBusyCount: number;
 }
 
-export interface BackendUpgradePreflightResponse {
-  backend: string;
-  displayName: string;
-  configuredBinary?: string;
-  resolvedBinary?: string;
-  realBinary?: string;
-  source?: string;
-  currentVersion?: string;
-  latestVersion?: string;
-  targetVersion?: string;
-  strategy?: string;
-  commandSummary?: string;
-  upgradeable: boolean;
-  hasUpdate: boolean;
-  canUpgrade: boolean;
-  problem?: string;
-  blockedReasons?: string[];
-  managedIdleCount: number;
-  teamIdleCount: number;
-  externalProcesses?: ExternalProcessInfo[];
-  activeUpgradeBackend?: string;
-}
-
-export interface BackendUpgradeTransactionSnapshot {
-  id: string;
-  backend: string;
-  stage: string;
-  message?: string;
-  beforeVersion?: string;
-  afterVersion?: string;
-  targetVersion?: string;
-  changed?: boolean;
-  strategy?: string;
-  stoppedManagedCount: number;
-  stoppedTeamCount: number;
-  killedExternalCount: number;
-  outputTail?: string;
-  error?: string;
-  startedAt: string;
-  finishedAt?: string;
-}
-
-export interface BackendUpgradeStatusResponse {
-  active?: BackendUpgradeTransactionSnapshot | null;
-  last?: BackendUpgradeTransactionSnapshot | null;
+export interface RuntimeRequirementsReloadResponse {
+  reload: BackendReloadStats;
+  detect: RuntimeRequirementsDetectResponse;
 }

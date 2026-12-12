@@ -12,7 +12,6 @@ import (
 	upgraderuntime "github.com/kxn/codex-remote-feishu/internal/app/daemon/upgraderuntime"
 	"github.com/kxn/codex-remote-feishu/internal/app/install"
 	"github.com/kxn/codex-remote-feishu/internal/config"
-	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
@@ -38,17 +37,12 @@ type parsedUpgradeCommand struct {
 }
 
 const (
-	upgradeCommandShowStatus  = upgradecontract.CommandShowStatus
-	upgradeCommandShowTrack   = upgradecontract.CommandShowTrack
-	upgradeCommandSetTrack    = upgradecontract.CommandSetTrack
-	upgradeCommandLatest      = upgradecontract.CommandLatest
-	upgradeCommandCodex       = upgradecontract.CommandCodex
-	upgradeCommandClaude      = upgradecontract.CommandClaude
-	upgradeCommandOpenCode    = upgradecontract.CommandOpenCode
-	upgradeCommandAntigravity = upgradecontract.CommandAntigravity
-	upgradeCommandDeepSeek    = upgradecontract.CommandDeepSeek
-	upgradeCommandDev         = upgradecontract.CommandDev
-	upgradeCommandLocal       = upgradecontract.CommandLocal
+	upgradeCommandShowStatus = upgradecontract.CommandShowStatus
+	upgradeCommandShowTrack  = upgradecontract.CommandShowTrack
+	upgradeCommandSetTrack   = upgradecontract.CommandSetTrack
+	upgradeCommandLatest     = upgradecontract.CommandLatest
+	upgradeCommandDev        = upgradecontract.CommandDev
+	upgradeCommandLocal      = upgradecontract.CommandLocal
 )
 
 type upgradeCheckRequest struct {
@@ -94,23 +88,13 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 
 	switch parsed.Mode {
 	case upgradeCommandShowStatus:
-		return commandPageEvents(command.SurfaceSessionID, buildUpgradeRootPageViewForBackends(stateValue, a.visibleUpgradeRootBackendButtonsLocked(), "", "", ""))
+		return commandPageEvents(command.SurfaceSessionID, buildUpgradeRootPageView(stateValue, "", "", ""))
 	case upgradeCommandShowTrack:
 		return trackSummaryEvents(command.SurfaceSessionID, stateValue)
 	case upgradeCommandSetTrack:
 		return a.setTrackEvents(command.SurfaceSessionID, stateValue, parsed.Track)
 	case upgradeCommandLatest:
 		return a.handleUpgradeLatestCommand(command, stateValue)
-	case upgradeCommandCodex:
-		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendCodex)
-	case upgradeCommandClaude:
-		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendClaude)
-	case upgradeCommandOpenCode:
-		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendOpenCode)
-	case upgradeCommandAntigravity:
-		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendAntigravity)
-	case upgradeCommandDeepSeek:
-		return a.openBackendUpgradeOwnerFlowLocked(command, agentproto.BackendDeepSeek)
 	case upgradeCommandDev:
 		if !install.CurrentBuildAllowsDevUpgrade() {
 			return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_dev_unsupported", "当前构建不支持 `/upgrade dev`。如需 dev 构建升级，请使用 dev flavor 的源码构建。")}
@@ -125,9 +109,6 @@ func (a *App) handleUpgradeDaemonCommand(command control.DaemonCommand) []eventc
 
 func (a *App) handleUpgradeLatestCommand(command control.DaemonCommand, stateValue install.InstallState) []eventcontract.Event {
 	a.clearStaleUpgradeStartInFlightLocked(time.Now().UTC())
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
-	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前已经有一个升级检查在进行中，请稍后再试。")}
 	}
@@ -164,9 +145,6 @@ func (a *App) handleUpgradeLocalCommand(command control.DaemonCommand, stateValu
 	}
 	now := time.Now().UTC()
 	a.clearStaleUpgradeStartInFlightLocked(now)
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
-	}
 	if a.upgradeRuntime.CheckInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_check_busy", "当前已有 release 检查在进行中，请稍后再试本地升级。")}
 	}

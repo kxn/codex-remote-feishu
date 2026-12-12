@@ -1,6 +1,9 @@
 package orchestrator
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
@@ -55,6 +58,7 @@ type attachWorkspaceOptions struct {
 	ResumeNotice          bool
 	PrepareNewThread      bool
 	SuppressAutoUsePrompt bool
+	SilentSuccess         bool
 	OverlayCleanup        surfaceOverlayRouteCleanupOptions
 }
 
@@ -187,6 +191,32 @@ func (s *Service) expirePendingHeadless(surface *state.SurfaceConsoleRecord, pen
 		Notice:           pendingHeadlessTimeoutNotice(pending),
 	})
 	return s.maybeFinalizePendingTargetPicker(surface, events, pendingHeadlessTimeoutNotice(pending).Text)
+}
+
+func pendingHeadlessSlowNotice(pending *state.HeadlessLaunchRecord) *control.Notice {
+	text := "后台运行环境启动时间较长，请耐心稍候。"
+	if pending != nil && strings.TrimSpace(pending.ThreadTitle) != "" {
+		text = fmt.Sprintf("后台运行环境启动时间较长，正在恢复会话（%s），请耐心稍候。", strings.TrimSpace(pending.ThreadTitle))
+	}
+	return &control.Notice{
+		Code:  "headless_start_slow",
+		Title: "正在准备运行环境",
+		Text:  text,
+	}
+}
+
+func filterOutNoticeCode(events []eventcontract.Event, code string) []eventcontract.Event {
+	if len(events) == 0 || strings.TrimSpace(code) == "" {
+		return events
+	}
+	out := make([]eventcontract.Event, 0, len(events))
+	for _, event := range events {
+		if event.Notice != nil && strings.TrimSpace(event.Notice.Code) == code {
+			continue
+		}
+		out = append(out, event)
+	}
+	return out
 }
 
 func pendingHeadlessTimeoutNotice(pending *state.HeadlessLaunchRecord) *control.Notice {

@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-09`
-> Summary: 记录远程面状态、ACP 按需探测与动态参数传播、团队共用原生执行、目录隔离与迁移、快照引用生命周期、有界续接、`/status` 官方套餐余量投影，以及 Codex 原生 `config.toml`/目录默认模型解析规则。
+> Updated: `2026-12-12`
+> Summary: 同步后台静默自动恢复（无下线/接管成功提示，超时前超过 8s 发一次 `headless_start_slow`，失败仍报错）与五后端二进制漂移空闲轮换机制。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -937,12 +937,13 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    3. `Purpose=prompt_dispatch_restart`：Claude queue / auto-continue / review apply 在 dispatch 前发现 frozen reasoning 与当前 runtime contract 不一致，需要先 restart 成匹配实例。
    4. `Purpose=workspace_route_restart`：当前 workspace 已确定，但 profile/backend/runtime contract 变化需要启动新的 managed headless，并在连回后恢复原 workspace route intent；`PrepareNewThread=true` 时直接进入 `R5 NewThreadReady`，不打开 `/list` picker，不发送 workspace onboarding 成功提示。
 5. 旧 `/newinstance`、旧 `/killinstance` 当前都不再进入 parser；若实例连上时读到历史兼容残留的 pending headless，只会自动结束并提示改用 `/use` / `/useall`。
-6. 后台 auto-restore 触发的 pending headless 也复用同一个 `G1` gate：
-   1. 启动阶段默认静默，不额外发 “headless_starting”。
-   2. 成功后只发一条恢复成功 notice。
+6. 后台 auto-restore 触发的 pending headless 也复用同一个 `G1` gate，并执行全链路**静默接管 + 慢启动提醒**：
+   1. 启动阶段默认静默，不额外发 `headless_starting`；由二进制漂移轮换等计划内停止触发 `StatusStopping` 时，daemon 抑制 `attached_instance_offline`（“已下线”）提示。
+   2. 若启动耗时达到 `HeadlessLaunchSlowNoticeDelay`（默认 `8s`）仍未完成且未超时，daemon/orchestrator 至多投递一次 `headless_start_slow` 提示用户耐心等待（`SlowNoticeSent=true` 去重）；正常 auto-restore / visible resume / `AutoRestore` workspace continuation 接管成功后不再发送恢复/接管成功 notice（`headless_restore_attached`、`surface_resume_attached`、auto-restore 下的 `workspace_route_restarted` / `workspace_attached` / `new_thread_ready` 均静默收口），连接后直接在后台同步 attach 与 surface resume backoff。
    3. 若 managed headless 已连回但 exact-thread 接管失败，连接结果会被视为本轮 auto-restore 的 terminal outcome：清掉 `PendingHeadless`，kill 这次拉起的 headless，保留持久化恢复目标，并交给 daemon backoff 后再试。
    4. exact-thread 接管成功后会以当前连接实例上的 thread metadata 与 pending restore target 为准，不使用全局 merged thread view，避免同名 thread 从其它实例泄漏 workspace/CWD。
-   5. 失败或超时会先进入 daemon recovery notice gate，由同一套 `LastFailureCode` / `LastNoticeCode` / sticky failure / backoff 记账决定是否投递恢复失败 notice；normal/headless 后台自动恢复中，`start_timeout`、`workspace_busy`、`thread_busy`、`thread_not_found` 等仍可能随启动顺序或 catalog 刷新变化的失败只记录 backoff 并静默等待下一轮 evidence，不立即打断用户；确定性的 workspace/cwd 缺失、provider/profile/runtime 不可用才会投递一次恢复失败 notice。VS Code resume failure 仍保留首个 busy/not-found 可见提示。
+   5. 失败或超时仍正常上报：先进入 daemon recovery notice gate，由同一套 `LastFailureCode` / `LastNoticeCode` / sticky failure / backoff 记账决定是否投递恢复失败 notice；normal/headless 后台自动恢复中，`start_timeout`、`workspace_busy`、`thread_busy`、`thread_not_found` 等仍可能随启动顺序或 catalog 刷新变化的失败只记录 backoff 并静默等待下一轮 evidence，不立即打断用户；确定性的 workspace/cwd 缺失、provider/profile/runtime 不可用才会投递一次恢复失败 notice。VS Code resume failure 仍保留首个 busy/not-found 可见提示。
+   6. daemon 每 60s（及管理页 `POST /api/admin/runtime-requirements/reload` 手动触发）会比对五个本地后端当前解析二进制的 `BinaryFingerprint`（Codex 在未显式覆盖时自动比较并优先跟随较新版本的 `app-server-daemon` 托管包 `managed_daemon`，否则平滑回退 PATH / VS Code bundle），仅在预热池、`managedInstanceIdleForRecycleLocked` 判定的空闲实例或 AI Team 空闲暖槽出现指纹漂移时执行计划内静默停止并触发前述 auto-restore，对忙碌中的实例绝不打断。
 7. `PendingHeadless.AutoRestore=true` 时，手动 `/upgrade latest` 与允许 dev feed 的 flavor（源码 `dev` 与 release `alpha`）下的 `/upgrade dev` 检查结果 prompt 不再因为这条后台恢复占位被判成“当前窗口不空闲”；自动升级提示仍保持保守，不会优先挑这种 surface 弹卡。
 8. `Purpose=prompt_dispatch_restart` 的 attach 完成后不会重走 fresh workspace / exact-thread restore 的大路径；surface 只做最小 reattach，然后由统一 dispatch owner 继续原本那条 queued 或 auto-continue 发送，避免在“切推理强度”时把 queue/runtime 状态清空。
 
@@ -1962,7 +1963,7 @@ retained-offline overlay 额外规则：
 16. **cross-instance attach 到复用/新建 headless 时会丢 thread replay**：已修复。当前 replay 会先按 `threadID` 全局迁移，再在目标 attach 上一次性补发。
 17. **transport degraded 后既误报“已中断当前执行”，又缺少 retained-offline 逃生口**：已修复。当前会保留可相关的 in-flight turn，不再伪造“已中断”；同时 `/status`、`/stop`、`/detach` 都已显式区分 retained-offline 与真正 detach。
 18. **queued 点赞升级成 steering 后 item 会脱离普通 queue，若 ack 失败则可能丢失**：已修复。当前已强制恢复原 queue 位置，并补失败 notice。
-19. **headless 自动恢复在首轮 refresh 前过早报失败，或恢复成功后重放旧 replay / 额外补 attached 噪音**：已修复。当前会先静默等待首轮 refresh，恢复成功只发单条成功 notice，且会清空旧 replay 而不是补发。
+19. **headless 自动恢复在首轮 refresh 前过早报失败，或恢复成功后重放旧 replay / 额外补 attached 噪音**：已收口。当前会先静默等待首轮 refresh，慢于 `8s` 至多发一条 `headless_start_slow`，正常自动接管成功静默无 notice，失败仍经 recovery gate 报告，且会清空旧 replay 而不是补发。
 20. **`PendingHeadless` 只能靠隐藏的 `/killinstance` 逃生**：已修复。当前 `/detach` 可以直接取消恢复流程并回到 `R0 Detached`；旧 `/killinstance` 也已不再解析。
 21. **显式切 mode 会保留旧 attachment / request gate / draft 残留，导致进入半切换状态**：已修复。当前 idle/detached 时 `/mode` 会先做 detach-like 清理；busy path 则明确拒绝并提示 `/stop` 或 `/detach`。
 22. **headless 主链仍然只按 instance/thread 仲裁，导致同 workspace 多 surface 并存**：已修复。当前 headless 主链的 attach/use/headless 恢复都会先经过 workspace claim；只有显式切到 `vscode` 才绕过这层仲裁。
@@ -2003,6 +2004,8 @@ retained-offline overlay 额外规则：
 51. **已删除 Claude Profile 在切换 `/mode claude` 时被旧 bot record 继续携带，且后台 workspace auto-restore 漏设 `AutoRestore=true` 导致每个 tick 重复发送 `workspace_create_starting` 与 `claude_profile_prepare_failed` 卡**：已修复。`/mode codex|claude|opencode` 在目标 Profile catalog 已 materialize 的前提下会校验当前记忆的目标 Profile 是否仍存在，若已不存在则自动回退到 built-in 默认 Profile（`default` / `cp_native`）、清除过期的 OpenCode/Codex admission 引用并附带清晰切换提示；管理后台删除 Claude Profile 后会同步清理 bot capability settings 与 surfaces 上的失效 `ClaudeProfileID`。同时 `TryAutoResumeHeadlessSurface` 的 workspace continuation 路径统一传递 `AutoRestore=true`、静默跳过过程启动卡并确保启动受阻（`PendingHeadless == nil`）返回 `Failed`，缺少 Claude Profile 标记为 `Retryable=false` 并经 `recordSurfaceResumeFailureLocked` 进入 `headless_restore_claude_profile_unavailable` 终态门控，不再出现 tick 级刷屏。
 
 52. **多点散落的默认权限、能力、headless 失败码、群聊 DM 配置白名单及废弃 `LocalKind` 请求分叉**：已收口。当前 `state.DefaultEffectiveAccessModeForBackend`、`agentproto.DefaultCapabilitiesForBackend`/`EffectiveCapabilitiesForBackend`、`orchestrator/headless_restore_failures.go`（5 合 1 恢复失败表）与 `control/feishu_command_display_profiles.go`（DM-only 命令家族含 `/opencodeprofile`）已各自形成单点事实源；`/mode` 不可用修复卡保留可选模式开关而非错误封卡；并已删除无任何构造路径的 `RequestPromptRecord.LocalKind` 与 `respondLocalRequest` 死分叉（仍保留仍在使用的 `LocalMeta` 本地上下文标签）。
+
+53. **第三方 CLI 升级命令与长期持有旧版 child 进程分叉，及计划内重启上下线刷屏**：已收口。所有第三方 CLI 在线升级代码（`/upgrade codex|claude|opencode|agy` 与 `/api/admin/backends/*/upgrade/*`）已移除，仅保留 `fschannel` 自身自升级；Codex 在默认解析时自动对比并跟随较新的 `app-server-daemon`（`managed_daemon`）并无开关兜底回退，五个本地后端均在 hello 上报并由 daemon 以 60s 周期与 `/api/admin/runtime-requirements/reload` 做二进制指纹漂移检测，仅静默轮换空闲预热槽、空闲已接管实例与 AI Team 空闲槽而不打断忙碌实例；恢复路径改用静默接管 + 8s `headless_start_slow` 提示 + 失败上报。
 
 当前审计范围内，未再发现“attach/use 成功后用户没有任何可恢复下一步”的 bug-grade 状态。
 

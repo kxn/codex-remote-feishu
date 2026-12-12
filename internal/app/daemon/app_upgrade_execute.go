@@ -32,9 +32,6 @@ type upgradeStartRequest struct {
 func (a *App) beginPendingUpgradeLocked(command control.DaemonCommand, stateValue install.InstallState) []eventcontract.Event {
 	now := time.Now().UTC()
 	a.clearStaleUpgradeStartInFlightLocked(now)
-	if a.isAnyBackendUpgradeActiveLocked() {
-		return a.selfUpgradeBlockedByBackendNoticeLocked(command.SurfaceSessionID)
-	}
 	if a.upgradeRuntime.StartInFlight {
 		return []eventcontract.Event{upgradeNoticeEvent(command.SurfaceSessionID, "upgrade_busy", "当前升级准备已经开始，服务会短暂重启，请稍后查看结果。")}
 	}
