@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-11T19:07:23Z",
+  "updatedAt": "2026-12-12T17:50:47Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -2179,21 +2179,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "glm-5.2-highspeed",
-      "displayName": "GLM-5.2 Highspeed",
-      "family": "glm",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 131072,
-      "vision": false,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "glm-5.2-maas",
       "displayName": "GLM-5.2",
       "family": "glm",
@@ -2260,21 +2245,6 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 131072,
       "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "glm-5.3-highspeed",
-      "displayName": "GLM-5.3 Highspeed",
-      "family": "glm",
-      "contextWindow": 1000000,
-      "maxOutputTokens": 131072,
-      "vision": false,
       "reasoning": true,
       "reasoningEfforts": [
         "low",
@@ -2386,74 +2356,6 @@
       "maxOutputTokens": 16384,
       "vision": true,
       "reasoning": false,
-      "supportsPriceGuard272K": true
-    },
-    {
-      "id": "gpt-5",
-      "displayName": "GPT-5",
-      "family": "gpt",
-      "contextWindow": 400000,
-      "maxOutputTokens": 128000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "defaultReasoningEffort": "high",
-      "supportsPriceGuard272K": true
-    },
-    {
-      "id": "gpt-5-mini",
-      "displayName": "GPT-5 Mini",
-      "family": "gpt-mini",
-      "contextWindow": 400000,
-      "maxOutputTokens": 128000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "defaultReasoningEffort": "high",
-      "supportsPriceGuard272K": true
-    },
-    {
-      "id": "gpt-5-nano",
-      "displayName": "GPT-5 Nano",
-      "family": "gpt-nano",
-      "contextWindow": 400000,
-      "maxOutputTokens": 128000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "defaultReasoningEffort": "high",
-      "supportsPriceGuard272K": true
-    },
-    {
-      "id": "gpt-5-pro",
-      "displayName": "GPT-5 Pro",
-      "family": "gpt-pro",
-      "contextWindow": 400000,
-      "maxOutputTokens": 272000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "defaultReasoningEffort": "high",
       "supportsPriceGuard272K": true
     },
     {
@@ -2740,6 +2642,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "gpt-6-luna-healthcare",
+      "displayName": "GPT-6 Luna Healthcare",
+      "family": "gpt-luna",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "gpt-6-sol",
       "displayName": "GPT-6 Sol",
       "family": "gpt-sol",
@@ -2787,6 +2704,21 @@
     {
       "id": "gpt-6.1-terra",
       "displayName": "GPT-6.1 Terra",
+      "family": "gpt-terra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.1-terra-healthcare",
+      "displayName": "GPT-6.1 Terra Healthcare",
       "family": "gpt-terra",
       "contextWindow": 1050000,
       "maxOutputTokens": 128000,
@@ -2848,6 +2780,36 @@
       "id": "gpt-6.2-sol-healthcare",
       "displayName": "GPT-6.2 Sol Healthcare",
       "family": "gpt-sol",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "family": "gpt-astra",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gpt-6.3-astra-healthcare",
+      "displayName": "GPT-6.3 Astra Healthcare",
+      "family": "gpt-astra",
       "contextWindow": 1050000,
       "maxOutputTokens": 128000,
       "vision": true,
@@ -3812,38 +3774,6 @@
         "high"
       ],
       "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "o3",
-      "displayName": "o3",
-      "family": "o",
-      "contextWindow": 200000,
-      "maxOutputTokens": 100000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high",
-      "supportsPriceGuard272K": true
-    },
-    {
-      "id": "o3-pro",
-      "displayName": "o3-pro",
-      "family": "o-pro",
-      "contextWindow": 200000,
-      "maxOutputTokens": 100000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high",
-      "supportsPriceGuard272K": true
     },
     {
       "id": "qwen-deep-research",
