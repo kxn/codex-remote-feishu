@@ -193,7 +193,8 @@ WantedBy=default.target
 		if err := serviceMkdirAll(filepath.Dir(xmlPath), 0o755); err != nil {
 			return NodeServiceResult{}, err
 		}
-		conhostArgs := append([]string{"--headless", binPath}, args...)
+		winArgs := append([]string{"node", "run", "--watch-parent"}, args[2:]...)
+		conhostArgs := append([]string{"--headless", binPath}, winArgs...)
 		cmdArgs := windowsCommandLineArgs(conhostArgs...)
 		workDir := filepath.Dir(binPath)
 		currentUser, _ := nodeServiceCurrentUser()

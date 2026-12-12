@@ -500,6 +500,7 @@ func TestInstallNodeServiceWindowsHeadlessAndNoTimeLimit(t *testing.T) {
 		`<Hidden>true</Hidden>`,
 		`<Command>conhost.exe</Command>`,
 		`--headless`,
+		`--watch-parent`,
 		`codex-remote.exe`,
 		`<UserId>AGENTBOX\kxn</UserId>`,
 	} {

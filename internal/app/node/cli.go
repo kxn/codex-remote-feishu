@@ -76,6 +76,7 @@ func runAgentCLI(ctx context.Context, args []string, stdout io.Writer, version s
 	fs := flag.NewFlagSet("node run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cfgPath := fs.String("config", DefaultNodeConfigPath(), "Node config path")
+	watchParent := fs.Bool("watch-parent", false, "Exit gracefully when parent process terminates")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -83,8 +84,15 @@ func runAgentCLI(ctx context.Context, args []string, stdout io.Writer, version s
 	if err != nil {
 		return err
 	}
+	runCtx := ctx
+	if *watchParent {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		watchParentProcessExit(runCtx, cancel)
+	}
 	_, _ = fmt.Fprintf(stdout, "Starting Edge Node %q connecting to %s\n", cfg.NodeID, cfg.HubBaseURL)
-	err = NewAgent(cfg, version).Run(ctx)
+	err = NewAgent(cfg, version).Run(runCtx)
 	if err == context.Canceled {
 		return nil
 	}
@@ -196,7 +204,7 @@ func runApplyUpgradeCLI(ctx context.Context, args []string, stdout io.Writer) er
 func nodeUsageText() string {
 	return `Usage:
   codex-remote node pair --hub <url> --token <token> [--node-id <id>] [--name <label>] [--config <path>] [--insecure]
-  codex-remote node run [--config <path>]
+  codex-remote node run [--config <path>] [--watch-parent]
   codex-remote node status [--config <path>]
   codex-remote node doctor [--config <path>]
   codex-remote node install [--config <path>] [--binary <path>]
