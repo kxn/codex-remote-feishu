@@ -435,10 +435,7 @@ func (a *App) startRemoteSingleChatSessionLocked(command control.DaemonCommand, 
 		return nil
 	}
 
-	workDir := strings.TrimSpace(command.ThreadCWD)
-	if workDir == "" {
-		workDir = strings.TrimSpace(command.WorkspaceKey)
-	}
+	workDir := headlessCommandWorkspaceKey(command)
 	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(workDir); ok {
 		workDir = unwrapped
 	}
@@ -616,8 +613,8 @@ func wrapRemoteWorkspaceField(nodeID, raw string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if _, _, ok := state.ParseRemoteWorkspaceKey(trimmed); ok {
-		return trimmed
+	if wkNode, unwrapped, ok := state.ParseRemoteWorkspaceKey(trimmed); ok {
+		return state.FormatRemoteWorkspaceKey(wkNode, unwrapped)
 	}
 	return state.FormatRemoteWorkspaceKey(nodeID, trimmed)
 }

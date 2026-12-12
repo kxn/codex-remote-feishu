@@ -205,3 +205,82 @@ func TestAccountQuotaSkipsRemoteInstancesAndSnapshots(t *testing.T) {
 		t.Fatalf("expected remote passive quota event not to pollute Hub cache, got %+v", cached)
 	}
 }
+
+func TestRemotePollutedCatalogEventsAndStartHealEmbeddedRemoteKey(t *testing.T) {
+	app, _, _, _, edgeWorkDir, _ := setupRemoteSingleChatIntegration(t)
+	pollutedPath := filepath.Join(edgeWorkDir, "node:win-01|"+edgeWorkDir)
+	cleanRemoteWK := state.FormatRemoteWorkspaceKey("win-01", edgeWorkDir)
+
+	app.remoteDataCache.putWorkspaces("win-01", agentproto.BackendCodex, map[string]time.Time{
+		pollutedPath: time.Now().UTC(),
+	})
+	app.remoteDataCache.putThreads("win-01", agentproto.BackendCodex, []nodehub.CatalogThreadEntry{{
+		ThreadID:     "thr-polluted-1",
+		Name:         "Polluted Remote Thread",
+		WorkspaceKey: pollutedPath,
+		CWD:          pollutedPath,
+		LastUsedAt:   time.Now().UTC(),
+	}})
+
+	provider := daemonRemoteWorkspaceCatalogProvider{app: app}
+	workspaces := provider.ListRemoteWorkspaces("win-01", agentproto.BackendCodex)
+	if len(workspaces) != 1 || workspaces[0].WorkspaceKey != cleanRemoteWK {
+		t.Fatalf("expected healed workspace %q, got %#v", cleanRemoteWK, workspaces)
+	}
+	threads := provider.ListRemoteThreads("win-01", agentproto.BackendCodex)
+	if len(threads) != 1 || threads[0].Thread.WorkspaceKey != cleanRemoteWK || threads[0].Thread.CWD != cleanRemoteWK {
+		t.Fatalf("expected healed thread paths %q, got %#v", cleanRemoteWK, threads)
+	}
+
+	ev := wrapRemoteAgentEvent("win-01", agentproto.Event{
+		Kind: agentproto.EventThreadsSnapshot,
+		Threads: []agentproto.ThreadSnapshotRecord{{
+			ThreadID: "thr-polluted-1",
+			CWD:      pollutedPath,
+		}},
+	})
+	if len(ev.Threads) != 1 || ev.Threads[0].CWD != cleanRemoteWK {
+		t.Fatalf("expected wrapRemoteAgentEvent to heal polluted CWD to %q, got %#v", cleanRemoteWK, ev.Threads)
+	}
+
+	surfaceID := "feishu:app-1:user:ou_polluted"
+	app.mu.Lock()
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:      "app-1",
+		NodeID:         "win-01",
+		NodeLockMode:   state.BotNodeLockModePinned,
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}})
+	app.service.MaterializeSurfaceResumeContract(surfaceID, "app-1", "ou_polluted", "ou_polluted", state.SurfaceBackendContract{
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}, state.SurfaceVerbosityVerbose, state.PlanModeSettingOff)
+	resEvents, res := app.service.TryAutoResumeHeadlessSurface(surfaceID, orchestrator.SurfaceResumeAttempt{
+		InstanceID:     "inst-old-polluted",
+		ThreadID:       "thr-polluted-1",
+		ThreadTitle:    "Polluted Remote Thread",
+		ThreadCWD:      "node:win-01|" + pollutedPath,
+		WorkspaceKey:   cleanRemoteWK,
+		Backend:        agentproto.BackendCodex,
+		ResumeHeadless: true,
+	}, true)
+	app.handleUIEventsLocked(context.Background(), resEvents)
+	app.mu.Unlock()
+	if res.Status != orchestrator.SurfaceResumeStatusStarting {
+		t.Fatalf("expected starting status, got %q failure=%q", res.Status, res.FailureCode)
+	}
+
+	waitUntilRemoteTest(t, 4*time.Second, "polluted remote start heals workdir and connects", func() bool {
+		app.mu.Lock()
+		snap := app.service.SurfaceSnapshot(surfaceID)
+		var inst *state.InstanceRecord
+		if snap != nil && snap.Attachment.InstanceID != "" {
+			inst = app.service.Instance(snap.Attachment.InstanceID)
+		}
+		app.mu.Unlock()
+		return snap != nil && snap.Dispatch.InstanceOnline && inst != nil && inst.WorkspaceKey == cleanRemoteWK && inst.WorkspaceRoot == edgeWorkDir
+	})
+}

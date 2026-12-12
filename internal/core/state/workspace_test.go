@@ -228,3 +228,67 @@ func TestResolveHeadlessResumeWorkspaceKeyPreservesRemotePrefix(t *testing.T) {
 		t.Fatalf("windows case mismatch lost parent workspaceKey: got %q", got)
 	}
 }
+
+func TestParseRemoteWorkspaceKeyHealsEmbeddedAndNestedPollution(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantNode string
+		wantPath string
+		wantOK   bool
+	}{
+		{
+			name:     "linux embedded bare path",
+			input:    "/home/demo/app-gateway/node:edge-01|/home/demo/app-gateway",
+			wantNode: "edge-01",
+			wantPath: "/home/demo/app-gateway",
+			wantOK:   true,
+		},
+		{
+			name:     "linux wrapped embedded path",
+			input:    "node:edge-01|/home/demo/app-gateway/node:edge-01|/home/demo/app-gateway",
+			wantNode: "edge-01",
+			wantPath: "/home/demo/app-gateway",
+			wantOK:   true,
+		},
+		{
+			name:     "windows embedded path",
+			input:    `C:\work\Demo\node:win-01|C:\work\Demo`,
+			wantNode: "win-01",
+			wantPath: `C:\work\Demo`,
+			wantOK:   true,
+		},
+		{
+			name:     "windows wrapped embedded path",
+			input:    `node:win-01|C:\work\Demo\node:win-01|C:\work\Demo`,
+			wantNode: "win-01",
+			wantPath: `C:\work\Demo`,
+			wantOK:   true,
+		},
+		{
+			name:     "normal path containing node colon without remote signature",
+			input:    "/home/demo/node:foo/bar",
+			wantNode: "",
+			wantPath: "",
+			wantOK:   false,
+		},
+		{
+			name:     "normal path with pipe but relative path",
+			input:    "/home/demo/node:foo|bar",
+			wantNode: "",
+			wantPath: "",
+			wantOK:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotNode, gotPath, gotOK := ParseRemoteWorkspaceKey(tc.input)
+			if gotNode != tc.wantNode || gotPath != tc.wantPath || gotOK != tc.wantOK {
+				t.Fatalf("ParseRemoteWorkspaceKey(%q) = (%q, %q, %v), want (%q, %q, %v)", tc.input, gotNode, gotPath, gotOK, tc.wantNode, tc.wantPath, tc.wantOK)
+			}
+		})
+	}
+	if got := FormatRemoteWorkspaceKey("edge-01", "/home/demo/app-gateway/node:edge-01|/home/demo/app-gateway"); got != "node:edge-01|/home/demo/app-gateway" {
+		t.Fatalf("FormatRemoteWorkspaceKey did not heal embedded path: got %q", got)
+	}
+}

@@ -337,7 +337,9 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteWorkspaces(nodeID string
 		if wk == "" {
 			continue
 		}
-		if _, _, isRemote := state.ParseRemoteWorkspaceKey(wk); !isRemote {
+		if wkNode, unwrapped, isRemote := state.ParseRemoteWorkspaceKey(wk); isRemote {
+			wk = state.FormatRemoteWorkspaceKey(wkNode, unwrapped)
+		} else {
 			wk = state.FormatRemoteWorkspaceKey(normNodeID, wk)
 		}
 		if wk != "" {
@@ -401,13 +403,17 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteThreads(nodeID string, b
 				wk = strings.TrimSpace(item.CWD)
 			}
 			if wk != "" {
-				if _, _, isRemote := state.ParseRemoteWorkspaceKey(wk); !isRemote {
+				if wkNode, unwrapped, isRemote := state.ParseRemoteWorkspaceKey(wk); isRemote {
+					wk = state.FormatRemoteWorkspaceKey(wkNode, unwrapped)
+				} else {
 					wk = state.FormatRemoteWorkspaceKey(normNodeID, wk)
 				}
 			}
 			cwd := strings.TrimSpace(item.CWD)
 			if cwd != "" {
-				if _, _, isRemote := state.ParseRemoteWorkspaceKey(cwd); !isRemote {
+				if cwdNode, unwrapped, isRemote := state.ParseRemoteWorkspaceKey(cwd); isRemote {
+					cwd = state.FormatRemoteWorkspaceKey(cwdNode, unwrapped)
+				} else {
 					cwd = state.FormatRemoteWorkspaceKey(normNodeID, cwd)
 				}
 			}
