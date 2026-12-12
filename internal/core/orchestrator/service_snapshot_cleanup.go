@@ -216,6 +216,42 @@ func (s *Service) maybePromoteWorkspaceRoot(inst *state.InstanceRecord, cwd stri
 	if inst == nil {
 		return
 	}
+	if state.InstanceIsRemote(inst) {
+		instNodeID := state.InstanceNodeID(inst)
+		rawCWD := strings.TrimSpace(cwd)
+		if wkNode, unwrapped, ok := state.ParseRemoteWorkspaceKey(rawCWD); ok {
+			if state.NormalizeBotNodeID(wkNode) != instNodeID {
+				return
+			}
+			rawCWD = unwrapped
+		}
+		currentRoot := strings.TrimSpace(inst.WorkspaceRoot)
+		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(currentRoot); ok {
+			currentRoot = unwrapped
+		}
+		if currentRoot == "" {
+			if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(inst.WorkspaceKey); ok {
+				currentRoot = unwrapped
+			}
+		}
+		if currentRoot == "" {
+			currentRoot = rawCWD
+		}
+		if currentRoot == "" {
+			return
+		}
+		wrappedKey := state.FormatRemoteWorkspaceKey(instNodeID, currentRoot)
+		if _, cleanedPath, ok := state.ParseRemoteWorkspaceKey(wrappedKey); ok {
+			currentRoot = cleanedPath
+		}
+		inst.WorkspaceRoot = currentRoot
+		inst.WorkspaceKey = wrappedKey
+		inst.ShortName = state.WorkspaceShortName(inst.WorkspaceKey)
+		if inst.DisplayName == "" {
+			inst.DisplayName = inst.ShortName
+		}
+		return
+	}
 	cwd = state.NormalizeWorkspaceKey(cwd)
 	if cwd == "" {
 		return
@@ -234,8 +270,35 @@ func (s *Service) maybePromoteWorkspaceRoot(inst *state.InstanceRecord, cwd stri
 }
 
 func (s *Service) retargetManagedHeadlessInstance(inst *state.InstanceRecord, cwd string) {
+	if inst == nil || !isHeadlessInstance(inst) {
+		return
+	}
+	if wkNode, unwrapped, isRemote := state.ParseRemoteWorkspaceKey(cwd); isRemote || state.InstanceIsRemote(inst) {
+		targetNodeID := state.InstanceNodeID(inst)
+		remotePath := strings.TrimSpace(cwd)
+		if isRemote {
+			if !state.InstanceIsRemote(inst) {
+				targetNodeID = wkNode
+				inst.NodeID = wkNode
+			}
+			remotePath = unwrapped
+		}
+		wrappedKey := state.FormatRemoteWorkspaceKey(targetNodeID, remotePath)
+		if wrappedKey == "" {
+			return
+		}
+		cleanedPath := remotePath
+		if _, cleaned, ok := state.ParseRemoteWorkspaceKey(wrappedKey); ok {
+			cleanedPath = cleaned
+		}
+		inst.WorkspaceRoot = cleanedPath
+		inst.WorkspaceKey = wrappedKey
+		inst.ShortName = state.WorkspaceShortName(wrappedKey)
+		inst.DisplayName = inst.ShortName
+		return
+	}
 	cwd = state.NormalizeWorkspaceKey(cwd)
-	if inst == nil || cwd == "" || !isHeadlessInstance(inst) {
+	if cwd == "" {
 		return
 	}
 	inst.WorkspaceRoot = cwd

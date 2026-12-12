@@ -187,3 +187,44 @@ func TestInstanceNodeIDAndIsRemote(t *testing.T) {
 		t.Fatalf("byRoot = (%q, remote=%v), want (edge-3, true)", got, InstanceIsRemote(byRoot))
 	}
 }
+
+func TestFormatRemoteWorkspaceKeyIdempotentAndContains(t *testing.T) {
+	if got := FormatRemoteWorkspaceKey("edge-01", "node:edge-01|/home/demo/app-gateway/"); got != "node:edge-01|/home/demo/app-gateway" {
+		t.Fatalf("FormatRemoteWorkspaceKey double wrap = %q", got)
+	}
+
+	cases := []struct {
+		name string
+		root string
+		cand string
+		want bool
+	}{
+		{"linux remote exact", "node:edge-01|/home/demo/repo", "node:edge-01|/home/demo/repo/", true},
+		{"linux remote child", "node:edge-01|/home/demo/repo", "node:edge-01|/home/demo/repo/web", true},
+		{"linux remote root", "node:edge-01|/", "node:edge-01|/home/demo/repo", true},
+		{"windows remote case", `node:win-01|C:\work\Demo\Repo`, "node:win-01|c:/work/demo/repo/pkg", true},
+		{"windows remote drive root", `node:win-01|C:\`, "node:win-01|c:/repo", true},
+		{"cross node mismatch", "node:edge-01|/home/demo/repo", "node:edge-02|/home/demo/repo", false},
+		{"remote vs local", "node:edge-01|/home/demo/repo", "/home/demo/repo", false},
+		{"local vs remote", "/home/demo/repo", "node:edge-01|/home/demo/repo", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WorkspaceKeyContains(tc.root, tc.cand); got != tc.want {
+				t.Fatalf("WorkspaceKeyContains(%q, %q) = %v, want %v", tc.root, tc.cand, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveHeadlessResumeWorkspaceKeyPreservesRemotePrefix(t *testing.T) {
+	if got := ResolveHeadlessResumeWorkspaceKey("node:edge-01|/home/demo/app-gateway", "/home/demo/app-gateway/sub"); got != "node:edge-01|/home/demo/app-gateway" {
+		t.Fatalf("unwrapped threadCWD stripped remote prefix: got %q", got)
+	}
+	if got := ResolveHeadlessResumeWorkspaceKey("node:edge-01|/home/demo/app-gateway", "node:edge-02|/home/demo/app-gateway"); got != "node:edge-01|/home/demo/app-gateway" {
+		t.Fatalf("cross-node threadCWD overrode workspaceKey: got %q", got)
+	}
+	if got := ResolveHeadlessResumeWorkspaceKey(`node:win-01|C:\Repo`, "node:win-01|c:/repo/sub"); got != "node:win-01|C:/Repo" {
+		t.Fatalf("windows case mismatch lost parent workspaceKey: got %q", got)
+	}
+}

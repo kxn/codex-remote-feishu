@@ -47,6 +47,9 @@ func (s *Service) detachedModelCatalogTargetForSurface(surface *state.SurfaceCon
 	if s == nil || surface == nil || strings.TrimSpace(surface.AttachedInstanceID) != "" {
 		return "", "", false
 	}
+	if isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) {
+		return "", "", false
+	}
 	backend = agentproto.NormalizeBackend(backend)
 	switch backend {
 	case agentproto.BackendCodex:
@@ -97,7 +100,7 @@ func (s *Service) modelCatalogInstanceForSurface(surface *state.SurfaceConsoleRe
 	sort.Strings(instanceIDs)
 	for _, id := range instanceIDs {
 		cand := s.root.Instances[id]
-		if cand == nil || !cand.Online || state.EffectiveInstanceBackend(cand) != targetBackend {
+		if cand == nil || !cand.Online || !s.instanceMatchesSurfaceNode(surface, cand) || state.EffectiveInstanceBackend(cand) != targetBackend {
 			continue
 		}
 		if targetBackend == agentproto.BackendCodex && state.NormalizeDesiredCodexProfileID(cand.CodexProfileID) != profileID {
@@ -115,7 +118,7 @@ func (s *Service) modelCatalogInstanceForSurface(surface *state.SurfaceConsoleRe
 }
 
 func (s *Service) cacheDetachedModelCatalogFromInstance(inst *state.InstanceRecord) (agentproto.Backend, string, bool) {
-	if s == nil || inst == nil || !usableModelCatalogSnapshot(inst.ModelCatalog) {
+	if s == nil || inst == nil || state.InstanceIsRemote(inst) || !usableModelCatalogSnapshot(inst.ModelCatalog) {
 		return "", "", false
 	}
 	backend := state.EffectiveInstanceBackend(inst)

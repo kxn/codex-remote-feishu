@@ -131,6 +131,9 @@ func (s *Service) attachInstance(surface *state.SurfaceConsoleRecord, instanceID
 	if instanceBackend != surfaceBackend {
 		return notice(surface, "mode_backend_mismatch", fmt.Sprintf("当前处于 %s 模式，不能直接接管 %s backend。请先 `/mode %s`。", s.surfaceModeAlias(surface), instanceBackend, instanceBackend))
 	}
+	if !s.instanceMatchesSurfaceNode(surface, inst) {
+		return notice(surface, "instance_node_mismatch", "目标实例所属执行节点与当前会话节点不一致，不能直接接管。")
+	}
 	if switchingInstance {
 		return notice(surface, "attach_requires_detach", "当前会话已接管其他工作区，请先 /detach。")
 	}
@@ -303,6 +306,7 @@ func (s *Service) attachHeadlessInstance(surface *state.SurfaceConsoleRecord, in
 				Kind:             control.DaemonCommandKillHeadless,
 				SurfaceSessionID: surface.SurfaceSessionID,
 				InstanceID:       pending.InstanceID,
+				NodeID:           state.InstanceNodeID(inst),
 			},
 		},
 	)
@@ -358,6 +362,7 @@ func (s *Service) attachHeadlessWorkspaceRouteRestart(surface *state.SurfaceCons
 					InstanceID:       pending.InstanceID,
 					WorkspaceKey:     pending.WorkspaceKey,
 					ThreadCWD:        pending.ThreadCWD,
+					NodeID:           state.InstanceNodeID(inst),
 				},
 			},
 		)
@@ -386,6 +391,9 @@ func (s *Service) applyPendingHeadlessRuntimeToInstance(surface *state.SurfaceCo
 		return
 	}
 	switch state.NormalizeHeadlessBackend(pending.Backend) {
+	case agentproto.BackendClaude:
+		inst.ClaudeProfileID = state.NormalizeClaudeProfileID(pending.ClaudeProfileID)
+		inst.ClaudeReasoningEffort = state.NormalizeClaudeReasoningEffort(pending.ClaudeReasoningEffort)
 	case agentproto.BackendCodex:
 		admissionRef := state.NormalizeCodexAdmissionRef(pending.CodexAdmissionRef)
 		connection := state.CloneCodexConnectionContract(pending.CodexConnectionContract)

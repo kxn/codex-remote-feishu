@@ -19,9 +19,10 @@ func (s *Service) presentInstanceSelectionWithAction(surface *state.SurfaceConso
 	familyID, variantID, backend := s.catalogProvenanceForAction(surface, action)
 	instances := make([]*state.InstanceRecord, 0, len(s.root.Instances))
 	for _, inst := range s.root.Instances {
-		if inst.Online && isVSCodeInstance(inst) {
-			instances = append(instances, inst)
+		if !inst.Online || !isVSCodeInstance(inst) || !s.instanceMatchesSurfaceNode(surface, inst) {
+			continue
 		}
+		instances = append(instances, inst)
 	}
 	if len(instances) == 0 {
 		return notice(surface, "no_online_instances", "当前没有在线 VS Code 实例。请先在 VS Code 中打开 Codex 会话。")
@@ -130,7 +131,7 @@ func instanceSelectionLabel(inst *state.InstanceRecord) string {
 	}
 	label := strings.TrimSpace(inst.ShortName)
 	if label == "" {
-		label = strings.TrimSpace(filepath.Base(inst.WorkspaceKey))
+		label = strings.TrimSpace(state.WorkspaceShortName(inst.WorkspaceKey))
 	}
 	if label == "" || label == "." || label == string(filepath.Separator) {
 		label = strings.TrimSpace(inst.DisplayName)
@@ -194,6 +195,9 @@ func (s *Service) buildWorkspaceSelectionModel(surface *state.SurfaceConsoleReco
 	targetBackend, filterByBackend := s.normalModeThreadBackend(surface)
 	for _, inst := range s.root.Instances {
 		if inst == nil || !inst.Online {
+			continue
+		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
 			continue
 		}
 		if filterByBackend && state.EffectiveInstanceBackend(inst) != targetBackend {
@@ -426,12 +430,12 @@ func cwdBelongsToInstanceWorkspace(inst *state.InstanceRecord, cwd string) bool 
 	if isVSCodeInstance(inst) {
 		return true
 	}
-	root := normalizeWorkspaceClaimKey(inst.WorkspaceRoot)
+	root := instanceWorkspaceClaimKey(inst)
 	cwd = normalizeWorkspaceClaimKey(cwd)
 	if root == "" || cwd == "" {
 		return true
 	}
-	return cwd == root || strings.HasPrefix(cwd, root+"/")
+	return state.WorkspaceKeyContains(root, cwd)
 }
 
 func (s *Service) workspaceOnlineInstances(workspaceKey string) []*state.InstanceRecord {
@@ -570,7 +574,7 @@ func (s *Service) mergeWorkspaceSelectionRecencyFromOnlineThreads(surface *state
 }
 
 func (s *Service) mergeWorkspaceSelectionRecencyFromPersistedWorkspaces(surface *state.SurfaceConsoleRecord, latest map[string]time.Time, seen map[string]bool, visible map[string]struct{}) {
-	if s == nil || !s.catalog.hasPersistedThreads() {
+	if s == nil || isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) || !s.catalog.hasPersistedThreads() {
 		return
 	}
 	workspaces := s.catalog.recentPersistedWorkspaces(persistedRecentWorkspaceLimit)

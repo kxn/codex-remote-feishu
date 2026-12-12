@@ -207,6 +207,7 @@ func (s *Service) queueHeadlessContractRestart(events []eventcontract.Event, sur
 			ThreadID:         continuation.Attempt.ThreadID,
 			ThreadTitle:      continuation.Attempt.ThreadTitle,
 			ThreadCWD:        continuation.Attempt.ThreadCWD,
+			NodeID:           s.surfaceTargetNodeID(surface),
 		},
 	})
 }

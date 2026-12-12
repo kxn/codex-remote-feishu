@@ -14,39 +14,51 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
+func (a *App) lookupBotCapabilitySettingsRecordLocked(gatewayID string) (state.BotCapabilitySettingsRecord, bool) {
+	key := state.BotCapabilitySettingsKey(gatewayID)
+	if key == "" {
+		return state.BotCapabilitySettingsRecord{}, false
+	}
+	if a.botCapabilitySettingsState.store != nil {
+		if rec, ok := a.botCapabilitySettingsState.store.Get(key); ok {
+			return rec, true
+		}
+	}
+	if a.service != nil {
+		for _, rec := range a.service.BotCapabilitySettings() {
+			if state.BotCapabilitySettingsKey(rec.GatewayID) == key {
+				return rec, true
+			}
+		}
+	}
+	return state.BotCapabilitySettingsRecord{}, false
+}
+
 func (a *App) surfaceTargetNodeIDLocked(surface *state.SurfaceConsoleRecord) string {
 	if a == nil || surface == nil {
 		return team.LocalNodeID
 	}
-	if wkNode, _, ok := parseRemoteWorkspaceKeySimple(surface.ClaimedWorkspaceKey); ok {
-		return wkNode
+	if state.SurfaceUsesBotCapabilitySettings(surface) {
+		if gw := canonicalGatewayID(surface.GatewayID); gw != "" {
+			if rec, ok := a.lookupBotCapabilitySettingsRecordLocked(gw); ok {
+				return state.EffectiveBotNodeID(rec)
+			}
+		}
+	}
+	if surface.PendingHeadless != nil {
+		if wkNode, _, ok := state.ParseRemoteWorkspaceKey(surface.PendingHeadless.WorkspaceKey); ok {
+			return team.NormalizeNodeID(wkNode)
+		}
+	}
+	if wkNode, _, ok := state.ParseRemoteWorkspaceKey(surface.ClaimedWorkspaceKey); ok {
+		return team.NormalizeNodeID(wkNode)
 	}
 	if instID := strings.TrimSpace(surface.AttachedInstanceID); instID != "" {
 		if nodeID := a.remoteSessionNodeID(instID); nodeID != "" {
 			return nodeID
 		}
 	}
-	if gw := canonicalGatewayID(surface.GatewayID); gw != "" {
-		return state.EffectiveBotNodeID(a.lookupBotCapabilitySettingsLocked(gw))
-	}
 	return team.LocalNodeID
-}
-
-func parseRemoteWorkspaceKeySimple(workspaceKey string) (string, string, bool) {
-	trimmed := strings.TrimSpace(workspaceKey)
-	if !strings.HasPrefix(trimmed, "node:") || strings.HasPrefix(trimmed, team.LocalNodeID+"|") {
-		return "", "", false
-	}
-	rest := strings.TrimPrefix(trimmed, "node:")
-	nodePart, pathPart, ok := strings.Cut(rest, "|")
-	if !ok {
-		return "", "", false
-	}
-	nodePart = strings.TrimSpace(nodePart)
-	if nodePart == "" || nodePart == "local" {
-		return "", "", false
-	}
-	return nodePart, pathPart, true
 }
 
 func formatNodeRestartNoticeText(nodeLabel, prevVersion, newVersion, prevFingerprint, newFingerprint string) string {

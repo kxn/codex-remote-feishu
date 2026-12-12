@@ -200,13 +200,13 @@ func TestSessionManagerLifecycleUpgradeGateAndTempCleanup(t *testing.T) {
 		t.Fatalf("expected tempDir %q while running, err=%v", tempDir, statErr)
 	}
 
-	// 3. Send interactive prompt command and observe live streamed EventBatch.
+	// 3. Send interactive prompt command (including wrapped remote CWD) and observe live streamed EventBatch.
 	_, cmdRPCErr := mgr.HandleSessionCommandRPC(ctx, mustMarshalJSON(t, nodehub.SessionCommandEnvelope{
 		InstanceID: "sess-live-1",
 		Command: agentproto.Command{
 			CommandID: "cmd-1",
 			Kind:      agentproto.CommandPromptSend,
-			Target:    agentproto.Target{CWD: workDir},
+			Target:    agentproto.Target{CWD: state.FormatRemoteWorkspaceKey("edge-test", workDir)},
 			Prompt:    agentproto.Prompt{Inputs: []agentproto.Input{{Type: agentproto.InputText, Text: "hi"}}},
 		},
 	}))

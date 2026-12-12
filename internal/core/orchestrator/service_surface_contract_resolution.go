@@ -153,6 +153,9 @@ func (s *Service) reusableManagedHeadlessForResolution(surface *state.SurfaceCon
 		if inst == nil || !inst.Online || !isHeadlessInstance(inst) {
 			continue
 		}
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
+			continue
+		}
 		if backend != "" && state.EffectiveInstanceBackend(inst) != backend {
 			continue
 		}

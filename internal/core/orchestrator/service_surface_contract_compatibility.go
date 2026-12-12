@@ -23,6 +23,9 @@ func (s *Service) surfaceInstanceCompatibility(surface *state.SurfaceConsoleReco
 	if surface == nil {
 		return surfaceInstanceCompatibility{Visible: true, Compatible: true}
 	}
+	if !s.instanceMatchesSurfaceNode(surface, inst) {
+		return surfaceInstanceCompatibility{}
+	}
 	desired := s.surfaceDesiredContract(surface)
 	if !state.IsHeadlessProductMode(desired.ProductMode) {
 		return surfaceInstanceCompatibility{Visible: true, Compatible: true}
@@ -31,6 +34,27 @@ func (s *Service) surfaceInstanceCompatibility(surface *state.SurfaceConsoleReco
 		return surfaceInstanceCompatibility{}
 	}
 	result := surfaceInstanceCompatibility{Visible: true, Compatible: true}
+	if state.InstanceIsRemote(inst) {
+		switch observed.Backend {
+		case agentproto.BackendOpenCode:
+			if strings.TrimSpace(inst.OpenCodeRuntimeAccessMode) != "" {
+				desiredAccess := state.NormalizeOpenCodeRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
+				result.Compatible = state.NormalizeOpenCodeRuntimeAccessMode(inst.OpenCodeRuntimeAccessMode) == desiredAccess
+			}
+		case agentproto.BackendAntigravity:
+			if strings.TrimSpace(inst.AntigravityRuntimeAccessMode) != "" {
+				desiredAccess := state.NormalizeAntigravityRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
+				result.Compatible = state.AntigravityLaunchUsesSkipPermissions(inst.AntigravityRuntimeAccessMode) ==
+					state.AntigravityLaunchUsesSkipPermissions(desiredAccess)
+			}
+		case agentproto.BackendDeepSeek:
+			if strings.TrimSpace(inst.DeepSeekRuntimeAccessMode) != "" {
+				desiredAccess := state.NormalizeDeepSeekRuntimeAccessMode(state.EffectiveSurfaceCapabilitySettings(s.root, surface).PromptOverride.AccessMode)
+				result.Compatible = state.NormalizeDeepSeekRuntimeAccessMode(inst.DeepSeekRuntimeAccessMode) == desiredAccess
+			}
+		}
+		return result
+	}
 	switch observed.Backend {
 	case agentproto.BackendCodex:
 		desiredCodexProfileID := state.EffectiveSurfaceCodexProfileID(desired)

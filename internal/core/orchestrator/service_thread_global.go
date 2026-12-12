@@ -243,7 +243,7 @@ func (s *Service) mergedThreadViewForBackend(surface *state.SurfaceConsoleRecord
 }
 
 func (s *Service) persistedThreadView(surface *state.SurfaceConsoleRecord, threadID string) *mergedThreadView {
-	if s == nil || !s.catalog.hasPersistedThreads() {
+	if s == nil || isRemotePathPickerNode(s.surfaceTargetNodeID(surface)) || !s.catalog.hasPersistedThreads() {
 		return nil
 	}
 	thread, err := s.catalog.persistedThreadByIDForBackend(agentproto.BackendCodex, strings.TrimSpace(threadID))
@@ -524,7 +524,7 @@ func reusableHeadlessScore(surface *state.SurfaceConsoleRecord, inst *state.Inst
 	if inst == nil {
 		return 0
 	}
-	score := workspaceAffinityScore(inst.WorkspaceRoot, cwd)
+	score := workspaceAffinityScore(instanceWorkspaceClaimKey(inst), cwd)
 	if surface != nil && inst.InstanceID == strings.TrimSpace(surface.AttachedInstanceID) {
 		score += 4
 	}
@@ -554,17 +554,17 @@ func visibleThreadInstanceScore(surface *state.SurfaceConsoleRecord, inst *state
 		return 0
 	}
 	score := 0
-	root := state.NormalizeWorkspaceKey(inst.WorkspaceRoot)
+	root := instanceWorkspaceClaimKey(inst)
 	cwd := ""
 	if thread != nil {
-		cwd = state.NormalizeWorkspaceKey(thread.CWD)
+		cwd = normalizeWorkspaceClaimKey(thread.CWD)
 	}
 	switch {
-	case root != "" && cwd != "" && cwd == root:
+	case state.WorkspaceKeyContains(root, cwd) && state.WorkspaceKeyContains(cwd, root):
 		score += 10000
-	case root != "" && cwd != "" && strings.HasPrefix(cwd, root+"/"):
+	case state.WorkspaceKeyContains(root, cwd):
 		score += 5000 + len(root)
-	case root != "" && cwd != "":
+	case root != "" && cwd != "" && state.InstanceNodeID(inst) == threadNodeIDFromKey(cwd):
 		score += 1
 	}
 	if surface != nil && inst.InstanceID == strings.TrimSpace(surface.AttachedInstanceID) {
@@ -576,16 +576,26 @@ func visibleThreadInstanceScore(surface *state.SurfaceConsoleRecord, inst *state
 	return score
 }
 
+func threadNodeIDFromKey(key string) string {
+	if nodeID, _, ok := state.ParseRemoteWorkspaceKey(key); ok {
+		return state.NormalizeBotNodeID(nodeID)
+	}
+	return "node:local"
+}
+
 func workspaceAffinityScore(root, cwd string) int {
-	root = state.NormalizeWorkspaceKey(root)
-	cwd = state.NormalizeWorkspaceKey(cwd)
+	root = state.ResolveWorkspaceClaimKey(root)
+	cwd = state.ResolveWorkspaceClaimKey(cwd)
 	if root == "" || cwd == "" {
 		return 0
 	}
+	if threadNodeIDFromKey(root) != threadNodeIDFromKey(cwd) {
+		return 0
+	}
 	switch {
-	case root == cwd:
+	case state.WorkspaceKeyContains(root, cwd) && state.WorkspaceKeyContains(cwd, root):
 		return 3
-	case strings.HasPrefix(cwd, root+"/"), strings.HasPrefix(root, cwd+"/"):
+	case state.WorkspaceKeyContains(root, cwd) || state.WorkspaceKeyContains(cwd, root):
 		return 2
 	default:
 		return 1
@@ -723,6 +733,7 @@ func (s *Service) resolveSurfaceResumeVisibleInstance(surface *state.SurfaceCons
 	preferredInstanceID = strings.TrimSpace(preferredInstanceID)
 	if preferredInstanceID != "" {
 		if inst := s.root.Instances[preferredInstanceID]; inst != nil && inst.Online &&
+			s.instanceMatchesSurfaceNode(surface, inst) &&
 			state.EffectiveInstanceBackend(inst) == backend &&
 			visibleInstanceMatchesMergedThread(inst, view) &&
 			threadVisible(inst.Threads[view.ThreadID]) && threadBelongsToInstanceWorkspaceForTarget(inst, inst.Threads[view.ThreadID]) &&
@@ -755,7 +766,13 @@ func threadWorkspaceKeyFromRecord(thread *state.ThreadRecord) string {
 	cwd := normalizeWorkspaceClaimKey(thread.CWD)
 	wk := normalizeWorkspaceClaimKey(thread.WorkspaceKey)
 	if wk != "" && cwd != "" {
-		if wk == cwd || strings.HasPrefix(cwd, wk+"/") {
+		if wkNode, _, wkRemote := state.ParseRemoteWorkspaceKey(wk); wkRemote {
+			cwdNode, _, cwdRemote := state.ParseRemoteWorkspaceKey(cwd)
+			if !cwdRemote || state.NormalizeBotNodeID(cwdNode) != state.NormalizeBotNodeID(wkNode) {
+				return wk
+			}
+		}
+		if state.WorkspaceKeyContains(wk, cwd) {
 			return wk
 		}
 		return cwd

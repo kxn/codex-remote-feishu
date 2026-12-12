@@ -147,6 +147,9 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 	backend := string(backendEnum)
 
 	workDir := strings.TrimSpace(req.WorkDir)
+	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(workDir); ok {
+		workDir = strings.TrimSpace(unwrapped)
+	}
 	if workDir == "" {
 		return nodehub.SessionStartResponse{}, fmt.Errorf("%w: work_dir is required", ErrInvalidSessionRequest)
 	}
@@ -293,6 +296,9 @@ func (m *SessionManager) SendSessionCommand(ctx context.Context, req nodehub.Ses
 
 	if native == nil {
 		return fmt.Errorf("%w: session %s is not active", ErrSessionNotFound, sessionID)
+	}
+	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(req.Command.Target.CWD); ok {
+		req.Command.Target.CWD = unwrapped
 	}
 	err := native.Send(ctx, req.Command)
 	if req.Command.CommandID != "" {

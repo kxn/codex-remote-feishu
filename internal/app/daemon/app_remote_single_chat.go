@@ -201,7 +201,7 @@ func (a *App) attachNodeHubRemoteSingleChat(srv *nodehub.Server) {
 	reg.SetSessionEventHandler(func(nodeID, sessionID string, evt agentproto.Event) {
 		normNodeID := team.NormalizeNodeID(nodeID)
 		sid := strings.TrimSpace(sessionID)
-		ev := evt
+		ev := wrapRemoteAgentEvent(normNodeID, evt)
 		ingress.enqueue(func() {
 			if sid == "" {
 				return
@@ -247,6 +247,14 @@ func (a *App) handleRemoteSessionHello(nodeID string, hello agentproto.Hello) {
 	rawWorkDir := strings.TrimSpace(hello.Instance.WorkspaceRoot)
 	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(rawWorkDir); ok {
 		rawWorkDir = unwrapped
+	}
+	if rawWorkDir == "" {
+		rawWorkspaceKey := strings.TrimSpace(hello.Instance.WorkspaceKey)
+		if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(rawWorkspaceKey); ok {
+			rawWorkDir = unwrapped
+		} else if rawWorkspaceKey != "" {
+			rawWorkDir = rawWorkspaceKey
+		}
 	}
 	sess, ok := a.lookupRemoteSession(sessionID)
 	if rawWorkDir == "" && ok {
@@ -603,6 +611,64 @@ func (a *App) killRemoteSingleChatSession(instanceID, reason string) {
 	}()
 }
 
+func wrapRemoteWorkspaceField(nodeID, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if _, _, ok := state.ParseRemoteWorkspaceKey(trimmed); ok {
+		return trimmed
+	}
+	return state.FormatRemoteWorkspaceKey(nodeID, trimmed)
+}
+
+func wrapRemoteAgentEvent(nodeID string, ev agentproto.Event) agentproto.Event {
+	normNodeID := team.NormalizeNodeID(nodeID)
+	if normNodeID == "" || normNodeID == team.LocalNodeID {
+		return ev
+	}
+	ev.CWD = wrapRemoteWorkspaceField(normNodeID, ev.CWD)
+	if len(ev.Threads) > 0 {
+		threads := append([]agentproto.ThreadSnapshotRecord(nil), ev.Threads...)
+		for i := range threads {
+			threads[i].CWD = wrapRemoteWorkspaceField(normNodeID, threads[i].CWD)
+			threads[i].WorkspaceKey = wrapRemoteWorkspaceField(normNodeID, threads[i].WorkspaceKey)
+		}
+		ev.Threads = threads
+	}
+	if ev.ThreadHistory != nil {
+		historyCopy := *ev.ThreadHistory
+		historyCopy.Thread.CWD = wrapRemoteWorkspaceField(normNodeID, historyCopy.Thread.CWD)
+		historyCopy.Thread.WorkspaceKey = wrapRemoteWorkspaceField(normNodeID, historyCopy.Thread.WorkspaceKey)
+		ev.ThreadHistory = &historyCopy
+	}
+	return ev
+}
+
+func unwrapRemoteAgentCommand(command agentproto.Command) agentproto.Command {
+	if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(command.Target.CWD); ok {
+		command.Target.CWD = unwrapped
+	}
+	if len(command.Prompt.Inputs) > 0 {
+		var copied []agentproto.Input
+		for i, in := range command.Prompt.Inputs {
+			if in.Type != agentproto.InputLocalImage {
+				continue
+			}
+			if _, unwrapped, ok := state.ParseRemoteWorkspaceKey(in.Path); ok {
+				if copied == nil {
+					copied = append([]agentproto.Input(nil), command.Prompt.Inputs...)
+				}
+				copied[i].Path = unwrapped
+			}
+		}
+		if copied != nil {
+			command.Prompt.Inputs = copied
+		}
+	}
+	return command
+}
+
 func (a *App) dispatchAgentCommand(instanceID string, command agentproto.Command) error {
 	if a == nil {
 		return fmt.Errorf("daemon app is nil")
@@ -616,7 +682,7 @@ func (a *App) dispatchAgentCommand(instanceID string, command agentproto.Command
 		defer cancel()
 		return nh.Registry().SendSessionCommand(ctx, sess.NodeID, nodehub.SessionCommandEnvelope{
 			InstanceID: strings.TrimSpace(instanceID),
-			Command:    command,
+			Command:    unwrapRemoteAgentCommand(command),
 		})
 	}
 	if a.relay == nil {

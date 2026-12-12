@@ -50,6 +50,9 @@ func ParseRemoteWorkspaceKey(value string) (nodeID string, remotePath string, ok
 // falls back to standard NormalizeWorkspaceKey normalization.
 func FormatRemoteWorkspaceKey(nodeID, remotePath string) string {
 	trimmedNode := strings.TrimSpace(nodeID)
+	if _, unwrapped, ok := ParseRemoteWorkspaceKey(remotePath); ok {
+		remotePath = unwrapped
+	}
 	if trimmedNode == "" || strings.EqualFold(trimmedNode, "local") || strings.EqualFold(trimmedNode, "node:local") {
 		return NormalizeWorkspaceKey(remotePath)
 	}
@@ -145,16 +148,85 @@ func IsWindowsVolumePath(value string) bool {
 	return (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')
 }
 
+func isWindowsWorkspacePath(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return IsWindowsVolumePath(trimmed) || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, `\\`)
+}
+
+func canonicalWorkspacePathForCompare(value string, caseInsensitive bool) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(value), `\`, "/")
+	if cleaned == "" {
+		return ""
+	}
+	if len(cleaned) > 1 && !(len(cleaned) == 3 && IsWindowsVolumePath(cleaned) && cleaned[2] == '/') {
+		cleaned = strings.TrimRight(cleaned, "/")
+		if cleaned == "" {
+			cleaned = "/"
+		}
+	}
+	if caseInsensitive {
+		cleaned = strings.ToLower(cleaned)
+	}
+	return cleaned
+}
+
+func workspacePathContains(rootPath, candidatePath string) bool {
+	caseInsensitive := isWindowsWorkspacePath(rootPath) || isWindowsWorkspacePath(candidatePath)
+	root := canonicalWorkspacePathForCompare(rootPath, caseInsensitive)
+	cand := canonicalWorkspacePathForCompare(candidatePath, caseInsensitive)
+	if root == "" || cand == "" {
+		return false
+	}
+	if cand == root {
+		return true
+	}
+	if root == "/" {
+		return strings.HasPrefix(cand, "/")
+	}
+	if len(root) == 3 && IsWindowsVolumePath(root) && root[2] == '/' {
+		return strings.HasPrefix(cand, root)
+	}
+	return strings.HasPrefix(cand, root+"/")
+}
+
+// WorkspaceKeyContains reports whether candidate sits at or beneath root on the same execution node.
+// Remote keys ("node:<id>|...") never match local keys or keys from a different remote node.
+func WorkspaceKeyContains(root, candidate string) bool {
+	normRoot := ResolveWorkspaceClaimKey(root)
+	normCand := ResolveWorkspaceClaimKey(candidate)
+	if normRoot == "" || normCand == "" {
+		return false
+	}
+	rootNode, rootPath, rootRemote := ParseRemoteWorkspaceKey(normRoot)
+	candNode, candPath, candRemote := ParseRemoteWorkspaceKey(normCand)
+	if rootRemote != candRemote {
+		return false
+	}
+	if rootRemote {
+		if NormalizeBotNodeID(rootNode) != NormalizeBotNodeID(candNode) {
+			return false
+		}
+		return workspacePathContains(rootPath, candPath)
+	}
+	return workspacePathContains(normRoot, normCand)
+}
+
 func ResolveHeadlessResumeWorkspaceKey(workspaceKey, threadCWD string) string {
 	workspaceKey = ResolveWorkspaceClaimKey(workspaceKey)
 	threadCWD = ResolveWorkspaceClaimKey(threadCWD)
 	if workspaceKey == "" {
 		return threadCWD
 	}
-	if threadCWD == "" || threadCWD == workspaceKey {
+	if threadCWD == "" {
 		return workspaceKey
 	}
-	if strings.HasPrefix(threadCWD, workspaceKey+"/") {
+	if wkNode, _, wkRemote := ParseRemoteWorkspaceKey(workspaceKey); wkRemote {
+		cwdNode, _, cwdRemote := ParseRemoteWorkspaceKey(threadCWD)
+		if !cwdRemote || NormalizeBotNodeID(cwdNode) != NormalizeBotNodeID(wkNode) {
+			return workspaceKey
+		}
+	}
+	if WorkspaceKeyContains(workspaceKey, threadCWD) {
 		return workspaceKey
 	}
 	return threadCWD

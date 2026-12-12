@@ -17,6 +17,9 @@ func (s *Service) refreshMergedThreadVisibility(surface *state.SurfaceConsoleRec
 	view.CompatibleAnyVisibleInst = nil
 	view.CompatibleFreeVisibleInst = nil
 	for _, inst := range instances {
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
+			continue
+		}
 		if !visibleInstanceMatchesMergedThread(inst, view) || state.EffectiveInstanceBackend(inst) != view.Backend {
 			continue
 		}

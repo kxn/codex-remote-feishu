@@ -114,6 +114,26 @@ func antigravityLaunchContractMatches(current, desired state.HeadlessLaunchContr
 		state.AntigravityLaunchUsesSkipPermissions(desired.AntigravityRuntimeAccessMode)
 }
 
+func remoteLaunchContractMatches(backend agentproto.Backend, current, desired state.HeadlessLaunchContract) bool {
+	current = state.NormalizeHeadlessLaunchContract(current)
+	desired = state.NormalizeHeadlessLaunchContract(desired)
+	switch agentproto.NormalizeBackend(backend) {
+	case agentproto.BackendCodex:
+		return true
+	case agentproto.BackendClaude:
+		return state.NormalizeClaudeReasoningEffort(current.ClaudeReasoningEffort) == state.NormalizeClaudeReasoningEffort(desired.ClaudeReasoningEffort)
+	case agentproto.BackendOpenCode:
+		return state.NormalizeOpenCodeRuntimeAccessMode(current.OpenCodeRuntimeAccessMode) == state.NormalizeOpenCodeRuntimeAccessMode(desired.OpenCodeRuntimeAccessMode)
+	case agentproto.BackendAntigravity:
+		return state.AntigravityLaunchUsesSkipPermissions(current.AntigravityRuntimeAccessMode) ==
+			state.AntigravityLaunchUsesSkipPermissions(desired.AntigravityRuntimeAccessMode)
+	case agentproto.BackendDeepSeek:
+		return state.NormalizeDeepSeekRuntimeAccessMode(current.DeepSeekRuntimeAccessMode) == state.NormalizeDeepSeekRuntimeAccessMode(desired.DeepSeekRuntimeAccessMode)
+	default:
+		return true
+	}
+}
+
 func (s *Service) maybeRestartHeadlessForPrompt(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, override state.ModelConfigRecord, workspaceHint string) ([]eventcontract.Event, bool) {
 	if surface == nil || inst == nil || !isHeadlessInstance(inst) {
 		return nil, false
@@ -128,7 +148,11 @@ func (s *Service) maybeRestartHeadlessForPrompt(surface *state.SurfaceConsoleRec
 		return nil, false
 	}
 	current := state.HeadlessLaunchContractFromInstance(inst)
-	if spec.MatchesContract(current, desired) {
+	if state.InstanceIsRemote(inst) {
+		if remoteLaunchContractMatches(backend, current, desired) {
+			return nil, false
+		}
+	} else if spec.MatchesContract(current, desired) {
 		return nil, false
 	}
 	workspaceKey := state.ResolveHeadlessResumeWorkspaceKey(xutil.FirstNonEmpty(s.surfaceCurrentWorkspaceKey(surface), inst.WorkspaceKey, inst.WorkspaceRoot), workspaceHint)
@@ -246,6 +270,7 @@ func (s *Service) startPromptDispatchRestart(
 				ThreadTitle:      strings.TrimSpace(attempt.ThreadTitle),
 				WorkspaceKey:     workspaceKey,
 				ThreadCWD:        threadCWD,
+				NodeID:           state.InstanceNodeID(inst),
 			},
 		},
 		{

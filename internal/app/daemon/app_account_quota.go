@@ -50,6 +50,12 @@ func (a *App) populateSnapshotAccountQuota(snapshot *control.Snapshot, appLocked
 	if a == nil || snapshot == nil {
 		return
 	}
+	if a.isRemoteNodeIDValue(snapshot.NodeID) {
+		return
+	}
+	if _, _, isRemote := state.ParseRemoteWorkspaceKey(snapshot.WorkspaceKey); isRemote {
+		return
+	}
 	target := snapshotQuotaTarget(snapshot)
 	if target.Backend == "" {
 		return
@@ -268,6 +274,12 @@ func (a *App) observeInstanceAccountQuotaLocked(instanceID string, quota *agentp
 	if a == nil || a.service == nil || quota == nil {
 		return
 	}
+	if a.isRemoteSession(instanceID) {
+		return
+	}
+	if inst := a.service.Instance(strings.TrimSpace(instanceID)); inst != nil && state.InstanceIsRemote(inst) {
+		return
+	}
 	manager := a.accountQuotaManager(true)
 	if manager == nil {
 		return
@@ -285,7 +297,7 @@ func (a *App) observeInstanceAccountQuotaLocked(instanceID string, quota *agentp
 }
 
 func (a *App) warmAccountQuotaForInstanceLocked(inst *state.InstanceRecord) {
-	if a == nil || inst == nil {
+	if a == nil || inst == nil || state.InstanceIsRemote(inst) || a.isRemoteSession(inst.InstanceID) {
 		return
 	}
 	manager := a.accountQuotaManager(true)

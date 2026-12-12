@@ -110,7 +110,7 @@ func (s *Service) sendFileCancelledTerminalEvents(surface *state.SurfaceConsoleR
 		return notice(surface, "send_file_cancelled", "已取消发送文件。")
 	}
 	statusSections := []control.FeishuCardTextSection{{Lines: []string{"本次文件发送已取消。"}}}
-	if selected := strings.TrimSpace(filepath.Base(result.SelectedPath)); selected != "" {
+	if selected := strings.TrimSpace(remotePathBase(result.SelectedPath)); selected != "" {
 		statusSections = append([]control.FeishuCardTextSection{{
 			Label: "文件",
 			Lines: []string{selected},

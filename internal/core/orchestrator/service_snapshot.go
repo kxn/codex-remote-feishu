@@ -48,7 +48,9 @@ func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Sn
 	}
 	var persistedNames map[string]string
 	if inst := s.root.Instances[surface.AttachedInstanceID]; inst != nil {
-		persistedNames = s.persistedThreadNames(state.EffectiveInstanceBackend(inst), inst.Threads, surface.SelectedThreadID)
+		if !state.InstanceIsRemote(inst) {
+			persistedNames = s.persistedThreadNames(state.EffectiveInstanceBackend(inst), inst.Threads, surface.SelectedThreadID)
+		}
 		selected := threadWithPersistedName(inst.Threads[surface.SelectedThreadID], persistedNames)
 		if !threadVisible(selected) {
 			selected = nil
@@ -86,6 +88,9 @@ func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Sn
 	}
 
 	for _, inst := range s.root.Instances {
+		if !s.instanceMatchesSurfaceNode(surface, inst) {
+			continue
+		}
 		snapshot.Instances = append(snapshot.Instances, control.InstanceSummary{
 			InstanceID:              inst.InstanceID,
 			DisplayName:             inst.DisplayName,
