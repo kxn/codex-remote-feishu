@@ -52,6 +52,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	events := a.beginShutdownNotices()
 	a.stopTeamCoordinator(ctx)
 	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(a.shutdownDrainTimeoutValue(), a.shutdownDrainPollValue())
+	a.shutdownRemoteSingleChatSessions()
 	a.stopIngressAndServers()
 
 	a.deliverShutdownNotices(events)

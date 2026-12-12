@@ -54,6 +54,7 @@ type SelfUpgradeOptions struct {
 	RunMgr         *RunManager
 	ActiveSessions int
 	HTTPClient     *http.Client
+	OnBeforeExit   func()
 	OnExit         func(int)
 }
 
@@ -86,11 +87,19 @@ func (a *Agent) HandleSelfUpgrade(ctx context.Context, req nodehub.NodeSelfUpgra
 	if provider, ok := any(a).(interface{ ActiveSessionCount() int }); ok {
 		activeSessions = provider.ActiveSessionCount()
 	}
+	var onBeforeExit func()
+	if a.sessionMgr != nil {
+		onBeforeExit = func() {
+			a.sessionMgr.SetCallbacks(SessionCallbacks{})
+			a.sessionMgr.CloseAllWithReason("node_self_upgrade")
+		}
+	}
 	return RunSelfUpgrade(ctx, SelfUpgradeOptions{
 		Config:         a.cfg,
 		AgentVersion:   a.agentVersion,
 		RunMgr:         a.runMgr,
 		ActiveSessions: activeSessions,
+		OnBeforeExit:   onBeforeExit,
 	}, req)
 }
 
@@ -253,6 +262,9 @@ func RunSelfUpgrade(ctx context.Context, opts SelfUpgradeOptions, req nodehub.No
 	}
 	time.AfterFunc(selfUpgradeExitDelay, func() {
 		releaseActive()
+		if opts.OnBeforeExit != nil {
+			opts.OnBeforeExit()
+		}
 		if exitFn != nil {
 			exitFn(0)
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/backendquota"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
+	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
@@ -283,4 +284,117 @@ func TestRemotePollutedCatalogEventsAndStartHealEmbeddedRemoteKey(t *testing.T) 
 		app.mu.Unlock()
 		return snap != nil && snap.Dispatch.InstanceOnline && inst != nil && inst.WorkspaceKey == cleanRemoteWK && inst.WorkspaceRoot == edgeWorkDir
 	})
+}
+
+func TestShutdownKillsRemoteSessionsBeforeClosingNodeHub(t *testing.T) {
+	app, _, peer, _, edgeWorkDir, _ := setupRemoteSingleChatIntegration(t)
+	remoteWK := state.FormatRemoteWorkspaceKey("win-01", edgeWorkDir)
+	surfaceID := "feishu:app-1:user:ou_shutdown_remote"
+
+	app.mu.Lock()
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:      "app-1",
+		NodeID:         "win-01",
+		NodeLockMode:   state.BotNodeLockModePinned,
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}})
+	app.service.MaterializeSurfaceResumeContract(surfaceID, "app-1", "ou_shutdown_remote", "ou_shutdown_remote", state.SurfaceBackendContract{
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}, state.SurfaceVerbosityVerbose, state.PlanModeSettingOff)
+	resEvents, res := app.service.TryAutoResumeHeadlessSurface(surfaceID, orchestrator.SurfaceResumeAttempt{
+		InstanceID:     "inst-old-shutdown",
+		ThreadID:       "thr-shutdown-1",
+		ThreadTitle:    "Remote Shutdown Thread",
+		ThreadCWD:      remoteWK,
+		WorkspaceKey:   remoteWK,
+		Backend:        agentproto.BackendCodex,
+		ResumeHeadless: true,
+	}, true)
+	app.handleUIEventsLocked(context.Background(), resEvents)
+	app.mu.Unlock()
+	if res.Status != orchestrator.SurfaceResumeStatusStarting {
+		t.Fatalf("expected starting status, got %q failure=%q", res.Status, res.FailureCode)
+	}
+
+	var liveInstanceID string
+	waitUntilRemoteTest(t, 4*time.Second, "remote session online before shutdown", func() bool {
+		app.mu.Lock()
+		snap := app.service.SurfaceSnapshot(surfaceID)
+		app.mu.Unlock()
+		if snap != nil && snap.Dispatch.InstanceOnline && snap.Attachment.InstanceID != "" {
+			liveInstanceID = snap.Attachment.InstanceID
+			return true
+		}
+		return false
+	})
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("app.Shutdown: %v", err)
+	}
+
+	peer.mu.Lock()
+	kills := append([]nodehub.SessionKillRequest(nil), peer.kills...)
+	peer.mu.Unlock()
+	found := false
+	for _, k := range kills {
+		if k.InstanceID == liveInstanceID && k.Reason == "hub_shutdown" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected hub_shutdown KillSession for %q before closing NodeHub, got %+v", liveInstanceID, kills)
+	}
+}
+
+func TestRemoteKillBeforeStartWaitsForInFlightKill(t *testing.T) {
+	app, _, peer, _, edgeWorkDir, _ := setupRemoteSingleChatIntegration(t)
+	releaseKill := app.registerRemotePendingKill("win-01")
+
+	cmd := control.DaemonCommand{
+		Kind:             control.DaemonCommandStartHeadless,
+		GatewayID:        "app-1",
+		SurfaceSessionID: "feishu:app-1:user:ou_kill_wait",
+		InstanceID:       "inst-after-kill",
+		ThreadID:         "thr-kill-wait",
+	}
+	req := nodehub.SessionStartRequest{
+		InstanceID:       "inst-after-kill",
+		SurfaceSessionID: cmd.SurfaceSessionID,
+		Backend:          string(agentproto.BackendCodex),
+		WorkDir:          edgeWorkDir,
+		ThreadID:         "thr-kill-wait",
+		ModelSource:      team.ModelSourceNodeLocal,
+	}
+
+	launchDone := make(chan struct{})
+	go func() {
+		defer close(launchDone)
+		app.launchRemoteSingleChatSessionAsync(cmd, "win-01", agentproto.BackendCodex, team.ModelSourceNodeLocal, req)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	peer.mu.Lock()
+	earlyStarts := len(peer.starts)
+	peer.mu.Unlock()
+	if earlyStarts != 0 {
+		t.Fatalf("StartSession dispatched while in-flight kill still pending: %d", earlyStarts)
+	}
+
+	releaseKill()
+	select {
+	case <-launchDone:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for launchRemoteSingleChatSessionAsync after kill release")
+	}
+
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	if len(peer.starts) != 1 || peer.starts[0].InstanceID != "inst-after-kill" {
+		t.Fatalf("expected StartSession after kill release, got %+v", peer.starts)
+	}
 }

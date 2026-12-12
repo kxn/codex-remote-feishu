@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	acpadapter "github.com/kxn/codex-remote-feishu/internal/adapter/acp"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
@@ -362,8 +363,18 @@ func (m *SessionManager) KillSession(ctx context.Context, req nodehub.SessionKil
 
 // CloseAll terminates all active interactive sessions and waits for cleanup completion.
 func (m *SessionManager) CloseAll() {
+	m.CloseAllWithReason("agent_shutdown")
+}
+
+// CloseAllWithReason terminates all active interactive sessions with the given
+// disconnect reason and waits up to 5s per session for cleanup completion.
+func (m *SessionManager) CloseAllWithReason(reason string) {
 	if m == nil {
 		return
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "agent_shutdown"
 	}
 	m.mu.Lock()
 	entries := make([]*managedInteractiveSession, 0, len(m.sessions))
@@ -378,11 +389,13 @@ func (m *SessionManager) CloseAll() {
 	for _, entry := range entries {
 		entry.mu.Lock()
 		if entry.killReason == "" {
-			entry.killReason = "agent_shutdown"
+			entry.killReason = reason
 		}
 		entry.mu.Unlock()
 		if entry.session != nil {
-			_ = entry.session.Close(context.Background())
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = entry.session.Close(closeCtx)
+			cancel()
 		}
 		if entry.cancel != nil {
 			entry.cancel()

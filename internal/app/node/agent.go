@@ -243,6 +243,12 @@ func (a *Agent) connectAndServeOnce(ctx context.Context) error {
 				}
 			},
 		})
+		defer func() {
+			if a.sessionMgr != nil {
+				a.sessionMgr.SetCallbacks(SessionCallbacks{})
+				a.sessionMgr.CloseAllWithReason("hub_disconnected")
+			}
+		}()
 	}
 
 	caps := DiscoverCapabilitiesWithOptions(connCtx, a.cfg.NodeID, a.agentVersion, DiscoverOptions{

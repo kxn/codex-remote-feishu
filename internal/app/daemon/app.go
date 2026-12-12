@@ -124,6 +124,7 @@ type App struct {
 	localFingerprint     string
 	remoteSessionsMu     sync.RWMutex
 	remoteSessions       map[string]*remoteSingleChatSession
+	remotePendingKills   map[string][]chan struct{}
 	remoteIngress        *remoteSessionIngress
 	singleChatExchangeMu sync.Mutex
 	singleChatExchange   *exchange.LocalCASStore
@@ -283,6 +284,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		ingress:                     newIngressPump(),
 		relayConnections:            map[string]*relayConnectionState{},
 		remoteSessions:              map[string]*remoteSingleChatSession{},
+		remotePendingKills:          map[string][]chan struct{}{},
 		remoteDataCache:             newRemoteSingleChatDataCache(),
 		adminAuth:                   authManager,
 		webPreviewGrants:            map[string]*previewGrantRecord{},

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/config"
@@ -257,6 +260,106 @@ func TestSessionManagerLifecycleUpgradeGateAndTempCleanup(t *testing.T) {
 	// 5. Missing session returns ERR_SESSION_NOT_FOUND.
 	if _, missingErr := mgr.HandleKillSessionRPC(ctx, mustMarshalJSON(t, nodehub.SessionKillRequest{InstanceID: "sess-live-1"})); missingErr == nil || missingErr.Code != ErrSessionNotFound.Error() {
 		t.Fatalf("expected ERR_SESSION_NOT_FOUND on second kill, got %+v", missingErr)
+	}
+}
+
+func TestAgentConnectAndServeOnceClosesSessionsOnDisconnect(t *testing.T) {
+	exe := copyNodeBackendFixture(t)
+	t.Setenv("NODE_CLI_HELPER", "1")
+	t.Setenv("NODE_CLI_BACKEND", "codex")
+	t.Setenv("NODE_CLI_SCENARIO", "success")
+	t.Setenv(config.UnifiedConfigEnvPath, filepath.Join(t.TempDir(), "absent.json"))
+	t.Setenv(config.CodexRealBinaryEnv, exe)
+
+	workDir := t.TempDir()
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	serverConnCh := make(chan *websocket.Conn, 1)
+	startAckCh := make(chan nodehub.Envelope, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("ws upgrade: %v", err)
+			return
+		}
+		serverConnCh <- conn
+		for {
+			var env nodehub.Envelope
+			if err := conn.ReadJSON(&env); err != nil {
+				return
+			}
+			if env.Type == nodehub.EnvelopeReq && env.Method == nodehub.MethodNodeRegister {
+				ack, _ := nodehub.NewEnvelope(nodehub.EnvelopeResp, env.ID, env.Method, "edge-ws-test", map[string]any{"accepted": true}, nil)
+				_ = conn.WriteJSON(ack)
+				reqEnv, _ := nodehub.NewEnvelope(nodehub.EnvelopeReq, "start-1", nodehub.MethodSessionStartHeadless, "edge-ws-test", nodehub.SessionStartRequest{
+					InstanceID: "sess-ws-1",
+					Backend:    "codex",
+					WorkDir:    workDir,
+				}, nil)
+				_ = conn.WriteJSON(reqEnv)
+				continue
+			}
+			if env.Type == nodehub.EnvelopeResp && env.ID == "start-1" {
+				startAckCh <- env
+			}
+		}
+	}))
+	defer srv.Close()
+
+	cfg := NodeConfig{
+		NodeID:     "edge-ws-test",
+		NodeSecret: "secret-1",
+		HubBaseURL: srv.URL,
+		StateDir:   t.TempDir(),
+	}.Normalized("")
+	agent := NewAgent(cfg, "test")
+
+	serveDone := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		serveDone <- agent.connectAndServeOnce(ctx)
+	}()
+
+	var srvConn *websocket.Conn
+	select {
+	case srvConn = <-serverConnCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for agent WS connection")
+	}
+	select {
+	case ack := <-startAckCh:
+		if ack.Error != nil {
+			t.Fatalf("SessionStart failed: %+v", ack.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for SessionStart ack")
+	}
+
+	if agent.ActiveSessionCount() != 1 {
+		t.Fatalf("expected 1 active session before WS disconnect, got %d", agent.ActiveSessionCount())
+	}
+	agent.sessionMgr.mu.Lock()
+	entry := agent.sessionMgr.sessions["sess-ws-1"]
+	agent.sessionMgr.mu.Unlock()
+	if entry == nil || entry.session == nil {
+		t.Fatal("expected managed session entry before WS disconnect")
+	}
+
+	// Simulate abrupt Hub restart / WS drop: Edge Node must close all conn-fenced sessions.
+	_ = srvConn.Close()
+	select {
+	case <-serveDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for connectAndServeOnce to exit after WS close")
+	}
+	if agent.ActiveSessionCount() != 0 {
+		t.Fatalf("expected 0 active sessions after WS disconnect, got %d", agent.ActiveSessionCount())
+	}
+	select {
+	case <-entry.session.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected NativeSession process to exit after WS disconnect")
 	}
 }
 

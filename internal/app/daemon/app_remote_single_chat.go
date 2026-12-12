@@ -567,12 +567,75 @@ func (a *App) launchRemoteSingleChatSessionAsync(
 
 	ctx, cancel := context.WithTimeout(context.Background(), remoteSessionStartTimeout)
 	defer cancel()
+	a.waitRemotePendingKills(ctx, nodeID)
 	if _, err := nh.Registry().StartSession(ctx, nodeID, req); err != nil {
 		code := "remote_session_start_failed"
 		if strings.Contains(err.Error(), "maintenance_upgrade_only") || strings.Contains(err.Error(), nodehub.ErrNodeIncompatible.Error()) {
 			code = "remote_node_incompatible"
 		}
 		failLaunch(code, fmt.Sprintf("远端节点 %s 启动 %s 会话失败：%v", nodeID, backend, err), err)
+	}
+}
+
+func (a *App) registerRemotePendingKill(nodeID string) func() {
+	if a == nil {
+		return func() {}
+	}
+	normNodeID := team.NormalizeNodeID(nodeID)
+	if normNodeID == "" || normNodeID == team.LocalNodeID {
+		return func() {}
+	}
+	done := make(chan struct{})
+	a.remoteSessionsMu.Lock()
+	if a.remotePendingKills == nil {
+		a.remotePendingKills = map[string][]chan struct{}{}
+	}
+	a.remotePendingKills[normNodeID] = append(a.remotePendingKills[normNodeID], done)
+	a.remoteSessionsMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			a.remoteSessionsMu.Lock()
+			list := a.remotePendingKills[normNodeID]
+			for i, ch := range list {
+				if ch == done {
+					list = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			if len(list) == 0 {
+				delete(a.remotePendingKills, normNodeID)
+			} else {
+				a.remotePendingKills[normNodeID] = list
+			}
+			a.remoteSessionsMu.Unlock()
+			close(done)
+		})
+	}
+}
+
+func (a *App) waitRemotePendingKills(ctx context.Context, nodeID string) {
+	if a == nil {
+		return
+	}
+	normNodeID := team.NormalizeNodeID(nodeID)
+	if normNodeID == "" || normNodeID == team.LocalNodeID {
+		return
+	}
+	a.remoteSessionsMu.RLock()
+	pending := append([]chan struct{}(nil), a.remotePendingKills[normNodeID]...)
+	a.remoteSessionsMu.RUnlock()
+	for _, ch := range pending {
+		if ctx == nil {
+			<-ch
+			continue
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -596,7 +659,9 @@ func (a *App) killRemoteSingleChatSession(instanceID, reason string) {
 	if nh == nil || !nh.Registry().IsOnline(nodeID) {
 		return
 	}
+	done := a.registerRemotePendingKill(nodeID)
 	go func() {
+		defer done()
 		ctx, cancel := context.WithTimeout(context.Background(), remoteSessionKillTimeout)
 		defer cancel()
 		if err := nh.Registry().KillSession(ctx, nodeID, nodehub.SessionKillRequest{
