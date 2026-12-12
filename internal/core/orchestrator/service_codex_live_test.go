@@ -304,3 +304,244 @@ func TestCodexLiveExternalTurnQueueEchoApprovalAndSettingsSync(t *testing.T) {
 		t.Fatalf("expected loaded badge, got %q", badge)
 	}
 }
+
+func TestCodexLiveLongExternalTurnDoesNotExpireWatchdog(t *testing.T) {
+	now := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.SetNodeCatalogProvider(&stubNodeCatalogProvider{
+		nodes: []NodeOptionInfo{{
+			ID:       "node:local",
+			Online:   true,
+			Backends: []string{"codex", "codex-live"},
+		}},
+	})
+	ws := "/tmp/live-long-turn"
+	sid := "feishu:gw1:user:u1"
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		Text:             "/mode codex-live",
+	})
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-live-1",
+		Online:        true,
+		Managed:       true,
+		Source:        "headless",
+		Backend:       agentproto.BackendCodexLive,
+		WorkspaceRoot: ws,
+		WorkspaceKey:  ws,
+		Threads: map[string]*state.ThreadRecord{
+			"thr-1": {ThreadID: "thr-1", Name: "Long Desktop", WorkspaceKey: ws, CWD: ws, Loaded: true},
+		},
+	})
+	surface := svc.root.Surfaces[sid]
+	svc.attachInstance(surface, "inst-live-1")
+	svc.useThread(surface, "thr-1", false)
+
+	svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thr-1",
+		TurnID:    "turn-long-1",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		MessageID:        "om-q-1",
+		ActorUserID:      "u1",
+		Text:             "wait for desktop",
+	})
+
+	// Advance clock by 60s (> LocalPauseMaxWait 15s) -> must remain paused and queued!
+	tickEvs := svc.Tick(now.Add(60 * time.Second))
+	for _, ev := range tickEvs {
+		if ev.Notice != nil && ev.Notice.Code == "local_activity_watchdog_resumed" {
+			t.Fatalf("codex-live must not fire local_activity_watchdog_resumed: %+v", ev)
+		}
+		if ev.Command != nil && ev.Command.Kind == agentproto.CommandPromptSend {
+			t.Fatalf("codex-live must not dispatch queued prompt before turn/completed")
+		}
+	}
+	if surface.DispatchMode != state.DispatchModePausedForLocal || len(surface.QueuedQueueItemIDs) != 1 {
+		t.Fatalf("expected surface paused with 1 queued item after 60s tick, got mode=%s queued=%d", surface.DispatchMode, len(surface.QueuedQueueItemIDs))
+	}
+
+	doneEvs := svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:      agentproto.EventTurnCompleted,
+		ThreadID:  "thr-1",
+		TurnID:    "turn-long-1",
+		Status:    "completed",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	if findAgentCommand(doneEvs, agentproto.CommandPromptSend) == nil {
+		t.Fatalf("expected queued prompt dispatched after external turn/completed")
+	}
+}
+
+func TestCodexLiveMidTurnAttachViaRuntimeStatusPausesAndDispatchesOnIdle(t *testing.T) {
+	svc := newCodexLiveTestService(t)
+	ws := "/tmp/live-mid-attach"
+	sid := "feishu:gw1:user:u1"
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		Text:             "/mode codex-live",
+	})
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-live-1",
+		Online:        true,
+		Managed:       true,
+		Source:        "headless",
+		Backend:       agentproto.BackendCodexLive,
+		WorkspaceRoot: ws,
+		WorkspaceKey:  ws,
+		Threads: map[string]*state.ThreadRecord{
+			"thr-1": {ThreadID: "thr-1", Name: "Mid Turn", WorkspaceKey: ws, CWD: ws, Loaded: true},
+		},
+	})
+	surface := svc.root.Surfaces[sid]
+	svc.attachInstance(surface, "inst-live-1")
+	svc.useThread(surface, "thr-1", false)
+
+	// Mid-turn subscribe emits EventThreadRuntimeStatusUpdated(active) -> surface enters DispatchModePausedForLocal.
+	svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID:      "thr-1",
+		Loaded:        true,
+		Status:        "active",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeActive},
+	})
+	if surface.DispatchMode != state.DispatchModePausedForLocal {
+		t.Fatalf("expected DispatchModePausedForLocal after active runtime status, got %s", surface.DispatchMode)
+	}
+
+	msgEvs := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		MessageID:        "om-mid-1",
+		ActorUserID:      "u1",
+		Text:             "wait until idle",
+	})
+	if findAgentCommand(msgEvs, agentproto.CommandPromptSend) != nil || len(surface.QueuedQueueItemIDs) != 1 {
+		t.Fatalf("expected Feishu prompt queued while subscribed thread is active")
+	}
+
+	// Thread transitions back to idle -> restores DispatchModeNormal and dispatches queued prompt.
+	idleEvs := svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID:      "thr-1",
+		Loaded:        true,
+		Status:        "idle",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeIdle},
+	})
+	if surface.DispatchMode != state.DispatchModeNormal {
+		t.Fatalf("expected DispatchModeNormal after idle runtime status, got %s", surface.DispatchMode)
+	}
+	if findAgentCommand(idleEvs, agentproto.CommandPromptSend) == nil {
+		t.Fatalf("expected queued prompt dispatched when thread returns idle")
+	}
+}
+
+func TestCodexLiveSwitchOrNewWhileExternalTurnRunningAndCrossThreadIsolation(t *testing.T) {
+	svc := newCodexLiveTestService(t)
+	ws := "/tmp/live-switch"
+	sid := "feishu:gw1:user:u1"
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		Text:             "/mode codex-live",
+	})
+	inst := &state.InstanceRecord{
+		InstanceID:    "inst-live-1",
+		Online:        true,
+		Managed:       true,
+		Source:        "headless",
+		Backend:       agentproto.BackendCodexLive,
+		WorkspaceRoot: ws,
+		WorkspaceKey:  ws,
+		Threads: map[string]*state.ThreadRecord{
+			"thr-1": {ThreadID: "thr-1", Name: "One", WorkspaceKey: ws, CWD: ws, Loaded: true},
+			"thr-2": {ThreadID: "thr-2", Name: "Two", WorkspaceKey: ws, CWD: ws, Loaded: true},
+		},
+	}
+	svc.UpsertInstance(inst)
+	surface := svc.root.Surfaces[sid]
+	svc.attachInstance(surface, "inst-live-1")
+	svc.useThread(surface, "thr-1", false)
+
+	// External turn on unsubscribed thr-other must NOT echo into surface or pause surface or poison inst.ActiveTurnID.
+	unsubStart := svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thr-other",
+		TurnID:    "turn-other",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	unsubUser := svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:      agentproto.EventItemStarted,
+		ThreadID:  "thr-other",
+		TurnID:    "turn-other",
+		ItemID:    "item-other-u",
+		ItemKind:  "user_message",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+		Metadata:  map[string]any{"text": "secret other thread prompt"},
+	})
+	for _, ev := range append(unsubStart, unsubUser...) {
+		if ev.Notice != nil && ev.Notice.Code == "codex_live_external_user_message" {
+			t.Fatalf("must not echo unsubscribed thread user message into surface viewing thr-1")
+		}
+	}
+	if surface.DispatchMode == state.DispatchModePausedForLocal || inst.ActiveTurnID != "" {
+		t.Fatalf("unsubscribed thread must not pause surface or set inst.ActiveTurnID (mode=%s activeTurn=%s)", surface.DispatchMode, inst.ActiveTurnID)
+	}
+
+	// Start external turn on thr-1 -> surface enters DispatchModePausedForLocal and inst tracks ActiveTurnID.
+	svc.ApplyAgentEvent("inst-live-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thr-1",
+		TurnID:    "turn-thr1",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	if surface.DispatchMode != state.DispatchModePausedForLocal || inst.ActiveTurnID != "turn-thr1" {
+		t.Fatalf("expected thr-1 paused and active turn tracked, got mode=%s activeTurn=%q", surface.DispatchMode, inst.ActiveTurnID)
+	}
+
+	// Switching to thr-2 while thr-1 external turn is active must clear pause/active turn and allow immediate dispatch on thr-2.
+	switchEvs := svc.useThread(surface, "thr-2", false)
+	if surface.DispatchMode != state.DispatchModeNormal || inst.ActiveTurnID != "" {
+		t.Fatalf("switching away from busy thr-1 must clear pause & ActiveTurnID, got mode=%s activeTurn=%q", surface.DispatchMode, inst.ActiveTurnID)
+	}
+	var unsubThr1, subThr2 bool
+	for _, ev := range switchEvs {
+		if ev.Command != nil && ev.Command.Kind == agentproto.CommandThreadUnsubscribe && ev.Command.Target.ThreadID == "thr-1" {
+			unsubThr1 = true
+		}
+		if ev.Command != nil && ev.Command.Kind == agentproto.CommandThreadSubscribe && ev.Command.Target.ThreadID == "thr-2" {
+			subThr2 = true
+		}
+	}
+	if !unsubThr1 || !subThr2 {
+		t.Fatalf("expected unsubscribe(thr-1) and subscribe(thr-2), got unsub=%v sub=%v", unsubThr1, subThr2)
+	}
+	promptOnThr2 := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		MessageID:        "om-thr2-1",
+		ActorUserID:      "u1",
+		Text:             "run on thr-2 immediately",
+	})
+	if cmd := findAgentCommand(promptOnThr2, agentproto.CommandPromptSend); cmd == nil || cmd.Target.ThreadID != "thr-2" {
+		t.Fatalf("expected immediate CommandPromptSend on thr-2, got %+v", promptOnThr2)
+	}
+}

@@ -146,6 +146,9 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 		return t.translateThreadUnsubscribe(command)
 	case agentproto.CommandThreadsRefresh:
 		query := defaultThreadListQuery()
+		if t.sharedDaemon {
+			query.SortKey = "updated_at"
+		}
 		if owner, ok := t.threadListBroker.LookupOwner(query); ok {
 			t.beginThreadListRefresh(owner.RequestID, owner.Visible)
 			t.Debugf(
@@ -172,7 +175,7 @@ func (t *Translator) TranslateCommand(command agentproto.Command) ([][]byte, err
 			"params": map[string]any{
 				"limit":          50,
 				"cursor":         nil,
-				"sortKey":        "created_at",
+				"sortKey":        query.SortKey,
 				"modelProviders": []any{},
 				"archived":       false,
 				"sourceKinds":    []any{},

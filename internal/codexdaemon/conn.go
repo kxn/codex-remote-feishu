@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	defaultDialTimeout = 5 * time.Second
-	defaultRPCTimeout  = 5 * time.Second
+	defaultDialTimeout  = 5 * time.Second
+	defaultRPCTimeout   = 5 * time.Second
+	defaultWriteTimeout = 5 * time.Second
 )
 
 // Conn is a thread-safe WebSocket JSON-RPC transport connected to the shared
@@ -107,7 +108,16 @@ func dialViaProxy(ctx context.Context, info DaemonInfo, env []string) (*Conn, er
 			return pipeConn, nil
 		},
 	}
+	handshakeDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = pipeConn.Close()
+		case <-handshakeDone:
+		}
+	}()
 	ws, _, err := dialer.DialContext(ctx, "ws://localhost/", http.Header{})
+	close(handshakeDone)
 	if err != nil {
 		_ = pipeConn.Close()
 		errText := strings.TrimSpace(stderr.String())
@@ -153,6 +163,7 @@ func (c *Conn) WriteMessage(payload []byte) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(defaultWriteTimeout))
 	return c.ws.WriteMessage(websocket.TextMessage, trimmed)
 }
 
@@ -249,6 +260,15 @@ func (c *Conn) Call(ctx context.Context, method string, params any) (json.RawMes
 		_ = c.ws.SetReadDeadline(deadline)
 		defer func() { _ = c.ws.SetReadDeadline(time.Time{}) }()
 	}
+	callDone := make(chan struct{})
+	defer close(callDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = c.Close()
+		case <-callDone:
+		}
+	}()
 
 	for {
 		if err := ctx.Err(); err != nil {

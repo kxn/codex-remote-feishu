@@ -70,6 +70,7 @@ func TestCodexLiveRemoteThreadsPreserveLoaded(t *testing.T) {
 			Name:       "Loaded Remote Thread",
 			CWD:        "/workspace/demo",
 			LastUsedAt: now,
+			State:      "active",
 			Loaded:     true,
 		},
 		{
@@ -77,6 +78,7 @@ func TestCodexLiveRemoteThreadsPreserveLoaded(t *testing.T) {
 			Name:       "Cold Remote Thread",
 			CWD:        "/workspace/demo",
 			LastUsedAt: now.Add(-time.Hour),
+			State:      "notLoaded",
 			Loaded:     false,
 		},
 	})
@@ -85,8 +87,11 @@ func TestCodexLiveRemoteThreadsPreserveLoaded(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("ListRemoteThreads len = %d, want 2", len(entries))
 	}
-	if !entries[0].Thread.Loaded || entries[1].Thread.Loaded {
-		t.Fatalf("expected Loaded flag preserved across remote cache, got %+v", entries)
+	if !entries[0].Thread.Loaded || entries[0].Thread.RuntimeStatus == nil || entries[0].Thread.RuntimeStatus.Type != agentproto.ThreadRuntimeStatusTypeActive {
+		t.Fatalf("expected Loaded=true and Active RuntimeStatus preserved across remote cache, got %+v", entries[0])
+	}
+	if entries[1].Thread.Loaded || entries[1].Thread.RuntimeStatus == nil || entries[1].Thread.RuntimeStatus.Type != agentproto.ThreadRuntimeStatusTypeNotLoaded {
+		t.Fatalf("expected NotLoaded RuntimeStatus on cold thread, got %+v", entries[1])
 	}
 }
 

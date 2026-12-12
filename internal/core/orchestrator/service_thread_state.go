@@ -32,28 +32,32 @@ func (s *Service) applyThreadLifecycleUpdate(instanceID string, event agentproto
 		thread.Archived = false
 	case agentproto.ThreadLifecycleDeleted:
 		thread.Archived = true
-		s.clearDeletedThreadSelection(instanceID, update.ThreadID)
+		return s.clearDeletedThreadSelection(instanceID, update.ThreadID)
 	case agentproto.ThreadLifecycleClosed:
 		markThreadNotLoaded(thread)
 	}
 	return nil
 }
 
-func (s *Service) clearDeletedThreadSelection(instanceID, threadID string) {
+func (s *Service) clearDeletedThreadSelection(instanceID, threadID string) []eventcontract.Event {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
-		return
+		return nil
 	}
+	var events []eventcontract.Event
 	for _, surface := range s.root.Surfaces {
 		if surface == nil || surface.AttachedInstanceID != instanceID || surface.SelectedThreadID != threadID {
 			continue
 		}
 		inst := s.root.Instances[instanceID]
-		s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
+		if s.transitionSurfaceRouteCore(surface, inst, surfaceRouteCoreState{
 			AttachedInstanceID: instanceID,
 			RouteMode:          state.RouteModeUnbound,
-		})
+		}) {
+			events = append(events, s.codexLiveSubscriptionDeltaEvents(surface, instanceID, threadID, "", "")...)
+		}
 	}
+	return events
 }
 
 func (s *Service) applyThreadGoalUpdate(instanceID string, event agentproto.Event) []eventcontract.Event {

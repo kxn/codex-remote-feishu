@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -32,6 +33,27 @@ func (s *Service) surfaceUsesExclusiveClaims(surface *state.SurfaceConsoleRecord
 	return !s.isCodexLiveSurface(surface)
 }
 
+func (s *Service) anotherSurfaceUsesCodexLiveThread(instanceID, threadID, excludeSurfaceID string) bool {
+	if s == nil {
+		return false
+	}
+	instanceID = strings.TrimSpace(instanceID)
+	threadID = strings.TrimSpace(threadID)
+	excludeSurfaceID = strings.TrimSpace(excludeSurfaceID)
+	if instanceID == "" || threadID == "" {
+		return false
+	}
+	for _, other := range s.root.Surfaces {
+		if other == nil || strings.TrimSpace(other.SurfaceSessionID) == excludeSurfaceID {
+			continue
+		}
+		if strings.TrimSpace(other.AttachedInstanceID) == instanceID && strings.TrimSpace(other.SelectedThreadID) == threadID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) codexLiveSubscriptionDeltaEvents(
 	surface *state.SurfaceConsoleRecord,
 	prevInstanceID string,
@@ -49,21 +71,33 @@ func (s *Service) codexLiveSubscriptionDeltaEvents(
 
 	var events []eventcontract.Event
 	if prevInstanceID != "" && prevThreadID != "" && (prevInstanceID != nextInstanceID || prevThreadID != nextThreadID) {
-		if prevInst := s.root.Instances[prevInstanceID]; isCodexLiveInstance(prevInst) && prevInst.Online {
-			events = append(events, eventcontract.Event{
-				Kind:             eventcontract.KindAgentCommand,
-				SurfaceSessionID: surface.SurfaceSessionID,
-				TargetInstanceID: prevInstanceID,
-				Command: &agentproto.Command{
-					Kind:   agentproto.CommandThreadUnsubscribe,
-					Target: agentproto.Target{ThreadID: prevThreadID},
-					Origin: agentproto.Origin{
-						Surface: surface.SurfaceSessionID,
-						UserID:  surface.ActorUserID,
-						ChatID:  surface.ChatID,
-					},
-				},
-			})
+		if prevInst := s.root.Instances[prevInstanceID]; isCodexLiveInstance(prevInst) {
+			if surface.DispatchMode == state.DispatchModePausedForLocal {
+				s.restoreSurfaceDispatchNormal(surface)
+			}
+			if !s.anotherSurfaceUsesCodexLiveThread(prevInstanceID, prevThreadID, surface.SurfaceSessionID) {
+				if strings.TrimSpace(prevInst.ActiveThreadID) == prevThreadID &&
+					s.lookupRemoteTurn(prevInstanceID, prevThreadID, prevInst.ActiveTurnID) == nil {
+					prevInst.ActiveTurnID = ""
+					prevInst.ActiveThreadID = ""
+				}
+				if prevInst.Online {
+					events = append(events, eventcontract.Event{
+						Kind:             eventcontract.KindAgentCommand,
+						SurfaceSessionID: surface.SurfaceSessionID,
+						TargetInstanceID: prevInstanceID,
+						Command: &agentproto.Command{
+							Kind:   agentproto.CommandThreadUnsubscribe,
+							Target: agentproto.Target{ThreadID: prevThreadID},
+							Origin: agentproto.Origin{
+								Surface: surface.SurfaceSessionID,
+								UserID:  surface.ActorUserID,
+								ChatID:  surface.ChatID,
+							},
+						},
+					})
+				}
+			}
 		}
 	}
 	if nextInstanceID != "" && nextThreadID != "" && (prevInstanceID != nextInstanceID || prevThreadID != nextThreadID) {
@@ -109,14 +143,76 @@ func (s *Service) codexLiveTurnSurface(instanceID, threadID string) *state.Surfa
 		if surface == nil {
 			continue
 		}
-		if threadID != "" && strings.TrimSpace(surface.SelectedThreadID) == threadID {
-			return surface
+		if threadID != "" {
+			if strings.TrimSpace(surface.SelectedThreadID) == threadID {
+				return surface
+			}
+			continue
 		}
 		if fallback == nil {
 			fallback = surface
 		}
 	}
 	return fallback
+}
+
+func (s *Service) pauseCodexLiveForLocalTurn(instanceID, threadID string) {
+	if s == nil {
+		return
+	}
+	threadID = strings.TrimSpace(threadID)
+	for _, surface := range s.findAttachedSurfaces(instanceID) {
+		if surface == nil {
+			continue
+		}
+		if threadID != "" && strings.TrimSpace(surface.SelectedThreadID) != threadID {
+			continue
+		}
+		// Codex Live relies on explicit turn/completed or thread/status/changed
+		// idle signals rather than a fixed local-activity watchdog timeout.
+		s.pauseSurfaceDispatchForLocal(surface, time.Time{})
+	}
+}
+
+func (s *Service) syncCodexLiveRuntimeStatus(instanceID string, thread *state.ThreadRecord) []eventcontract.Event {
+	if s == nil || thread == nil {
+		return nil
+	}
+	inst := s.root.Instances[instanceID]
+	if !isCodexLiveInstance(inst) {
+		return nil
+	}
+	threadID := strings.TrimSpace(thread.ThreadID)
+	if threadID == "" {
+		return nil
+	}
+	if threadRuntimeActive(thread) {
+		for _, surface := range s.findAttachedSurfaces(instanceID) {
+			if surface == nil || strings.TrimSpace(surface.SelectedThreadID) != threadID {
+				continue
+			}
+			if surface.ActiveQueueItemID == "" && !s.hasPendingRemoteTurn(instanceID) {
+				s.pauseSurfaceDispatchForLocal(surface, time.Time{})
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(inst.ActiveTurnID) != "" && strings.TrimSpace(inst.ActiveThreadID) == threadID {
+		return nil
+	}
+	var events []eventcontract.Event
+	for _, surface := range s.findAttachedSurfaces(instanceID) {
+		if surface == nil || strings.TrimSpace(surface.SelectedThreadID) != threadID {
+			continue
+		}
+		if surface.DispatchMode == state.DispatchModePausedForLocal {
+			s.restoreSurfaceDispatchNormal(surface)
+			if !surface.Abandoning {
+				events = append(events, s.dispatchNext(surface)...)
+			}
+		}
+	}
+	return events
 }
 
 func (s *Service) codexLiveExternalUserEchoEvents(instanceID string, event agentproto.Event) []eventcontract.Event {

@@ -150,6 +150,18 @@ func (t *Translator) handleThreadSubscribeResponse(requestID, threadID string, m
 		t.knownThreadCWD[threadID] = cwd
 	}
 	events := t.recordThreadStartOrResumeObservedConfig(threadID, cwd, message)
+	rec := parseThreadRecord(message["result"])
+	if rec.RuntimeStatus != nil {
+		events = append(events, agentproto.Event{
+			Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+			ThreadID:      threadID,
+			Status:        rec.RuntimeStatus.LegacyState(),
+			Loaded:        rec.RuntimeStatus.IsLoaded(),
+			TrafficClass:  agentproto.TrafficClassPrimary,
+			Initiator:     agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface},
+			RuntimeStatus: agentproto.CloneThreadRuntimeStatus(rec.RuntimeStatus),
+		})
+	}
 	if settings := extractThreadSettingsFromResumeResponse(threadID, message); settings != nil {
 		events = append(events, agentproto.Event{
 			Kind:           agentproto.EventThreadSettingsUpdated,
@@ -208,15 +220,14 @@ func (t *Translator) handleSharedLoadedListResponse(requestID string, message ma
 	}
 	if t.threadListRefresh != nil {
 		t.threadListRefresh.loadedIDs = loaded
+		t.threadListRefresh.loadedListKnown = true
 		t.threadListRefresh.waitingForLoaded = false
-		if !t.threadListRefreshWaitingForList() {
+		if !t.threadListRefreshWaitingForList() && len(t.threadListRefresh.pendingReads) == 0 {
 			outbound := t.enqueueMissingLoadedReads()
 			if len(outbound) != 0 {
 				return Result{Suppress: true, OutboundToCodex: outbound}, true
 			}
-			if len(t.threadListRefresh.pendingReads) == 0 {
-				return t.finishSharedThreadListRefresh(true), true
-			}
+			return t.finishSharedThreadListRefresh(true), true
 		}
 		return Result{Suppress: true}, true
 	}
@@ -225,18 +236,36 @@ func (t *Translator) handleSharedLoadedListResponse(requestID string, message ma
 
 func (t *Translator) enqueueMissingLoadedReads() [][]byte {
 	refresh := t.threadListRefresh
-	if refresh == nil || len(refresh.loadedIDs) == 0 {
+	if refresh == nil || !refresh.loadedListKnown || refresh.missingLoadedEnqueued {
 		return nil
 	}
-	var outbound [][]byte
+	refresh.missingLoadedEnqueued = true
+	if len(refresh.loadedIDs) == 0 {
+		return nil
+	}
+	missingIDs := make([]string, 0, len(refresh.loadedIDs))
 	for tid := range refresh.loadedIDs {
+		if tid == "" || refresh.hiddenIDs[tid] {
+			continue
+		}
 		if _, exists := refresh.records[tid]; exists {
 			continue
 		}
+		missingIDs = append(missingIDs, tid)
+	}
+	if len(missingIDs) == 0 {
+		return nil
+	}
+	sort.Strings(missingIDs)
+	var outbound [][]byte
+	for _, tid := range missingIDs {
 		refresh.records[tid] = agentproto.ThreadSnapshotRecord{
 			ThreadID: tid,
 			Loaded:   true,
 			State:    "idle",
+			RuntimeStatus: &agentproto.ThreadRuntimeStatus{
+				Type: agentproto.ThreadRuntimeStatusTypeIdle,
+			},
 		}
 		refresh.order = append([]string{tid}, refresh.order...)
 		readID := t.NextRequest("thread-read")
@@ -254,16 +283,111 @@ func (t *Translator) enqueueMissingLoadedReads() [][]byte {
 }
 
 func (t *Translator) finishSharedThreadListRefresh(suppress bool) Result {
-	if t.threadListRefresh != nil && len(t.threadListRefresh.loadedIDs) > 0 {
+	if t.sharedDaemon && t.threadListRefresh != nil && t.threadListRefresh.loadedListKnown {
 		for id, rec := range t.threadListRefresh.records {
 			if t.threadListRefresh.loadedIDs[id] {
 				rec.Loaded = true
 				if rec.State == "" || rec.State == "notLoaded" {
 					rec.State = "idle"
 				}
-				t.threadListRefresh.records[id] = rec
+				if rec.RuntimeStatus == nil || !rec.RuntimeStatus.IsLoaded() {
+					rec.RuntimeStatus = &agentproto.ThreadRuntimeStatus{
+						Type: agentproto.ThreadRuntimeStatusTypeIdle,
+					}
+				}
+			} else {
+				rec.Loaded = false
+				rec.State = "notLoaded"
+				rec.RuntimeStatus = &agentproto.ThreadRuntimeStatus{
+					Type: agentproto.ThreadRuntimeStatusTypeNotLoaded,
+				}
 			}
+			t.threadListRefresh.records[id] = rec
 		}
 	}
 	return t.finishThreadListRefresh(suppress)
+}
+
+func extractRawThreadMap(result any) map[string]any {
+	obj, ok := result.(map[string]any)
+	if !ok || obj == nil {
+		return nil
+	}
+	if thread, ok := obj["thread"].(map[string]any); ok && thread != nil {
+		return thread
+	}
+	return obj
+}
+
+func extractRawThreadListObjects(result any) map[string]map[string]any {
+	var raw []any
+	switch value := result.(type) {
+	case map[string]any:
+		if current, ok := value["threads"].([]any); ok {
+			raw = current
+		}
+		if len(raw) == 0 {
+			if current, ok := value["data"].([]any); ok {
+				raw = current
+			}
+		}
+	case []any:
+		raw = value
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]any, len(raw))
+	for _, entry := range raw {
+		obj, ok := entry.(map[string]any)
+		if !ok || obj == nil {
+			continue
+		}
+		id := choose(
+			xutil.LookupStringFromAny(obj["id"]),
+			xutil.LookupStringFromAny(obj["threadId"]),
+		)
+		if id != "" {
+			out[id] = obj
+		}
+	}
+	return out
+}
+
+func isHiddenSharedDaemonThreadObject(raw map[string]any) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if strings.TrimSpace(xutil.LookupStringFromAny(raw["parentThreadId"])) != "" ||
+		strings.TrimSpace(xutil.LookupStringFromAny(raw["parent_thread_id"])) != "" ||
+		strings.TrimSpace(xutil.LookupStringFromAny(raw["agentRole"])) != "" ||
+		strings.TrimSpace(xutil.LookupStringFromAny(raw["agent_role"])) != "" {
+		return true
+	}
+	if isHiddenSharedDaemonSubagentSource(firstNonNil(raw["source"], raw["sessionSource"])) {
+		return true
+	}
+	if xutil.LookupBoolFromAny(raw["ephemeral"]) {
+		name := choose(xutil.LookupStringFromAny(raw["name"]), xutil.LookupStringFromAny(raw["title"]))
+		preview := choose(xutil.LookupStringFromAny(raw["preview"]), xutil.LookupStringFromAny(raw["summary"]))
+		if strings.TrimSpace(name) == "" && strings.TrimSpace(preview) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func isHiddenSharedDaemonSubagentSource(source any) bool {
+	switch typed := source.(type) {
+	case string:
+		lower := strings.ToLower(strings.TrimSpace(typed))
+		return strings.Contains(lower, "subagent") || lower == "exec" || lower == "mcp"
+	case map[string]any:
+		for key := range typed {
+			if strings.EqualFold(strings.TrimSpace(key), "subagent") {
+				return true
+			}
+		}
+	}
+	return false
 }

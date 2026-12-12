@@ -199,8 +199,9 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 
 	surfaceSessionID := strings.TrimSpace(req.SurfaceSessionID)
 	threadID := strings.TrimSpace(req.ThreadID)
+	allowThreadEvict := backend != string(agentproto.BackendCodexLive)
 
-	if backend != string(agentproto.BackendCodexLive) && (surfaceSessionID != "" || threadID != "") {
+	if surfaceSessionID != "" || (allowThreadEvict && threadID != "") {
 		m.mu.Lock()
 		var conflicts []*managedInteractiveSession
 		for id, s := range m.sessions {
@@ -208,7 +209,7 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 				continue
 			}
 			sameSurface := surfaceSessionID != "" && s.surfaceSessionID == surfaceSessionID
-			sameThread := threadID != "" && s.threadID == threadID && s.backend == backend
+			sameThread := allowThreadEvict && threadID != "" && s.threadID == threadID && s.backend == backend
 			if sameSurface || sameThread {
 				s.mu.Lock()
 				if s.killReason == "" {

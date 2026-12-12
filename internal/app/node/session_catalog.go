@@ -327,6 +327,10 @@ func threadMatchesWorkspace(rec state.ThreadRecord, rawFilter, compareFilter str
 }
 
 func threadRecordToCatalogEntry(rec state.ThreadRecord) nodehub.CatalogThreadEntry {
+	stateStr := strings.TrimSpace(rec.State)
+	if stateStr == "" && rec.RuntimeStatus != nil {
+		stateStr = strings.TrimSpace(rec.RuntimeStatus.LegacyState())
+	}
 	return nodehub.CatalogThreadEntry{
 		ThreadID:             rec.ThreadID,
 		Name:                 xutil.FirstNonEmpty(strings.TrimSpace(rec.PersistedName), strings.TrimSpace(rec.Name)),
@@ -336,7 +340,7 @@ func threadRecordToCatalogEntry(rec state.ThreadRecord) nodehub.CatalogThreadEnt
 		LastAssistantMessage: rec.LastAssistantMessage,
 		WorkspaceKey:         rec.WorkspaceKey,
 		CWD:                  rec.CWD,
-		State:                rec.State,
+		State:                stateStr,
 		ExplicitModel:        rec.ExplicitModel,
 		ExplicitReasoning:    rec.ExplicitReasoningEffort,
 		LastUsedAt:           rec.LastUsedAt,

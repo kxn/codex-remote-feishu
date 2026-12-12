@@ -398,6 +398,9 @@ func (s *Service) shouldTrackInstanceActiveTurn(instanceID string, event agentpr
 		return false
 	}
 	if event.Initiator.Kind == agentproto.InitiatorLocalUI {
+		if inst := s.root.Instances[instanceID]; isCodexLiveInstance(inst) && strings.TrimSpace(event.ThreadID) != "" {
+			return s.codexLiveTurnSurface(instanceID, event.ThreadID) != nil
+		}
 		return true
 	}
 	if inst := s.root.Instances[instanceID]; inst != nil && threadIsReview(inst.Threads[event.ThreadID]) {

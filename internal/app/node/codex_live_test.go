@@ -25,12 +25,13 @@ func TestCodexLiveCatalogPropagatesLoadedAndNames(t *testing.T) {
 		},
 		threads: []state.ThreadRecord{
 			{
-				ThreadID:     "live-t1",
-				Name:         "fallback-live",
-				WorkspaceKey: "/ws/live",
-				CWD:          "/ws/live",
-				LastUsedAt:   now,
-				Loaded:       true,
+				ThreadID:      "live-t1",
+				Name:          "fallback-live",
+				WorkspaceKey:  "/ws/live",
+				CWD:           "/ws/live",
+				LastUsedAt:    now,
+				Loaded:        true,
+				RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeActive},
 			},
 			{
 				ThreadID:     "live-t2",
@@ -53,8 +54,8 @@ func TestCodexLiveCatalogPropagatesLoadedAndNames(t *testing.T) {
 	if len(resp.Threads) != 2 {
 		t.Fatalf("CatalogThreads len = %d, want 2 (%+v)", len(resp.Threads), resp.Threads)
 	}
-	if resp.Threads[0].ThreadID != "live-t1" || !resp.Threads[0].Loaded {
-		t.Fatalf("expected Loaded=true on live-t1, got %+v", resp.Threads[0])
+	if resp.Threads[0].ThreadID != "live-t1" || !resp.Threads[0].Loaded || resp.Threads[0].State != "running" {
+		t.Fatalf("expected Loaded=true State=running on live-t1, got %+v", resp.Threads[0])
 	}
 	if resp.Threads[0].Name != "Active IDE Thread" {
 		t.Fatalf("expected hydrated explicit name, got %q", resp.Threads[0].Name)

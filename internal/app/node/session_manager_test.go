@@ -508,6 +508,30 @@ func TestStartSessionFencesSupersededSurfaceAndThreadWriters(t *testing.T) {
 	if got := mgr.ActiveCount(); got != 3 {
 		t.Fatalf("expected sess-codex-2 + 2 codex-live sessions active, got %d", got)
 	}
+
+	// 4. Starting a replacement codex-live session on the SAME SurfaceSessionID must evict the old one.
+	if _, err := mgr.StartSession(context.Background(), nodehub.SessionStartRequest{
+		InstanceID:       "sess-live-1b",
+		SurfaceSessionID: "surface-live-1",
+		Backend:          "codex-live",
+		WorkDir:          workDir,
+		ThreadID:         "thr-shared-live",
+	}); err != nil {
+		t.Fatalf("StartSession(sess-live-1b): %v", err)
+	}
+	if got := mgr.ActiveCount(); got != 3 {
+		t.Fatalf("expected replacement codex-live session on same surface to evict sess-live-1 and keep count=3, got %d", got)
+	}
+	procsByID := map[string]bool{}
+	for _, proc := range mgr.ListProcs() {
+		procsByID[proc.RunID] = true
+	}
+	if procsByID["sess-live-1"] {
+		t.Fatalf("expected superseded sess-live-1 to be removed, procs=%+v", procsByID)
+	}
+	if !procsByID["sess-live-1b"] {
+		t.Fatalf("expected replacement sess-live-1b to be active, procs=%+v", procsByID)
+	}
 }
 
 func TestCloseAllWithReasonWaitsForInFlightStartSession(t *testing.T) {

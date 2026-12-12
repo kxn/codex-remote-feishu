@@ -648,6 +648,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		if threadRuntimeActive(thread) {
 			s.touchThread(thread)
 		}
+		if isCodexLiveInstance(inst) {
+			preface = append(preface, s.syncCodexLiveRuntimeStatus(instanceID, thread)...)
+		}
 		return s.filterEventsForSurfaceVisibility(append(preface, s.applyGoalCommandResult(instanceID, event)...))
 	case agentproto.EventThreadLifecycleUpdated:
 		return s.filterEventsForSurfaceVisibility(append(preface, s.applyThreadLifecycleUpdate(instanceID, event)...))
@@ -750,6 +753,10 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			}
 			s.touchThread(thread)
 		}
+		if isCodexLiveInstance(inst) {
+			s.pauseCodexLiveForLocalTurn(instanceID, event.ThreadID)
+			return s.filterEventsForSurfaceVisibility(preface)
+		}
 		events := append(preface, s.pauseForLocal(instanceID)...)
 		return s.filterEventsForSurfaceVisibility(events)
 	case agentproto.EventThreadTokenUsageUpdated:
@@ -809,6 +816,11 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 				}
 				s.touchThread(thread)
 			}
+			if isCodexLiveInstance(inst) {
+				s.pauseCodexLiveForLocalTurn(instanceID, event.ThreadID)
+				events := append(preface, compactEvents...)
+				return s.filterEventsForSurfaceVisibility(events)
+			}
 			events := append(preface, s.pauseForLocal(instanceID)...)
 			events = append(events, compactEvents...)
 			return s.filterEventsForSurfaceVisibility(events)
@@ -866,8 +878,10 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		compactEvents := s.completeCompactTurn(instanceID, event)
 		if event.Initiator.Kind == agentproto.InitiatorLocalUI {
 			if isCodexLiveInstance(inst) {
+				eventThreadID := strings.TrimSpace(event.ThreadID)
 				for _, attached := range s.findAttachedSurfaces(instanceID) {
-					if attached != nil && attached.DispatchMode == state.DispatchModePausedForLocal {
+					if attached != nil && attached.DispatchMode == state.DispatchModePausedForLocal &&
+						(eventThreadID == "" || strings.TrimSpace(attached.SelectedThreadID) == eventThreadID) {
 						s.restoreSurfaceDispatchNormal(attached)
 					}
 				}

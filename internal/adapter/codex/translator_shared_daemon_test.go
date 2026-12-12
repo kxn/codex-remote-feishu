@@ -199,3 +199,219 @@ func TestSharedDaemonExternalTurnInitiatorAndThreadSettingsNotification(t *testi
 		t.Fatalf("unexpected ThreadSettings: %+v", res.Events[0].ThreadSettings)
 	}
 }
+
+func TestSharedDaemonSubscribeEmitsActiveRuntimeStatus(t *testing.T) {
+	tr := NewSharedDaemonTranslator("inst-live")
+
+	frames, err := tr.TranslateCommand(agentproto.Command{
+		CommandID: "cmd-sub-active",
+		Kind:      agentproto.CommandThreadSubscribe,
+		Target:    agentproto.Target{ThreadID: "thr-active", CWD: "/tmp/proj"},
+	})
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("TranslateCommand(subscribe): err=%v frames=%d", err, len(frames))
+	}
+	var req map[string]any
+	_ = json.Unmarshal(frames[0], &req)
+
+	resp, _ := json.Marshal(map[string]any{
+		"id": req["id"],
+		"result": map[string]any{
+			"cwd": "/tmp/proj",
+			"thread": map[string]any{
+				"id":     "thr-active",
+				"status": map[string]any{"type": "active", "activeFlags": []string{}},
+			},
+		},
+	})
+	res, err := tr.ObserveServer(resp)
+	if err != nil {
+		t.Fatalf("ObserveServer(subscribe active): %v", err)
+	}
+	var sawActiveStatus bool
+	for _, ev := range res.Events {
+		if ev.Kind == agentproto.EventThreadRuntimeStatusUpdated && ev.ThreadID == "thr-active" && ev.RuntimeStatus != nil && ev.RuntimeStatus.Type == agentproto.ThreadRuntimeStatusTypeActive {
+			sawActiveStatus = true
+		}
+	}
+	if !sawActiveStatus {
+		t.Fatalf("expected active EventThreadRuntimeStatusUpdated on mid-turn subscribe, got %+v", res.Events)
+	}
+}
+
+func TestSharedDaemonThreadsRefreshFiltersHiddenMarksLoadedAndHandlesOrdering(t *testing.T) {
+	t.Run("loaded_list_arrives_before_thread_list_with_pending_reads", func(t *testing.T) {
+		tr := NewSharedDaemonTranslator("inst-live")
+		frames, err := tr.TranslateCommand(agentproto.Command{
+			CommandID: "cmd-refresh-1",
+			Kind:      agentproto.CommandThreadsRefresh,
+		})
+		if err != nil || len(frames) != 2 {
+			t.Fatalf("expected 2 frames (thread/list + thread/loaded/list), got err=%v len=%d", err, len(frames))
+		}
+		var listReq, loadedReq map[string]any
+		_ = json.Unmarshal(frames[0], &listReq)
+		_ = json.Unmarshal(frames[1], &loadedReq)
+		listParams, _ := listReq["params"].(map[string]any)
+		if listParams["sortKey"] != "updated_at" {
+			t.Fatalf("expected sharedDaemon thread/list sortKey=updated_at, got %+v", listParams)
+		}
+
+		// 1. thread/loaded/list returns BEFORE thread/list.
+		loadedResp, _ := json.Marshal(map[string]any{
+			"id": loadedReq["id"],
+			"result": map[string]any{
+				"data": []string{"t-loaded-missing", "t-hidden-loaded-subagent"},
+			},
+		})
+		res, err := tr.ObserveServer(loadedResp)
+		if err != nil || len(res.Events) != 0 || len(res.OutboundToCodex) != 0 {
+			t.Fatalf("expected loaded/list to wait for thread/list, got err=%v res=%+v", err, res)
+		}
+
+		// 2. thread/list returns:
+		//    - t-hist-needs-read (missing CWD -> triggers pendingRead!)
+		//    - t-subagent-list (hidden in thread/list)
+		listResp, _ := json.Marshal(map[string]any{
+			"id": listReq["id"],
+			"result": map[string]any{
+				"data": []map[string]any{
+					{
+						"id":     "t-hist-needs-read",
+						"name":   "Historical Thread",
+						"status": map[string]any{"type": "notLoaded"},
+					},
+					{
+						"id":             "t-subagent-list",
+						"parentThreadId": "t-hist-needs-read",
+						"name":           "Hidden Subagent",
+						"cwd":            "/tmp/proj",
+					},
+				},
+			},
+		})
+		res, err = tr.ObserveServer(listResp)
+		if err != nil || len(res.OutboundToCodex) != 1 || len(res.Events) != 0 {
+			t.Fatalf("expected pending thread/read for t-hist-needs-read, got err=%v res=%+v", err, res)
+		}
+		var readHistReq map[string]any
+		_ = json.Unmarshal(res.OutboundToCodex[0], &readHistReq)
+
+		// 3. Completing t-hist-needs-read pendingRead must trigger enqueueMissingLoadedReads for t-loaded-missing & t-hidden-loaded-subagent.
+		readHistResp, _ := json.Marshal(map[string]any{
+			"id": readHistReq["id"],
+			"result": map[string]any{
+				"thread": map[string]any{
+					"id":     "t-hist-needs-read",
+					"name":   "Historical Thread",
+					"cwd":    "/tmp/proj",
+					"status": map[string]any{"type": "notLoaded"},
+				},
+			},
+		})
+		res, err = tr.ObserveServer(readHistResp)
+		if err != nil || len(res.OutboundToCodex) != 2 || len(res.Events) != 0 {
+			t.Fatalf("expected 2 missing loaded thread/read followups, got err=%v outbound=%d events=%d", err, len(res.OutboundToCodex), len(res.Events))
+		}
+
+		var snapRes Result
+		for _, frame := range res.OutboundToCodex {
+			var rReq map[string]any
+			_ = json.Unmarshal(frame, &rReq)
+			tid, _ := rReq["params"].(map[string]any)["threadId"].(string)
+			var payload map[string]any
+			if tid == "t-hidden-loaded-subagent" {
+				payload = map[string]any{
+					"id": rReq["id"],
+					"result": map[string]any{
+						"thread": map[string]any{
+							"id":        tid,
+							"cwd":       "/tmp/proj",
+							"ephemeral": true,
+						},
+					},
+				}
+			} else {
+				payload = map[string]any{
+					"id": rReq["id"],
+					"result": map[string]any{
+						"thread": map[string]any{
+							"id":     tid,
+							"name":   "Loaded Thread",
+							"cwd":    "/tmp/proj",
+							"status": map[string]any{"type": "idle"},
+						},
+					},
+				}
+			}
+			raw, _ := json.Marshal(payload)
+			snapRes, err = tr.ObserveServer(raw)
+			if err != nil {
+				t.Fatalf("ObserveServer(read %s): %v", tid, err)
+			}
+		}
+		if len(snapRes.Events) != 1 || snapRes.Events[0].Kind != agentproto.EventThreadsSnapshot {
+			t.Fatalf("expected final EventThreadsSnapshot, got %+v", snapRes.Events)
+		}
+		got := map[string]agentproto.ThreadSnapshotRecord{}
+		for _, th := range snapRes.Events[0].Threads {
+			got[th.ThreadID] = th
+		}
+		if _, hidden := got["t-subagent-list"]; hidden {
+			t.Fatalf("expected t-subagent-list filtered out")
+		}
+		if _, hidden := got["t-hidden-loaded-subagent"]; hidden {
+			t.Fatalf("expected t-hidden-loaded-subagent filtered out")
+		}
+		if th, ok := got["t-hist-needs-read"]; !ok || th.Loaded {
+			t.Fatalf("expected historical thread preserved with Loaded=false, got %+v", th)
+		}
+		if th, ok := got["t-loaded-missing"]; !ok || !th.Loaded || th.Name != "Loaded Thread" {
+			t.Fatalf("expected missing loaded thread preserved with Loaded=true, got %+v", th)
+		}
+	})
+
+	t.Run("empty_loaded_list_clears_stale_loaded_flags", func(t *testing.T) {
+		tr := NewSharedDaemonTranslator("inst-live")
+		frames, err := tr.TranslateCommand(agentproto.Command{
+			CommandID: "cmd-refresh-2",
+			Kind:      agentproto.CommandThreadsRefresh,
+		})
+		if err != nil || len(frames) != 2 {
+			t.Fatalf("TranslateCommand(refresh): err=%v len=%d", err, len(frames))
+		}
+		var listReq, loadedReq map[string]any
+		_ = json.Unmarshal(frames[0], &listReq)
+		_ = json.Unmarshal(frames[1], &loadedReq)
+
+		listResp, _ := json.Marshal(map[string]any{
+			"id": listReq["id"],
+			"result": map[string]any{
+				"data": []map[string]any{
+					{
+						"id":     "t-cold",
+						"name":   "Cold History",
+						"cwd":    "/tmp/proj",
+						"status": map[string]any{"type": "notLoaded"},
+					},
+				},
+			},
+		})
+		res, err := tr.ObserveServer(listResp)
+		if err != nil || len(res.Events) != 0 {
+			t.Fatalf("expected wait for loaded/list, got err=%v res=%+v", err, res)
+		}
+
+		loadedResp, _ := json.Marshal(map[string]any{
+			"id":     loadedReq["id"],
+			"result": map[string]any{"data": []string{}},
+		})
+		res, err = tr.ObserveServer(loadedResp)
+		if err != nil || len(res.Events) != 1 || len(res.Events[0].Threads) != 1 {
+			t.Fatalf("expected 1 thread in snapshot, got err=%v res=%+v", err, res)
+		}
+		if res.Events[0].Threads[0].Loaded || res.Events[0].Threads[0].State != "notLoaded" {
+			t.Fatalf("expected empty loaded/list to keep cold thread notLoaded, got %+v", res.Events[0].Threads[0])
+		}
+	})
+}

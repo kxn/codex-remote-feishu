@@ -270,8 +270,12 @@ func (c *LiveCatalog) fetchRecentThreads(limit int) ([]state.ThreadRecord, error
 			continue
 		}
 		rec, readErr := c.readThread(ctx, conn, loadedID, loadedSet)
-		if readErr == nil && rec != nil && rec.ThreadID != "" {
-			byID[rec.ThreadID] = *rec
+		if readErr == nil {
+			if rec == nil || rec.ThreadID == "" {
+				hiddenIDs[loadedID] = true
+			} else {
+				byID[rec.ThreadID] = *rec
+			}
 		}
 	}
 
@@ -279,16 +283,26 @@ func (c *LiveCatalog) fetchRecentThreads(limit int) ([]state.ThreadRecord, error
 		if fbRecords, fbErr := c.Fallback.RecentThreads(fetchLimit); fbErr == nil {
 			for _, fb := range fbRecords {
 				id := strings.TrimSpace(fb.ThreadID)
-				if id == "" {
+				if id == "" || hiddenIDs[id] {
 					continue
 				}
 				if existing, ok := byID[id]; ok {
 					byID[id] = mergeLiveThreadWithFallback(existing, fb)
 					continue
 				}
-				fb.Loaded = false
-				if strings.TrimSpace(fb.State) == "" {
-					fb.State = "notLoaded"
+				if loadedSet[id] {
+					fb.Loaded = true
+					if strings.TrimSpace(fb.State) == "" || fb.State == "notLoaded" {
+						fb.State = "idle"
+					}
+					if fb.RuntimeStatus == nil {
+						fb.RuntimeStatus = &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeIdle}
+					}
+				} else {
+					fb.Loaded = false
+					if strings.TrimSpace(fb.State) == "" {
+						fb.State = "notLoaded"
+					}
 				}
 				byID[id] = fb
 			}

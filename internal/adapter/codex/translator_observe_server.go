@@ -334,7 +334,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 				len(threads),
 				t.currentThreadID,
 			)
-			if len(threads) == 0 {
+			if len(threads) == 0 && !t.sharedDaemon {
 				refresh.records = map[string]agentproto.ThreadSnapshotRecord{}
 				return Result{
 					Suppress:         !borrowed,
@@ -345,8 +345,19 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 					}},
 				}, nil
 			}
+			var rawObjects map[string]map[string]any
+			if t.sharedDaemon {
+				rawObjects = extractRawThreadListObjects(message["result"])
+			}
 			var outbound [][]byte
 			for index, thread := range threads {
+				if t.sharedDaemon && isHiddenSharedDaemonThreadObject(rawObjects[thread.ThreadID]) {
+					if refresh.hiddenIDs == nil {
+						refresh.hiddenIDs = map[string]bool{}
+					}
+					refresh.hiddenIDs[thread.ThreadID] = true
+					continue
+				}
 				thread.ListOrder = index + 1
 				refresh.records[thread.ThreadID] = thread
 				refresh.order = append(refresh.order, thread.ThreadID)
@@ -373,7 +384,7 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 					"observe server thread/list refresh satisfied from list: request=%s borrowed=%t threads=%d",
 					requestID,
 					borrowed,
-					len(threads),
+					len(refresh.order),
 				)
 				if refresh.waitingForLoaded {
 					return Result{Suppress: !borrowed, OutboundToParent: threadListAliasResponses}, nil
@@ -403,30 +414,41 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 		}
 		if t.threadListRefresh != nil {
 			if threadID, exists := t.threadListRefresh.pendingReads[requestID]; exists {
-				record := t.threadListRefresh.records[threadID]
-				patch := parseThreadRecord(message["result"])
-				record.ThreadID = choose(patch.ThreadID, record.ThreadID)
-				record.ForkedFromID = choose(patch.ForkedFromID, record.ForkedFromID)
-				if patch.Source != nil {
-					record.Source = agentproto.CloneThreadSourceRecord(patch.Source)
+				if t.sharedDaemon && (jsonrpcutil.ExtractErrorMessage(message) != "" || isHiddenSharedDaemonThreadObject(extractRawThreadMap(message["result"]))) {
+					if t.threadListRefresh.hiddenIDs == nil {
+						t.threadListRefresh.hiddenIDs = map[string]bool{}
+					}
+					t.threadListRefresh.hiddenIDs[threadID] = true
+					delete(t.threadListRefresh.records, threadID)
+				} else {
+					record := t.threadListRefresh.records[threadID]
+					patch := parseThreadRecord(message["result"])
+					record.ThreadID = choose(patch.ThreadID, record.ThreadID)
+					record.ForkedFromID = choose(patch.ForkedFromID, record.ForkedFromID)
+					if patch.Source != nil {
+						record.Source = agentproto.CloneThreadSourceRecord(patch.Source)
+					}
+					record.Name = choose(patch.Name, record.Name)
+					record.Preview = choose(patch.Preview, record.Preview)
+					record.CWD = pathcanon.Native(choose(patch.CWD, record.CWD))
+					record.PlanMode = choose(patch.PlanMode, record.PlanMode)
+					record.Loaded = record.Loaded || patch.Loaded
+					record.Archived = record.Archived || patch.Archived
+					record.State = choose(patch.State, record.State)
+					if patch.RuntimeStatus != nil {
+						record.RuntimeStatus = agentproto.CloneThreadRuntimeStatus(patch.RuntimeStatus)
+						record.Loaded = patch.RuntimeStatus.IsLoaded()
+						record.State = choose(patch.RuntimeStatus.LegacyState(), record.State)
+					}
+					t.threadListRefresh.records[threadID] = record
 				}
-				record.Name = choose(patch.Name, record.Name)
-				record.Preview = choose(patch.Preview, record.Preview)
-				record.CWD = pathcanon.Native(choose(patch.CWD, record.CWD))
-				record.PlanMode = choose(patch.PlanMode, record.PlanMode)
-				record.Loaded = record.Loaded || patch.Loaded
-				record.Archived = record.Archived || patch.Archived
-				record.State = choose(patch.State, record.State)
-				if patch.RuntimeStatus != nil {
-					record.RuntimeStatus = agentproto.CloneThreadRuntimeStatus(patch.RuntimeStatus)
-					record.Loaded = patch.RuntimeStatus.IsLoaded()
-					record.State = choose(patch.RuntimeStatus.LegacyState(), record.State)
-				}
-				t.threadListRefresh.records[threadID] = record
 				delete(t.threadListRefresh.pendingReads, requestID)
 				if len(t.threadListRefresh.pendingReads) == 0 {
 					if t.threadListRefresh.waitingForLoaded {
 						return Result{Suppress: true}, nil
+					}
+					if extra := t.enqueueMissingLoadedReads(); len(extra) != 0 {
+						return Result{Suppress: true, OutboundToCodex: extra}, nil
 					}
 					result := t.finishSharedThreadListRefresh(true)
 					t.Debugf(

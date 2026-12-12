@@ -380,6 +380,20 @@ func TestLiveCatalogPaginationFiltersHiddenAndMergesFallback(t *testing.T) {
 				LastUsedAt:    time.Unix(1800, 0).UTC(),
 				PersistedName: "SQLite Older Thread",
 			},
+			{
+				ThreadID:     "t-subagent-parent",
+				Name:         "Subagent Should Stay Hidden",
+				WorkspaceKey: "/tmp/iptv-gateway",
+				CWD:          "/tmp/iptv-gateway",
+				LastUsedAt:   time.Unix(3200, 0).UTC(),
+			},
+			{
+				ThreadID:     "t-subagent-source",
+				Name:         "Subagent Source Should Stay Hidden",
+				WorkspaceKey: "/tmp/fschannel",
+				CWD:          "/tmp/fschannel",
+				LastUsedAt:   time.Unix(3300, 0).UTC(),
+			},
 		},
 		byID: map[string]state.ThreadRecord{
 			"t-needs-fallback": {
@@ -448,3 +462,71 @@ func TestLiveCatalogPaginationFiltersHiddenAndMergesFallback(t *testing.T) {
 		t.Fatalf("expected loaded threads sorted before non-loaded threads, got %+v", threads)
 	}
 }
+
+func TestConnCallRespectsContextDeadlineOnStdioNetConn(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "silent-rpc.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	upgrader := websocket.Upgrader{}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = ws.Close() }()
+			for {
+				if _, _, err := ws.ReadMessage(); err != nil {
+					return
+				}
+				// Intentionally never reply to exercise Call context cancellation.
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	rawConn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial unix: %v", err)
+	}
+	// Wrap rawConn with no-op deadlines (matching stdioNetConn on Windows pipes).
+	noopDeadlineConn := &noopDeadlineNetConn{Conn: rawConn}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 2 * time.Second,
+		NetDialContext: func(context.Context, string, string) (net.Conn, error) {
+			return noopDeadlineConn, nil
+		},
+	}
+	ws, _, err := dialer.Dial("ws://localhost/", nil)
+	if err != nil {
+		_ = rawConn.Close()
+		t.Fatalf("ws dial: %v", err)
+	}
+	c := &Conn{ws: ws}
+	defer func() { _ = c.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, callErr := c.Call(ctx, "initialize", map[string]any{})
+	elapsed := time.Since(start)
+	if callErr == nil {
+		t.Fatalf("expected error on expired Call context")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("Conn.Call took too long to unblock on expired ctx: %v", elapsed)
+	}
+}
+
+type noopDeadlineNetConn struct {
+	net.Conn
+}
+
+func (n *noopDeadlineNetConn) SetDeadline(time.Time) error      { return nil }
+func (n *noopDeadlineNetConn) SetReadDeadline(time.Time) error  { return nil }
+func (n *noopDeadlineNetConn) SetWriteDeadline(time.Time) error { return nil }

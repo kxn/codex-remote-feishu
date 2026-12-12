@@ -417,6 +417,14 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteThreads(nodeID string, b
 					cwd = state.FormatRemoteWorkspaceKey(normNodeID, cwd)
 				}
 			}
+			var runtimeStatus *agentproto.ThreadRuntimeStatus
+			loaded := item.Loaded
+			if statusType := agentproto.NormalizeThreadRuntimeStatusType(item.State); statusType != "" {
+				runtimeStatus = &agentproto.ThreadRuntimeStatus{Type: statusType}
+				loaded = loaded || runtimeStatus.IsLoaded()
+			} else if loaded {
+				runtimeStatus = &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeIdle}
+			}
 			out = append(out, orchestrator.RemoteThreadEntry{
 				Backend: batch.backend,
 				Thread: state.ThreadRecord{
@@ -432,7 +440,8 @@ func (p daemonRemoteWorkspaceCatalogProvider) ListRemoteThreads(nodeID string, b
 					ExplicitModel:           item.ExplicitModel,
 					ExplicitReasoningEffort: item.ExplicitReasoning,
 					LastUsedAt:              item.LastUsedAt,
-					Loaded:                  item.Loaded,
+					Loaded:                  loaded,
+					RuntimeStatus:           runtimeStatus,
 				},
 			})
 		}

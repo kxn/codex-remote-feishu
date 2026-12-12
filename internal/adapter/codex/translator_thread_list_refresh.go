@@ -8,19 +8,23 @@ import (
 )
 
 type threadListRefreshSession struct {
-	ownerRequestID   string
-	ownerVisible     bool
-	waitingForLoaded bool
-	loadedIDs        map[string]bool
-	pendingReads     map[string]string
-	records          map[string]agentproto.ThreadSnapshotRecord
-	order            []string
+	ownerRequestID        string
+	ownerVisible          bool
+	waitingForLoaded      bool
+	loadedListKnown       bool
+	missingLoadedEnqueued bool
+	loadedIDs             map[string]bool
+	hiddenIDs             map[string]bool
+	pendingReads          map[string]string
+	records               map[string]agentproto.ThreadSnapshotRecord
+	order                 []string
 }
 
 func newThreadListRefreshSession(ownerRequestID string, ownerVisible bool) *threadListRefreshSession {
 	return &threadListRefreshSession{
 		ownerRequestID: strings.TrimSpace(ownerRequestID),
 		ownerVisible:   ownerVisible,
+		hiddenIDs:      map[string]bool{},
 		pendingReads:   map[string]string{},
 		records:        map[string]agentproto.ThreadSnapshotRecord{},
 	}
