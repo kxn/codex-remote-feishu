@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,16 +42,20 @@ func TestRunContextCleanupOwnershipAndIdempotentAdmission(t *testing.T) {
 	if _, err := os.Stat(request.RuntimeDir); !os.IsNotExist(err) {
 		t.Fatal("completed run context retained credentials")
 	}
-	release, err := manager.beginBackendUpgrade("codex")
-	if err != nil {
+	managerLimit := NewRunManager(NodeConfig{StateDir: state, MaxConcurrentRuns: 1}, func(ctx context.Context, _ NodeConfig, _ team.RunDispatchRequest, _ *MaterializedBackendEnv, _ func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if _, _, err := managerLimit.StartRun(context.Background(), team.RunDispatchRequest{RunID: "occupant-run", Backend: "codex", RoleHome: t.TempDir()}, nil); err != nil {
 		t.Fatal(err)
 	}
-	defer release()
 	request.RunID = "rejected-run"
 	request.RuntimeDir = makeContext(request.RunID)
-	if _, _, err := manager.StartRun(context.Background(), request, nil); !errors.Is(err, ErrBackendBusy) {
-		t.Fatal(err)
+	if _, _, err := managerLimit.StartRun(context.Background(), request, nil); err == nil {
+		t.Fatal("expected rejected run due to maxConcurrentRuns")
 	}
+	managerLimit.CancelAll()
+	managerLimit.WaitAll()
 	if _, err := os.Stat(request.RuntimeDir); !os.IsNotExist(err) {
 		t.Fatal("rejected run context retained credentials")
 	}

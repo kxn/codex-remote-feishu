@@ -314,7 +314,6 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/nodes/{id}", a.requireAdmin(a.handleAdminNodeDelete))
 	mux.HandleFunc("GET /api/admin/nodes/{id}/{action}", a.requireAdmin(a.handleAdminNodeOrOnboardingActionGet))
 	mux.HandleFunc("POST /api/admin/nodes/{id}/bundle", a.requireAdmin(a.handleAdminNodeBundle))
-	mux.HandleFunc("POST /api/admin/nodes/{id}/upgrade", a.requireAdmin(a.handleAdminNodeUpgrade))
 	mux.HandleFunc("GET /api/admin/exchange/stats", a.requireAdmin(a.handleAdminExchangeStats))
 	mux.HandleFunc("POST /api/admin/exchange/gc", a.requireAdmin(a.handleAdminExchangeGC))
 	mux.HandleFunc("GET /api/admin/team/roles/{id}/kit", a.requireAdmin(a.handleAdminTeamRoleKitGet))

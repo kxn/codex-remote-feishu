@@ -161,10 +161,6 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 		return nodehub.SessionStartResponse{}, err
 	}
 
-	if m.isBackendUpgrading(backend) {
-		return nodehub.SessionStartResponse{}, fmt.Errorf("%w: backend %s upgrade in progress", ErrBackendBusy, backend)
-	}
-
 	tempDir, err := os.MkdirTemp("", "cr-node-session-*")
 	if err != nil {
 		return nodehub.SessionStartResponse{}, fmt.Errorf("create temp session dir: %w", err)
@@ -188,37 +184,20 @@ func (m *SessionManager) StartSession(ctx context.Context, req nodehub.SessionSt
 		tempDir: tempDir,
 	}
 
-	var unlockRunMgr func()
-	if m.runMgr != nil {
-		m.runMgr.mu.Lock()
-		if m.runMgr.upgrading[backend] {
-			m.runMgr.mu.Unlock()
-			return nodehub.SessionStartResponse{}, fmt.Errorf("%w: backend %s upgrade in progress", ErrBackendBusy, backend)
-		}
-		unlockRunMgr = m.runMgr.mu.Unlock
-	}
-
 	m.mu.Lock()
 	if m.sessions == nil {
 		m.sessions = map[string]*managedInteractiveSession{}
 	}
 	if _, exists := m.sessions[sessionID]; exists {
 		m.mu.Unlock()
-		if unlockRunMgr != nil {
-			unlockRunMgr()
-		}
 		return nodehub.SessionStartResponse{}, fmt.Errorf("%w: session %s is already active", ErrSessionExists, sessionID)
 	}
 	starter := m.starter
 	if starter == nil {
 		starter = wrapper.StartNativeSession
 	}
-	// Reserve the slot before launching so concurrent upgrades or duplicate starts see it.
 	m.sessions[sessionID] = entry
 	m.mu.Unlock()
-	if unlockRunMgr != nil {
-		unlockRunMgr()
-	}
 
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	entry.cancel = sessionCancel
@@ -444,17 +423,6 @@ func (m *SessionManager) removeSessionIfSame(sessionID string, expected *managed
 	m.mu.Unlock()
 }
 
-func (m *SessionManager) isBackendUpgrading(backend string) bool {
-	if m == nil || m.runMgr == nil {
-		return false
-	}
-	norm := strings.ToLower(strings.TrimSpace(backend))
-	m.runMgr.mu.Lock()
-	busy := m.runMgr.upgrading[norm]
-	m.runMgr.mu.Unlock()
-	return busy
-}
-
 type interactiveSessionSink struct {
 	mgr       *SessionManager
 	sessionID string
@@ -517,8 +485,6 @@ func mapSessionRPCError(fallbackCode string, err error) *nodehub.RPCError {
 	switch {
 	case errors.Is(err, ErrInvalidSessionRequest):
 		return &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
-	case errors.Is(err, ErrBackendBusy):
-		return &nodehub.RPCError{Code: ErrBackendBusy.Error(), Message: err.Error()}
 	case errors.Is(err, ErrOAuthDispatchForbidden) || strings.Contains(err.Error(), ErrOAuthDispatchForbidden.Error()):
 		return &nodehub.RPCError{Code: ErrOAuthDispatchForbidden.Error(), Message: err.Error()}
 	case errors.Is(err, ErrSessionNotFound):

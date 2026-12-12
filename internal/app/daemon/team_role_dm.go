@@ -713,10 +713,6 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	}
 	pid, err := c.carrier.LaunchWithSink(runCtx, launchReq, sink)
 	if err != nil {
-		if errors.Is(err, team.ErrBackendUpgradeInProgress) {
-			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
-			return true
-		}
 		c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, team.RunFailed, err.Error(), "")
 		return false
 	}
@@ -725,10 +721,6 @@ func (c *RoleDMController) executeTurn(role team.Role, sessionKey string, item r
 	}
 	if _, err := c.carrier.SendPrompt(runCtx, instanceID, rec.NativeSessionID, workDir, fullPrompt); err != nil {
 		_ = c.carrier.Stop(context.Background(), instanceID, pid, time.Second)
-		if errors.Is(err, team.ErrBackendUpgradeInProgress) {
-			_ = c.updateCard(context.Background(), role.GatewayID, item.surfaceID, item.chatID, progressMsgID, cardTitle, fmt.Sprintf("正在升级 %s，将在升级完成后自动继续处理…", backend), "info")
-			return true
-		}
 		c.finishTurnCard(role, item, workDir, roleHome, runID, progressMsgID, team.RunFailed, err.Error(), "")
 		return false
 	}

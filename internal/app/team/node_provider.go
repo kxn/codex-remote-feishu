@@ -327,18 +327,6 @@ type SeedPackageResult struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
-type HarnessUpgradeRequest struct {
-	Backend       string `json:"backend"`
-	TargetVersion string `json:"target_version,omitempty"`
-}
-
-type HarnessUpgradeResult struct {
-	Backend  string   `json:"backend"`
-	Upgraded bool     `json:"upgraded"`
-	Output   string   `json:"output,omitempty"`
-	Backends []string `json:"backends,omitempty"`
-}
-
 // NodeProvider abstracts local (node:local) and remote Edge Node execution backends.
 type NodeProvider interface {
 	NodeID() string
@@ -355,5 +343,4 @@ type NodeProvider interface {
 	TailLogs(ctx context.Context, req *LogTailRequest) ([]string, error)
 	ListProcs(ctx context.Context) ([]ManagedProcInfo, error)
 	ExportRunBundle(ctx context.Context, runID string) (*ExchangeUploadRef, error)
-	UpgradeHarness(ctx context.Context, req *HarnessUpgradeRequest) (*HarnessUpgradeResult, error)
 }

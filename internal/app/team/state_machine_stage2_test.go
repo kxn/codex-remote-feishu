@@ -192,27 +192,7 @@ func TestStage2_CreateRunActiveProjectGuardUpgradeDeferralAndCoalescePersist(t *
 		t.Fatalf("expected CreateRun ErrConflict to requeue inbox pending, got %+v err=%v", afterPaused, err)
 	}
 
-	// 3. deferLaunchForUpgrade ends run as RunCanceled (not RunFailed) and requeues inbox without tripping breaker.
 	_ = store.UpdateProjectStatus(ctx, proj.ID, ProjectActive)
-	reclaimed2, err := store.ClaimNextInbox(ctx, time.Now().UTC())
-	if err != nil || reclaimed2 == nil {
-		t.Fatal(err)
-	}
-	upgradeCoord := NewCoordinator(store, nil, NewWorkspaceManager(stateDir), NewTokenRegistry(), &stage2CarrierMock{
-		onLaunch: func(CarrierLaunchRequest) (int, error) {
-			return 0, ErrBackendUpgradeInProgress
-		},
-	}, CoordinatorConfig{StateDir: stateDir})
-	if err := upgradeCoord.launchForInbox(ctx, *reclaimed2); !errors.Is(err, ErrBackendUpgradeInProgress) {
-		t.Fatalf("expected ErrBackendUpgradeInProgress, got %v", err)
-	}
-	afterUpgrade, err := store.GetInboxMessage(ctx, reclaimed2.ID)
-	if err != nil || afterUpgrade.Status != InboxPending {
-		t.Fatalf("expected deferred upgrade inbox requeued to pending, got %+v err=%v", afterUpgrade, err)
-	}
-	if blocked, _ := upgradeCoord.CrashBreaker().IsBlocked(proj.ID, eng.ID); blocked {
-		t.Fatal("upgrade deferral must not trip crash breaker")
-	}
 }
 
 func TestStage2_ClaimFilterCrashBreakerCooldownAndTokenTTL(t *testing.T) {

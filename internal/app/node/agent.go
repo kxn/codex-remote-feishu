@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -99,22 +98,20 @@ func Pair(ctx context.Context, opts PairOptions) (NodeConfig, error) {
 }
 
 type Agent struct {
-	cfg             NodeConfig
-	agentVersion    string
-	runMgr          *RunManager
-	sessionMgr      *SessionManager
-	catalogSvc      *CatalogService
-	fsSvc           *FSService
-	portAllowlist   *PortAllowlist
-	harnessUpgrader HarnessUpgrader
-	writeMu         sync.Mutex
+	cfg           NodeConfig
+	agentVersion  string
+	runMgr        *RunManager
+	sessionMgr    *SessionManager
+	catalogSvc    *CatalogService
+	fsSvc         *FSService
+	portAllowlist *PortAllowlist
+	writeMu       sync.Mutex
 }
 
 func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
 	normalized := cfg.Normalized("")
 	runMgr := NewRunManager(normalized, nil)
 	sessionMgr := NewSessionManager(normalized, runMgr, SessionCallbacks{})
-	runMgr.SetActiveSessionCheck(sessionMgr.HasActiveBackendSessions)
 	return &Agent{
 		cfg:           normalized,
 		agentVersion:  strings.TrimSpace(agentVersion),
@@ -151,12 +148,6 @@ func (a *Agent) PortAllowlist() *PortAllowlist {
 		return nil
 	}
 	return a.portAllowlist
-}
-
-func (a *Agent) SetHarnessUpgrader(fn HarnessUpgrader) {
-	if a != nil {
-		a.harnessUpgrader = fn
-	}
 }
 
 func (a *Agent) RunManager() *RunManager {
@@ -396,9 +387,7 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 			})
 			if sErr != nil {
 				code := "RUN_START_FAILED"
-				if errors.Is(sErr, ErrBackendBusy) {
-					code = ErrBackendBusy.Error()
-				} else if strings.Contains(sErr.Error(), ErrOAuthDispatchForbidden.Error()) {
+				if strings.Contains(sErr.Error(), ErrOAuthDispatchForbidden.Error()) {
 					code = ErrOAuthDispatchForbidden.Error()
 				}
 				rpcErr = &nodehub.RPCError{Code: code, Message: sErr.Error()}
@@ -489,22 +478,6 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 			rpcErr = &nodehub.RPCError{Code: "RUN_BUNDLE_FAILED", Message: bErr.Error()}
 		} else {
 			respPayload = ref
-		}
-	case nodehub.MethodHarnessUpgrade:
-		var req team.HarnessUpgradeRequest
-		if err := json.Unmarshal(env.Payload, &req); err != nil {
-			rpcErr = &nodehub.RPCError{Code: "INVALID_PAYLOAD", Message: err.Error()}
-		} else {
-			res, uErr := UpgradeHarness(ctx, a.cfg, a.runMgr, a.harnessUpgrader, req)
-			if uErr != nil {
-				code := "UPGRADE_FAILED"
-				if strings.Contains(uErr.Error(), ErrBackendBusy.Error()) {
-					code = ErrBackendBusy.Error()
-				}
-				rpcErr = &nodehub.RPCError{Code: code, Message: uErr.Error()}
-			} else {
-				respPayload = res
-			}
 		}
 	case nodehub.MethodHTTPProxy:
 		var req nodehub.HTTPProxyRequest

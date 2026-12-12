@@ -792,8 +792,6 @@ func (a *App) gateUngatedManagedHeadlessResumeOutcomeEventsLocked(events []event
 			continue
 		}
 		switch strings.TrimSpace(event.Notice.Code) {
-		case "headless_restore_attached":
-			a.clearSurfaceResumeBackoffLocked(event.SurfaceSessionID)
 		default:
 			if !isHeadlessRestoreFailureNoticeCode(event.Notice.Code) {
 				break

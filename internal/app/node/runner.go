@@ -26,20 +26,9 @@ type RunManager struct {
 	cfg      NodeConfig
 	executor RunExecutor
 
-	mu                 sync.Mutex
-	runs               map[string]*managedRunEntry
-	upgrading          map[string]bool
-	activeSessionCheck func(backend string) bool
-	wg                 sync.WaitGroup
-}
-
-func (m *RunManager) SetActiveSessionCheck(fn func(backend string) bool) {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	m.activeSessionCheck = fn
-	m.mu.Unlock()
+	mu   sync.Mutex
+	runs map[string]*managedRunEntry
+	wg   sync.WaitGroup
 }
 
 func (m *RunManager) WaitAll() {
@@ -141,10 +130,7 @@ func (m *RunManager) StartRun(parentCtx context.Context, req team.RunDispatchReq
 	if backend == "" {
 		backend = "codex"
 	}
-	if m.upgrading[backend] {
-		m.mu.Unlock()
-		return nil, false, fmt.Errorf("%w: backend %s upgrade in progress", ErrBackendBusy, backend)
-	}
+	_ = backend
 	if m.cfg.MaxConcurrentRuns > 0 && len(m.runs) >= m.cfg.MaxConcurrentRuns {
 		m.mu.Unlock()
 		return nil, false, fmt.Errorf("node maxConcurrentRuns (%d) reached", m.cfg.MaxConcurrentRuns)

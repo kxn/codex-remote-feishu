@@ -207,6 +207,9 @@ func (a *App) runBackendDriftCheck(now time.Time) {
 	if shuttingDown {
 		return
 	}
+	if a.dynamicShellEnvEnabled() {
+		config.InvalidateUserShellEnvCache()
+	}
 
 	expected := a.refreshExpectedBackendFingerprints("")
 

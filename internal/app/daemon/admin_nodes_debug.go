@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -183,44 +182,6 @@ func (a *App) handleAdminNodeBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"bundle": ref})
-}
-
-func (a *App) handleAdminNodeUpgrade(w http.ResponseWriter, r *http.Request) {
-	nodeID := team.NormalizeNodeID(r.PathValue("id"))
-	if nodeID == team.LocalNodeID {
-		writeAPIError(w, http.StatusBadRequest, apiError{
-			Code:    "use_local_upgrade_endpoint",
-			Message: "本机后端升级请使用「对话后端 → 升级」入口。",
-		})
-		return
-	}
-	_, provider, ok := a.resolveRemoteNodeProviderForAdmin(w, nodeID)
-	if !ok {
-		return
-	}
-	var req team.HarnessUpgradeRequest
-	if err := decodeJSONBody(r, &req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid_request", Message: "请求格式不正确。", Details: err.Error()})
-		return
-	}
-	res, err := provider.UpgradeHarness(context.Background(), &req)
-	if err != nil {
-		if strings.Contains(err.Error(), node.ErrBackendBusy.Error()) {
-			writeAPIError(w, http.StatusConflict, apiError{
-				Code:    node.ErrBackendBusy.Error(),
-				Message: "远端节点当前仍有该后端的活跃执行，请等待任务结束或停止后再升级。",
-				Details: err.Error(),
-			})
-			return
-		}
-		writeAPIError(w, http.StatusBadGateway, apiError{
-			Code:    "node_upgrade_failed",
-			Message: "远端 Harness 升级失败。",
-			Details: err.Error(),
-		})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": res})
 }
 
 func (a *App) handleAdminNodePortProxy(w http.ResponseWriter, r *http.Request) {

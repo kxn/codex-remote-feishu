@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +11,8 @@ import (
 	"time"
 )
 
-func TestAdminNodeDebugLogsBundleUpgradeAndPortProxy(t *testing.T) {
+func TestAdminNodeDebugLogsBundleAndPortProxy(t *testing.T) {
 	app, _, _, ag, _ := setupRemoteE2EHubAndNode(t, "node-admin-dbg", nil)
-	ag.SetHarnessUpgrader(func(_ context.Context, backend, ver string) (string, error) {
-		return "upgraded " + backend + "@" + ver, nil
-	})
 
 	// Test node:local doctor & bundle.
 	docRec := doAdminTeamRequest(app, http.MethodGet, "/api/admin/nodes/node:local/doctor", "")
@@ -28,7 +24,7 @@ func TestAdminNodeDebugLogsBundleUpgradeAndPortProxy(t *testing.T) {
 		t.Fatalf("local bundle failed: code=%d body=%s", localBundleRec.Code, localBundleRec.Body.String())
 	}
 
-	// Test remote doctor, procs, logs, bundle, and upgrade.
+	// Test remote doctor, procs, logs, and bundle.
 	remDoc := doAdminTeamRequest(app, http.MethodGet, "/api/admin/nodes/node-admin-dbg/doctor", "")
 	if remDoc.Code != http.StatusOK || !strings.Contains(remDoc.Body.String(), "node-admin-dbg") {
 		t.Fatalf("remote doctor failed: code=%d body=%s", remDoc.Code, remDoc.Body.String())
@@ -44,10 +40,6 @@ func TestAdminNodeDebugLogsBundleUpgradeAndPortProxy(t *testing.T) {
 	bunRec := doAdminTeamRequest(app, http.MethodPost, "/api/admin/nodes/node-admin-dbg/bundle", `{}`)
 	if bunRec.Code != http.StatusOK || !strings.Contains(bunRec.Body.String(), "exchange://") {
 		t.Fatalf("remote bundle failed: code=%d body=%s", bunRec.Code, bunRec.Body.String())
-	}
-	upRec := doAdminTeamRequest(app, http.MethodPost, "/api/admin/nodes/node-admin-dbg/upgrade", `{"backend":"codex"}`)
-	if upRec.Code != http.StatusOK || !strings.Contains(upRec.Body.String(), `"upgraded":true`) {
-		t.Fatalf("remote upgrade failed: code=%d body=%s", upRec.Code, upRec.Body.String())
 	}
 
 	// Test controlled remote port preview proxy over /api/admin/nodes/{id}/proxy/{port}/{rest...}.

@@ -46,7 +46,6 @@ const (
 	MethodGitVerify         = "node.git.verify"
 	MethodGitBootstrap      = "node.git.bootstrap"
 	MethodSeedPackage       = "node.seed.package"
-	MethodHarnessUpgrade    = "node.harness.upgrade"
 	MethodNodeDoctor        = "node.doctor"
 	MethodLogsTail          = "node.logs.tail"
 	MethodProcs             = "node.procs"

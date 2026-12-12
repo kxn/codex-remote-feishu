@@ -72,9 +72,6 @@ func TestBundleUploadUpgradeGuardAndPortProxyE2E(t *testing.T) {
 			return &team.RunDispatchResult{RunID: req.RunID, Status: string(team.RunCanceled)}, runCtx.Err()
 		}
 	})
-	ag.SetHarnessUpgrader(func(_ context.Context, backend, ver string) (string, error) {
-		return "upgraded " + backend + "@" + ver, nil
-	})
 	agCtx, agCancel := context.WithCancel(context.Background())
 	agDone := make(chan struct{})
 	go func() {
@@ -110,17 +107,8 @@ func TestBundleUploadUpgradeGuardAndPortProxyE2E(t *testing.T) {
 	}
 
 	provider := nodehub.NewRemoteNodeProvider("node-p4", srv.Registry(), srv.BaseURL())
-	if _, uErr := provider.UpgradeHarness(ctx, &team.HarnessUpgradeRequest{Backend: "codex"}); uErr == nil || !strings.Contains(uErr.Error(), ErrBackendBusy.Error()) {
-		t.Fatalf("expected ERR_BACKEND_BUSY while active run exists, got %v", uErr)
-	}
-
-	// Complete the active run -> UpgradeHarness now succeeds!
 	close(blockCh)
 	time.Sleep(80 * time.Millisecond)
-	upRes, err := provider.UpgradeHarness(ctx, &team.HarnessUpgradeRequest{Backend: "codex", TargetVersion: "latest"})
-	if err != nil || !upRes.Upgraded {
-		t.Fatalf("UpgradeHarness after idle failed: res=%#v err=%v", upRes, err)
-	}
 
 	// ExportRunBundle -> uploaded to Hub Exchange zip with ZERO NodeSecret inside!
 	bundleRef, err := provider.ExportRunBundle(ctx, "run-busy-1")

@@ -39,10 +39,8 @@ func TestRemoteZeroPIDPreparedCarrierCleanupAndRetry(t *testing.T) {
 		sendErr   error
 	}{
 		{"launch_offline", ErrNodeOffline, nil},
-		{"launch_upgrade", ErrBackendUpgradeInProgress, nil},
 		{"launch_workspace_changed", ErrWorkspaceChanged, nil},
 		{"send_offline", nil, ErrNodeOffline},
-		{"send_upgrade", nil, ErrBackendUpgradeInProgress},
 		{"send_failure", nil, errors.New("dispatch rejected")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

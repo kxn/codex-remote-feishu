@@ -8,27 +8,8 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
-// ErrBackendUpgradeInProgress indicates a backend CLI upgrade is actively
-// running so team launches for that backend must be deferred/requeued without
-// tripping the wake crash-loop breaker.
-var ErrBackendUpgradeInProgress = errors.New("backend upgrade is in progress")
-
 // ErrWorkspaceChanged retries preparation from current project facts before a model starts.
 var ErrWorkspaceChanged = errors.New("workspace changed during preparation")
-
-type backendUpgradeChecker interface {
-	IsBackendUpgradeActive(agentproto.Backend) bool
-}
-
-func (c *Coordinator) isBackendUpgradeActive(backend agentproto.Backend) bool {
-	if c == nil || c.runtime == nil {
-		return false
-	}
-	if chk, ok := c.runtime.(backendUpgradeChecker); ok {
-		return chk.IsBackendUpgradeActive(backend)
-	}
-	return false
-}
 
 func (c *Coordinator) deferPreparedLaunch(ctx context.Context, handle *activeRunHandle, pid int, reason string) {
 	if handle == nil {

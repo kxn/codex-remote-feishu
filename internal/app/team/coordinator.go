@@ -312,15 +312,6 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 			break
 		}
 		if role, rErr := c.store.GetRole(ctx, msg.TargetRoleID); rErr == nil {
-			backend, ok := agentproto.ParseBackend(agentproto.Backend(role.Backend))
-			if !ok {
-				backend = agentproto.BackendCodex
-			}
-			if NormalizeNodeID(role.NodeID) == LocalNodeID && c.isBackendUpgradeActive(backend) {
-				deferredIDs = append(deferredIDs, msg.ID)
-				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
-				continue
-			}
 			if !c.isNodeOnline(role.NodeID) {
 				deferredIDs = append(deferredIDs, msg.ID)
 				c.deferTaskForOfflineNode(ctx, *msg, role.NodeID)
@@ -340,7 +331,7 @@ func (c *Coordinator) DispatchOnce(ctx context.Context) (int, error) {
 		}
 		_, _ = CoalesceClaimedInbox(ctx, c.store, msg, now)
 		if err := c.launchForInbox(ctx, *msg); err != nil {
-			if errors.Is(err, ErrBackendUpgradeInProgress) || errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrWorkspaceChanged) {
+			if errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrWorkspaceChanged) {
 				filter.SkipRolePairs = append(filter.SkipRolePairs, [2]string{msg.ProjectID, msg.TargetRoleID})
 				continue
 			}
@@ -639,10 +630,6 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 			c.deferLaunchForOfflineNode(ctx, handle, pid, targetNodeID)
 			return err
 		}
-		if errors.Is(err, ErrBackendUpgradeInProgress) {
-			c.deferPreparedLaunch(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
-			return err
-		}
 		c.failLaunch(ctx, handle, pid, "launch_failed: "+err.Error())
 		return err
 	}
@@ -674,10 +661,6 @@ func (c *Coordinator) launchForInbox(ctx context.Context, msg InboxMessage) erro
 	if err != nil {
 		if errors.Is(err, ErrNodeOffline) {
 			c.deferLaunchForOfflineNode(ctx, handle, pid, targetNodeID)
-			return err
-		}
-		if errors.Is(err, ErrBackendUpgradeInProgress) {
-			c.deferPreparedLaunch(ctx, handle, pid, "deferred_backend_upgrade: "+err.Error())
 			return err
 		}
 		c.mu.Lock()

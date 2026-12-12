@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -185,20 +184,25 @@ func TestPreparedContextDoesNotInferExternalOrMissingMetadata(t *testing.T) {
 }
 
 func TestOldHubPreparedContextCleanupOnDeferredAdmission(t *testing.T) {
-	cfg := NodeConfig{NodeID: "edge", StateDir: t.TempDir()}
+	cfg := NodeConfig{NodeID: "edge", StateDir: t.TempDir(), MaxConcurrentRuns: 1}
 	prepared, err := PrepareRunContext(context.Background(), cfg, team.PrepareRunRequest{ProjectID: "p", RoleID: "dev", Backend: "codex", TaskToken: "token"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewRunManager(cfg, nil)
-	release, err := manager.beginBackendUpgrade("codex")
-	if err != nil {
+	manager := NewRunManager(cfg, func(ctx context.Context, _ NodeConfig, _ team.RunDispatchRequest, _ *MaterializedBackendEnv, _ func(team.RunStreamEvent)) (*team.RunDispatchResult, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	defer func() {
+		manager.CancelAll()
+		manager.WaitAll()
+	}()
+	if _, _, err := manager.StartRun(context.Background(), team.RunDispatchRequest{RunID: "busy-run", ProjectID: "p", RoleID: "dev", Backend: "codex", RoleHome: t.TempDir()}, nil); err != nil {
 		t.Fatal(err)
 	}
-	defer release()
 	_, _, err = manager.StartRun(context.Background(), team.RunDispatchRequest{RunID: "deferred-run", ProjectID: "p", RoleID: "dev", Backend: "codex", RoleHome: prepared.RoleHome, TokenFilePath: prepared.TokenFilePath}, nil)
-	if !errors.Is(err, ErrBackendBusy) {
-		t.Fatalf("defer err=%v", err)
+	if err == nil {
+		t.Fatal("expected deferred run admission to be rejected")
 	}
 	if _, err := os.Stat(prepared.RuntimeDir); !os.IsNotExist(err) {
 		t.Fatal("deferred old-Hub context leaked credentials")

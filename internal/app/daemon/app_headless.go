@@ -578,7 +578,8 @@ func (a *App) killManagedHeadless(command control.DaemonCommand) []eventcontract
 		return nil
 	}
 	pid := 0
-	if managed := a.managedHeadlessRuntime.Processes[command.InstanceID]; managed != nil {
+	managed := a.managedHeadlessRuntime.Processes[command.InstanceID]
+	if managed != nil {
 		pid = managed.PID
 	}
 	if pid == 0 {
@@ -601,7 +602,15 @@ func (a *App) killManagedHeadless(command control.DaemonCommand) []eventcontract
 			Retryable:        true,
 		})
 	}
+	prevStatus := ""
+	if managed != nil {
+		prevStatus = managed.Status
+		managed.Status = headlessruntime.StatusStopping
+	}
 	if err := a.stopProcess(pid, a.headlessRuntime.KillGrace); err != nil {
+		if managed != nil {
+			managed.Status = prevStatus
+		}
 		log.Printf(
 			"headless kill failed: surface=%s instance=%s pid=%d err=%v",
 			command.SurfaceSessionID,

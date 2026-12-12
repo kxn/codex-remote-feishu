@@ -165,24 +165,7 @@ func TestSessionManagerLifecycleUpgradeGateAndTempCleanup(t *testing.T) {
 
 	workDir := t.TempDir()
 
-	// 1. Upgrade admission lock blocks interactive StartSession with ERR_BACKEND_BUSY.
-	unlockUpgrade, err := runMgr.beginBackendUpgrade("codex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, rpcErr := mgr.HandleStartSessionRPC(context.Background(), mustMarshalJSON(t, nodehub.SessionStartRequest{
-		InstanceID:  "sess-blocked",
-		Backend:     "codex",
-		WorkDir:     workDir,
-		ModelSource: team.ModelSourceNodeLocal,
-	}))
-	if rpcErr == nil || rpcErr.Code != ErrBackendBusy.Error() {
-		unlockUpgrade()
-		t.Fatalf("expected ERR_BACKEND_BUSY while upgrading, got %+v", rpcErr)
-	}
-	unlockUpgrade()
-
-	// 2. Start live interactive session with ephemeral hub_dispatch credentials.
+	// 1. Start live interactive session with ephemeral hub_dispatch credentials.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	startRes, startRPCErr := mgr.HandleStartSessionRPC(ctx, mustMarshalJSON(t, nodehub.SessionStartRequest{

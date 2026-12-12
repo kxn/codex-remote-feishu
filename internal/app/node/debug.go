@@ -2,8 +2,6 @@ package node
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,12 +10,6 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/app/exchange"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
-	"github.com/kxn/codex-remote-feishu/internal/execlaunch"
-)
-
-var (
-	ErrBackendBusy        = errors.New("ERR_BACKEND_BUSY")
-	ErrUnsupportedBackend = errors.New("ERR_UNSUPPORTED_BACKEND")
 )
 
 var secretRedactRules = []*regexp.Regexp{
@@ -167,63 +159,4 @@ func collectNodeBundleSnapshot(ctx context.Context, cfg NodeConfig, runMgr *RunM
 
 func writeRedactedBundleZip(ctx context.Context, cfg NodeConfig, runMgr *RunManager, agentVersion, runID, zipPath string) error {
 	return WriteDiagnosticBundleZip(zipPath, collectNodeBundleSnapshot(ctx, cfg, runMgr, agentVersion, runID))
-}
-
-type HarnessUpgrader func(ctx context.Context, backend, targetVersion string) (string, error)
-
-// UpgradeHarness safely upgrades a harness CLI on the Edge Node only when zero runs for that backend are active.
-func UpgradeHarness(ctx context.Context, cfg NodeConfig, runMgr *RunManager, customFn HarnessUpgrader, req team.HarnessUpgradeRequest) (*team.HarnessUpgradeResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	backend := strings.ToLower(strings.TrimSpace(req.Backend))
-	if backend == "" {
-		return nil, fmt.Errorf("%w: backend is required", ErrUnsupportedBackend)
-	}
-	release, admissionErr := runMgr.beginBackendUpgrade(backend)
-	if admissionErr != nil {
-		return nil, admissionErr
-	}
-	defer release()
-
-	var out string
-	var err error
-	if customFn != nil {
-		out, err = customFn(ctx, backend, strings.TrimSpace(req.TargetVersion))
-	} else {
-		var pkg string
-		ver := strings.TrimSpace(req.TargetVersion)
-		if ver == "" {
-			ver = "latest"
-		}
-		switch backend {
-		case "codex":
-			pkg = "@openai/codex@" + ver
-		case "claude":
-			pkg = "@anthropic-ai/claude-code@" + ver
-		case "opencode":
-			pkg = "opencode-ai@" + ver
-		default:
-			return nil, fmt.Errorf("%w: remote upgrade not supported for backend %q", ErrUnsupportedBackend, backend)
-		}
-		cmd := execlaunch.CommandContext(ctx, "npm", "install", "-g", pkg)
-		raw, cErr := cmd.CombinedOutput()
-		out = execlaunch.DecodeConsoleOutput(raw)
-		err = cErr
-	}
-	redactedOut := RedactSecrets(strings.TrimSpace(out))
-	if err != nil {
-		return &team.HarnessUpgradeResult{
-			Backend:  backend,
-			Upgraded: false,
-			Output:   redactedOut,
-		}, err
-	}
-	caps := DiscoverCapabilities(ctx, cfg.NodeID, "")
-	return &team.HarnessUpgradeResult{
-		Backend:  backend,
-		Upgraded: true,
-		Output:   redactedOut,
-		Backends: caps.Backends,
-	}, nil
 }

@@ -478,12 +478,20 @@ func buildRuntimeRequirementsResponseForLoaded(loaded config.LoadedAppConfig, cu
 			Detail:  codexRealBinary,
 		})
 	case "path_search":
+		summary := "当前跟随 Shell PATH 自动定位真实 codex（推荐），若本机存在更新版本的 Codex 自动更新托管包会自动优先使用。"
+		detail := codexRealBinary
+		if resolveErr == nil && codexDetailed.Source == config.BinarySourceManagedDaemon {
+			summary = "当前已自动选用更新版本的 Codex 托管包（managed_daemon），不可用时自动回退到 Shell PATH。"
+			if strings.TrimSpace(codexDetailed.Path) != "" {
+				detail = codexDetailed.Path
+			}
+		}
 		checks = append(checks, runtimeRequirementCheck{
 			ID:      "lookup_mode",
 			Title:   "二进制定位方式",
 			Status:  runtimeRequirementStatusPass,
-			Summary: "当前跟随 Shell PATH 自动定位真实 codex（推荐），升级 NVM/CLI 后会自动同步。",
-			Detail:  codexRealBinary,
+			Summary: summary,
+			Detail:  detail,
 		})
 	}
 

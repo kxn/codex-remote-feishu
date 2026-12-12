@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 )
@@ -96,10 +95,6 @@ func remoteDispatchError(err error) error {
 	if errors.Is(err, ErrNodeOffline) {
 		return fmt.Errorf("%w: %v", team.ErrNodeOffline, err)
 	}
-	var rpcErr *RPCError
-	if errors.As(err, &rpcErr) && rpcErr.Code == "ERR_BACKEND_BUSY" {
-		return fmt.Errorf("%w: %s", team.ErrBackendUpgradeInProgress, rpcErr.Message)
-	}
 	return err
 }
 
@@ -147,26 +142,6 @@ func (p *RemoteNodeProvider) ExportRunBundle(ctx context.Context, runID string) 
 	var out team.ExchangeUploadRef
 	err := p.registry.Call(ctx, p.nodeID, MethodRunBundle, map[string]string{"run_id": runID}, &out)
 	return &out, err
-}
-
-func (p *RemoteNodeProvider) UpgradeHarness(ctx context.Context, req *team.HarnessUpgradeRequest) (*team.HarnessUpgradeResult, error) {
-	if req == nil {
-		return nil, fmt.Errorf("nil HarnessUpgradeRequest")
-	}
-	ctx, cancel := harnessUpgradeContext(ctx)
-	defer cancel()
-	var out team.HarnessUpgradeResult
-	err := p.registry.Call(ctx, p.nodeID, MethodHarnessUpgrade, req, &out)
-	return &out, err
-}
-
-// CLI installers can legitimately outlast the short control-RPC timeout. Keep
-// the caller's earlier deadline/cancellation while giving upgrades a bounded window.
-func harnessUpgradeContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithTimeout(ctx, 10*time.Minute)
 }
 
 var _ team.NodeProvider = (*RemoteNodeProvider)(nil)

@@ -42,8 +42,7 @@ func methodRequiresCompatibility(method string) bool {
 		MethodNodeSelfUpgrade,
 		MethodProcs,
 		MethodRunBundle,
-		MethodRunCancel,
-		MethodHarnessUpgrade:
+		MethodRunCancel:
 		return false
 	default:
 		return true
