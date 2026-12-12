@@ -104,6 +104,7 @@ type Agent struct {
 	sessionMgr    *SessionManager
 	catalogSvc    *CatalogService
 	fsSvc         *FSService
+	previewStore  *PreviewStore
 	portAllowlist *PortAllowlist
 	writeMu       sync.Mutex
 }
@@ -119,6 +120,7 @@ func NewAgent(cfg NodeConfig, agentVersion string) *Agent {
 		sessionMgr:    sessionMgr,
 		catalogSvc:    NewCatalogService(log.Printf),
 		fsSvc:         NewFSService(normalized),
+		previewStore:  NewPreviewStore(normalized.StateDir),
 		portAllowlist: NewPortAllowlist(),
 	}
 }
@@ -158,6 +160,23 @@ func (a *Agent) RunManager() *RunManager {
 }
 
 func (a *Agent) Run(ctx context.Context) error {
+	if a != nil && a.previewStore != nil {
+		_, _ = a.previewStore.Cleanup(nodehub.PreviewCacheCleanupRequest{})
+		cleanupCtx, stopCleanup := context.WithCancel(ctx)
+		defer stopCleanup()
+		go func() {
+			ticker := time.NewTicker(previewStoreAutoCleanupInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-cleanupCtx.Done():
+					return
+				case <-ticker.C:
+					_, _ = a.previewStore.Cleanup(nodehub.PreviewCacheCleanupRequest{})
+				}
+			}
+		}()
+	}
 	defer func() {
 		if a != nil && a.sessionMgr != nil {
 			a.sessionMgr.CloseAll()
@@ -521,6 +540,14 @@ func (a *Agent) handleRPCRequest(ctx context.Context, conn *websocket.Conn, env 
 		respPayload, rpcErr = a.fsSvc.HandleFileStageRPC(ctx, env.Payload)
 	case nodehub.MethodFileExport:
 		respPayload, rpcErr = a.fsSvc.HandleFileExportRPC(ctx, env.Payload)
+	case nodehub.MethodPreviewSnapshot:
+		respPayload, rpcErr = a.previewStore.HandlePreviewSnapshotRPC(ctx, env.Payload)
+	case nodehub.MethodPreviewRead:
+		respPayload, rpcErr = a.previewStore.HandlePreviewReadRPC(ctx, env.Payload)
+	case nodehub.MethodPreviewCacheStatus:
+		respPayload, rpcErr = a.previewStore.HandlePreviewCacheStatusRPC(ctx)
+	case nodehub.MethodPreviewCacheCleanup:
+		respPayload, rpcErr = a.previewStore.HandlePreviewCacheCleanupRPC(ctx, env.Payload)
 	case nodehub.MethodNodeSelfUpgrade:
 		respPayload, rpcErr = a.handleSelfUpgradeRPC(ctx, env.Payload)
 	default:

@@ -34,6 +34,12 @@ func (a *App) configureExternalBlobOpener(previewer previewpkg.FinalBlockPreview
 func (a *App) makeExchangeExternalBlobOpener() previewpkg.ExternalBlobOpener {
 	return func(ctx context.Context, externalRef string) (io.ReadCloser, error) {
 		trimmed := strings.TrimSpace(externalRef)
+		if nodeID, blobHash, isNodeBlob := parseRemoteNodeBlobRef(trimmed); isNodeBlob {
+			if a == nil {
+				return nil, os.ErrNotExist
+			}
+			return a.openRemoteNodePreviewBlob(ctx, nodeID, blobHash)
+		}
 		if !strings.HasPrefix(trimmed, "exchange:") {
 			return nil, os.ErrNotExist
 		}

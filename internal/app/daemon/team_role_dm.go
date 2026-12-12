@@ -814,45 +814,41 @@ func (c *RoleDMController) rewriteRoleDMFinalBody(role team.Role, item roleDMQue
 		previewer := c.app.finalBlockPreviewer
 		shuttingDown := c.app.shuttingDown
 		c.app.mu.Unlock()
-		if !shuttingDown {
+		if !shuttingDown && previewer != nil {
 			previewCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			stagedDir, stagedBody, cleanup := c.stageRemotePreviewForDM(previewCtx, role, workDir, body)
-			defer cleanup()
-			body = stagedBody
 
-			if previewer != nil {
-				wsRoot := workDir
-				threadCWD := workDir
-				var extraRoots []string
-				if stagedDir != "" {
-					wsRoot = stagedDir
-					threadCWD = stagedDir
-					extraRoots = append(extraRoots, stagedDir)
-				} else if strings.TrimSpace(roleHome) != "" {
+			wsRoot := workDir
+			threadCWD := workDir
+			var extraRoots []string
+			targetNodeID := team.NormalizeNodeID(role.NodeID)
+			if targetNodeID == team.LocalNodeID {
+				targetNodeID = ""
+				if strings.TrimSpace(roleHome) != "" {
 					extraRoots = []string{roleHome}
 				}
-				result, err := previewer.RewriteFinalBlock(previewCtx, previewpkg.FinalBlockPreviewRequest{
-					GatewayID:        strings.TrimSpace(role.GatewayID),
-					SurfaceSessionID: strings.TrimSpace(item.surfaceID),
-					ChatID:           strings.TrimSpace(item.chatID),
-					ActorUserID:      strings.TrimSpace(item.actorOpenID),
-					WorkspaceRoot:    wsRoot,
-					ThreadCWD:        threadCWD,
-					ExtraRoots:       extraRoots,
-					PreviewGrantKey:  "team|dm|" + strings.TrimSpace(role.ID) + "|" + strings.TrimSpace(runID),
-					Block: render.Block{
-						Kind:  render.BlockAssistantMarkdown,
-						Final: true,
-						Text:  body,
-					},
-				})
-				if strings.TrimSpace(result.Block.Text) != "" {
-					body = result.Block.Text
-				}
-				if err != nil {
-					log.Printf("role dm final block preview rewrite failed (continuing): role=%s chat=%s err=%v", role.ID, item.chatID, err)
-				}
+			}
+			result, err := previewer.RewriteFinalBlock(previewCtx, previewpkg.FinalBlockPreviewRequest{
+				GatewayID:        strings.TrimSpace(role.GatewayID),
+				SurfaceSessionID: strings.TrimSpace(item.surfaceID),
+				ChatID:           strings.TrimSpace(item.chatID),
+				ActorUserID:      strings.TrimSpace(item.actorOpenID),
+				NodeID:           targetNodeID,
+				WorkspaceRoot:    wsRoot,
+				ThreadCWD:        threadCWD,
+				ExtraRoots:       extraRoots,
+				PreviewGrantKey:  "team|dm|" + strings.TrimSpace(role.ID) + "|" + strings.TrimSpace(runID),
+				Block: render.Block{
+					Kind:  render.BlockAssistantMarkdown,
+					Final: true,
+					Text:  body,
+				},
+			})
+			if strings.TrimSpace(result.Block.Text) != "" {
+				body = result.Block.Text
+			}
+			if err != nil {
+				log.Printf("role dm final block preview rewrite failed (continuing): role=%s chat=%s err=%v", role.ID, item.chatID, err)
 			}
 		}
 	}

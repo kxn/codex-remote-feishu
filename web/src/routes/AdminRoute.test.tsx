@@ -944,6 +944,117 @@ describe("AdminRoute", () => {
     expect(await screen.findByText("58 个文件，约 420 MB")).toBeInTheDocument();
   });
 
+  it("summarizes and clears local + online remote web preview caches in one click", async () => {
+    window.history.replaceState({}, "", "/admin");
+    const user = userEvent.setup();
+
+    let cleaned = false;
+    installMockFetch(
+      withClaudeProfiles({
+        "/api/admin/bootstrap-state": { body: makeBootstrap() },
+        "/api/admin/feishu/apps": {
+          body: {
+            apps: [makeApp({ id: "bot-1", name: "主机器人", appId: "cli_main" })],
+          },
+        },
+        "/api/admin/storage/image-staging": { body: makeImageStagingStatus() },
+        "/api/admin/storage/logs": { body: makeLogsStorageStatus() },
+        "/api/admin/storage/preview-drive/bot-1": {
+          body: makePreviewDriveStatus({ gatewayId: "bot-1", name: "主机器人" }),
+        },
+        "/api/admin/storage/web-preview": () => ({
+          body: cleaned
+            ? {
+                local: {
+                  rootDir: "/tmp/web-preview",
+                  fileCount: 0,
+                  recordCount: 0,
+                  totalBytes: 0,
+                  maxBytes: 1024 * 1024 * 1024,
+                  ttlHours: 336,
+                },
+                nodes: [],
+                totalFiles: 0,
+                totalBytes: 0,
+                onlineNodeCount: 1,
+                offlineNodeCount: 1,
+              }
+            : {
+                local: {
+                  rootDir: "/tmp/web-preview",
+                  fileCount: 2,
+                  recordCount: 3,
+                  totalBytes: 2048,
+                  maxBytes: 1024 * 1024 * 1024,
+                  ttlHours: 336,
+                },
+                nodes: [
+                  {
+                    nodeId: "linux-deepl2",
+                    displayName: "Linux-deepl2",
+                    online: true,
+                    status: "ok",
+                    fileCount: 4,
+                    totalBytes: 4096,
+                  },
+                  {
+                    nodeId: "win-offline",
+                    displayName: "Windows Offline",
+                    online: false,
+                    status: "offline",
+                    fileCount: 0,
+                    totalBytes: 0,
+                  },
+                ],
+                totalFiles: 6,
+                totalBytes: 6144,
+                onlineNodeCount: 1,
+                offlineNodeCount: 1,
+              },
+        }),
+        "/api/admin/storage/web-preview/cleanup": () => {
+          cleaned = true;
+          return {
+            body: {
+              local: {
+                rootDir: "/tmp/web-preview",
+                fileCount: 0,
+                recordCount: 0,
+                totalBytes: 0,
+                maxBytes: 1024 * 1024 * 1024,
+                ttlHours: 336,
+              },
+              nodes: [],
+              deletedFiles: 6,
+              deletedBytes: 6144,
+              remainingFiles: 0,
+              remainingBytes: 0,
+              onlineNodeCount: 1,
+              offlineNodeCount: 1,
+              skippedOfflineNodes: ["Windows Offline"],
+            },
+          };
+        },
+      }),
+    );
+
+    render(<AdminRoute />);
+
+    await openAdminArea(user, "系统");
+    expect(
+      await screen.findByText("6 个文件，约 6.0 KB（本机 2 个 · 在线远端 1 台 · 1 台离线）"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "一键清理缓存" }));
+
+    expect(
+      await screen.findByText("0 个文件，约 0 B（本机 0 个 · 在线远端 1 台 · 1 台离线）"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("已清理 6 个网页预览缓存文件（释放 6.0 KB）。 已跳过离线节点：Windows Offline。"),
+    ).toBeInTheDocument();
+  });
+
   it("keeps system maintenance errors user-facing", async () => {
     window.history.replaceState({}, "", "/admin");
     const user = userEvent.setup();

@@ -406,6 +406,50 @@ func (r *Registry) FileExport(ctx context.Context, nodeID string, req FileExport
 	return out, nil
 }
 
+// PreviewSnapshot asks nodeID to snapshot a referenced workspace file into its local blob cache.
+func (r *Registry) PreviewSnapshot(ctx context.Context, nodeID string, req PreviewSnapshotRequest) (PreviewSnapshotResponse, error) {
+	ctx, cancel := dataPlaneContext(ctx)
+	defer cancel()
+	var out PreviewSnapshotResponse
+	if err := r.callCompatible(ctx, nodeID, MethodPreviewSnapshot, req, &out); err != nil {
+		return PreviewSnapshotResponse{}, err
+	}
+	return out, nil
+}
+
+// PreviewRead streams a chunk of a previously snapshotted preview blob from nodeID.
+func (r *Registry) PreviewRead(ctx context.Context, nodeID string, req PreviewReadRequest) (PreviewReadResponse, error) {
+	ctx, cancel := dataPlaneContext(ctx)
+	defer cancel()
+	var out PreviewReadResponse
+	if err := r.callCompatible(ctx, nodeID, MethodPreviewRead, req, &out); err != nil {
+		return PreviewReadResponse{}, err
+	}
+	return out, nil
+}
+
+// PreviewCacheStatus queries the preview blob cache usage on nodeID.
+func (r *Registry) PreviewCacheStatus(ctx context.Context, nodeID string) (PreviewCacheStatusResponse, error) {
+	ctx, cancel := dataPlaneContext(ctx)
+	defer cancel()
+	var out PreviewCacheStatusResponse
+	if err := r.callCompatible(ctx, nodeID, MethodPreviewCacheStatus, struct{}{}, &out); err != nil {
+		return PreviewCacheStatusResponse{}, err
+	}
+	return out, nil
+}
+
+// PreviewCacheCleanup triggers preview blob cache eviction/cleanup on nodeID.
+func (r *Registry) PreviewCacheCleanup(ctx context.Context, nodeID string, req PreviewCacheCleanupRequest) (PreviewCacheCleanupResponse, error) {
+	ctx, cancel := dataPlaneContext(ctx)
+	defer cancel()
+	var out PreviewCacheCleanupResponse
+	if err := r.callCompatible(ctx, nodeID, MethodPreviewCacheCleanup, req, &out); err != nil {
+		return PreviewCacheCleanupResponse{}, err
+	}
+	return out, nil
+}
+
 func (r *Registry) callCompatible(ctx context.Context, nodeID, method string, req, resp any) error {
 	if r == nil {
 		return ErrNodeOffline

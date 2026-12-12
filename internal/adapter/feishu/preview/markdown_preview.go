@@ -46,6 +46,7 @@ type DriveMarkdownPreviewer struct {
 	publishers         []FinalBlockPreviewPublisher
 	webPublisher       WebPreviewPublisher
 	externalBlobOpener ExternalBlobOpener
+	remoteSnapshotter  RemotePreviewSnapshotter
 	stateMu            sync.Mutex
 	webPreviewMu       sync.Mutex
 	maintenanceMu      sync.Mutex
@@ -204,4 +205,11 @@ func (p *DriveMarkdownPreviewer) SetWebPreviewPublisher(publisher WebPreviewPubl
 		return
 	}
 	p.webPublisher = publisher
+}
+
+func (p *DriveMarkdownPreviewer) SetRemotePreviewSnapshotter(snapshotter RemotePreviewSnapshotter) {
+	if p == nil {
+		return
+	}
+	p.remoteSnapshotter = snapshotter
 }

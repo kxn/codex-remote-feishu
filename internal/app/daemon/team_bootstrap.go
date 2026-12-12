@@ -91,7 +91,6 @@ func (a *App) EnableTeamRuntime(opts TeamRuntimeOptions) (*TeamRuntime, error) {
 	tokens := team.NewTokenRegistry()
 	outboxSender := team.NewFeishuOutboxSender(a.gateway).ConfigureCardPreview(team.FeishuOutboxPreviewOptions{
 		Previewer:               daemonTeamCardPreviewer{app: a},
-		RemotePreviewStager:     a.makeRemotePreviewStager(),
 		ExchangeMediaResolver:   a.makeExchangeMediaResolver(),
 		ExchangePreviewResolver: a.makeExchangePreviewResolver(),
 		Store:                   store,

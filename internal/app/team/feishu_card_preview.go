@@ -115,8 +115,9 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 
 		blockText := rawBody
 		cleanupRemote := func() {}
-		if s.remotePreviewStager != nil && (s.previewer != nil || s.remotePreviewStager != nil) {
-			if remoteNodeID, remoteBaseDir := resolveTeamCardRemoteTarget(ctx, s.store, item, payload); remoteNodeID != "" && remoteNodeID != LocalNodeID {
+		remoteNodeID, remoteBaseDir := resolveTeamCardRemoteTarget(ctx, s.store, item, payload)
+		if remoteNodeID != "" && remoteNodeID != LocalNodeID {
+			if s.remotePreviewStager != nil {
 				stagedDir, stagedBody, cl, stageErr := s.remotePreviewStager(previewCtx, remoteNodeID, remoteBaseDir, rawBody)
 				if cl != nil {
 					cleanupRemote = cl
@@ -134,6 +135,10 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 						extraRoots = append([]string{stagedDir}, extraRoots...)
 					}
 				}
+			} else if strings.TrimSpace(remoteBaseDir) != "" {
+				workspaceRoot = strings.TrimSpace(remoteBaseDir)
+				threadCWD = strings.TrimSpace(remoteBaseDir)
+				extraRoots = nil
 			}
 		}
 
@@ -142,6 +147,7 @@ func (s *FeishuOutboxSender) prepareCardBodyForSend(ctx context.Context, item Ou
 			SurfaceSessionID: op.SurfaceSessionID,
 			ChatID:           op.ChatID,
 			ActorUserID:      actorUserID,
+			NodeID:           remoteNodeID,
 			WorkspaceRoot:    workspaceRoot,
 			ThreadCWD:        threadCWD,
 			ExtraRoots:       extraRoots,

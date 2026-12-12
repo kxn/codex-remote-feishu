@@ -1,17 +1,25 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	"github.com/kxn/codex-remote-feishu/internal/app/backendquota"
 	"github.com/kxn/codex-remote-feishu/internal/app/nodehub"
 	"github.com/kxn/codex-remote-feishu/internal/app/team"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
+	"github.com/kxn/codex-remote-feishu/internal/core/render"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -396,5 +404,143 @@ func TestRemoteKillBeforeStartWaitsForInFlightKill(t *testing.T) {
 	defer peer.mu.Unlock()
 	if len(peer.starts) != 1 || peer.starts[0].InstanceID != "inst-after-kill" {
 		t.Fatalf("expected StartSession after kill release, got %+v", peer.starts)
+	}
+}
+
+type remoteIsolationScopedPreviewPublisher struct {
+	baseURL string
+}
+
+func (p remoteIsolationScopedPreviewPublisher) IssueScopePrefix(_ context.Context, req previewpkg.WebPreviewGrantRequest) (string, error) {
+	return strings.TrimRight(p.baseURL, "/") + "/" + req.ScopePublicID, nil
+}
+
+func TestRemoteSingleChatScreenshotPreviewUsesNodeSnapshotAndProxyRead(t *testing.T) {
+	app, gw, peer, _, edgeWorkDir, _ := setupRemoteSingleChatIntegration(t)
+
+	hubCacheDir := filepath.Join(t.TempDir(), "hub-preview-cache")
+	previewer := previewpkg.NewDriveMarkdownPreviewer(nil, previewpkg.MarkdownPreviewConfig{
+		CacheDir:   hubCacheDir,
+		ProcessCWD: t.TempDir(),
+	})
+	app.SetFinalBlockPreviewer(previewer)
+	previewer.SetWebPreviewPublisher(remoteIsolationScopedPreviewPublisher{
+		baseURL: "https://preview.example.com/p",
+	})
+
+	pngBytes := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{'X'}, 256)...)
+	shotRel := filepath.Join("web-pwa", "artifacts", "screenshots", "desktop-live.png")
+	shotAbs := filepath.Join(edgeWorkDir, shotRel)
+	if err := os.MkdirAll(filepath.Dir(shotAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shotAbs, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	surfaceID := "feishu:app-1:user:ou_remote_shot"
+	remoteWK := state.FormatRemoteWorkspaceKey("win-01", edgeWorkDir)
+	app.mu.Lock()
+	app.service.MaterializeBotCapabilitySettings([]state.BotCapabilitySettingsRecord{{
+		GatewayID:      "app-1",
+		NodeID:         "win-01",
+		NodeLockMode:   state.BotNodeLockModePinned,
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}})
+	app.service.MaterializeSurfaceResumeContract(surfaceID, "app-1", "ou_remote_shot", "ou_remote_shot", state.SurfaceBackendContract{
+		ProductMode:    state.ProductModeNormal,
+		Backend:        agentproto.BackendCodex,
+		CodexProfileID: state.NativeCodexProfileID,
+	}, state.SurfaceVerbosityVerbose, state.PlanModeSettingOff)
+	resEvents, res := app.service.TryAutoResumeHeadlessSurface(surfaceID, orchestrator.SurfaceResumeAttempt{
+		InstanceID:     "inst-old-shot",
+		ThreadID:       "thr-shot-1",
+		ThreadTitle:    "Remote Shot Thread",
+		ThreadCWD:      remoteWK,
+		WorkspaceKey:   remoteWK,
+		Backend:        agentproto.BackendCodex,
+		ResumeHeadless: true,
+	}, true)
+	app.handleUIEventsLocked(context.Background(), resEvents)
+	app.mu.Unlock()
+	if res.Status != orchestrator.SurfaceResumeStatusStarting {
+		t.Fatalf("expected starting status, got %q failure=%q", res.Status, res.FailureCode)
+	}
+
+	var liveInstID string
+	waitUntilRemoteTest(t, 4*time.Second, "remote shot session online", func() bool {
+		app.mu.Lock()
+		snap := app.service.SurfaceSnapshot(surfaceID)
+		app.mu.Unlock()
+		if snap != nil && snap.Dispatch.InstanceOnline && snap.Attachment.InstanceID != "" {
+			liveInstID = snap.Attachment.InstanceID
+			return true
+		}
+		return false
+	})
+
+	err := app.deliverUIEventWithContextMode(context.Background(), eventcontract.Event{
+		Kind:             eventcontract.KindBlockCommitted,
+		GatewayID:        "app-1",
+		SurfaceSessionID: surfaceID,
+		Block: &render.Block{
+			InstanceID: liveInstID,
+			ThreadID:   "thr-shot-1",
+			ItemID:     "item-shot-1",
+			Kind:       render.BlockAssistantMarkdown,
+			Text:       "查看新版界面截图 (`" + filepath.ToSlash(shotRel) + "`)",
+			Final:      true,
+		},
+	}, false)
+	if err != nil {
+		t.Fatalf("deliverUIEventWithContextMode: %v", err)
+	}
+
+	ops := gw.snapshotOps()
+	var cardText string
+	for _, op := range ops {
+		if op.CardBody != "" && strings.Contains(op.CardBody, "https://preview.example.com/p/") {
+			cardText = op.CardBody
+		}
+	}
+	if cardText == "" {
+		t.Fatalf("expected Feishu card body with rewritten Web Preview URL, got ops=%+v", ops)
+	}
+
+	// Verify 0 blob bytes cached on Hub disk, while remote Edge Node holds 1 immutable blob.
+	hubStatus, err := previewer.WebPreviewCacheStatus()
+	if err != nil {
+		t.Fatalf("hub WebPreviewCacheStatus: %v", err)
+	}
+	if hubStatus.FileCount != 0 || hubStatus.TotalBytes != 0 {
+		t.Fatalf("expected 0 blob bytes on Hub for remote snapshot, got %+v", hubStatus)
+	}
+	edgeStatus, err := peer.previewStore.Status()
+	if err != nil {
+		t.Fatalf("edge previewStore.Status: %v", err)
+	}
+	if edgeStatus.FileCount != 1 || edgeStatus.TotalBytes != int64(len(pngBytes)) {
+		t.Fatalf("expected 1 blob on remote Edge Node, got %+v", edgeStatus)
+	}
+
+	// Extract scope/preview ID and verify Hub on-demand proxy streams exact PNG bytes from remote node.
+	idx := strings.Index(cardText, "https://preview.example.com/p/")
+	rest := cardText[idx+len("https://preview.example.com/p/"):]
+	endIdx := strings.IndexAny(rest, ")\" \n")
+	if endIdx <= 0 {
+		t.Fatalf("could not parse preview URL in %q", cardText)
+	}
+	parts := strings.Split(rest[:endIdx], "/")
+	if len(parts) != 2 {
+		t.Fatalf("unexpected preview path parts: %v", parts)
+	}
+	dlRec := httptest.NewRecorder()
+	if ok := previewer.ServeWebPreview(dlRec, httptest.NewRequest(http.MethodGet, "/preview/download?inline=1", nil), parts[0], parts[1], true); !ok {
+		t.Fatal("expected ServeWebPreview proxy download to succeed")
+	}
+	if dlRec.Code != http.StatusOK || !bytes.Equal(dlRec.Body.Bytes(), pngBytes) {
+		t.Fatalf("expected streamed remote PNG bytes, got code=%d len=%d", dlRec.Code, len(dlRec.Body.Bytes()))
 	}
 }

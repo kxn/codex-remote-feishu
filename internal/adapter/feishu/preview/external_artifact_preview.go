@@ -102,6 +102,17 @@ func (p *DriveMarkdownPreviewer) loadExternalBlobBytesForPreview(ctx context.Con
 	return data, nil
 }
 
+func externalBlobNotFoundCopy(externalRef string) (title, notice, bodyHTML string) {
+	if strings.HasPrefix(strings.TrimSpace(externalRef), "nodeblob:") {
+		return "预览快照已过期或不存在",
+			"对应远端节点上的预览快照已过期或已被清理。",
+			"<p>如需再次查看，请在原会话重新生成或触发输出。</p>"
+	}
+	return "文件已过期或不存在",
+		"对应的跨机交换对象已过期或已被清理。",
+		"<p>请回到团队群查看最新交付，或让成员重新上传。</p>"
+}
+
 func (p *DriveMarkdownPreviewer) serveExternalBlobDownload(w http.ResponseWriter, r *http.Request, artifact *webPreviewArtifact) bool {
 	if p == nil || p.externalBlobOpener == nil || artifact == nil {
 		return false
@@ -110,11 +121,22 @@ func (p *DriveMarkdownPreviewer) serveExternalBlobDownload(w http.ResponseWriter
 	rc, err := p.externalBlobOpener(r.Context(), record.ExternalBlobRef)
 	if err != nil {
 		if os.IsNotExist(err) {
+			title, notice, bodyHTML := externalBlobNotFoundCopy(record.ExternalBlobRef)
 			writeWebPreviewPage(w, webPreviewPage{
-				Title:    "文件已过期或不存在",
-				Notice:   "对应的跨机交换对象已过期或已被清理。",
-				BodyHTML: "<p>请回到团队群查看最新交付，或让成员重新上传。</p>",
+				Title:    title,
+				Notice:   notice,
+				BodyHTML: bodyHTML,
 				Status:   http.StatusGone,
+				Layout:   webPreviewLayoutMessage,
+			})
+			return true
+		}
+		if strings.HasPrefix(strings.TrimSpace(record.ExternalBlobRef), "nodeblob:") {
+			writeWebPreviewPage(w, webPreviewPage{
+				Title:    "远端节点暂不可达",
+				Notice:   "远端节点当前离线或暂未响应，暂时无法读取该文件。",
+				BodyHTML: "<p>请确认节点在线后刷新重试。</p>",
+				Status:   http.StatusServiceUnavailable,
 				Layout:   webPreviewLayoutMessage,
 			})
 			return true

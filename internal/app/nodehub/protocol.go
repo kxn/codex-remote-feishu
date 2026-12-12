@@ -68,6 +68,10 @@ const (
 	MethodGitWorktreeCreate    = "node.git.worktree_create"
 	MethodFileStage            = "node.file.stage"
 	MethodFileExport           = "node.file.export"
+	MethodPreviewSnapshot      = "node.preview.snapshot"
+	MethodPreviewRead          = "node.preview.read"
+	MethodPreviewCacheStatus   = "node.preview.cache_status"
+	MethodPreviewCacheCleanup  = "node.preview.cache_cleanup"
 
 	// Edge node controller OTA self-upgrade RPC.
 	MethodNodeSelfUpgrade = "node.self.upgrade"
@@ -344,4 +348,54 @@ type HTTPProxyResponse struct {
 	StatusCode int                 `json:"status_code"`
 	Headers    map[string][]string `json:"headers,omitempty"`
 	BodyBase64 string              `json:"body_base64,omitempty"`
+}
+
+type PreviewSnapshotRequest struct {
+	BaseDirs     []string `json:"base_dirs"`
+	RawTarget    string   `json:"raw_target"`
+	MaxFileBytes int64    `json:"max_file_bytes,omitempty"`
+}
+
+type PreviewSnapshotResponse struct {
+	Found       bool   `json:"found"`
+	BlobHash    string `json:"blob_hash,omitempty"`
+	SourcePath  string `json:"source_path,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	MIMEType    string `json:"mime_type,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	SkipReason  string `json:"skip_reason,omitempty"`
+}
+
+type PreviewReadRequest struct {
+	BlobHash string `json:"blob_hash"`
+	Offset   int64  `json:"offset,omitempty"`
+	MaxBytes int64  `json:"max_bytes,omitempty"`
+}
+
+type PreviewReadResponse struct {
+	DataBase64 string `json:"data_base64,omitempty"`
+	TotalBytes int64  `json:"total_bytes"`
+	NextOffset int64  `json:"next_offset"`
+	EOF        bool   `json:"eof"`
+}
+
+type PreviewCacheStatusResponse struct {
+	RootDir    string `json:"root_dir"`
+	FileCount  int    `json:"file_count"`
+	TotalBytes int64  `json:"total_bytes"`
+	MaxBytes   int64  `json:"max_bytes"`
+	TTLHours   int    `json:"ttl_hours"`
+}
+
+type PreviewCacheCleanupRequest struct {
+	OlderThanHours int  `json:"older_than_hours,omitempty"`
+	All            bool `json:"all,omitempty"`
+}
+
+type PreviewCacheCleanupResponse struct {
+	RootDir            string `json:"root_dir"`
+	DeletedFiles       int    `json:"deleted_files"`
+	DeletedBytes       int64  `json:"deleted_bytes"`
+	RemainingFileCount int    `json:"remaining_file_count"`
+	RemainingBytes     int64  `json:"remaining_bytes"`
 }

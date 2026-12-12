@@ -1187,6 +1187,51 @@ export interface ExchangeGCResponse {
   removedBlobs: number;
 }
 
+export interface WebPreviewCacheLocalSummary {
+  rootDir: string;
+  fileCount: number;
+  recordCount: number;
+  totalBytes: number;
+  maxBytes: number;
+  ttlHours: number;
+}
+
+export interface WebPreviewCacheNodeEntry {
+  nodeId: string;
+  displayName?: string;
+  online: boolean;
+  status: string;
+  rootDir?: string;
+  fileCount: number;
+  totalBytes: number;
+  maxBytes?: number;
+  ttlHours?: number;
+  deletedFiles?: number;
+  deletedBytes?: number;
+  error?: string;
+}
+
+export interface WebPreviewCacheStatusResponse {
+  local: WebPreviewCacheLocalSummary;
+  nodes: WebPreviewCacheNodeEntry[];
+  totalFiles: number;
+  totalBytes: number;
+  onlineNodeCount: number;
+  offlineNodeCount: number;
+}
+
+export interface WebPreviewCacheCleanupResponse {
+  local: WebPreviewCacheLocalSummary;
+  nodes: WebPreviewCacheNodeEntry[];
+  deletedFiles: number;
+  deletedBytes: number;
+  remainingFiles: number;
+  remainingBytes: number;
+  onlineNodeCount: number;
+  offlineNodeCount: number;
+  skippedOfflineNodes?: string[];
+}
+
 export interface TeamOverviewResponse {
   roles: TeamRoleSummary[];
   projects: TeamProjectSummary[];

@@ -222,15 +222,19 @@ func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcont
 		previewErr error
 		didPreview bool
 	)
-	if a.finalBlockPreviewer != nil && event.Kind == eventcontract.KindBlockCommitted && event.Block != nil && !a.previewTargetIsRemote(event.SurfaceSessionID, *event.Block, appLocked) {
+	if a.finalBlockPreviewer != nil && event.Kind == eventcontract.KindBlockCommitted && event.Block != nil {
+		targetNodeID := a.previewTargetNodeID(event.SurfaceSessionID, *event.Block, appLocked)
+		wsRoot := a.previewWorkspaceRoot(event.SurfaceSessionID, *event.Block, appLocked)
+		threadCWD := a.previewThreadCWD(event.SurfaceSessionID, *event.Block, appLocked)
 		previewCtx, previewCancel := a.newTimeoutContext(ctx, a.finalPreviewTimeout)
 		previewReq = previewpkg.FinalBlockPreviewRequest{
 			GatewayID:        gatewayID,
 			SurfaceSessionID: event.SurfaceSessionID,
 			ChatID:           chatID,
 			ActorUserID:      actorUserID,
-			WorkspaceRoot:    a.previewWorkspaceRoot(event.SurfaceSessionID, *event.Block),
-			ThreadCWD:        a.previewThreadCWD(event.SurfaceSessionID, *event.Block),
+			NodeID:           targetNodeID,
+			WorkspaceRoot:    wsRoot,
+			ThreadCWD:        threadCWD,
 			PreviewGrantKey:  a.previewGrantKey(gatewayID, event.SurfaceSessionID, *event.Block),
 			TurnDiffSnapshot: event.TurnDiffSnapshot,
 			Block:            *event.Block,
@@ -572,13 +576,15 @@ func (a *App) queueGatewayFailureNotice(event eventcontract.Event, err error) {
 	})
 }
 
-func (a *App) previewTargetIsRemote(surfaceID string, block render.Block, appLocked bool) bool {
+func (a *App) previewTargetNodeID(surfaceID string, block render.Block, appLocked bool) string {
 	if a == nil {
-		return false
+		return ""
 	}
 	instanceID := strings.TrimSpace(block.InstanceID)
-	if instanceID != "" && a.isRemoteSession(instanceID) {
-		return true
+	if instanceID != "" {
+		if nid := a.remoteSessionNodeID(instanceID); a.isRemoteNodeIDValue(nid) {
+			return nid
+		}
 	}
 	if !appLocked {
 		a.mu.Lock()
@@ -588,22 +594,39 @@ func (a *App) previewTargetIsRemote(surfaceID string, block render.Block, appLoc
 		instanceID = a.service.AttachedInstanceID(surfaceID)
 	}
 	if instanceID != "" {
-		if a.isRemoteSession(instanceID) {
-			return true
+		if nid := a.remoteSessionNodeID(instanceID); a.isRemoteNodeIDValue(nid) {
+			return nid
 		}
-		if a.service != nil && state.InstanceIsRemote(a.service.Instance(instanceID)) {
-			return true
+		if a.service != nil {
+			if inst := a.service.Instance(instanceID); state.InstanceIsRemote(inst) {
+				if a.isRemoteNodeIDValue(inst.NodeID) {
+					return strings.TrimSpace(inst.NodeID)
+				}
+			}
 		}
 	}
 	if a.service != nil {
-		if surface := a.service.Surface(surfaceID); surface != nil && a.isRemoteNodeIDValue(a.surfaceTargetNodeIDLocked(surface)) {
-			return true
+		if surface := a.service.Surface(surfaceID); surface != nil {
+			if nid := a.surfaceTargetNodeIDLocked(surface); a.isRemoteNodeIDValue(nid) {
+				return nid
+			}
 		}
 	}
-	return false
+	return ""
 }
 
-func (a *App) previewWorkspaceRoot(surfaceID string, block render.Block) string {
+func (a *App) previewTargetIsRemote(surfaceID string, block render.Block, appLocked bool) bool {
+	return a.isRemoteNodeIDValue(a.previewTargetNodeID(surfaceID, block, appLocked))
+}
+
+func (a *App) previewWorkspaceRoot(surfaceID string, block render.Block, appLocked bool) string {
+	if !appLocked {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+	}
+	if a == nil || a.service == nil {
+		return ""
+	}
 	instanceID := strings.TrimSpace(block.InstanceID)
 	if instanceID == "" {
 		instanceID = a.service.AttachedInstanceID(surfaceID)
@@ -615,10 +638,20 @@ func (a *App) previewWorkspaceRoot(surfaceID string, block render.Block) string 
 	if inst == nil {
 		return ""
 	}
-	return inst.WorkspaceRoot
+	if strings.TrimSpace(inst.WorkspaceRoot) != "" {
+		return inst.WorkspaceRoot
+	}
+	return inst.WorkspaceKey
 }
 
-func (a *App) previewThreadCWD(surfaceID string, block render.Block) string {
+func (a *App) previewThreadCWD(surfaceID string, block render.Block, appLocked bool) string {
+	if !appLocked {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+	}
+	if a == nil || a.service == nil {
+		return ""
+	}
 	instanceID := strings.TrimSpace(block.InstanceID)
 	if instanceID == "" {
 		instanceID = a.service.AttachedInstanceID(surfaceID)

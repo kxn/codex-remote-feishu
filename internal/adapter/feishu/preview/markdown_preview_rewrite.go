@@ -673,9 +673,12 @@ func (h markdownFilePreviewHandler) Match(_ FinalBlockPreviewRequest, ref Previe
 	return ok
 }
 
-func (h markdownFilePreviewHandler) Plan(_ context.Context, req FinalBlockPreviewRequest, ref PreviewReference) (*PreviewPlan, bool, error) {
+func (h markdownFilePreviewHandler) Plan(ctx context.Context, req FinalBlockPreviewRequest, ref PreviewReference) (*PreviewPlan, bool, error) {
 	if h.previewer == nil {
 		return nil, false, nil
+	}
+	if isRemotePreviewNodeID(req.NodeID) {
+		return h.previewer.planRemotePreview(ctx, req, ref)
 	}
 	resolvedPath, ok, err := h.previewer.resolvePreviewPath(ref.RawTarget, req)
 	if err != nil || !ok {

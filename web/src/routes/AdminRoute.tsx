@@ -52,6 +52,8 @@ import type {
   SingleChatDefaultsSettings,
   TeamNodeSummary,
   VisionAssistResponse,
+  WebPreviewCacheCleanupResponse,
+  WebPreviewCacheStatusResponse,
 } from "../lib/types";
 import { defaultFallbackModelCards } from "../lib/modelCards";
 import {
@@ -214,6 +216,12 @@ export function AdminRoute() {
   const [nodes, setNodes] = useState<TeamNodeSummary[]>([]);
   const [exchangeStats, setExchangeStats] = useState<ExchangeStatsResponse | null>(null);
   const [exchangeError, setExchangeError] = useState("");
+  const [webPreviewCache, setWebPreviewCache] =
+    useState<WebPreviewCacheStatusResponse | null>(null);
+  const [webPreviewCacheNotice, setWebPreviewCacheNotice] = useState<{
+    tone: "good" | "warn";
+    message: string;
+  } | null>(null);
   const [singleChatDefaults, setSingleChatDefaults] =
     useState<SingleChatDefaultsSettings | null>(null);
   const [actionBusy, setActionBusy] = useState("");
@@ -328,6 +336,7 @@ export function AdminRoute() {
       logsResult,
       nodesResult,
       exchangeResult,
+      webPreviewCacheResult,
       singleChatDefaultsResult,
     ] = await Promise.all([
       requestJSON<BootstrapState>("/api/admin/bootstrap-state"),
@@ -343,6 +352,7 @@ export function AdminRoute() {
       safeRequest<LogsStorageStatusResponse>("/api/admin/storage/logs"),
       safeRequest<AdminNodesListResponse>("/api/admin/nodes"),
       safeRequest<ExchangeStatsResponse>("/api/admin/exchange/stats"),
+      safeRequest<WebPreviewCacheStatusResponse>("/api/admin/storage/web-preview"),
       getSingleChatDefaults().catch(() => null),
     ]);
 
@@ -397,6 +407,8 @@ export function AdminRoute() {
     setNodes(nodesResult.data?.nodes || []);
     setExchangeStats(exchangeResult.data);
     setExchangeError("");
+    setWebPreviewCache(webPreviewCacheResult.data);
+    setWebPreviewCacheNotice(null);
     if (singleChatDefaultsResult) {
       setSingleChatDefaults(singleChatDefaultsResult);
     }
@@ -790,6 +802,61 @@ export function AdminRoute() {
       },
       onError: (error) => {
         setPreviewError(userFacingError(error, "预览文件清理没有完成，请稍后重试。"));
+      },
+    });
+  }
+
+  async function cleanupWebPreviewCache() {
+    await runAdminStorageCleanup({
+      busyKey: "cleanup-web-preview",
+      setActionBusy,
+      request: async () => {
+        const res = await sendJSON<WebPreviewCacheCleanupResponse>(
+          "/api/admin/storage/web-preview/cleanup",
+          "POST",
+          { all: true },
+        );
+        const latest = await safeRequest<WebPreviewCacheStatusResponse>(
+          "/api/admin/storage/web-preview",
+        );
+        return { res, latest: latest.data };
+      },
+      onSuccess: ({ res, latest }) => {
+        if (latest) {
+          setWebPreviewCache(latest);
+        } else {
+          setWebPreviewCache((current) => ({
+            local: res.local,
+            nodes: res.nodes,
+            totalFiles: res.remainingFiles,
+            totalBytes: res.remainingBytes,
+            onlineNodeCount: res.onlineNodeCount,
+            offlineNodeCount: res.offlineNodeCount ?? current?.offlineNodeCount ?? 0,
+          }));
+        }
+        const skipped = res.skippedOfflineNodes?.filter(Boolean) || [];
+        const failedNodes = (res.nodes || [])
+          .filter((item) => item.online && item.status === "error")
+          .map((item) => item.displayName || item.nodeId);
+        const notes: string[] = [];
+        if (skipped.length > 0) {
+          notes.push(`已跳过离线节点：${skipped.join("、")}`);
+        }
+        if (failedNodes.length > 0) {
+          notes.push(`以下节点清理未成功：${failedNodes.join("、")}`);
+        }
+        setWebPreviewCacheNotice({
+          tone: skipped.length > 0 || failedNodes.length > 0 ? "warn" : "good",
+          message:
+            `已清理 ${res.deletedFiles} 个网页预览缓存文件（释放 ${formatBytes(res.deletedBytes)}）。` +
+            (notes.length > 0 ? ` ${notes.join("；")}。` : ""),
+        });
+      },
+      onError: (error) => {
+        setWebPreviewCacheNotice({
+          tone: "warn",
+          message: userFacingError(error, "网页预览缓存清理没有完成，请稍后重试。"),
+        });
       },
     });
   }
@@ -2307,6 +2374,11 @@ export function AdminRoute() {
           {exchangeError ? (
             <div className="notice-banner warn">{exchangeError}</div>
           ) : null}
+          {webPreviewCacheNotice ? (
+            <div className={`notice-banner ${webPreviewCacheNotice.tone}`} role="status">
+              {webPreviewCacheNotice.message}
+            </div>
+          ) : null}
           <div className="req-group">
             <StorageCleanupRow
               title="预览文件"
@@ -2314,6 +2386,13 @@ export function AdminRoute() {
               buttonLabel="清理旧预览"
               disabled={actionBusy === "cleanup-preview" || apps.length === 0}
               onClick={() => void cleanupPreviewDrive()}
+            />
+            <StorageCleanupRow
+              title="网页预览缓存"
+              summary={formatWebPreviewCacheSummary(webPreviewCache)}
+              buttonLabel="一键清理缓存"
+              disabled={actionBusy === "cleanup-web-preview" || !webPreviewCache}
+              onClick={() => void cleanupWebPreviewCache()}
             />
             <StorageCleanupRow
               title="图片暂存"
@@ -2564,6 +2643,23 @@ function formatBytes(value: number): string {
 
 function formatFileSummary(fileCount: number, bytes: number): string {
   return `${fileCount} 个文件，约 ${formatBytes(bytes)}`;
+}
+
+function formatWebPreviewCacheSummary(
+  cache: WebPreviewCacheStatusResponse | null,
+): string {
+  if (!cache) {
+    return "暂未启用或无数据";
+  }
+  const base = formatFileSummary(cache.totalFiles, cache.totalBytes);
+  const parts: string[] = [`本机 ${cache.local?.fileCount || 0} 个`];
+  if (cache.onlineNodeCount > 0) {
+    parts.push(`在线远端 ${cache.onlineNodeCount} 台`);
+  }
+  if (cache.offlineNodeCount > 0) {
+    parts.push(`${cache.offlineNodeCount} 台离线`);
+  }
+  return `${base}（${parts.join(" · ")}）`;
 }
 
 function formatTimestamp(value: string): string {

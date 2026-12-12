@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,37 +188,6 @@ func TestPhase3PureRemoteWorkspaceBootstrapAndCrossNodeSyncE2E(t *testing.T) {
 	}
 }
 
-type recordingPreviewService struct {
-	mu           sync.Mutex
-	reqs         []previewpkg.FinalBlockPreviewRequest
-	stagedMDText string
-	stagedChart  []byte
-}
-
-type finalPreviewRecWrapper struct {
-	rec *recordingPreviewService
-}
-
-func (w finalPreviewRecWrapper) RewriteFinalBlock(ctx context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
-	w.rec.mu.Lock()
-	w.rec.reqs = append(w.rec.reqs, req)
-	if req.ThreadCWD != "" {
-		if md, err := os.ReadFile(filepath.Join(req.ThreadCWD, "docs", "report.md")); err == nil {
-			w.rec.stagedMDText = string(md)
-		}
-		if png, err := os.ReadFile(filepath.Join(req.ThreadCWD, "docs", "chart.png")); err == nil {
-			w.rec.stagedChart = png
-		}
-	}
-	w.rec.mu.Unlock()
-	outBlock := req.Block
-	outBlock.Text = strings.ReplaceAll(req.Block.Text, "(docs/report.md)", "(https://hub.example/preview/report)")
-	return previewpkg.FinalBlockPreviewResult{Block: outBlock}, nil
-}
-
-// Unused dummy removed cleanly; keep recordingPreviewService method unused-free.
-var _ = recordingPreviewService{}
-
 func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t *testing.T) {
 	ctx := context.Background()
 
@@ -273,10 +244,16 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 		}, nil
 	})
 
-	rec := &recordingPreviewService{}
-	app.mu.Lock()
-	app.finalBlockPreviewer = finalPreviewRecWrapper{rec: rec}
-	app.mu.Unlock()
+	hubPreviewCache := filepath.Join(t.TempDir(), "hub-preview")
+	previewer := previewpkg.NewDriveMarkdownPreviewer(nil, previewpkg.MarkdownPreviewConfig{
+		CacheDir:     hubPreviewCache,
+		ProcessCWD:   t.TempDir(),
+		MaxFileBytes: 10 << 20,
+	})
+	app.SetFinalBlockPreviewer(previewer)
+	previewer.SetWebPreviewPublisher(remoteIsolationScopedPreviewPublisher{
+		baseURL: "https://hub.example/preview",
+	})
 
 	if _, err := tr.Store.UpsertRole(ctx, team.Role{
 		ID:                "role-prev",
@@ -319,7 +296,7 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 	for time.Now().Before(deadline) {
 		ops := gw.snapshotOps()
 		for _, op := range ops {
-			if op.Kind == feishu.OperationUpdateCard && strings.Contains(op.CardBody, "https://hub.example/preview/report") {
+			if op.Kind == feishu.OperationUpdateCard && strings.Contains(op.CardBody, "https://hub.example/preview/") {
 				finalCardBody = op.CardBody
 			}
 		}
@@ -329,7 +306,7 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 		time.Sleep(25 * time.Millisecond)
 	}
 	if finalCardBody == "" {
-		t.Fatalf("expected final DM card with rewritten preview & exchange link, got ops=%#v", gw.snapshotOps())
+		t.Fatalf("expected final DM card with rewritten preview link, got ops=%#v", gw.snapshotOps())
 	}
 
 	// 1. Inbound Hub attachment must have been downloaded via Exchange to Edge Node and prompt rewritten.
@@ -344,21 +321,35 @@ func TestPhase3RemotePreviewStagingInlineImageOverflowAndInboundAttachmentE2E(t 
 		t.Fatalf("expected Hub attachment path %q to be rewritten to edge local .team-attachments path in prompt:\n%s", hubInboxFile, gotPrompt)
 	}
 
-	// 2. Hub previewer must have received staged <=10MB report.md + relative inline ./chart.png on Hub disk!
-	rec.mu.Lock()
-	stagedMD := rec.stagedMDText
-	stagedChart := rec.stagedChart
-	rec.mu.Unlock()
-	if stagedMD != wantMD {
-		t.Fatalf("staged report.md = %q, want %q", stagedMD, wantMD)
+	// 2. Hub Web Preview cache holds 0 local blob bytes; report.md is snapshotted on node-preview and streamed on demand.
+	hubStatus, err := previewer.WebPreviewCacheStatus()
+	if err != nil {
+		t.Fatalf("WebPreviewCacheStatus: %v", err)
 	}
-	if string(stagedChart) != string(wantPNG) {
-		t.Fatalf("staged inline chart.png = %v, want %v", stagedChart, wantPNG)
+	if hubStatus.FileCount != 0 || hubStatus.TotalBytes != 0 {
+		t.Fatalf("expected 0 blob bytes on Hub disk for remote preview, got %+v", hubStatus)
+	}
+	idx := strings.Index(finalCardBody, "https://hub.example/preview/")
+	rest := finalCardBody[idx+len("https://hub.example/preview/"):]
+	endIdx := strings.IndexAny(rest, ")\" \n")
+	if endIdx <= 0 {
+		t.Fatalf("could not parse preview URL in %q", finalCardBody)
+	}
+	parts := strings.Split(rest[:endIdx], "/")
+	if len(parts) != 2 {
+		t.Fatalf("unexpected preview path parts: %v", parts)
+	}
+	pageRec := httptest.NewRecorder()
+	if ok := previewer.ServeWebPreview(pageRec, httptest.NewRequest(http.MethodGet, "/preview", nil), parts[0], parts[1], false); !ok {
+		t.Fatal("expected ServeWebPreview page for remote report.md to succeed")
+	}
+	if pageRec.Code != http.StatusOK || !strings.Contains(pageRec.Body.String(), "Report") {
+		t.Fatalf("expected streamed remote report content, got (%d): %s", pageRec.Code, pageRec.Body.String())
 	}
 
-	// 3. >10MB file must have been uploaded to Hub Exchange and rewritten to exchange://obj_... link.
-	if !strings.Contains(finalCardBody, "exchange://obj_") {
-		t.Fatalf("expected >10MB artifact to be rewritten to exchange://obj_..., got:\n%s", finalCardBody)
+	// 3. >10MB file is NOT copied to Hub disk and is neutralized cleanly without broken file:// links.
+	if strings.Contains(finalCardBody, "file://") || !strings.Contains(finalCardBody, "big-artifact.bin") {
+		t.Fatalf("expected >10MB artifact neutralized cleanly in card, got:\n%s", finalCardBody)
 	}
 
 	// Also verify group team card outbox preview staging works for remote roles!

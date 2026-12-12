@@ -109,12 +109,13 @@ func waitUntilRemoteTest(t *testing.T, timeout time.Duration, desc string, cond 
 }
 
 type mockRemoteEdgePeer struct {
-	t          *testing.T
-	nodeID     string
-	baseURL    string
-	nodeSecret string
-	fsSvc      *node.FSService
-	workRoot   string
+	t            *testing.T
+	nodeID       string
+	baseURL      string
+	nodeSecret   string
+	fsSvc        *node.FSService
+	previewStore *node.PreviewStore
+	workRoot     string
 
 	mu            sync.Mutex
 	conn          *websocket.Conn
@@ -382,6 +383,14 @@ func (p *mockRemoteEdgePeer) serveLoop(conn *websocket.Conn, stopCh chan struct{
 			respPayload, rpcErr = p.fsSvc.HandleFileStageRPC(context.Background(), in.Payload)
 		case nodehub.MethodFileExport:
 			respPayload, rpcErr = p.fsSvc.HandleFileExportRPC(context.Background(), in.Payload)
+		case nodehub.MethodPreviewSnapshot:
+			respPayload, rpcErr = p.previewStore.HandlePreviewSnapshotRPC(context.Background(), in.Payload)
+		case nodehub.MethodPreviewRead:
+			respPayload, rpcErr = p.previewStore.HandlePreviewReadRPC(context.Background(), in.Payload)
+		case nodehub.MethodPreviewCacheStatus:
+			respPayload, rpcErr = p.previewStore.HandlePreviewCacheStatusRPC(context.Background())
+		case nodehub.MethodPreviewCacheCleanup:
+			respPayload, rpcErr = p.previewStore.HandlePreviewCacheCleanupRPC(context.Background(), in.Payload)
 		}
 		reply, _ := nodehub.NewEnvelope(nodehub.EnvelopeResp, in.ID, in.Method, p.nodeID, respPayload, rpcErr)
 		_ = p.writeConnJSON(conn, reply)
@@ -484,14 +493,15 @@ func setupRemoteSingleChatIntegration(t *testing.T) (
 		WorkspaceRootDir: edgeWorkDir,
 	}.Normalized("")
 	peer = &mockRemoteEdgePeer{
-		t:          t,
-		nodeID:     "win-01",
-		baseURL:    nh.BaseURL(),
-		nodeSecret: secret,
-		fsSvc:      node.NewFSService(edgeCfg),
-		workRoot:   edgeWorkDir,
-		autoStream: true,
-		replyText:  "remote ok",
+		t:            t,
+		nodeID:       "win-01",
+		baseURL:      nh.BaseURL(),
+		nodeSecret:   secret,
+		fsSvc:        node.NewFSService(edgeCfg),
+		previewStore: node.NewPreviewStore(edgeStateDir),
+		workRoot:     edgeWorkDir,
+		autoStream:   true,
+		replyText:    "remote ok",
 	}
 	peer.connect("boot-1", "1.0.0", backendsDetail)
 	waitUntilRemoteTest(t, 3*time.Second, "win-01 online in nodehub", func() bool {
@@ -1103,8 +1113,8 @@ func TestRemoteAuditGuardsPreviewUpgradeAndFirstMessageContext(t *testing.T) {
 	}, false); errRemoteUnlocked != nil {
 		t.Fatalf("deliverUIEventWithContextMode(remote, unlocked): %v", errRemoteUnlocked)
 	}
-	if calls := previewer.snapshotCalls(); len(calls) != 0 {
-		t.Fatalf("expected 0 finalBlockPreviewer calls for remote session, got %d (%+v)", len(calls), calls)
+	if calls := previewer.snapshotCalls(); len(calls) != 2 || calls[0].NodeID != "win-01" || calls[1].NodeID != "win-01" {
+		t.Fatalf("expected 2 finalBlockPreviewer calls with NodeID=win-01 for remote session, got %d (%+v)", len(calls), calls)
 	}
 
 	if errLocal := app.deliverUIEventWithContextMode(context.Background(), eventcontract.Event{
@@ -1122,8 +1132,8 @@ func TestRemoteAuditGuardsPreviewUpgradeAndFirstMessageContext(t *testing.T) {
 	}, false); errLocal != nil {
 		t.Fatalf("deliverUIEventWithContextMode(local): %v", errLocal)
 	}
-	if calls := previewer.snapshotCalls(); len(calls) != 1 || calls[0].SurfaceSessionID != localSurfaceID {
-		t.Fatalf("expected 1 finalBlockPreviewer call for local session, got %+v", calls)
+	if calls := previewer.snapshotCalls(); len(calls) != 3 || calls[2].SurfaceSessionID != localSurfaceID || calls[2].NodeID != "" {
+		t.Fatalf("expected local session finalBlockPreviewer call with empty NodeID, got %+v", calls)
 	}
 
 	// 3. Hub CLI backend upgrade checks must ignore remote instances and remote-targeting surfaces.

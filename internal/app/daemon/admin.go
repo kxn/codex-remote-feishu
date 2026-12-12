@@ -292,6 +292,8 @@ func (a *App) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/storage/logs/cleanup", a.requireAdmin(a.handleLogsStorageCleanup))
 	mux.HandleFunc("GET /api/admin/storage/preview-drive/{id}", a.requireAdmin(a.handlePreviewDriveStatus))
 	mux.HandleFunc("POST /api/admin/storage/preview-drive/{id}/cleanup", a.requireAdmin(a.handlePreviewDriveCleanup))
+	mux.HandleFunc("GET /api/admin/storage/web-preview", a.requireAdmin(a.handleWebPreviewCacheStatus))
+	mux.HandleFunc("POST /api/admin/storage/web-preview/cleanup", a.requireAdmin(a.handleWebPreviewCacheCleanup))
 	mux.HandleFunc("GET /api/admin/runtime-requirements/detect", a.requireAdmin(a.handleRuntimeRequirementsDetect))
 	mux.HandleFunc("PUT /api/admin/runtime-requirements/backends/{backend}", a.requireAdmin(a.handleRuntimeRequirementsBackendUpdate))
 	mux.HandleFunc("POST /api/admin/runtime-requirements/reload", a.requireAdmin(a.handleRuntimeRequirementsReload))

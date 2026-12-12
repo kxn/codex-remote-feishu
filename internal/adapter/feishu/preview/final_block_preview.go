@@ -3,6 +3,7 @@ package preview
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/render"
@@ -21,12 +22,60 @@ type FinalBlockPreviewRequest struct {
 	SurfaceSessionID string
 	ChatID           string
 	ActorUserID      string
+	NodeID           string
 	WorkspaceRoot    string
 	ThreadCWD        string
 	ExtraRoots       []string
 	PreviewGrantKey  string
 	TurnDiffSnapshot *control.TurnDiffSnapshot
 	Block            render.Block
+}
+
+type RemotePreviewSnapshotRequest struct {
+	NodeID       string
+	BaseDirs     []string
+	RawTarget    string
+	MaxFileBytes int64
+}
+
+type RemotePreviewSnapshotResult struct {
+	Found           bool
+	SourcePath      string
+	DisplayName     string
+	ContentHash     string
+	MIMEType        string
+	SizeBytes       int64
+	ExternalBlobRef string
+}
+
+type RemotePreviewSnapshotter interface {
+	SnapshotRemotePreview(context.Context, RemotePreviewSnapshotRequest) (RemotePreviewSnapshotResult, error)
+}
+
+type RemotePreviewConfigurable interface {
+	SetRemotePreviewSnapshotter(RemotePreviewSnapshotter)
+}
+
+type WebPreviewCacheStatus struct {
+	RootDir     string
+	FileCount   int
+	RecordCount int
+	TotalBytes  int64
+	MaxBytes    int64
+	TTLHours    int
+}
+
+type WebPreviewCacheCleanupResult struct {
+	RootDir            string
+	DeletedFiles       int
+	DeletedBytes       int64
+	RemainingFileCount int
+	RemainingBytes     int64
+}
+
+type WebPreviewCacheAdminService interface {
+	WebPreviewCacheStatus() (WebPreviewCacheStatus, error)
+	CleanupWebPreviewCache(now time.Time, olderThanHours int, purgeAll bool) (WebPreviewCacheCleanupResult, error)
 }
 
 type FinalBlockPreviewResult struct {
