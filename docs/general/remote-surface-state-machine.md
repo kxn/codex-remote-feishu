@@ -1,7 +1,7 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-12`
+> Updated: `2026-12-13`
 > Summary: 统一节点切换前校验、本机后端探测与回收、团队消息交付，移除已退役的跟随与主动子进程重启状态。
 
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
@@ -303,6 +303,7 @@ surface 不是单一枚举，而是五层正交状态叠加。
    12. OpenCode `/reasoning` 保留 `low/medium/high/xhigh/max` runtime desired；queue item 冻结该字段用于 ACP `effort` preflight，`prompt.send` 只携带 `ReasoningEffort`，不携带 OpenCode model/access override。bare `/reasoning` 的按钮优先来自当前模型通过 ACP `configOptions id=effort` 暴露的 options；当前模型没有 `effort` options 时只显示自动并给出不支持/等待刷新提示。带参数 `/reasoning` 在 OpenCode 下必须能按当前 model catalog 证明 `effort` 支持，否则拒绝且不写 override。`config_option_update id=effort` 会写入 thread observed reasoning，`/status` / config summary 会把 observed current effort 与下条飞书消息 explicit override 分开显示。
    13. Claude reasoning 仍由 profile/default + surface explicit override 生成 headless launch contract；本轮 Codex “自动=不下发 reasoning override”不改变 Claude 的 `workspace+profile` snapshot、`prompt_dispatch_restart` 或 profile default reasoning 语义。
    15. Codex translator 收到 empty access override 时不会改写 `approvalPolicy` / `sandboxPolicy`；只有显式 `full` / `confirm` 才会下发对应权限策略。
+   16. 会话级 `AccessMode` 生命周期保持规则：`/new` 不清理 `surface.PromptOverride.AccessMode`；`/detach`（`clearSurfacePromptRuntimeOverride`）与 reattach 清理（`prepareSurfaceForExecutionReattachWithOverlayCleanup`，覆盖切工作区、`/use` 切/恢复历史会话及后台自动恢复）对包括 `codex`、`codex-live`、`claude` 在内的所有后端均只清掉机器人级 `Model` / `ReasoningEffort` 投影并保留会话级 `AccessMode`（其中 `claude` 在重新进入工作区时仍会继续按既有 `workspace+profile` 快照规则接管）。
 10. headless workspace-first 主链当前已经完成这一轮产品收窄：
    1. bare `/workspace` 是工作会话父页，固定展示 `切换`、`从目录新建`、`从 GIT URL 新建`、`从 Worktree 新建`、`解除接管` 五个入口；bare `/workspace new` 是只含三条新建路径的子页。
    2. `/workspace list` 与 alias `/list` / `/use` / `/useall` / `show_workspace_threads` 都收敛到同一张 `切换工作会话` 卡。

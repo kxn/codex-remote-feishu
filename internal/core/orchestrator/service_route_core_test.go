@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -513,5 +516,186 @@ func TestTransitionSurfaceRouteCoreRejectsHeadlessThreadOutsideAttachedWorkspace
 	}
 	if surface.AttachedInstanceID != "" || surface.SelectedThreadID != "" || surface.ClaimedWorkspaceKey != "" {
 		t.Fatalf("expected failed transition to leave surface untouched, got %#v", surface)
+	}
+}
+
+func TestExecutionReattachPreservesSessionAccessModeAndClearsModelReasoning(t *testing.T) {
+	now := time.Date(2026, 12, 13, 14, 20, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		backend    agentproto.Backend
+		accessMode string
+		attached   bool
+	}{
+		{
+			name:       "codex_attached_confirm",
+			backend:    agentproto.BackendCodex,
+			accessMode: agentproto.AccessModeConfirm,
+			attached:   true,
+		},
+		{
+			name:       "codex_detached_full_access",
+			backend:    agentproto.BackendCodex,
+			accessMode: agentproto.AccessModeFullAccess,
+			attached:   false,
+		},
+		{
+			name:       "codex_live_attached_full_access",
+			backend:    agentproto.BackendCodexLive,
+			accessMode: agentproto.AccessModeFullAccess,
+			attached:   true,
+		},
+		{
+			name:       "codex_live_detached_confirm",
+			backend:    agentproto.BackendCodexLive,
+			accessMode: agentproto.AccessModeConfirm,
+			attached:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newServiceForTest(&now)
+			svc.MaterializeSurface("surface-1", "app-1", "chat-1", "user-1")
+			surface := svc.root.Surfaces["surface-1"]
+			surface.ProductMode = state.ProductModeNormal
+			surface.Backend = tc.backend
+			surface.ClaimedWorkspaceKey = "/data/dl/droid"
+			if tc.attached {
+				svc.UpsertInstance(&state.InstanceRecord{
+					InstanceID:    "inst-1",
+					DisplayName:   "droid",
+					WorkspaceRoot: "/data/dl/droid",
+					WorkspaceKey:  "/data/dl/droid",
+					Backend:       tc.backend,
+					Source:        "headless",
+					Managed:       true,
+					Online:        true,
+					Threads: map[string]*state.ThreadRecord{
+						"thread-1": {ThreadID: "thread-1", Name: "T1", CWD: "/data/dl/droid", Loaded: true},
+					},
+				})
+				if !svc.transitionSurfaceRouteCore(surface, svc.root.Instances["inst-1"], surfaceRouteCoreState{
+					AttachedInstanceID: "inst-1",
+					WorkspaceKey:       "/data/dl/droid",
+					RouteMode:          state.RouteModePinned,
+					SelectedThreadID:   "thread-1",
+					ThreadClaimPolicy:  surfaceRouteThreadClaimVisible,
+				}) {
+					t.Fatal("expected initial attach to succeed")
+				}
+			}
+			surface.PromptOverride = state.ModelConfigRecord{
+				Model:           "gpt-5.4",
+				ReasoningEffort: "high",
+				AccessMode:      tc.accessMode,
+			}
+
+			svc.prepareSurfaceForExecutionReattachWithOverlayCleanup(surface, surfaceOverlayRouteCleanupOptions{})
+
+			if surface.PromptOverride.AccessMode != tc.accessMode {
+				t.Fatalf("expected AccessMode %q to be preserved across reattach, got %q", tc.accessMode, surface.PromptOverride.AccessMode)
+			}
+			if surface.PromptOverride.Model != "" || surface.PromptOverride.ReasoningEffort != "" {
+				t.Fatalf("expected Model/ReasoningEffort to be cleared across reattach, got %#v", surface.PromptOverride)
+			}
+		})
+	}
+}
+
+func TestCodexLiveReattachThenNewThreadPreservesAccessMode(t *testing.T) {
+	svc := newCodexLiveTestService(t)
+	ws := "/tmp/live-repo"
+	sid := "feishu:gw1:user:u1"
+
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionModeCommand,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		ActorUserID:      "u1",
+		Text:             "/mode live",
+	})
+	svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionAccessCommand,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		ActorUserID:      "u1",
+		Text:             "/access full",
+	})
+
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-live-1",
+		Online:        true,
+		Managed:       true,
+		Source:        "headless",
+		Backend:       agentproto.BackendCodexLive,
+		WorkspaceRoot: ws,
+		WorkspaceKey:  ws,
+		Threads: map[string]*state.ThreadRecord{
+			"thr-old": {
+				ThreadID:     "thr-old",
+				Name:         "Old Thread",
+				WorkspaceKey: ws,
+				CWD:          ws,
+				Loaded:       true,
+			},
+		},
+	})
+
+	surface := svc.root.Surfaces[sid]
+	if surface == nil || surface.PromptOverride.AccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("expected initial AccessMode=full_access, got %#v", surface)
+	}
+
+	// Reattach to existing thread via attachSurfaceToKnownThread, then switch to /new, then send text.
+	_ = svc.attachSurfaceToKnownThread(surface, svc.root.Instances["inst-live-1"], &mergedThreadView{
+		Inst:     svc.root.Instances["inst-live-1"],
+		Thread:   svc.root.Instances["inst-live-1"].Threads["thr-old"],
+		ThreadID: "thr-old",
+		Backend:  agentproto.BackendCodexLive,
+	}, attachSurfaceToKnownThreadDefault)
+	if surface.PromptOverride.AccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("expected AccessMode=full_access after reattach, got %q", surface.PromptOverride.AccessMode)
+	}
+
+	_ = svc.prepareNewThread(surface)
+	if surface.RouteMode != state.RouteModeNewThreadReady {
+		t.Fatalf("expected RouteModeNewThreadReady after /new, got %s", surface.RouteMode)
+	}
+	if surface.PromptOverride.AccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("expected AccessMode=full_access after /new, got %q", surface.PromptOverride.AccessMode)
+	}
+
+	events := svc.ApplySurfaceAction(control.Action{
+		Kind:             control.ActionTextMessage,
+		SurfaceSessionID: sid,
+		GatewayID:        "gw1",
+		ChatID:           "oc_gw1",
+		ActorUserID:      "u1",
+		MessageID:        "msg-new-1",
+		Text:             "run without asking",
+	})
+	var dispatchedCommand *agentproto.Command
+	for _, ev := range events {
+		if ev.Kind == eventcontract.KindAgentCommand && ev.Command != nil && ev.Command.Kind == agentproto.CommandPromptSend {
+			dispatchedCommand = ev.Command
+			break
+		}
+	}
+	if dispatchedCommand == nil {
+		t.Fatalf("expected CommandPromptSend to be emitted for new thread prompt, events=%#v", events)
+	}
+	if dispatchedCommand.Overrides.AccessMode != agentproto.AccessModeFullAccess {
+		t.Fatalf("expected dispatched prompt AccessMode=full_access, got %q", dispatchedCommand.Overrides.AccessMode)
+	}
+	if len(surface.QueueItems) == 0 {
+		t.Fatal("expected queued item record")
+	}
+	for _, item := range surface.QueueItems {
+		if item.FrozenOverride.AccessMode != agentproto.AccessModeFullAccess {
+			t.Fatalf("expected queued item FrozenOverride.AccessMode=full_access, got %q", item.FrozenOverride.AccessMode)
+		}
 	}
 }
