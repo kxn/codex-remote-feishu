@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-13T17:09:02Z",
+  "updatedAt": "2026-12-14T18:42:51Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -968,7 +968,7 @@
     },
     {
       "id": "deepseek-flash",
-      "displayName": "DeepSeek V4.1 Flash 1017",
+      "displayName": "DeepSeek V4.1 Flash 1214",
       "family": "deepseek-flash",
       "contextWindow": 1048576,
       "maxOutputTokens": 393216,
@@ -3465,6 +3465,21 @@
       "displayName": "MiniMax-M4",
       "family": "minimax-m",
       "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "minimax-m4-highspeed",
+      "displayName": "MiniMax-M4-Highspeed",
+      "family": "minimax-m",
+      "contextWindow": 1000000,
       "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
