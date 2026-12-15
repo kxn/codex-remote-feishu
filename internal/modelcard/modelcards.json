@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-14T18:42:51Z",
+  "updatedAt": "2026-12-15T22:45:19Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1051,6 +1051,36 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "deepseek-v4-1-flash-1214-261214",
+      "displayName": "DeepSeek V4.1 Flash 1214",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-1214-economy-261214",
+      "displayName": "DeepSeek V4.1 Flash 1214 Economy",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "deepseek-v4-1-flash-260910",
       "displayName": "DeepSeek V4.1 Flash",
       "family": "deepseek-flash",
@@ -1231,6 +1261,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "deepseek-v4.1-flash-1214",
+      "displayName": "DeepSeek V4.1 Flash 1214",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "deepseek-v4.1-flash-economy",
       "displayName": "DeepSeek V4.1 Flash",
       "family": "deepseek-flash",
@@ -1355,6 +1400,21 @@
       "displayName": "Seed 2.1 Turbo",
       "family": "seed-turbo",
       "contextWindow": 262144,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2-2-turbo-261215",
+      "displayName": "Seed 2.2 Turbo",
+      "family": "seed-turbo",
+      "contextWindow": 1048576,
       "maxOutputTokens": 262144,
       "vision": true,
       "reasoning": true,
@@ -2166,6 +2226,21 @@
     {
       "id": "glm-5.2",
       "displayName": "GLM-5.2",
+      "family": "glm",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072,
+      "vision": false,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "glm-5.2-fast-preview",
+      "displayName": "GLM-5.2 Fast Preview",
       "family": "glm",
       "contextWindow": 1000000,
       "maxOutputTokens": 131072,
