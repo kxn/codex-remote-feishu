@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T14:00:25Z",
+  "updatedAt": "2026-12-17T09:22:31Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1051,36 +1051,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "deepseek-v4-1-flash-1214-261214",
-      "displayName": "DeepSeek V4.1 Flash 1214",
-      "family": "deepseek-flash",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 393216,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "deepseek-v4-1-flash-1214-economy-261214",
-      "displayName": "DeepSeek V4.1 Flash 1214 Economy",
-      "family": "deepseek-flash",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 393216,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "deepseek-v4-1-flash-260910",
       "displayName": "DeepSeek V4.1 Flash",
       "family": "deepseek-flash",
@@ -1111,8 +1081,38 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "deepseek-v4-1-flash-261214",
+      "displayName": "DeepSeek V4.1 Flash 1214",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "deepseek-v4-1-flash-economy-261017",
       "displayName": "DeepSeek V4.1 Flash 1017 Economy",
+      "family": "deepseek-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "deepseek-v4-1-flash-economy-261214",
+      "displayName": "DeepSeek V4.1 Flash 1214 Economy",
       "family": "deepseek-flash",
       "contextWindow": 1048576,
       "maxOutputTokens": 393216,
@@ -1262,7 +1262,7 @@
     },
     {
       "id": "deepseek-v4.1-flash-1214",
-      "displayName": "DeepSeek V4.1 Flash 1214",
+      "displayName": "vanchin/deepseek-v4.1-flash-1214",
       "family": "deepseek-flash",
       "contextWindow": 1048576,
       "maxOutputTokens": 393216,
