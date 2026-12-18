@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-17T09:22:31Z",
+  "updatedAt": "2026-12-18T09:14:53Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -3620,6 +3620,36 @@
       "reasoning": false
     },
     {
+      "id": "mistral-5-flash",
+      "displayName": "Mistral 5 Flash",
+      "family": "mistral-flash",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "mistral-5-nano",
+      "displayName": "Mistral 5 Nano",
+      "family": "mistral-nano",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "mistral-embed",
       "displayName": "Mistral Embed",
       "family": "mistral-embed",
@@ -3806,38 +3836,8 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "muse-spark-1.2-contributor",
-      "displayName": "Muse Spark 1.2 Contributor",
-      "family": "muse-spark",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "muse-spark-1.3",
       "displayName": "Muse Spark 1.3",
-      "family": "muse-spark",
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "muse-spark-1.3-contributor",
-      "displayName": "Muse Spark 1.3 Contributor",
       "family": "muse-spark",
       "contextWindow": 1048576,
       "maxOutputTokens": 131072,
