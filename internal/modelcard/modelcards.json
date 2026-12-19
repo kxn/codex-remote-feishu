@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-18T09:14:53Z",
+  "updatedAt": "2026-12-19T08:56:43Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -590,22 +590,6 @@
       "defaultReasoningEffort": "medium"
     },
     {
-      "id": "claude-opus-4-1@20250805",
-      "displayName": "Claude Opus 4.1",
-      "family": "claude-opus",
-      "contextWindow": 200000,
-      "maxOutputTokens": 32000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "claude-opus-4-5",
       "displayName": "Claude Opus 4.5 (latest)",
       "family": "claude-opus",
@@ -734,22 +718,6 @@
       "defaultReasoningEffort": "high"
     },
     {
-      "id": "claude-opus-4@20250514",
-      "displayName": "Claude Opus 4",
-      "family": "claude-opus",
-      "contextWindow": 200000,
-      "maxOutputTokens": 32000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
       "id": "claude-opus-5",
       "displayName": "Claude Opus 5",
       "family": "claude-opus",
@@ -819,22 +787,6 @@
       "family": "claude-sonnet",
       "contextWindow": 1000000,
       "maxOutputTokens": 128000,
-      "vision": true,
-      "reasoning": true,
-      "reasoningEfforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "defaultReasoningEffort": "high"
-    },
-    {
-      "id": "claude-sonnet-4@20250514",
-      "displayName": "Claude Sonnet 4",
-      "family": "claude-sonnet",
-      "contextWindow": 200000,
-      "maxOutputTokens": 64000,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -935,6 +887,21 @@
       "maxOutputTokens": 4096,
       "vision": false,
       "reasoning": false
+    },
+    {
+      "id": "coze-2-2-turbo-261215",
+      "displayName": "Coze 2.2 Turbo",
+      "family": "coze-turbo",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
     },
     {
       "id": "deep-research-max-preview-04-2026",
@@ -1471,6 +1438,15 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "doubao-seed-character-251128",
+      "displayName": "Seed Character 251128",
+      "family": "seed",
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768,
+      "vision": false,
+      "reasoning": false
+    },
+    {
       "id": "doubao-seed-character-260628",
       "displayName": "Seed Character",
       "family": "seed",
@@ -1888,6 +1864,21 @@
       "id": "gemini-flash-lite-latest",
       "displayName": "Gemini Flash-Lite Latest",
       "family": "gemini-flash-lite",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "gemini-helium",
+      "displayName": "Gemini Helium",
+      "family": "gemini",
       "contextWindow": 1048576,
       "maxOutputTokens": 65536,
       "vision": true,
@@ -3624,7 +3615,7 @@
       "displayName": "Mistral 5 Flash",
       "family": "mistral-flash",
       "contextWindow": 1048576,
-      "maxOutputTokens": 262144,
+      "maxOutputTokens": 256000,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3639,7 +3630,7 @@
       "displayName": "Mistral 5 Nano",
       "family": "mistral-nano",
       "contextWindow": 1048576,
-      "maxOutputTokens": 262144,
+      "maxOutputTokens": 256000,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
