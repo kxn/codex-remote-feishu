@@ -54,6 +54,38 @@ func TestVerifyGatewayConnectionAuthFailure(t *testing.T) {
 	}
 }
 
+func TestGatewayWSHandshakeAuthFailure(t *testing.T) {
+	runner := &gatewayWSRunner{}
+	for _, tc := range []struct {
+		name             string
+		httpStatus       int
+		status, authCode string
+		wantAuthFailure  bool
+	}{
+		{"514 without subcode", http.StatusForbidden, "514", "", false},
+		{"514 with other subcode", http.StatusForbidden, "514", "1000040343", false},
+		{"514 with malformed subcode", http.StatusUnauthorized, "514", "invalid", false},
+		{"514 connection limit", http.StatusBadRequest, "514", "1000040350", true},
+		{"forbidden handshake", http.StatusBadRequest, "403", "", true},
+		{"HTTP forbidden only", http.StatusForbidden, "", "", true},
+		{"HTTP server error only", http.StatusServiceUnavailable, "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: tc.httpStatus, Header: make(http.Header)}
+			if tc.status != "" {
+				resp.Header.Set(larkws.HeaderHandshakeStatus, tc.status)
+			}
+			if tc.authCode != "" {
+				resp.Header.Set(larkws.HeaderHandshakeAuthErrCode, tc.authCode)
+			}
+			err := runner.handshakeError(resp)
+			if err == nil || isGatewayAuthError(err) != tc.wantAuthFailure {
+				t.Fatalf("handshakeError = %v, want auth failure %t", err, tc.wantAuthFailure)
+			}
+		})
+	}
+}
+
 func TestLiveGatewayStartStopsOnContextCancel(t *testing.T) {
 	server := newGatewayWSTestServer(t, gatewayWSTestServerConfig{})
 	defer server.Close()
