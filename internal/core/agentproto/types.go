@@ -244,6 +244,9 @@ type Input struct {
 	Path     string    `json:"path,omitempty"`
 	URL      string    `json:"url,omitempty"`
 	MIMEType string    `json:"mimeType,omitempty"`
+
+	// LocalFileNames marks a generated file reference for the local UI only.
+	LocalFileNames []string `json:"-"`
 }
 
 type Command struct {

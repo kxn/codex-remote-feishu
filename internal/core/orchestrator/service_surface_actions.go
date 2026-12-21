@@ -293,10 +293,7 @@ func (s *Service) handleText(surface *state.SurfaceConsoleRecord, action control
 		cwd, routeMode = freezeDetourRoute(inst, surface)
 		createThread = false
 	}
-	inputs, stagedMessageIDs, filePrompt := s.consumeStagedInputs(surface, action.ActorUserID)
-	if filePrompt != "" {
-		inputs = append(inputs, agentproto.Input{Type: agentproto.InputText, Text: filePrompt})
-	}
+	inputs, stagedMessageIDs := s.consumeStagedInputs(surface, action.ActorUserID)
 	messageInputs := append([]agentproto.Input{}, sanitizedAction.Inputs...)
 	if len(messageInputs) == 0 {
 		if text != "" {

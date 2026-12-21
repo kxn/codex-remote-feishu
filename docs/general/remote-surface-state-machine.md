@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-13`
-> Summary: 统一节点切换前校验、本机后端探测与回收、团队消息交付，移除已退役的跟随与主动子进程重启状态。
+> Updated: `2026-12-21`
+> Summary: 飞书富文本消息携带的文件随正文提交，单独发送的文件仍然暂存。
 
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
@@ -504,7 +504,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 1. 当前还存在一个**可叠加**的 steering overlay：
    1. 某个 queued item 被点赞升级后，会离开 `QueuedQueueItemIDs`
-   2. 或者用户 reply 当前 processing 的 source message，且 reply 内容属于当前 v1 支持的文本 / 本地图片输入时，会创建一个临时 steering item；独立文件 reply 当前不会走 steering，而是保留为 staged file
+   2. 直接回复正在执行的原消息时，临时 steering item 带上本次新发的正文、图片和随正文发送的文件。引用中的附件和先前暂存的附件不随本次直接补充发送。独立发送的文件仍暂存
    3. 该 item 进入 `QueueItemStatus=steering`
    4. 相关命令记录在 `pendingSteers`
    5. OpenCode backend 当前不进入这层 overlay：`/steerall` hidden + reject，queued 点赞或 reply auto-steer 命中时返回 `opencode_steer_not_supported`，不创建 steering item、不发送 `turn.steer`
@@ -595,7 +595,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 | 代号 | 条件 | 含义 |
 | --- | --- | --- |
 | `D0 NoDraft` | 无 staged image / staged file，无 queued draft | 没有待绑定输入 |
-| `D1 StagedAttachments` | `StagedImages` 中存在 `ImageStaged`，或 `StagedFiles` 中存在 `FileStaged` | 附件已到达，但尚未冻结到 queue item；图片直接作为 image input 带入，文件则会在真正 dispatch 时生成本地路径引用块 |
+| `D1 StagedAttachments` | `StagedImages` 中存在 `ImageStaged`，或 `StagedFiles` 中存在 `FileStaged` | 附件已到达，等待同一发送者的普通文字入队时一并带上图片和文件路径引用 |
 | `D2 QueuedDrafts` | `QueuedQueueItemIDs` 非空 | 已冻结 route/cwd/override，等待派发 |
 | `D3 NewThreadFirstInput` | `RouteMode=new_thread_ready` 且已存在 queued/dispatching/running 的首条消息 | 新 thread 尚未落地，但本轮创建已占用 |
 
@@ -604,6 +604,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 1. `D2` 已冻结路由。
 2. `D1` 还没有冻结路由，所以 route change 时必须显式处理。
 3. `D3` 不是独立 route state，而是 `R5` 上的附加约束。
+
+飞书富文本消息（`post`）的文件列表在正文之外的顶层 `files` 字段。
+
+- 有正文时，按本条消息 ID 和各个 `file_key` 下载文件。正文、图片和文件一起处理。普通入队时仍带上此前暂存的附件，同条消息中的同名文件分别保存。
+- 无正文且只含一个文件时，沿用单独 `file` 消息的暂存流程。无正文的多个文件或图片与文件混发时，提示加上正文或逐个发送。
+- 文件夹、无效的文件列表或下载失败会阻止整条消息提交并提示用户，之前暂存的附件保留。
 
 ### 3.6 autoContinue overlay
 

@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -227,7 +226,7 @@ func (s *Service) enqueuePreparedQueueItem(surface *state.SurfaceConsoleRecord, 
 	})...)
 }
 
-func (s *Service) consumeStagedInputs(surface *state.SurfaceConsoleRecord, actorUserID string) ([]agentproto.Input, []string, string) {
+func (s *Service) consumeStagedInputs(surface *state.SurfaceConsoleRecord, actorUserID string) ([]agentproto.Input, []string) {
 	imageKeys := make([]string, 0, len(surface.StagedImages))
 	for imageID := range surface.StagedImages {
 		imageKeys = append(imageKeys, imageID)
@@ -254,15 +253,7 @@ func (s *Service) consumeStagedInputs(surface *state.SurfaceConsoleRecord, actor
 		image.State = state.ImageBound
 		sourceMessageIDs = append(sourceMessageIDs, image.SourceMessageID)
 	}
-	filePrompt := stagedFilePrompt(surface, fileKeys, actorUserID, &sourceMessageIDs)
-	return inputs, sourceMessageIDs, filePrompt
-}
-
-func stagedFilePrompt(surface *state.SurfaceConsoleRecord, fileKeys []string, actorUserID string, sourceMessageIDs *[]string) string {
-	if surface == nil || len(fileKeys) == 0 {
-		return ""
-	}
-	lines := []string{"附带参考文件（内容未直接注入上下文，可按需读取以下本地路径）："}
+	var files []control.ActionFileAttachment
 	for _, fileID := range fileKeys {
 		file := surface.StagedFiles[fileID]
 		if file == nil || file.State != state.FileStaged || file.ActorUserID != actorUserID {
@@ -272,18 +263,14 @@ func stagedFilePrompt(surface *state.SurfaceConsoleRecord, fileKeys []string, ac
 		if path == "" {
 			continue
 		}
-		name := strings.TrimSpace(file.FileName)
-		if name == "" {
-			name = filepath.Base(path)
-		}
-		lines = append(lines, fmt.Sprintf("- %s: %s", name, path))
+		files = append(files, control.ActionFileAttachment{SourceMessageID: file.SourceMessageID, FileName: file.FileName, LocalPath: path})
 		file.State = state.FileBound
-		*sourceMessageIDs = append(*sourceMessageIDs, file.SourceMessageID)
+		sourceMessageIDs = append(sourceMessageIDs, file.SourceMessageID)
 	}
-	if len(lines) == 1 {
-		return ""
+	if len(files) != 0 {
+		inputs = append(inputs, control.FileReferenceInput(files))
 	}
-	return strings.Join(lines, "\n")
+	return inputs, sourceMessageIDs
 }
 
 func freezeRoute(inst *state.InstanceRecord, surface *state.SurfaceConsoleRecord) (threadID, cwd string, routeMode state.RouteMode, createThread bool) {
