@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-21T10:12:22Z",
+  "updatedAt": "2026-12-22T09:54:49Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -766,6 +766,38 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "claude-opus-5-6",
+      "displayName": "Claude Opus 5.6",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-opus-5-6@default",
+      "displayName": "Claude Opus 5.6",
+      "family": "claude-opus",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "claude-opus-5@default",
       "displayName": "Claude Opus 5",
       "family": "claude-opus",
@@ -832,6 +864,38 @@
     {
       "id": "claude-sonnet-5-5@default",
       "displayName": "Claude Sonnet 5.5",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "displayName": "Claude Sonnet 5.6",
+      "family": "claude-sonnet",
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "claude-sonnet-5-6@default",
+      "displayName": "Claude Sonnet 5.6",
       "family": "claude-sonnet",
       "contextWindow": 1000000,
       "maxOutputTokens": 128000,
@@ -2017,7 +2081,7 @@
       "id": "glm-4.5v",
       "displayName": "GLM-4.5V",
       "family": "glmv",
-      "contextWindow": 64000,
+      "contextWindow": 65536,
       "maxOutputTokens": 16384,
       "vision": true,
       "reasoning": true,
