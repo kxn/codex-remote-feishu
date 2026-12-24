@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T09:39:47Z",
+  "updatedAt": "2026-12-24T09:55:48Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -968,6 +968,21 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "coze-2.2-turbo",
+      "displayName": "Coze 2.2 Turbo",
+      "family": "coze-turbo",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "deep-research-max-preview-04-2026",
       "displayName": "Deep Research Max Preview (Apr-21-2026)",
       "family": "gemini-deep-research-max",
@@ -1308,7 +1323,7 @@
     },
     {
       "id": "deepseek-v4.1-flash-economy",
-      "displayName": "DeepSeek V4.1 Flash 1017",
+      "displayName": "DeepSeek V4.1 Flash 1214",
       "family": "deepseek-flash",
       "contextWindow": 1048576,
       "maxOutputTokens": 393216,
@@ -1490,6 +1505,21 @@
       "id": "doubao-seed-2.1-pro",
       "displayName": "Seed 2.1 Pro",
       "family": "seed-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "doubao-seed-2.2-turbo",
+      "displayName": "Seed 2.2 Turbo",
+      "family": "seed-turbo",
       "contextWindow": 1048576,
       "maxOutputTokens": 262144,
       "vision": true,
@@ -3252,6 +3282,21 @@
       "id": "kimi-k3.1-pro-prime",
       "displayName": "Kimi K3.1 Pro Prime",
       "family": "kimi-pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "kimi-k3.2-flash",
+      "displayName": "Kimi K3.2 Flash",
+      "family": "kimi-flash",
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "vision": true,
