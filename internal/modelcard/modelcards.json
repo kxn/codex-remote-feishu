@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24T09:55:48Z",
+  "updatedAt": "2026-12-25T09:58:08Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1893,7 +1893,7 @@
       "displayName": "Gemini 4 Carbon",
       "family": "gemini",
       "contextWindow": 1048576,
-      "maxOutputTokens": 32768,
+      "maxOutputTokens": 65536,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
