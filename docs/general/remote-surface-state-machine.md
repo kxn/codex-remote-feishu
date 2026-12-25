@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-13`
-> Summary: 统一节点切换前校验、本机后端探测与回收、团队消息交付，移除已退役的跟随与主动子进程重启状态。
+> Updated: `2026-12-21`
+> Summary: 明确飞书 WebSocket 握手返回 514 时继续重连与停止重连的条件。
 
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
@@ -214,6 +214,10 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 1. 一个 surface 已 attach workspace / thread。
 2. 另一个 surface 仍是 detached。
 3. 用户随后发送 `/detach`、`/use`、普通文本或继续点卡片时，会命中不同 surface，表现成“界面看起来已接管，但命令又说当前没有接管中的工作区”。
+
+### 2.4 飞书网关握手失败与重连
+
+飞书 WebSocket 握手返回 `Handshake-Status: 514` 时，只有 `Handshake-Autherrcode` 为 `1000040350`（连接数超限）才进入 `auth_failed` 并停止重连。其他子码、缺失或无法解析的子码均进入 `degraded`，沿用原重连间隔，即使 HTTP 状态为 403。握手状态 403 仍停止重连。获取连接地址时的鉴权规则不变。
 
 ## 3. 当前状态机的五层结构与运行时 overlay
 
