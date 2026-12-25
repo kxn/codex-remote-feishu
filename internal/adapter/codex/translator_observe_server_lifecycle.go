@@ -146,6 +146,8 @@ func (t *Translator) observeTurnStarted(message map[string]any) Result {
 	if turnID == "" {
 		turnID = lookupString(message, "params", "turnId")
 	}
+	rootID := lookupString(message, "params", "turn", "rootTurnId")
+	t.markSubagentTurn(threadID, turnID, rootID)
 	trafficClass := t.trafficClassForTurn(threadID, turnID)
 	pendingRemoteSurface := t.pendingRemoteTurnByThread[threadID]
 	pendingLocal := t.pendingLocalTurnByThread[threadID]
@@ -169,7 +171,7 @@ func (t *Translator) observeTurnStarted(message map[string]any) Result {
 		Kind:                 agentproto.EventTurnStarted,
 		ThreadID:             threadID,
 		TurnID:               turnID,
-		RootTurnID:           lookupString(message, "params", "turn", "rootTurnId"),
+		RootTurnID:           rootID,
 		Status:               "running",
 		TrafficClass:         trafficClass,
 		Initiator:            initiator,
@@ -299,6 +301,12 @@ func (t *Translator) observeTurnCompleted(message map[string]any) Result {
 	turnID := lookupString(message, "params", "turn", "id")
 	if turnID == "" {
 		turnID = lookupString(message, "params", "turnId")
+	}
+	t.markSubagentTurn(threadID, turnID, lookupString(message, "params", "turn", "rootTurnId"))
+	for child, root := range t.subagentRootByThread {
+		if root == turnID {
+			delete(t.subagentRootByThread, child)
+		}
 	}
 	trafficClass := t.trafficClassForTurn(threadID, turnID)
 	status := lookupString(message, "params", "turn", "status")

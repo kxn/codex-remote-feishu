@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-12-09`
-> Summary: 在既有 canonical 协议基础上补充 `capabilities.promptPrediction`、`thread.prediction.request` / `thread.prediction.cancel`、`thread.prompt_suggestion`、`capabilityState.accountQuota`（官方套餐余量被动投影）以及既有 `thread.shell_command` 等边界。
+> Updated: `2026-12-25`
+> Summary: 补充 Codex Live 子代理创建事件与根任务的关联及清理规则。
 
 ## 1. 文档定位
 
@@ -844,6 +844,10 @@ queue interlock 状态机（`pause_pending -> quiescing -> draining -> resume_pe
   - 当前 `plan_confirmation` 已显式排除这条入口，改为显式暴露 `revise`
 
 ### 5.7 Helper/Internal traffic 规则
+
+Codex Live 收到 `item/started` 或 `item/completed` 中的 `subAgentActivity(kind=started)` 时，先核对父线程的活动 turn ID，再记录 `agentThreadId` 对应的根 turn ID。嵌套子代理继承同一根 ID。`interacted` 可以指向父线程，不能据此建立父子关系。
+
+子线程的 `turn/started` 或 `turn/completed` 必须同时匹配上述子线程 ID 和 `turn.rootTurnId`，且自身 ID 与根 ID 不同，才会按子代理标注 `internal_helper`。后续 item 通过实际 turn ID 关联。每个子 turn 结束时清理自己的标记，根 turn 结束时清理派生关系。同线程后续独立任务与只携带根 ID 的 review 仍按原规则分类。
 
 当前冻结规则：
 

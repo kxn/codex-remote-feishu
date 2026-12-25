@@ -545,3 +545,47 @@ func TestCodexLiveSwitchOrNewWhileExternalTurnRunningAndCrossThreadIsolation(t *
 		t.Fatalf("expected immediate CommandPromptSend on thr-2, got %+v", promptOnThr2)
 	}
 }
+
+func TestCodexLiveForeignCompletionCannotSplitActiveTurnOrBlockQueue(t *testing.T) {
+	svc := newCodexLiveTestService(t)
+	const sid = "feishu:gw1:user:u1"
+	const ws = "/tmp/live-overlap"
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionModeCommand, SurfaceSessionID: sid, GatewayID: "gw1", ChatID: "oc_gw1", Text: "/mode live"})
+	inst := &state.InstanceRecord{
+		InstanceID: "live", Online: true, Managed: true, Source: "headless",
+		Backend: agentproto.BackendCodexLive, WorkspaceRoot: ws, WorkspaceKey: ws,
+		Threads: map[string]*state.ThreadRecord{"main": {ThreadID: "main", WorkspaceKey: ws, CWD: ws, Loaded: true}},
+	}
+	svc.UpsertInstance(inst)
+	surface := svc.root.Surfaces[sid]
+	svc.attachInstance(surface, inst.InstanceID)
+	svc.useThread(surface, "main", false)
+	send := func(id string) {
+		svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: sid, GatewayID: "gw1", ChatID: "oc_gw1", MessageID: id, Text: id})
+	}
+	send("first")
+	parent := agentproto.Event{Kind: agentproto.EventTurnStarted, ThreadID: "main", TurnID: "root", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: sid}}
+	svc.ApplyAgentEvent(inst.InstanceID, parent)
+	if inst.ActiveTurnID != "root" || surface.ActiveQueueItemID == "" {
+		t.Fatal("remote turn did not start")
+	}
+	// Even a wrapper without subagent annotations must not corrupt the tracked turn.
+	other := agentproto.Event{Kind: agentproto.EventTurnStarted, ThreadID: "other", TurnID: "other-turn", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}}
+	svc.ApplyAgentEvent(inst.InstanceID, other)
+	if inst.ObservedFocusedThreadID == "other" || surface.DispatchMode != state.DispatchModeNormal {
+		t.Fatal("unselected thread stole focus or paused the queue")
+	}
+	other.Kind, other.Status = agentproto.EventTurnCompleted, "completed"
+	svc.ApplyAgentEvent(inst.InstanceID, other)
+	if inst.ActiveThreadID != "main" || inst.ActiveTurnID != "root" {
+		t.Errorf("foreign completion changed owner to %q/%q", inst.ActiveThreadID, inst.ActiveTurnID)
+	}
+	parent.Kind, parent.Status = agentproto.EventTurnCompleted, "completed"
+	svc.ApplyAgentEvent(inst.InstanceID, parent)
+	send("second")
+	send("third")
+	active := surface.QueueItems[surface.ActiveQueueItemID]
+	if inst.ActiveTurnID != "" || active == nil || active.SourceMessageID != "second" || len(surface.QueuedQueueItemIDs) != 1 || surface.QueueItems[surface.QueuedQueueItemIDs[0]].SourceMessageID != "third" {
+		t.Fatalf("expected FIFO dispatch after parent completion, turn=%q active=%q queued=%v", inst.ActiveTurnID, surface.ActiveQueueItemID, surface.QueuedQueueItemIDs)
+	}
+}

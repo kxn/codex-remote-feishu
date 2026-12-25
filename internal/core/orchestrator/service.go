@@ -806,6 +806,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		}
 		compactEvents := s.promoteCompactTurn(instanceID, event)
 		if event.Initiator.Kind == agentproto.InitiatorLocalUI {
+			if !trackActiveTurn && isCodexLiveInstance(inst) {
+				return s.filterEventsForSurfaceVisibility(append(preface, compactEvents...))
+			}
 			if event.ThreadID != "" {
 				inst.ObservedFocusedThreadID = event.ThreadID
 				thread := s.ensureThread(inst, event.ThreadID)
@@ -837,7 +840,10 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		s.clearRequestsForTurn(instanceID, event.ThreadID, event.TurnID)
 		var thread *state.ThreadRecord
 		if event.ThreadID != "" {
-			if clearTrackedTurn || event.Initiator.Kind == agentproto.InitiatorLocalUI {
+			// An idle instance may learn the last local thread from a final
+			// without a start (attach replay). Never split a running pair.
+			idleLocal := inst.ActiveTurnID == "" && event.Initiator.Kind == agentproto.InitiatorLocalUI && s.shouldTrackInstanceActiveTurn(instanceID, event)
+			if clearTrackedTurn || idleLocal {
 				inst.ActiveThreadID = event.ThreadID
 			}
 			thread = s.ensureThread(inst, event.ThreadID)

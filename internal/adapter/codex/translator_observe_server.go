@@ -501,6 +501,9 @@ func (t *Translator) ObserveServer(raw []byte) (Result, error) {
 	}
 
 	method, _ := message["method"].(string)
+	if t.sharedDaemon && (method == "item/started" || method == "item/completed") {
+		t.observeSubagentSpawn(message)
+	}
 	switch method {
 	case "mcpServer/oauthLogin/completed":
 		if result, handled := t.observeMCPOAuthLoginCompleted(message); handled {

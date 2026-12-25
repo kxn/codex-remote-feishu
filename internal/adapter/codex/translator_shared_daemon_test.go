@@ -415,3 +415,51 @@ func TestSharedDaemonThreadsRefreshFiltersHiddenMarksLoadedAndHandlesOrdering(t 
 		}
 	})
 }
+
+func TestSharedDaemonSubagentTurnsStayUnderRoot(t *testing.T) {
+	tr := NewSharedDaemonTranslator("live")
+	tr.pendingRemoteTurnByThread["main"] = "surface"
+	observe := func(frame string) agentproto.Event {
+		t.Helper()
+		result, err := tr.ObserveServer([]byte(frame))
+		if err != nil || len(result.Events) != 1 || result.Suppress {
+			t.Fatalf("expected one visible protocol event for %s: %+v, %v", frame, result, err)
+		}
+		return result.Events[0]
+	}
+	observe(`{"method":"turn/started","params":{"threadId":"main","turn":{"id":"root","rootTurnId":"root"}}}`)
+	observe(`{"method":"item/started","params":{"threadId":"main","turnId":"root","item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}}}`)
+	for _, frame := range []string{
+		`{"method":"turn/started","params":{"threadId":"child","turn":{"id":"a","rootTurnId":"root"}}}`,
+		`{"method":"item/started","params":{"threadId":"child","turnId":"a","item":{"type":"subAgentActivity","kind":"interacted","agentThreadId":"main"}}}`,
+		`{"method":"item/completed","params":{"threadId":"child","turnId":"a","item":{"type":"subAgentActivity","kind":"started","agentThreadId":"nested"}}}`,
+		`{"method":"turn/started","params":{"threadId":"nested","turn":{"id":"c","rootTurnId":"root"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"nested","turn":{"id":"c"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"a","rootTurnId":"root"}}}`,
+		`{"method":"turn/started","params":{"threadId":"child","turn":{"id":"b","rootTurnId":"root"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"b","rootTurnId":"root"}}}`,
+	} {
+		ev := observe(frame)
+		if ev.TrafficClass != agentproto.TrafficClassInternalHelper || ev.Initiator.Kind != agentproto.InitiatorInternalHelper {
+			t.Errorf("subagent %s/%s classified as %s/%s", ev.Kind, ev.TurnID, ev.TrafficClass, ev.Initiator.Kind)
+		}
+	}
+	if tr.subagentRootByThread["main"] != "" {
+		t.Fatal("interaction back to parent was mistaken for a spawn")
+	}
+	review := observe(`{"method":"turn/started","params":{"threadId":"review","turn":{"id":"review-turn","rootTurnId":"root"}}}`)
+	if review.TrafficClass != agentproto.TrafficClassPrimary {
+		t.Fatal("rootTurnId alone is not evidence of a subagent spawn")
+	}
+	external := observe(`{"method":"turn/started","params":{"threadId":"child","turn":{"id":"independent","rootTurnId":"independent"}}}`)
+	if external.Initiator.Kind != agentproto.InitiatorLocalUI || external.TrafficClass != agentproto.TrafficClassPrimary {
+		t.Fatal("an independent turn must not inherit a child classification")
+	}
+	parent := observe(`{"method":"turn/completed","params":{"threadId":"main","turn":{"id":"root","rootTurnId":"root"}}}`)
+	if parent.Initiator.SurfaceSessionID != "surface" || parent.TrafficClass != agentproto.TrafficClassPrimary {
+		t.Fatal("child interaction changed the parent turn")
+	}
+	if len(tr.subagentRootByThread) != 0 || len(tr.internalTurnIDs) != 0 {
+		t.Fatal("subagent correlations survived root and child completion")
+	}
+}

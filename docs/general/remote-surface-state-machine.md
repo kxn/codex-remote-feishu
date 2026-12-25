@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-13`
-> Summary: 统一节点切换前校验、本机后端探测与回收、团队消息交付，移除已退役的跟随与主动子进程重启状态。
+> Updated: `2026-12-25`
+> Summary: 明确 Codex Live 子代理归属，防止其它线程的完成事件阻塞飞书队列。
 
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
@@ -14,6 +14,11 @@
 2026-08-13 #887 补充：detached review 不再把普通聊天框输入自动路由到 review thread。ready 结果卡显式提供 `继续追问审阅`、`退出审阅`、`按审阅意见继续修改`；只有第一个动作会开启一次性纯文字 capture，其他普通文字、图片、文件均被 Review overlay gate 拦截。
 
 ## 1. 文档定位
+
+2026-12-25 补充（Codex Live 并发归属）
+
+1. 共享 daemon 的 `local_ui` 是未命中已知来源时的默认分类，单凭它无法判断有多少客户端。已通过[协议关联](relay-protocol-spec.md#57-helperinternal-traffic-规则)确认的子代理 turn 按 `internal_helper` 处理，不抢占父任务的焦点、派发权或队列。
+2. 未选中线程的本地 turn 不改变 Codex Live 的焦点或暂停状态。即使收到旧 wrapper 标为 `local_ui` 的完成事件，也只有匹配当前 turn ID 且线程 ID 不冲突的事件才能清除活动任务并更新活动线程。父任务结束后正常派发队头，后续消息无需等待额外的空闲通知。
 
 2026-12-12 补充（`Codex Live` 共享 Daemon 单聊接入）：新增单聊专用后端 `codex-live`（展示名 `Codex Live`，alias `codex_live` / `codexlive` / `live`；Team 角色校验与 Web 角色选择显式排除）。核心状态机语义如下：
 

@@ -15,6 +15,7 @@ type Translator struct {
 	pendingThreadSubscribe     map[string]string
 	pendingLoadedList          map[string]bool
 	activeTurnByThread         map[string]string
+	subagentRootByThread       map[string]string
 	knownThreadCWD             map[string]string
 	observedThreads            map[string]codexObservedThread
 	pendingRemoteTurnByThread  map[string]string

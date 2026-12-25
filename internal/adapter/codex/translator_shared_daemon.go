@@ -16,7 +16,36 @@ import (
 func NewSharedDaemonTranslator(instanceID string) *Translator {
 	t := NewTranslator(instanceID)
 	t.sharedDaemon = true
+	t.subagentRootByThread = make(map[string]string)
 	return t
+}
+
+// Only a spawn establishes ancestry. An "interacted" item can point back
+// from the child to its parent, and a child can run several turns per root.
+func (t *Translator) observeSubagentSpawn(message map[string]any) {
+	item := lookupMap(message, "params", "item")
+	if item["type"] != "subAgentActivity" || item["kind"] != "started" {
+		return
+	}
+	child := lookupString(item, "agentThreadId")
+	parent := lookupString(message, "params", "threadId")
+	turn := lookupString(message, "params", "turnId")
+	if child == "" || parent == "" || child == parent || turn == "" || t.activeTurnByThread[parent] != turn {
+		return
+	}
+	root := turn
+	if t.internalTurnIDs[turn] && t.subagentRootByThread[parent] != "" {
+		root = t.subagentRootByThread[parent]
+	}
+	t.subagentRootByThread[child] = root
+}
+
+func (t *Translator) markSubagentTurn(threadID, turnID, rootID string) {
+	if rootID == "" || turnID == "" || turnID == rootID || t.subagentRootByThread[threadID] != rootID {
+		return
+	}
+	t.internalTurnIDs[turnID] = true
+	t.turnInitiators[turnID] = agentproto.Initiator{Kind: agentproto.InitiatorInternalHelper}
 }
 
 func (t *Translator) translateThreadSubscribe(command agentproto.Command) ([][]byte, error) {
