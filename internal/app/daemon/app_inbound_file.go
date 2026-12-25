@@ -12,6 +12,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 	"github.com/kxn/codex-remote-feishu/internal/pathcompare"
+	"github.com/kxn/codex-remote-feishu/internal/xutil"
 )
 
 const (
@@ -46,7 +47,7 @@ func (a *App) applyIngressActionLocked(action control.Action) []eventcontract.Ev
 }
 
 func (a *App) applyIngressFileActionLocked(action control.Action) []eventcontract.Event {
-	prepared, err := a.prepareInboundFileActionLocked(action)
+	prepared, err := a.prepareInboundFileActionLocked(action, 0)
 	if err != nil {
 		a.ensureSurfaceRouteForNotice(action)
 		return []eventcontract.Event{{
@@ -72,7 +73,8 @@ func (a *App) applyIngressFileActionLocked(action control.Action) []eventcontrac
 	}
 	return events
 }
-func (a *App) prepareInboundFileActionLocked(action control.Action) (control.Action, error) {
+
+func (a *App) prepareInboundFileActionLocked(action control.Action, slot int) (control.Action, error) {
 	path := strings.TrimSpace(action.LocalPath)
 	if action.Kind != control.ActionFileMessage || path == "" {
 		return action, nil
@@ -92,7 +94,7 @@ func (a *App) prepareInboundFileActionLocked(action control.Action) (control.Act
 	if workspaceRoot == "" {
 		return action, fmt.Errorf("attached instance %s missing workspace root", strings.TrimSpace(inst.InstanceID))
 	}
-	finalPath, err := materializeInboundWorkspaceFile(workspaceRoot, action.MessageID, action.FileName, path)
+	finalPath, err := materializeInboundWorkspaceFile(workspaceRoot, action.MessageID, action.FileName, path, slot)
 	if err != nil {
 		_ = removeInboundWorkspaceFile(path)
 		return action, err
@@ -112,66 +114,46 @@ func (a *App) prepareInboundTextFilesActionLocked(action control.Action) (contro
 	if action.Kind != control.ActionTextMessage || len(action.Files) == 0 {
 		return action, nil
 	}
+	// A quoted file belongs to the full prompt, but not to an inline reply
+	// steering a running turn. Keep the current message's files in both.
 	preparedFiles := make([]control.ActionFileAttachment, 0, len(action.Files))
+	var currentFiles []control.ActionFileAttachment
+	counts := make(map[string]int)
 	for _, file := range action.Files {
-		path := strings.TrimSpace(file.LocalPath)
-		if path == "" {
-			continue
+		counts[xutil.FirstNonEmpty(file.SourceMessageID, action.MessageID)]++
+	}
+	for i, file := range action.Files {
+		source := xutil.FirstNonEmpty(file.SourceMessageID, action.MessageID)
+		if strings.TrimSpace(file.LocalPath) == "" {
+			return action, fmt.Errorf("missing inbound file path")
 		}
-		sourceMessageID := strings.TrimSpace(file.SourceMessageID)
-		if sourceMessageID == "" {
-			sourceMessageID = action.MessageID
+		// Multiple files in one post can have the same (or equivalent) name.
+		slot := 0
+		if counts[source] > 1 {
+			slot = i + 1
 		}
 		prepared, err := a.prepareInboundFileActionLocked(control.Action{
 			Kind:             control.ActionFileMessage,
-			GatewayID:        action.GatewayID,
 			SurfaceSessionID: action.SurfaceSessionID,
-			ChatID:           action.ChatID,
-			ActorUserID:      action.ActorUserID,
-			MessageID:        sourceMessageID,
-			LocalPath:        path,
+			MessageID:        source,
+			LocalPath:        file.LocalPath,
 			FileName:         file.FileName,
-			Inbound:          action.Inbound,
-		})
+		}, slot)
 		if err != nil {
 			return action, err
 		}
-		if strings.TrimSpace(prepared.LocalPath) == "" {
-			continue
+		file.SourceMessageID = source
+		file.LocalPath, file.FileName = prepared.LocalPath, prepared.FileName
+		preparedFiles = append(preparedFiles, file)
+		if source == action.MessageID {
+			currentFiles = append(currentFiles, file)
 		}
-		preparedFiles = append(preparedFiles, control.ActionFileAttachment{
-			SourceMessageID: sourceMessageID,
-			LocalPath:       prepared.LocalPath,
-			FileName:        prepared.FileName,
-		})
 	}
-	if prompt := inboundFileAttachmentPrompt(preparedFiles); prompt != "" {
-		fileInput := agentproto.Input{Type: agentproto.InputText, Text: prompt}
-		action.Inputs = append([]agentproto.Input{fileInput}, action.Inputs...)
+	action.Inputs = append([]agentproto.Input{control.FileReferenceInput(preparedFiles)}, action.Inputs...)
+	if action.TargetMessageID != "" && len(currentFiles) > 0 && len(action.SteerInputs) > 0 {
+		action.SteerInputs = append([]agentproto.Input{control.FileReferenceInput(currentFiles)}, action.SteerInputs...)
 	}
 	return action, nil
-}
-
-func inboundFileAttachmentPrompt(files []control.ActionFileAttachment) string {
-	if len(files) == 0 {
-		return ""
-	}
-	lines := []string{"附带参考文件（内容未直接注入上下文，可按需读取以下本地路径）："}
-	for _, file := range files {
-		path := strings.TrimSpace(file.LocalPath)
-		if path == "" {
-			continue
-		}
-		name := strings.TrimSpace(file.FileName)
-		if name == "" {
-			name = filepath.Base(path)
-		}
-		lines = append(lines, fmt.Sprintf("- %s: %s", name, path))
-	}
-	if len(lines) == 1 {
-		return ""
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (a *App) inboundFileRetainedLocked(surfaceID, sourceMessageID, path string) bool {
@@ -193,7 +175,7 @@ func (a *App) inboundFileRetainedLocked(surfaceID, sourceMessageID, path string)
 	return false
 }
 
-func materializeInboundWorkspaceFile(workspaceRoot, messageID, fileName, srcPath string) (string, error) {
+func materializeInboundWorkspaceFile(workspaceRoot, messageID, fileName, srcPath string, slot int) (string, error) {
 	workspaceRoot = state.NormalizeWorkspaceKey(workspaceRoot)
 	srcPath = strings.TrimSpace(srcPath)
 	if workspaceRoot == "" || srcPath == "" {
@@ -205,6 +187,9 @@ func materializeInboundWorkspaceFile(workspaceRoot, messageID, fileName, srcPath
 	}
 	fileSegment := sanitizeInboundWorkspaceFileName(fileName)
 	targetDir := filepath.Join(workspaceRoot, workspaceSurfaceContextDir, inboundWorkspaceFileInboxDir, inboundWorkspaceFileSource, messageSegment)
+	if slot > 0 {
+		targetDir = filepath.Join(targetDir, fmt.Sprint(slot))
+	}
 	targetPath := filepath.Join(targetDir, fileSegment)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return "", err

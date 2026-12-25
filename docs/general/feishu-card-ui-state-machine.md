@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-12`
-> Summary: 明确节点卡与模式卡共用的切换校验、表单提交载荷以及已退役命令的拒绝行为。
+> Updated: `2026-12-21`
+> Summary: 用户补充回显正文和附件名，隐藏自动生成的文件路径和说明。
 
 ## 1. 文档定位
 
@@ -684,7 +684,7 @@ MCP request 卡片当前新增的可视语义：
     - 初始 detached review turn 失败时，orchestrator 会 append `review_failed` 错误 notice（带 `临时会话 · 审阅` 副标题）并清掉 overlay；失败原因直接展示在 notice 文本里，不再停在“工作中”无反馈
   - request prompt 当前还允许叠加 request 自身的来源副标题：若 request runtime 带 `SourceContextLabel`（例如 Claude delegated task 生成的 `来自 Task (Explore)`），projector 会继续沿同一条 header subtitle 车道渲染；若同时还存在 detour/review temporary-session label，则按 `source-context · temporary-session` 拼接后一起加粗显示
   - steer accept 成功后，orchestrator 现在会额外发一条 `UIEventTimelineText(type=steer_user_supplement)`；这条文本 reply 到当前 turn anchor，内容只镜像本次真正并入 turn 的用户补充，不复用 assistant block / notice 语义，也不重发图片或文件实体
-  - `用户补充` 的图片计数当前只来自 steer 输入里的 `InputLocalImage` / `InputRemoteImage`；文件计数只来自结构化转发/引用文本中显式编码的 `file` 节点
+  - `用户补充` 保留用户正文，普通附件只显示文件名，不回显自动生成的文件说明和本地路径。图片计数来自 steer 输入里的 `InputLocalImage` / `InputRemoteImage`；文件计数只来自结构化转发/引用文本中显式编码的 `file` 节点
   - daemon 当前会先在 `[]UIEvent` 批处理入口为原锚点事件打 attention annotation，不再追加独立 `UIEventTimelineText(type=attention_ping)`：
     - 这条提醒不是新的 owner-card / request-card substrate，而是原事件自身的 delivery annotation；若原事件未送达，或 `global runtime` notice 被节流 / suppress，则不会额外补发第二条 `@` 消息
     - request prompt started 命中 `approval` / `request_user_input` / `permissions_request_approval` / `mcp_server_elicitation` 时，当前按 `surface + request_id + revision` 只标注一次；inline rerender 不会重复标注；request dedupe 只在带 attention 的原 request 卡真正送达后记账，因此原 request 卡投递失败后的同 revision 重试仍可补发 attention。`tool_callback` 与 `unsupported_server_request` 当前不进入 attention policy，因为它们不等待用户处理
