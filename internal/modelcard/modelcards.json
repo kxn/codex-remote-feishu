@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25T09:58:08Z",
+  "updatedAt": "2026-12-26T09:30:25Z",
   "source": "models.dev+overrides",
   "cards": [
     {
@@ -1878,7 +1878,7 @@
       "displayName": "Gemini 4 Argon",
       "family": "gemini",
       "contextWindow": 1048576,
-      "maxOutputTokens": 32768,
+      "maxOutputTokens": 65536,
       "vision": true,
       "reasoning": true,
       "reasoningEfforts": [
@@ -3420,8 +3420,38 @@
       "defaultReasoningEffort": "high"
     },
     {
+      "id": "macaron-v1.1-venti-max",
+      "displayName": "Macaron V1.1 Venti Max",
+      "family": "macaron-venti",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
       "id": "macaron-v1.1-venti-pro",
       "displayName": "Macaron V1.1 Venti Pro",
+      "family": "macaron-venti",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "vision": true,
+      "reasoning": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "high"
+    },
+    {
+      "id": "macaron-v1.1-venti-ultra",
+      "displayName": "Macaron V1.1 Venti Ultra",
       "family": "macaron-venti",
       "contextWindow": 1048576,
       "maxOutputTokens": 131072,
