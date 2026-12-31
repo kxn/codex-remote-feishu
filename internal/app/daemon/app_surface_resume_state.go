@@ -322,7 +322,7 @@ func (a *App) currentSurfaceResumeTargetLocked(surface *state.SurfaceConsoleReco
 }
 
 func (a *App) currentSurfaceResumeTargetAndWorkspaceLocked(surface *state.SurfaceConsoleRecord) (surfaceResumeTarget, string, bool) {
-	if surface == nil {
+	if surface == nil || surface.Abandoning {
 		return surfaceResumeTarget{}, "", false
 	}
 	snapshot := a.service.SurfaceSnapshot(surface.SurfaceSessionID)
