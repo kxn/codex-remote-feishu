@@ -82,6 +82,9 @@ func TestGatewayWSHandshakeAuthFailure(t *testing.T) {
 			if err == nil || isGatewayAuthError(err) != tc.wantAuthFailure {
 				t.Fatalf("handshakeError = %v, want auth failure %t", err, tc.wantAuthFailure)
 			}
+			if tc.name == "514 connection limit" && !strings.Contains(err.Error(), "auth_code=1000040350") {
+				t.Fatalf("handshakeError = %v, want auth_code=1000040350", err)
+			}
 		})
 	}
 }
