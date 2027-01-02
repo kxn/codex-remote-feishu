@@ -223,15 +223,19 @@ type App struct {
 	externalAccessListener net.Listener
 	externalAccessServer   *http.Server
 
-	shutdownGracePeriod      time.Duration
-	shutdownNoticeTimeout    time.Duration
-	gatewayStopTimeout       time.Duration
-	shutdownDrainTimeout     time.Duration
-	shutdownDrainPoll        time.Duration
-	shutdownForceKillGrace   time.Duration
-	gatewayApplyTimeout      time.Duration
-	finalPreviewTimeout      time.Duration
-	commandAnchorRecallDelay time.Duration
+	shutdownGracePeriod        time.Duration
+	shutdownNoticeTimeout      time.Duration
+	gatewayStopTimeout         time.Duration
+	shutdownDrainTimeout       time.Duration
+	shutdownDrainPoll          time.Duration
+	shutdownForceKillGrace     time.Duration
+	gatewayApplyTimeout        time.Duration
+	finalPreviewTimeout        time.Duration
+	secondChancePreviewTimeout time.Duration
+	commandAnchorRecallDelay   time.Duration
+
+	lifecycleCtx    context.Context
+	lifecycleCancel context.CancelFunc
 }
 
 func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agentproto.ServerIdentity) *App {
@@ -246,6 +250,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 	if err != nil {
 		panic(err)
 	}
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	app := &App{
 		service: orchestrator.NewService(time.Now, orchestrator.Config{
 			TurnHandoffWait: 800 * time.Millisecond,
@@ -295,8 +300,11 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		shutdownDrainPoll:           50 * time.Millisecond,
 		shutdownForceKillGrace:      0,
 		gatewayApplyTimeout:         30 * time.Second,
-		finalPreviewTimeout:         90 * time.Second,
+		finalPreviewTimeout:         8 * time.Second,
+		secondChancePreviewTimeout:  90 * time.Second,
 		commandAnchorRecallDelay:    8 * time.Second,
+		lifecycleCtx:                lifecycleCtx,
+		lifecycleCancel:             lifecycleCancel,
 	}
 	app.service.SetPrimaryBotPermissionChecker(app)
 	app.service.SetNodeCatalogProvider(daemonNodeCatalogProvider{app: app})
@@ -441,6 +449,13 @@ func (a *App) SetFinalBlockPreviewer(previewer previewpkg.FinalBlockPreviewServi
 	}
 	a.configureExternalBlobOpener(previewer)
 	a.configureRemotePreview(previewer)
+}
+
+func (a *App) uiDeliveryParentContext() context.Context {
+	if a != nil && a.lifecycleCtx != nil {
+		return a.lifecycleCtx
+	}
+	return context.Background()
 }
 
 func (a *App) SetDebugRelayFlow(enabled bool) {

@@ -1902,3 +1902,52 @@ func TestDriveMarkdownPreviewerResolvesExtraRootsAndRejectsOutside(t *testing.T)
 		t.Fatalf("expected 2 uploaded files (%s, %s), got %d", relDoc, absDoc, len(api.uploadFileCalls))
 	}
 }
+
+func TestDoPreviewOpWaiterRespectsContextCancel(t *testing.T) {
+	p := &DriveMarkdownPreviewer{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	leaderDone := make(chan struct{})
+	go func() {
+		defer close(leaderDone)
+		_, _ = p.doPreviewOp(context.Background(), "drive-root", func() (any, error) {
+			close(started)
+			<-release
+			return "ok", nil
+		})
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("leader did not start")
+	}
+
+	waiterCtx, waiterCancel := context.WithCancel(context.Background())
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := p.doPreviewOp(waiterCtx, "drive-root", func() (any, error) {
+			t.Error("waiter should not run leader fn")
+			return nil, nil
+		})
+		waiterErr <- err
+	}()
+
+	waiterCancel()
+	select {
+	case err := <-waiterErr:
+		if err != context.Canceled {
+			t.Fatalf("waiter err = %v, want context.Canceled", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("waiter blocked despite cancelled context while leader held drive-root")
+	}
+
+	close(release)
+	select {
+	case <-leaderDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("leader did not finish")
+	}
+}

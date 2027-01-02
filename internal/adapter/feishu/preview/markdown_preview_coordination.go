@@ -1,13 +1,17 @@
 package preview
 
 import (
+	"context"
 	"strings"
 	"time"
 )
 
-func (p *DriveMarkdownPreviewer) doPreviewOp(key string, fn func() (any, error)) (any, error) {
+func (p *DriveMarkdownPreviewer) doPreviewOp(ctx context.Context, key string, fn func() (any, error)) (any, error) {
 	if p == nil {
 		return nil, nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -17,8 +21,16 @@ func (p *DriveMarkdownPreviewer) doPreviewOp(key string, fn func() (any, error))
 	p.inflightMu.Lock()
 	if call := p.inflightOps[key]; call != nil {
 		p.inflightMu.Unlock()
-		<-call.done
-		return call.value, call.err
+		if ctx == nil {
+			<-call.done
+			return call.value, call.err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-call.done:
+			return call.value, call.err
+		}
 	}
 	if p.inflightOps == nil {
 		p.inflightOps = map[string]*previewOpCall{}
@@ -27,12 +39,13 @@ func (p *DriveMarkdownPreviewer) doPreviewOp(key string, fn func() (any, error))
 	p.inflightOps[key] = call
 	p.inflightMu.Unlock()
 
+	defer func() {
+		close(call.done)
+		p.inflightMu.Lock()
+		delete(p.inflightOps, key)
+		p.inflightMu.Unlock()
+	}()
 	call.value, call.err = fn()
-	close(call.done)
-
-	p.inflightMu.Lock()
-	delete(p.inflightOps, key)
-	p.inflightMu.Unlock()
 	return call.value, call.err
 }
 

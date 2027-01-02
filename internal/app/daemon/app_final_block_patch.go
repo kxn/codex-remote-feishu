@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"log"
 	"strings"
 	"time"
@@ -93,11 +92,12 @@ func (a *App) runSecondChanceFinalPatch(job secondChanceFinalPatchJob) {
 	previewer := a.finalBlockPreviewer
 	projector := a.projector
 	gateway := a.gateway
-	previewTimeout := secondChanceFinalPreviewTimeout(a.finalPreviewTimeout)
+	previewTimeout := secondChanceFinalPreviewTimeout(a.finalPreviewTimeout, a.secondChancePreviewTimeout)
 	gatewayTimeout := a.gatewayApplyTimeout
+	parentCtx := a.uiDeliveryParentContext()
 	a.mu.Unlock()
 
-	previewCtx, previewCancel := a.newTimeoutContext(context.Background(), previewTimeout)
+	previewCtx, previewCancel := a.newTimeoutContext(parentCtx, previewTimeout)
 	result, err := previewer.RewriteFinalBlock(previewCtx, job.PreviewRequest)
 	previewCancel()
 	if err != nil {
@@ -164,7 +164,7 @@ func (a *App) runSecondChanceFinalPatch(job secondChanceFinalPatchJob) {
 	op = a.syncSecondChanceFinalSuggestionCardLocked(job, anchor.MessageID, op)
 	a.mu.Unlock()
 
-	applyCtx, applyCancel := a.newTimeoutContext(context.Background(), gatewayTimeout)
+	applyCtx, applyCancel := a.newTimeoutContext(parentCtx, gatewayTimeout)
 	err = gateway.Apply(applyCtx, []feishu.Operation{op})
 	applyCancel()
 	if err != nil {
@@ -185,11 +185,14 @@ func (a *App) runSecondChanceFinalPatch(job secondChanceFinalPatchJob) {
 	}
 }
 
-func secondChanceFinalPreviewTimeout(base time.Duration) time.Duration {
-	if base <= 0 {
+func secondChanceFinalPreviewTimeout(base, configured time.Duration) time.Duration {
+	if base <= 0 && configured <= 0 {
 		return minSecondChanceFinalPreviewTimeout
 	}
-	timeout := 2 * base
+	timeout := configured
+	if base > 0 && 2*base > timeout {
+		timeout = 2 * base
+	}
 	if timeout < minSecondChanceFinalPreviewTimeout {
 		return minSecondChanceFinalPreviewTimeout
 	}

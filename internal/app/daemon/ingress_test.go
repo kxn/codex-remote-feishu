@@ -787,3 +787,109 @@ func TestFinalBlockPreviewBlockDoesNotStallOtherInstanceDelivery(t *testing.T) {
 		return gw.hasFinalForSurface("surface-a", "answer A")
 	})
 }
+
+func TestIngressPumpCloseDrainsAlreadyEnqueuedInstances(t *testing.T) {
+	pump := newIngressPump()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var mu sync.Mutex
+	got := map[string]bool{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := pump.Run(ctx, func(item ingressWorkItem) {
+			mu.Lock()
+			got[item.instanceID] = true
+			mu.Unlock()
+		}); err != nil {
+			t.Errorf("pump run: %v", err)
+		}
+	}()
+
+	for _, inst := range []string{"inst-1", "inst-2", "inst-3", "inst-4"} {
+		if err := pump.Enqueue(ingressWorkItem{
+			instanceID: inst,
+			kind:       ingressWorkEvents,
+			events:     []agentproto.Event{{Kind: agentproto.EventItemDelta, ItemID: inst}},
+		}); err != nil {
+			t.Fatalf("enqueue %s: %v", inst, err)
+		}
+	}
+	pump.Close()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pump did not finish after Close")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, inst := range []string{"inst-1", "inst-2", "inst-3", "inst-4"} {
+		if !got[inst] {
+			t.Fatalf("enqueued item for %s dropped on Close", inst)
+		}
+	}
+}
+
+type ctxBlockingPreviewer struct {
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (p *ctxBlockingPreviewer) RewriteFinalBlock(ctx context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
+	p.once.Do(func() { close(p.entered) })
+	<-ctx.Done()
+	return previewpkg.FinalBlockPreviewResult{Block: req.Block}, ctx.Err()
+}
+
+func TestStopIngressPumpCancelsBlockedFinalPreviewImmediately(t *testing.T) {
+	app := New(":0", ":0", &concurrentRecordingGateway{}, agentproto.ServerIdentity{})
+	previewer := &ctxBlockingPreviewer{entered: make(chan struct{})}
+	app.SetFinalBlockPreviewer(previewer)
+	app.finalPreviewTimeout = 30 * time.Second
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.startIngressPump(ctx, nil)
+
+	app.service.UpsertInstance(&state.InstanceRecord{
+		InstanceID:              "inst-a",
+		DisplayName:             "inst-a",
+		WorkspaceRoot:           "/data/dl/inst-a",
+		WorkspaceKey:            "/data/dl/inst-a",
+		ShortName:               "inst-a",
+		Online:                  true,
+		ObservedFocusedThreadID: "thread-a",
+		Threads: map[string]*state.ThreadRecord{
+			"thread-a": {ThreadID: "thread-a", Name: "thread-a", CWD: "/data/dl/inst-a", Loaded: true},
+		},
+	})
+	app.rememberRelayConnection("inst-a", 1)
+	app.service.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-a", ChatID: "chat-a", ActorUserID: "user-1", InstanceID: "inst-a"})
+	app.service.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-a", ThreadID: "thread-a"})
+
+	app.enqueueEvents(ctx, relayws.ConnectionMeta{ConnectionID: 1}, "inst-a", []agentproto.Event{
+		{Kind: agentproto.EventTurnStarted, ThreadID: "thread-a", TurnID: "turn-a", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventItemCompleted, ThreadID: "thread-a", TurnID: "turn-a", ItemID: "item-a", ItemKind: "agent_message", Metadata: map[string]any{"text": "answer A"}, Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-a", TurnID: "turn-a", Status: "completed", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+	})
+
+	select {
+	case <-previewer.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for preview to enter")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		app.stopIngressPump()
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(1 * time.Second):
+		t.Fatal("stopIngressPump hung on blocked final preview instead of cancelling lifecycle ctx")
+	}
+}

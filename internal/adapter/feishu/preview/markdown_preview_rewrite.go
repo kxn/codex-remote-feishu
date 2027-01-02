@@ -763,7 +763,7 @@ func (p *DriveMarkdownPreviewer) publishDriveMarkdownLink(ctx context.Context, r
 		}, true, nil
 	}
 
-	value, err := p.doPreviewOp("drive-file:"+fileKey, func() (any, error) {
+	value, err := p.doPreviewOp(ctx, "drive-file:"+fileKey, func() (any, error) {
 		if record, ok := p.markDriveFileUsedIfReady(fileKey, req.ScopeKey, int64(len(artifact.Bytes)), req.Principals, now, req.Runtime); ok {
 			return record, nil
 		}
@@ -862,7 +862,7 @@ func (p *DriveMarkdownPreviewer) ensureScopeFolder(ctx context.Context, scopeKey
 		return folder, nil
 	}
 
-	value, err := p.doPreviewOp("drive-scope:"+strings.TrimSpace(scopeKey), func() (any, error) {
+	value, err := p.doPreviewOp(ctx, "drive-scope:"+strings.TrimSpace(scopeKey), func() (any, error) {
 		for attempt := 0; attempt < 2; attempt++ {
 			folder := p.snapshotPreviewScopeFolder(scopeKey)
 			if folder != nil &&
@@ -919,7 +919,7 @@ func (p *DriveMarkdownPreviewer) ensureRootFolder(ctx context.Context, runtime *
 		return root, nil
 	}
 
-	value, err := p.doPreviewOp("drive-root", func() (any, error) {
+	value, err := p.doPreviewOp(ctx, "drive-root", func() (any, error) {
 		if root := p.snapshotPreviewRoot(); root != nil && strings.TrimSpace(root.Token) != "" {
 			return root, nil
 		}

@@ -29,6 +29,9 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 	turnAttention := a.planTurnAttentionAnnotationsLocked(events)
 	runtimeNoticesFlushed := make(map[string]bool)
 	for index, event := range events {
+		if a.shuttingDown {
+			return
+		}
 		event = event.Normalized()
 		if event.DaemonCommand != nil {
 			a.mu.Unlock()
@@ -144,7 +147,7 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			continue
 		}
 		if event.Kind == eventcontract.KindPromptSuggestionUpdated {
-			a.handlePromptSuggestionUpdatedLocked(ctx, event)
+			a.handlePromptSuggestionUpdatedLocked(a.uiDeliveryParentContext(), event)
 			continue
 		}
 		surfaceID := strings.TrimSpace(event.SurfaceSessionID)
@@ -170,7 +173,7 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 		if !attention.Empty() {
 			event.Meta.Attention = attention
 		}
-		if err := a.deliverUIEventLocked(context.Background(), event); err != nil {
+		if err := a.deliverUIEventLocked(a.uiDeliveryParentContext(), event); err != nil {
 			chatID := a.service.SurfaceChatID(event.SurfaceSessionID)
 			log.Printf("gateway apply failed: chat=%s event=%s err=%v", chatID, event.Kind, err)
 			a.recordUpgradeResultDeliveryFailureLocked(event, err, time.Now())

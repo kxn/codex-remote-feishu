@@ -123,6 +123,14 @@ func (p *ingressPump) Run(ctx context.Context, process func(ingressWorkItem)) er
 			p.workersWG.Wait()
 			return ctx.Err()
 		case <-p.closed:
+			for ctx.Err() == nil {
+				instanceID, ok := p.acquireReadyInstance()
+				if !ok {
+					break
+				}
+				p.workersWG.Add(1)
+				go p.runInstanceWorker(ctx, instanceID, process)
+			}
 			p.workersWG.Wait()
 			return nil
 		case <-p.notify:

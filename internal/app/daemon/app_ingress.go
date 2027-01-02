@@ -54,6 +54,9 @@ func (a *App) stopIngressPump() {
 	if cancel != nil {
 		cancel()
 	}
+	if a.lifecycleCancel != nil {
+		a.lifecycleCancel()
+	}
 	if a.ingress != nil {
 		a.ingress.Close()
 	}
@@ -631,6 +634,9 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	a.clearAttachedSurfaceResumeBackoffForInstanceLocked(inst.InstanceID)
 	connectEvents = a.gateUngatedManagedHeadlessResumeOutcomeEventsLocked(connectEvents, now)
 	a.handleUIEventsLocked(ctx, connectEvents)
+	if a.shuttingDown {
+		return
+	}
 
 	if capabilities.ThreadsRefresh {
 		command := agentproto.Command{
@@ -641,6 +647,9 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		a.mu.Unlock()
 		err := a.sendAgentCommand(hello.Instance.InstanceID, command)
 		a.mu.Lock()
+		if a.shuttingDown {
+			return
+		}
 		if err != nil {
 			log.Printf("relay send command failed: instance=%s kind=%s err=%v", hello.Instance.InstanceID, command.Kind, err)
 			if managed := a.managedHeadlessRuntime.Processes[hello.Instance.InstanceID]; managed != nil {
@@ -669,6 +678,10 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 	} else {
 		a.markStartupThreadsRefreshSettledLocked(hello.Instance.InstanceID)
 	}
+	inst = a.service.Instance(hello.Instance.InstanceID)
+	if inst == nil {
+		return
+	}
 	if state.InstanceSupportsModelCatalog(inst) {
 		command := agentproto.Command{
 			CommandID: a.nextCommandID(),
@@ -681,9 +694,15 @@ func (a *App) onHello(ctx context.Context, hello agentproto.Hello) {
 		a.mu.Unlock()
 		err := a.sendAgentCommand(hello.Instance.InstanceID, command)
 		a.mu.Lock()
+		if a.shuttingDown {
+			return
+		}
 		if err != nil {
 			log.Printf("relay send command failed: instance=%s kind=%s err=%v", hello.Instance.InstanceID, command.Kind, err)
 		}
+	}
+	if a.shuttingDown {
+		return
 	}
 	a.maybeShutdownExternalAccessIdleLocked(now)
 	a.runSurfaceRecoveryPipelineLocked(ctx, now, surfaceRecoveryPipelineOptions{
@@ -704,6 +723,9 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 	syncSurfaceResumeState := false
 	syncBotCapabilitySettingsState := false
 	for _, event := range events {
+		if a.shuttingDown {
+			return
+		}
 		now := time.Now().UTC()
 		if historyEvents, handled := a.handleThreadHistoryEventLocked(instanceID, event); handled {
 			a.handleUIEventsLocked(ctx, historyEvents)
@@ -750,6 +772,9 @@ func (a *App) onEvents(ctx context.Context, instanceID string, events []agentpro
 		}
 		uiEvents = a.gateUngatedManagedHeadlessResumeOutcomeEventsLocked(uiEvents, now)
 		a.handleUIEventsLocked(ctx, uiEvents)
+		if a.shuttingDown {
+			return
+		}
 		if eventAffectsSurfaceResumeState(event) {
 			syncSurfaceResumeState = true
 		}
