@@ -141,3 +141,37 @@ func TestPostFilesPartialDownloadStopsDispatchAndNotifies(t *testing.T) {
 		}
 	}
 }
+
+func TestPostFilesEmptyArrayUsesStandardPostFailureNotice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"empty array", `{"title":"图","content":[[{"tag":"img","image_key":"i"}]],"files":[]}`},
+		{"null files", `{"title":"图","content":[[{"tag":"img","image_key":"i"}]],"files":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewLiveGateway(LiveGatewayConfig{GatewayID: "app-1"})
+			g.downloadImageFn = func(context.Context, string, string) (string, string, error) {
+				return "", "", errors.New("image download failed")
+			}
+			env := g.inboundEnv()
+			result := make(chan string, 1)
+			env.DeliverAsyncInboundFailure = func(_ context.Context, _, _, _, mid, body string) { result <- mid + " " + body }
+			dispatch := func(context.Context, control.Action) error { result <- "dispatched"; return nil }
+			lane := gatewaypkg.NewSurfaceInboundLane(t.Context(), env, dispatch)
+			event := testPostMessageEvent(tc.body)
+			if err := gatewaypkg.HandleInboundMessageEvent(t.Context(), env, event, lane, dispatch); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-result:
+				if !strings.HasPrefix(got, "om-post ") || !strings.Contains(got, "图文消息") || strings.Contains(got, "附件") {
+					t.Fatalf("wrong failure notice: %q", got)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("no failure notice")
+			}
+		})
+	}
+}

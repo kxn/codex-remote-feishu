@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -625,16 +627,24 @@ func PlanInboundMessageEvent(env InboundEnv, event *larkim.P2MessageReceiveV1) (
 	}
 }
 
+func (w *QueuedMessageWork) hasPostFiles() bool {
+	trimmed := bytes.TrimSpace(w.postFiles)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("[]")) {
+		return false
+	}
+	return true
+}
+
 func (w *QueuedMessageWork) failureNoticeBody(err error) string {
 	switch strings.ToLower(strings.TrimSpace(w.messageType)) {
 	case "merge_forward":
 		return "这条转发聊天记录已经收到，但后台展开内容时失败了，暂时没有继续转交给 Codex。\n\n请稍后重试，或先缩小转发范围后再发送。"
 	case "post":
-		if len(w.postFiles) > 0 {
-			switch err {
-			case errPostFolder:
+		if errors.Is(err, errPostFolder) || errors.Is(err, errPostNeedsText) || w.hasPostFiles() {
+			switch {
+			case errors.Is(err, errPostFolder):
 				return "暂不支持文件夹，这条消息未提交给 Codex。请改发具体文件。"
-			case errPostNeedsText:
+			case errors.Is(err, errPostNeedsText):
 				return "这条消息含多个附件但没有正文，未提交给 Codex。请加上文字一起发送，或先逐个发送附件，再发文字。"
 			}
 			return "这条消息的内容或附件未能完整接收，未提交给 Codex。请重发整条消息，或先逐个发送附件，再发文字。"
