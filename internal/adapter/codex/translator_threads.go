@@ -33,7 +33,11 @@ func parseThreadList(result any) []agentproto.ThreadSnapshotRecord {
 			output = append(output, agentproto.ThreadSnapshotRecord{ThreadID: item, Loaded: true, ListOrder: index + 1})
 		case map[string]any:
 			record := parseThreadRecord(item)
-			record.Loaded = true
+			if record.RuntimeStatus == nil {
+				if _, hasLoaded := item["loaded"]; !hasLoaded {
+					record.Loaded = true
+				}
+			}
 			record.ListOrder = index + 1
 			if record.ThreadID != "" {
 				output = append(output, record)

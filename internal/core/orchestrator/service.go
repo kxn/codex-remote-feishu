@@ -736,7 +736,11 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 				current.ObservedPermission = agentproto.CloneObservedPermissionState(thread.ObservedPermission)
 			}
 			current.Archived = thread.Archived
-			if thread.RuntimeStatus != nil {
+			snapshotUnloaded := (thread.RuntimeStatus != nil && !thread.RuntimeStatus.IsLoaded()) ||
+				(thread.RuntimeStatus == nil && !thread.Loaded)
+			if snapshotUnloaded && s.threadHasLiveTurn(inst, thread.ThreadID) {
+				markThreadLoaded(current, true)
+			} else if thread.RuntimeStatus != nil {
 				applyThreadRuntimeStatus(current, thread.RuntimeStatus)
 			} else {
 				syncThreadLoadedState(current, thread.Loaded, false)
