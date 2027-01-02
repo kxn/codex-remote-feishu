@@ -20,6 +20,35 @@ func markThreadNotLoaded(thread *state.ThreadRecord) {
 	applyThreadRuntimeStatus(thread, &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded})
 }
 
+func markThreadLoaded(thread *state.ThreadRecord, active bool) {
+	if thread == nil {
+		return
+	}
+	thread.Loaded = true
+	if thread.RuntimeStatus != nil && !thread.RuntimeStatus.IsLoaded() {
+		statusType := agentproto.ThreadRuntimeStatusTypeIdle
+		if active {
+			statusType = agentproto.ThreadRuntimeStatusTypeActive
+		}
+		applyThreadRuntimeStatus(thread, &agentproto.ThreadRuntimeStatus{Type: statusType})
+	}
+}
+
+func syncThreadLoadedState(thread *state.ThreadRecord, loaded bool, active bool) {
+	if thread == nil {
+		return
+	}
+	if loaded {
+		markThreadLoaded(thread, active)
+		return
+	}
+	if thread.RuntimeStatus != nil {
+		markThreadNotLoaded(thread)
+		return
+	}
+	thread.Loaded = false
+}
+
 func threadRuntimeStatusType(thread *state.ThreadRecord) string {
 	if thread == nil || thread.RuntimeStatus == nil {
 		return ""

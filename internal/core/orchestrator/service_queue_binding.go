@@ -498,6 +498,23 @@ func (s *Service) activeRemoteBindingForSurface(surface *state.SurfaceConsoleRec
 	return binding
 }
 
+func (s *Service) threadHasLiveTurn(inst *state.InstanceRecord, threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	if inst == nil || threadID == "" {
+		return false
+	}
+	if strings.TrimSpace(inst.ActiveThreadID) == threadID && strings.TrimSpace(inst.ActiveTurnID) != "" {
+		return true
+	}
+	if binding := s.turns.activeRemoteBinding(inst.InstanceID); binding != nil && strings.TrimSpace(binding.ThreadID) == threadID {
+		return true
+	}
+	if binding := s.turns.pendingRemoteBinding(inst.InstanceID); binding != nil && strings.TrimSpace(binding.ThreadID) == threadID {
+		return true
+	}
+	return false
+}
+
 func (s *Service) interruptibleSurfaceTurn(surface *state.SurfaceConsoleRecord) (threadID, turnID string, ok bool) {
 	if surface == nil || surface.AttachedInstanceID == "" {
 		return "", "", false

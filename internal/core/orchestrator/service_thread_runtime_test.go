@@ -143,6 +143,196 @@ func TestThreadRuntimeStatusUpdateProjectsFlagsWithoutHidingSelectedThread(t *te
 	}
 }
 
+func TestThreadsSnapshotPreservesActiveRuntimeStatusWhenThreadOmitted(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:              "inst-1",
+		DisplayName:             "droid",
+		WorkspaceRoot:           "/data/dl/droid",
+		WorkspaceKey:            "/data/dl/droid",
+		ShortName:               "droid",
+		Online:                  true,
+		ObservedFocusedThreadID: "thread-1",
+		Threads: map[string]*state.ThreadRecord{
+			"thread-1": {ThreadID: "thread-1", Name: "新会话", CWD: "/data/dl/droid", Loaded: true},
+		},
+	})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:     agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID: "thread-1",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{
+			Type:        agentproto.ThreadRuntimeStatusTypeActive,
+			ActiveFlags: []agentproto.ThreadActiveFlag{agentproto.ThreadActiveFlagWaitingOnUserInput},
+		},
+	})
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thread-1",
+		TurnID:    "turn-1",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: "surface-1"},
+	})
+
+	// Paginated snapshot omits thread-1; it must not downgrade thread-1 to notLoaded.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:    agentproto.EventThreadsSnapshot,
+		Threads: []agentproto.ThreadSnapshotRecord{{ThreadID: "thread-2", ListOrder: 1}},
+	})
+	summary := requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if !summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeActive) || !summary.WaitingOnUserInput {
+		t.Fatalf("expected omitted thread to retain active waiting status, got %#v", summary)
+	}
+
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:     agentproto.EventItemDelta,
+		ThreadID: "thread-1",
+		TurnID:   "turn-1",
+		ItemID:   "item-1",
+		Delta:    "working",
+	})
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:     agentproto.EventItemCompleted,
+		ThreadID: "thread-1",
+		TurnID:   "turn-1",
+		ItemID:   "item-1",
+		ItemKind: "agent_message",
+		Metadata: map[string]any{"text": "working"},
+	})
+	summary = requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if !summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeActive) {
+		t.Fatalf("expected active runtime status to remain consistent during turn output, got %#v", summary)
+	}
+
+	// Explicit notLoaded update still transitions cleanly.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID:      "thread-1",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded},
+	})
+	summary = requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeNotLoaded) {
+		t.Fatalf("expected explicit notLoaded update to unload thread, got %#v", summary)
+	}
+}
+
+func TestThreadsSnapshotAppliesExplicitNotLoadedWhenThreadIncluded(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 5, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-1",
+		DisplayName:   "droid",
+		WorkspaceRoot: "/data/dl/droid",
+		WorkspaceKey:  "/data/dl/droid",
+		ShortName:     "droid",
+		Online:        true,
+		Threads: map[string]*state.ThreadRecord{
+			"thread-1": {
+				ThreadID:      "thread-1",
+				Name:          "活跃会话",
+				CWD:           "/data/dl/droid",
+				Loaded:        true,
+				RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeActive},
+			},
+		},
+	})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind: agentproto.EventThreadsSnapshot,
+		Threads: []agentproto.ThreadSnapshotRecord{{
+			ThreadID:      "thread-1",
+			Loaded:        false,
+			RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded},
+		}},
+	})
+	summary := requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeNotLoaded) {
+		t.Fatalf("expected included notLoaded snapshot entry to update thread, got %#v", summary)
+	}
+}
+
+func TestLoadedTransitionReconcilesStaleNotLoadedRuntimeStatus(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 10, 0, 0, time.UTC)
+	svc := newServiceForTest(&now)
+	svc.UpsertInstance(&state.InstanceRecord{
+		InstanceID:    "inst-1",
+		DisplayName:   "droid",
+		WorkspaceRoot: "/data/dl/droid",
+		WorkspaceKey:  "/data/dl/droid",
+		ShortName:     "droid",
+		Online:        true,
+		Threads: map[string]*state.ThreadRecord{
+			"thread-1": {
+				ThreadID:      "thread-1",
+				Name:          "恢复会话",
+				CWD:           "/data/dl/droid",
+				Loaded:        false,
+				RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded},
+			},
+		},
+	})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1", InstanceID: "inst-1"})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: "surface-1", ThreadID: "thread-1"})
+
+	// Focusing a previously notLoaded thread reconciles RuntimeStatus to idle.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:     agentproto.EventThreadFocused,
+		ThreadID: "thread-1",
+	})
+	summary := requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if !summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeIdle) {
+		t.Fatalf("expected focused notLoaded thread to reconcile to idle, got %#v", summary)
+	}
+
+	// Mark notLoaded again, then start a local turn without RuntimeStatus; must reconcile to active.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID:      "thread-1",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded},
+	})
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		ThreadID:  "thread-1",
+		TurnID:    "turn-local-1",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	summary = requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if !summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeActive) {
+		t.Fatalf("expected local turn start to reconcile notLoaded thread to active, got %#v", summary)
+	}
+
+	// Finish local turn, mark notLoaded again, then start a remote turn without RuntimeStatus; must reconcile to active.
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:      agentproto.EventTurnCompleted,
+		ThreadID:  "thread-1",
+		TurnID:    "turn-local-1",
+		Status:    "completed",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI},
+	})
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:          agentproto.EventThreadRuntimeStatusUpdated,
+		ThreadID:      "thread-1",
+		RuntimeStatus: &agentproto.ThreadRuntimeStatus{Type: agentproto.ThreadRuntimeStatusTypeNotLoaded},
+	})
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: "surface-1", MessageID: "msg-1", Text: "hi"})
+	svc.BindPendingRemoteCommand("surface-1", "cmd-remote-1")
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{
+		Kind:      agentproto.EventTurnStarted,
+		CommandID: "cmd-remote-1",
+		ThreadID:  "thread-1",
+		TurnID:    "turn-remote-1",
+		Initiator: agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: "surface-1"},
+	})
+	summary = requireThreadSummary(t, svc.SurfaceSnapshot("surface-1"), "thread-1")
+	if !summary.Loaded || summary.RuntimeStatus != string(agentproto.ThreadRuntimeStatusTypeActive) {
+		t.Fatalf("expected remote turn start to reconcile notLoaded thread to active, got %#v", summary)
+	}
+}
+
 func requireThreadSummary(t *testing.T, snapshot *control.Snapshot, threadID string) control.ThreadSummary {
 	t.Helper()
 	if snapshot == nil {

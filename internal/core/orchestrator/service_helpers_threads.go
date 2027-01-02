@@ -96,7 +96,7 @@ func (s *Service) materializeRemoteTurnThread(inst *state.InstanceRecord, thread
 			}
 		}
 	}
-	thread.Loaded = true
+	markThreadLoaded(thread, true)
 	return thread
 }
 

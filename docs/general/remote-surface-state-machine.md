@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2027-01-02`
-> Summary: 收紧 E6 Abandoning 期间的 surface resume 持久化与恢复清理；同步飞书 WS 握手 514 重连与富文本附件规则。
+> Summary: 明确分页 threads.snapshot 不覆写未列出会话的权威运行态并保持 Loaded/RuntimeStatus 一致；daemon ingress 按实例并发隔离。
 
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
@@ -427,6 +427,7 @@ thread 自身现在还有一层**authoritative runtime status overlay**，来源
    2. `thread/deleted` 会把命中该 thread 的 attached surface 清到 `R1 AttachedUnbound`，释放 thread claim，避免下一条输入继续发到已删除 thread；instance / workspace attachment 仍保留。
    3. `thread/closed` 只通过 `RuntimeStatus=notLoaded` 表达 upstream unload，不会 detach surface，也不会清空当前 selection；后续 `/use` / 恢复仍按 notLoaded 规则处理。
    4. `thread/goal/*` 与 `thread/settings/updated` 只保存 latest state，不参与 route gate，不生成 Feishu 主链消息。
+7. 分页 `threads.snapshot`（如 `thread/list limit=50`）不构成未列出会话已卸载的证据：对未出现在本次快照中的已有会话，若其持有权威 `RuntimeStatus` 或存在 live turn，则保留原状态；显式卸载通过 `thread.runtime_status.updated`、`thread.lifecycle.updated (closed)` 或快照内明确条目更新。在 thread 聚焦、发现、turn 启动等标回 `Loaded=true` 的路径上，若旧 `RuntimeStatus` 为 `notLoaded`，必须同步协调为 `idle`/`active`，避免出现 `Loaded=true` 与 `RuntimeStatus=notLoaded` 的矛盾态。
 
 ### 3.3 执行状态
 

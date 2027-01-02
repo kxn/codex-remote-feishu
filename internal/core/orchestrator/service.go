@@ -563,7 +563,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		inst.ObservedFocusedThreadID = event.ThreadID
 		thread := s.ensureThread(inst, event.ThreadID)
 		thread.WorkspaceKey = state.ResolveWorkspaceKey(thread.WorkspaceKey, inst.WorkspaceKey, inst.WorkspaceRoot)
-		thread.Loaded = true
+		markThreadLoaded(thread, false)
 		if event.CWD != "" {
 			thread.CWD = event.CWD
 		}
@@ -625,7 +625,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		if event.RuntimeStatus != nil {
 			applyThreadRuntimeStatus(thread, event.RuntimeStatus)
 		} else {
-			thread.Loaded = true
+			markThreadLoaded(thread, strings.TrimSpace(event.TurnID) != "")
 			if event.Status != "" {
 				thread.State = event.Status
 			}
@@ -640,7 +640,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 		if event.RuntimeStatus != nil {
 			applyThreadRuntimeStatus(thread, event.RuntimeStatus)
 		} else {
-			thread.Loaded = event.Loaded
+			syncThreadLoadedState(thread, event.Loaded, false)
 			if event.Status != "" {
 				thread.State = event.Status
 			}
@@ -675,7 +675,13 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 				continue
 			}
 			copied := cloneThreadRecord(thread)
-			markThreadNotLoaded(copied)
+			// A paginated threads.snapshot (e.g., thread/list limit=50) does not prove
+			// that an unlisted thread was unloaded. Preserve authoritative RuntimeStatus
+			// and live-turn Loaded state; explicit unload arrives via thread.runtime_status.updated,
+			// thread.lifecycle.updated (closed), or an entry present in event.Threads.
+			if copied.RuntimeStatus == nil && !s.threadHasLiveTurn(inst, threadID) {
+				copied.Loaded = false
+			}
 			nextThreads[threadID] = copied
 		}
 		for _, thread := range event.Threads {
@@ -729,13 +735,14 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 			if thread.ObservedPermission != nil {
 				current.ObservedPermission = agentproto.CloneObservedPermissionState(thread.ObservedPermission)
 			}
-			current.Loaded = thread.Loaded
 			current.Archived = thread.Archived
-			if thread.RuntimeStatus == nil && thread.State != "" {
-				current.State = thread.State
-			}
 			if thread.RuntimeStatus != nil {
 				applyThreadRuntimeStatus(current, thread.RuntimeStatus)
+			} else {
+				syncThreadLoadedState(current, thread.Loaded, false)
+				if thread.State != "" {
+					current.State = thread.State
+				}
 			}
 			current.ListOrder = thread.ListOrder
 			nextThreads[thread.ThreadID] = current
@@ -813,7 +820,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) []e
 				inst.ObservedFocusedThreadID = event.ThreadID
 				thread := s.ensureThread(inst, event.ThreadID)
 				thread.WorkspaceKey = state.ResolveWorkspaceKey(thread.WorkspaceKey, inst.WorkspaceKey, inst.WorkspaceRoot)
-				thread.Loaded = true
+				markThreadLoaded(thread, true)
 				if event.CWD != "" {
 					thread.CWD = event.CWD
 				}
