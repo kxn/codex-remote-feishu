@@ -44,6 +44,7 @@ type QueuedMessageWork struct {
 	messageID       string
 	messageType     string
 	content         string
+	postFiles       json.RawMessage
 	parentMessageID string
 	rootMessageID   string
 	inbound         *control.ActionInboundMeta
@@ -245,7 +246,7 @@ func (w *QueuedMessageWork) run(ctx context.Context, env InboundEnv, dispatch Ac
 		msg := w.eventMessage()
 		logInboundMessageParseFailed(w.gatewayID, w.surfaceID, w.inbound, msg, "async_parse", err)
 		if env.DeliverAsyncInboundFailure != nil {
-			env.DeliverAsyncInboundFailure(ctx, w.surfaceID, w.chatID, w.actorUserID, w.messageID, asyncInboundFailureNoticeBody(w.messageType))
+			env.DeliverAsyncInboundFailure(ctx, w.surfaceID, w.chatID, w.actorUserID, w.messageID, w.failureNoticeBody(err))
 		}
 		return
 	}
@@ -290,14 +291,24 @@ func (w *QueuedMessageWork) parseAction(ctx context.Context, env InboundEnv) (co
 		if err != nil {
 			return control.Action{}, false, err
 		}
+		files, err := w.downloadPostFiles(ctx, env, inputs, text)
+		if err != nil {
+			return control.Action{}, false, err
+		}
 		if len(inputs) == 0 {
-			return control.Action{}, false, nil
+			if len(files) == 0 {
+				return control.Action{}, false, nil
+			}
+			action.Kind = control.ActionFileMessage
+			action.LocalPath = files[0].LocalPath
+			action.FileName = files[0].FileName
+			return action, true, nil
 		}
 		quoted := quotedMessageInputs(ctx, env, message)
 		action.Kind = control.ActionTextMessage
 		action.Text = text
 		action.Inputs = append(quoted.Inputs, inputs...)
-		action.Files = append(action.Files, quoted.Files...)
+		action.Files = append(quoted.Files, files...)
 		action.SteerInputs = append([]agentproto.Input(nil), inputs...)
 		return action, true, nil
 	case "image":
@@ -523,7 +534,10 @@ func PlanInboundMessageEvent(env InboundEnv, event *larkim.P2MessageReceiveV1) (
 			},
 		}, true, nil
 	case "post":
-		var contentPreview feishuPostContent
+		var contentPreview struct {
+			feishuPostContent
+			Files json.RawMessage `json:"files"`
+		}
 		if err := json.Unmarshal([]byte(content), &contentPreview); err != nil {
 			logInboundMessageParseFailed(gatewayID, surfaceSessionID, inbound, message, "parse_post_content", err)
 			return PlannedInboundMessage{}, false, err
@@ -538,6 +552,7 @@ func PlanInboundMessageEvent(env InboundEnv, event *larkim.P2MessageReceiveV1) (
 				messageID:       messageID,
 				messageType:     messageType,
 				content:         content,
+				postFiles:       contentPreview.Files,
 				parentMessageID: strings.TrimSpace(xutil.StringValue(message.ParentId)),
 				rootMessageID:   strings.TrimSpace(xutil.StringValue(message.RootId)),
 				inbound:         cloneInboundMeta(inbound),
@@ -610,11 +625,20 @@ func PlanInboundMessageEvent(env InboundEnv, event *larkim.P2MessageReceiveV1) (
 	}
 }
 
-func asyncInboundFailureNoticeBody(messageType string) string {
-	switch strings.ToLower(strings.TrimSpace(messageType)) {
+func (w *QueuedMessageWork) failureNoticeBody(err error) string {
+	switch strings.ToLower(strings.TrimSpace(w.messageType)) {
 	case "merge_forward":
 		return "这条转发聊天记录已经收到，但后台展开内容时失败了，暂时没有继续转交给 Codex。\n\n请稍后重试，或先缩小转发范围后再发送。"
 	case "post":
+		if len(w.postFiles) > 0 {
+			switch err {
+			case errPostFolder:
+				return "暂不支持文件夹，这条消息未提交给 Codex。请改发具体文件。"
+			case errPostNeedsText:
+				return "这条消息含多个附件但没有正文，未提交给 Codex。请加上文字一起发送，或先逐个发送附件，再发文字。"
+			}
+			return "这条消息的内容或附件未能完整接收，未提交给 Codex。请重发整条消息，或先逐个发送附件，再发文字。"
+		}
 		return "这条图文消息已经收到，但后台读取其中的内容或图片时失败了，暂时没有继续转交给 Codex。\n\n请稍后重试，或先简化内容后再发送。"
 	case "image":
 		return "这张图片已经收到，但后台读取图片时失败了，暂时没有继续转交给 Codex。\n\n请稍后重试。"

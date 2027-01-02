@@ -3,6 +3,7 @@ package feishu
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -477,11 +478,9 @@ func (g *LiveGateway) downloadFile(ctx context.Context, messageID, fileKey, file
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
-	if _, err := io.Copy(file, resp.File); err != nil {
-		return "", err
-	}
-	if err := file.Close(); err != nil {
+	_, copyErr := io.Copy(file, resp.File)
+	if err := errors.Join(copyErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
 		return "", err
 	}
 	return file.Name(), nil

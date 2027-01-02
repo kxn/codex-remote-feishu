@@ -13,6 +13,7 @@ import (
 
 type steerSupplementSummary struct {
 	TextParts  []string
+	FileNames  []string
 	ImageCount int
 	FileCount  int
 }
@@ -71,6 +72,10 @@ func summarizePendingSteerInputs(surface *state.SurfaceConsoleRecord, binding *p
 			case agentproto.InputLocalImage, agentproto.InputRemoteImage:
 				summary.ImageCount++
 			case agentproto.InputText:
+				if len(input.LocalFileNames) != 0 {
+					summary.FileNames = append(summary.FileNames, input.LocalFileNames...)
+					continue
+				}
 				text := strings.TrimSpace(input.Text)
 				if text == "" {
 					continue
@@ -89,6 +94,12 @@ func summarizePendingSteerInputs(surface *state.SurfaceConsoleRecord, binding *p
 func formatSteerUserSupplementText(summary steerSupplementSummary) string {
 	text := strings.TrimSpace(strings.Join(summary.TextParts, "\n\n"))
 	attachmentSuffix := steerSupplementAttachmentSuffix(summary.ImageCount, summary.FileCount)
+	if len(summary.FileNames) != 0 {
+		if attachmentSuffix != "" {
+			attachmentSuffix += "，"
+		}
+		attachmentSuffix += strings.Join(summary.FileNames, "、")
+	}
 	switch {
 	case text != "" && attachmentSuffix != "":
 		return "用户补充：" + text + "（追加 " + attachmentSuffix + "）"
