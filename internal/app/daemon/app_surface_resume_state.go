@@ -208,6 +208,11 @@ func (a *App) currentSurfaceResumeEntryLocked(surface *state.SurfaceConsoleRecor
 	if surface == nil {
 		return surfaceresume.Entry{}, false
 	}
+	// Abandoning is a detach cancellation gate: never rebuild or fall back to
+	// a persisted resume target or admission ref while waiting for live work to stop.
+	if surface.Abandoning {
+		clearResumeTarget = true
+	}
 	entry := surfaceresume.Entry{
 		SurfaceSessionID:     strings.TrimSpace(surface.SurfaceSessionID),
 		GatewayID:            strings.TrimSpace(surface.GatewayID),
@@ -322,7 +327,7 @@ func (a *App) currentSurfaceResumeTargetLocked(surface *state.SurfaceConsoleReco
 }
 
 func (a *App) currentSurfaceResumeTargetAndWorkspaceLocked(surface *state.SurfaceConsoleRecord) (surfaceResumeTarget, string, bool) {
-	if surface == nil {
+	if surface == nil || surface.Abandoning {
 		return surfaceResumeTarget{}, "", false
 	}
 	snapshot := a.service.SurfaceSnapshot(surface.SurfaceSessionID)
@@ -551,6 +556,12 @@ func (a *App) syncSurfaceResumeRecoveryStateLocked() {
 			delete(a.surfaceResumeRuntime.recovery, surfaceID)
 			continue
 		}
+		if a.service != nil {
+			if surface := a.service.Surface(surfaceID); surface != nil && surface.Abandoning {
+				delete(a.surfaceResumeRuntime.recovery, surfaceID)
+				continue
+			}
+		}
 		current := a.surfaceResumeRuntime.recovery[surfaceID]
 		if current == nil || !sameSurfaceResumeRecoveryTarget(current.Entry, entry) {
 			a.surfaceResumeRuntime.recovery[surfaceID] = &surfaceResumeRecoveryState{Entry: entry}
@@ -564,6 +575,10 @@ func (a *App) syncSurfaceResumeRecoveryStateLocked() {
 			continue
 		}
 		if a.service != nil {
+			if surface := a.service.Surface(surfaceID); surface != nil && surface.Abandoning {
+				delete(a.surfaceResumeRuntime.recovery, surfaceID)
+				continue
+			}
 			if surface := a.service.Surface(surfaceID); surface != nil && strings.TrimSpace(surface.AttachedInstanceID) != "" && surface.PendingHeadless == nil {
 				a.clearSurfaceResumeBackoffLocked(surfaceID)
 			}
