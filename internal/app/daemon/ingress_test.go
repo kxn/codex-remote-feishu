@@ -3,10 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
+	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
 	"github.com/kxn/codex-remote-feishu/internal/adapter/relayws"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
@@ -86,7 +89,7 @@ func TestShouldLogAgentEvent(t *testing.T) {
 	}
 }
 
-func TestIngressPumpRoundRobinKeepsPerInstanceFIFO(t *testing.T) {
+func TestIngressPumpIsolatesInstancesAndKeepsPerInstanceFIFO(t *testing.T) {
 	pump := newIngressPump()
 	for _, item := range []ingressWorkItem{
 		{
@@ -104,6 +107,11 @@ func TestIngressPumpRoundRobinKeepsPerInstanceFIFO(t *testing.T) {
 			kind:       ingressWorkEvents,
 			events:     []agentproto.Event{{Kind: agentproto.EventItemDelta, ItemID: "b-1"}},
 		},
+		{
+			instanceID: "inst-b",
+			kind:       ingressWorkEvents,
+			events:     []agentproto.Event{{Kind: agentproto.EventItemDelta, ItemID: "b-2"}},
+		},
 	} {
 		if err := pump.Enqueue(item); err != nil {
 			t.Fatalf("enqueue: %v", err)
@@ -117,26 +125,63 @@ func TestIngressPumpRoundRobinKeepsPerInstanceFIFO(t *testing.T) {
 		pump.Wait()
 	}()
 
-	gotCh := make(chan string, 3)
+	aStarted := make(chan struct{})
+	releaseA := make(chan struct{})
+	var mu sync.Mutex
+	orderByInst := map[string][]string{}
+	bDone := make(chan struct{})
+	aDone := make(chan struct{})
+
 	go func() {
 		err := pump.Run(ctx, func(item ingressWorkItem) {
-			gotCh <- item.instanceID + ":" + item.events[0].ItemID
+			id := item.events[0].ItemID
+			if id == "a-1" {
+				close(aStarted)
+				<-releaseA
+			}
+			mu.Lock()
+			orderByInst[item.instanceID] = append(orderByInst[item.instanceID], id)
+			aLen := len(orderByInst["inst-a"])
+			bLen := len(orderByInst["inst-b"])
+			mu.Unlock()
+			if item.instanceID == "inst-b" && bLen == 2 {
+				close(bDone)
+			}
+			if item.instanceID == "inst-a" && aLen == 2 {
+				close(aDone)
+			}
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Errorf("pump run: %v", err)
 		}
 	}()
 
-	want := []string{"inst-a:a-1", "inst-b:b-1", "inst-a:a-2"}
-	for _, expected := range want {
-		select {
-		case got := <-gotCh:
-			if got != expected {
-				t.Fatalf("processing order = %q, want %q", got, expected)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("timed out waiting for %s", expected)
-		}
+	select {
+	case <-aStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for inst-a to start")
+	}
+
+	select {
+	case <-bDone:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("inst-b blocked behind stalled inst-a handler")
+	}
+
+	close(releaseA)
+	select {
+	case <-aDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for inst-a to finish")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got := orderByInst["inst-a"]; len(got) != 2 || got[0] != "a-1" || got[1] != "a-2" {
+		t.Fatalf("inst-a FIFO violated: %v", got)
+	}
+	if got := orderByInst["inst-b"]; len(got) != 2 || got[0] != "b-1" || got[1] != "b-2" {
+		t.Fatalf("inst-b FIFO violated: %v", got)
 	}
 }
 
@@ -630,4 +675,115 @@ func TestAppHandleIngressOverloadKeepsAttachmentUntilPreservedTurnCompletes(t *t
 	if len(pending) != 1 || pending[0].SourceMessageID != "msg-2" {
 		t.Fatalf("expected queued work to resume after preserved turn completion, got %#v", pending)
 	}
+}
+
+type concurrentRecordingGateway struct {
+	mu         sync.Mutex
+	operations []feishu.Operation
+}
+
+func (g *concurrentRecordingGateway) Start(context.Context, feishu.ActionHandler) error { return nil }
+
+func (g *concurrentRecordingGateway) Apply(_ context.Context, operations []feishu.Operation) error {
+	g.mu.Lock()
+	g.operations = append(g.operations, operations...)
+	g.mu.Unlock()
+	return nil
+}
+
+func (g *concurrentRecordingGateway) hasFinalForSurface(surfaceID, bodySubstring string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, op := range g.operations {
+		if op.SurfaceSessionID == surfaceID && op.Kind == feishu.OperationSendCard && strings.Contains(op.CardBody, bodySubstring) {
+			return true
+		}
+	}
+	return false
+}
+
+type blockingSurfacePreviewer struct {
+	blockSurface string
+	entered      chan struct{}
+	release      chan struct{}
+	once         sync.Once
+}
+
+func (p *blockingSurfacePreviewer) RewriteFinalBlock(_ context.Context, req previewpkg.FinalBlockPreviewRequest) (previewpkg.FinalBlockPreviewResult, error) {
+	if req.SurfaceSessionID == p.blockSurface {
+		p.once.Do(func() { close(p.entered) })
+		<-p.release
+	}
+	return previewpkg.FinalBlockPreviewResult{Block: req.Block}, nil
+}
+
+func TestFinalBlockPreviewBlockDoesNotStallOtherInstanceDelivery(t *testing.T) {
+	gw := &concurrentRecordingGateway{}
+	app := New(":0", ":0", gw, agentproto.ServerIdentity{})
+	previewer := &blockingSurfacePreviewer{
+		blockSurface: "surface-a",
+		entered:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	app.SetFinalBlockPreviewer(previewer)
+	app.finalPreviewTimeout = 5 * time.Second
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.startIngressPump(ctx, nil)
+	defer app.stopIngressPump()
+
+	for _, pair := range []struct {
+		instID, surfaceID, chatID, threadID string
+	}{
+		{"inst-a", "surface-a", "chat-a", "thread-a"},
+		{"inst-b", "surface-b", "chat-b", "thread-b"},
+	} {
+		app.service.UpsertInstance(&state.InstanceRecord{
+			InstanceID:              pair.instID,
+			DisplayName:             pair.instID,
+			WorkspaceRoot:           "/data/dl/" + pair.instID,
+			WorkspaceKey:            "/data/dl/" + pair.instID,
+			ShortName:               pair.instID,
+			Online:                  true,
+			ObservedFocusedThreadID: pair.threadID,
+			Threads: map[string]*state.ThreadRecord{
+				pair.threadID: {ThreadID: pair.threadID, Name: pair.threadID, CWD: "/data/dl/" + pair.instID, Loaded: true},
+			},
+		})
+		app.rememberRelayConnection(pair.instID, 1)
+		app.service.ApplySurfaceAction(control.Action{Kind: control.ActionAttachInstance, SurfaceSessionID: pair.surfaceID, ChatID: pair.chatID, ActorUserID: "user-1", InstanceID: pair.instID})
+		app.service.ApplySurfaceAction(control.Action{Kind: control.ActionUseThread, SurfaceSessionID: pair.surfaceID, ThreadID: pair.threadID})
+	}
+
+	app.enqueueEvents(ctx, relayws.ConnectionMeta{ConnectionID: 1}, "inst-a", []agentproto.Event{
+		{Kind: agentproto.EventTurnStarted, ThreadID: "thread-a", TurnID: "turn-a", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventItemCompleted, ThreadID: "thread-a", TurnID: "turn-a", ItemID: "item-a", ItemKind: "agent_message", Metadata: map[string]any{"text": "answer A"}, Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-a", TurnID: "turn-a", Status: "completed", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+	})
+
+	select {
+	case <-previewer.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for surface-a preview to start")
+	}
+
+	app.enqueueEvents(ctx, relayws.ConnectionMeta{ConnectionID: 1}, "inst-b", []agentproto.Event{
+		{Kind: agentproto.EventTurnStarted, ThreadID: "thread-b", TurnID: "turn-b", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventItemCompleted, ThreadID: "thread-b", TurnID: "turn-b", ItemID: "item-b", ItemKind: "agent_message", Metadata: map[string]any{"text": "answer B"}, Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+		{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-b", TurnID: "turn-b", Status: "completed", Initiator: agentproto.Initiator{Kind: agentproto.InitiatorLocalUI}},
+	})
+
+	// surface-b must finish delivery while surface-a is still blocked in RewriteFinalBlock.
+	waitForDaemonCondition(t, 500*time.Millisecond, func() bool {
+		return gw.hasFinalForSurface("surface-b", "answer B")
+	})
+	if gw.hasFinalForSurface("surface-a", "answer A") {
+		t.Fatal("surface-a delivered before preview was released")
+	}
+
+	close(previewer.release)
+	waitForDaemonCondition(t, 2*time.Second, func() bool {
+		return gw.hasFinalForSurface("surface-a", "answer A")
+	})
 }

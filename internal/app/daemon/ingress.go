@@ -45,12 +45,14 @@ type ingressPump struct {
 	queues         map[string][]ingressWorkItem
 	ready          []string
 	readySet       map[string]bool
+	running        map[string]bool
 	peakDepth      map[string]int
 	overloadCount  map[string]int
 	staleDropCount map[string]int
 	notify         chan struct{}
 	closed         chan struct{}
 	done           chan struct{}
+	workersWG      sync.WaitGroup
 }
 
 func newIngressPump() *ingressPump {
@@ -58,6 +60,7 @@ func newIngressPump() *ingressPump {
 		maxPerInstance: defaultIngressMaxPerInstance,
 		queues:         map[string][]ingressWorkItem{},
 		readySet:       map[string]bool{},
+		running:        map[string]bool{},
 		peakDepth:      map[string]int{},
 		overloadCount:  map[string]int{},
 		staleDropCount: map[string]int{},
@@ -92,13 +95,13 @@ func (p *ingressPump) Enqueue(item ingressWorkItem) error {
 	if nextDepth > p.peakDepth[instanceID] {
 		p.peakDepth[instanceID] = nextDepth
 	}
-	if !p.readySet[instanceID] {
+	if !p.running[instanceID] && !p.readySet[instanceID] {
 		p.ready = append(p.ready, instanceID)
 		p.readySet[instanceID] = true
-	}
-	select {
-	case p.notify <- struct{}{}:
-	default:
+		select {
+		case p.notify <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
@@ -106,18 +109,35 @@ func (p *ingressPump) Enqueue(item ingressWorkItem) error {
 func (p *ingressPump) Run(ctx context.Context, process func(ingressWorkItem)) error {
 	defer close(p.done)
 	for {
-		item, ok := p.dequeue()
-		if ok {
-			process(item)
+		if err := ctx.Err(); err != nil {
+			p.workersWG.Wait()
+			return err
+		}
+		if instanceID, ok := p.acquireReadyInstance(); ok {
+			p.workersWG.Add(1)
+			go p.runInstanceWorker(ctx, instanceID, process)
 			continue
 		}
 		select {
 		case <-ctx.Done():
+			p.workersWG.Wait()
 			return ctx.Err()
 		case <-p.closed:
+			p.workersWG.Wait()
 			return nil
 		case <-p.notify:
 		}
+	}
+}
+
+func (p *ingressPump) runInstanceWorker(ctx context.Context, instanceID string, process func(ingressWorkItem)) {
+	defer p.workersWG.Done()
+	for {
+		item, ok := p.dequeueInstance(ctx, instanceID)
+		if !ok {
+			return
+		}
+		process(item)
 	}
 }
 
@@ -149,26 +169,43 @@ func (p *ingressPump) MarkStaleDrop(instanceID string) ingressQueueStats {
 	return p.statsLocked(instanceID)
 }
 
-func (p *ingressPump) dequeue() (ingressWorkItem, bool) {
+func (p *ingressPump) acquireReadyInstance() (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if len(p.ready) == 0 {
+	for len(p.ready) > 0 {
+		instanceID := p.ready[0]
+		p.ready = p.ready[1:]
+		delete(p.readySet, instanceID)
+		if p.running[instanceID] || len(p.queues[instanceID]) == 0 {
+			continue
+		}
+		p.running[instanceID] = true
+		return instanceID, true
+	}
+	return "", false
+}
+
+func (p *ingressPump) dequeueInstance(ctx context.Context, instanceID string) (ingressWorkItem, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if ctx.Err() != nil {
+		delete(p.running, instanceID)
 		return ingressWorkItem{}, false
 	}
-
-	instanceID := p.ready[0]
-	p.ready = p.ready[1:]
-
 	queue := p.queues[instanceID]
+	if len(queue) == 0 {
+		delete(p.queues, instanceID)
+		delete(p.running, instanceID)
+		return ingressWorkItem{}, false
+	}
 	item := queue[0]
 	queue = queue[1:]
 	if len(queue) == 0 {
 		delete(p.queues, instanceID)
-		delete(p.readySet, instanceID)
 	} else {
 		p.queues[instanceID] = queue
-		p.ready = append(p.ready, instanceID)
 	}
 	return item, true
 }
